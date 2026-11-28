@@ -26,7 +26,7 @@ Unified operational reference synthesized from `docs/` policies, implemented `do
 | :--- | :--- | :--- | :--- | :--- |
 | **Image** | Compression, WebP/AVIF/JPEG/PNG/SVG conversion | Canvas 2D, `OffscreenCanvas`, WebGL2 resize, `@jsquash/avif` ST WASM | `'self'` module worker (`avifWorker.ts`) / Main thread | Resource Guard admission |
 | **Video** | Transcoding, bitrate budgeting, scaling | WebCodecs + Mediabunny, FFmpeg.wasm, MediaRecorder | Dedicated `blob:` Worker | 1.5 GiB / task |
-| **Audio** | Transcoding, sample-rate conversion | Web Audio (`AudioContext`), FFmpeg/LAME WASM | Dedicated `blob:` Worker | 256 MiB / task |
+| **Audio** | Transcoding, sample-rate conversion, passthrough remux | FFmpeg.wasm (`compressAudio.ts`) | Dedicated `blob:` Worker | 256 MiB / task |
 | **PDF Suite** | Compress, split, merge, watermark, crop, forms, redact, protect, repair | QPDF WASM, `pdf-lib`, PDF.js (`blob:` worker) | Same-origin `blob:` Worker / Virtual FS | 1.0 GiB / task |
 | **Office** | Bidirectional PDF <-> DOCX/XLSX/PPTX | Native OOXML streaming, LibreOffice WASM | Worker / Isolated WASM | 1.0 GiB / task |
 | **OCR** | Printed text, math/Greek, English handwriting | Tesseract.js 5, Transformers.js (TrOCR) | Worker / WebGPU | 1.0 GiB / task |
@@ -50,7 +50,7 @@ Unified operational reference synthesized from `docs/` policies, implemented `do
 - **Audio Preservation**: Audio tracks are preserved or cleanly rejected back to FFmpeg—never silently dropped.
 - **Target-Size Budgeting**: Dynamically reserves audio bitrate and container overhead from the target byte budget above a safe visual floor.
 - **Resource Cleanup**: `videoViaMediaRecorder` stops all tracks on `videoStream` and `combinedStream` in `finally` blocks and clears playback timers/abort handlers across all exit paths.
-- **Audio Engine**: Decodes via `AudioContext.decodeAudioData`, normalizes sample rates (44.1 / 48 kHz) with linear interpolation, and releases buffers on stream finalization.
+- **Audio Engine**: Transcodes audio (MP3, AAC, OGG, Opus, FLAC, WAV) with optional sample-rate resampling (`-ar`) and metadata stripping (`-map_metadata -1`) through FFmpeg.wasm via `compressAudio.ts`; passthrough mode (`-map 0:a -c:a copy`) remuxes the audio track without re-encoding and deletes temporary virtual FS files after reading output.
 
 ### 2.4 PDF Compression, Worker Isolation, Repair & Office Conversions (`pdfLibs.ts`, `compressPdf.ts`, `qpdfWasm.ts`, `pdfTools/`, `conversions/`)
 
