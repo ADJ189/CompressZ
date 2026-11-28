@@ -52,7 +52,7 @@
     </div>
 
     <ul class="cz-warn-banner-list">
-      {#each items as item (`${item.code}:${item.engine}:${item.message}:${item.detail ?? ""}`)}
+      {#each items as item (JSON.stringify([item.code, item.engine, item.message, item.detail ?? ""]))}
         <li class="cz-warn-banner-item">
           <div class="cz-warn-banner-msg">
             <span>{item.message}</span>
