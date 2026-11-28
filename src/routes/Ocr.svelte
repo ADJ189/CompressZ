@@ -435,20 +435,31 @@
     let ok = 0;
     let fail = 0;
     const gapNotes: string[] = [];
+    const processedIds = new Set<string>();
     try {
       const idleEntries = ocrStore
         .get()
         .files.filter((f) => f.status === "idle" || f.status === "error");
       // Sequential by design: one OCR worker and one page raster in memory.
       for (const entry of idleEntries) {
-        if (await processOcrSingle(entry, false, gapNotes)) ok++;
-        else fail++;
+        if (await processOcrSingle(entry, false, gapNotes)) {
+          ok++;
+          processedIds.add(entry.id);
+        } else {
+          fail++;
+        }
       }
       const uniqueGaps = [...new Set(gapNotes)];
       const gapSuffix = uniqueGaps.length > 0 ? ` — ${uniqueGaps.join(" ")}` : "";
       const hasWarnings = ocrStore
         .get()
-        .files.some((f) => f.warnings && f.warnings.some((w) => w.severity !== "info"));
+        .files.some(
+          (f) =>
+            processedIds.has(f.id) &&
+            f.status === "done" &&
+            f.warnings &&
+            f.warnings.some((w) => w.severity !== "info"),
+        );
       if (ok > 0 && fail === 0) {
         toast(
           `OCR completed for ${ok} ${ok === 1 ? "file" : "files"}${gapSuffix}`,

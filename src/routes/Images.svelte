@@ -33,6 +33,7 @@ import { entryError } from "../lib/engineError";
   let isAiSorting = $state(false);
   let dismissTrigger = $state(0);
   let aiWarnings = $state<EngineWarning[]>([]);
+  let aiSortRevision = 0;
   const queueWarnings = $derived([
     ...aiWarnings,
     ...imageState.files.flatMap((f) => f.warnings ?? []),
@@ -142,11 +143,13 @@ import { entryError } from "../lib/engineError";
   async function handleAiSmartSort() {
     if (imageState.files.length < 2) return;
     isAiSorting = true;
+    const startSortRevision = aiSortRevision;
     toast("Organizing files with on-device AI...");
     try {
       const rawFiles = imageState.files.map((f) => f.file);
       const tier: AiModelTier = (settings.ai?.modelTier as AiModelTier) ?? "efficient";
       const analyses = await smartAnalyze(rawFiles, tier);
+      if (aiSortRevision !== startSortRevision || imageState.files.length === 0) return;
       const aiWarn = getAiRuntimeInfo()?.lastFallbackWarning;
       aiWarnings = aiWarn ? [aiWarn] : [];
       const sortedFiles = sortByPredictedLabel(rawFiles, analyses);
@@ -246,17 +249,24 @@ import { entryError } from "../lib/engineError";
     isBusy = true;
     let ok = 0;
     let fail = 0;
+    const processedIds = new Set<string>();
     try {
       const idleEntries = imageStore
         .get()
         .files.filter((f) => f.status === "idle" || f.status === "error");
       for (const entry of idleEntries) {
-        if (await compressSingle(entry, false)) ok++;
-        else fail++;
+        if (await compressSingle(entry, false)) {
+          ok++;
+          processedIds.add(entry.id);
+        } else {
+          fail++;
+        }
       }
       const hasWarnings = imageStore
         .get()
-        .files.some((f) => f.warnings && f.warnings.length > 0);
+        .files.some(
+          (f) => processedIds.has(f.id) && f.status === "done" && f.warnings && f.warnings.length > 0,
+        );
       if (ok > 0 && fail === 0) {
         toast(
           hasWarnings
@@ -304,6 +314,7 @@ import { entryError } from "../lib/engineError";
   }
 
   function handleClear() {
+    aiSortRevision++;
     aiWarnings = [];
     updateStore({ files: [] });
   }

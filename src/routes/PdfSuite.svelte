@@ -592,6 +592,7 @@
     await releaseThumbDoc();
     if (mySeq !== loadSeq) return;
     selectedFile = file;
+    suiteWarnings = [];
     isFileLoading = true;
     totalPages = 0;
     pdfBytes = null;
@@ -1234,6 +1235,7 @@
                 loadSeq++;
                 void releaseThumbDoc();
                 selectedFile = null;
+                suiteWarnings = [];
                 pdfBytes = null;
                 totalPages = 0;
                 isFileLoading = false;

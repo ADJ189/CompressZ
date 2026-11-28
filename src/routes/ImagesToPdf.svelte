@@ -28,6 +28,7 @@
   let dismissTrigger = $state(0);
   let draggedIndex = $state<number | null>(null);
   let inputRevision = 0;
+  let aiSortRevision = 0;
 
   // Thumbnail cache for files
   const thumbnailUrls = new Map<File, string>();
@@ -193,15 +194,17 @@
     const settings = getSettings();
     if (!settings.ai?.enabled) return;
     isAiSorting = true;
+    const startSortRevision = aiSortRevision;
     toast("Organizing images with on-device AI…");
     try {
       const rawFiles = imagesToPdfState.files;
       const tier = resolvedAiModelTier(settings);
       const analyses = await smartAnalyze(rawFiles, tier);
-      const aiWarn = getAiRuntimeInfo()?.lastFallbackWarning;
-      aiWarnings = aiWarn ? [aiWarn] : [];
+      if (aiSortRevision !== startSortRevision) return;
       const currentFiles = imagesToPdfState.files;
       if (currentFiles.length === 0) return;
+      const aiWarn = getAiRuntimeInfo()?.lastFallbackWarning;
+      aiWarnings = aiWarn ? [aiWarn] : [];
 
       const hasPredictions = analyses.some((a) => Boolean(a.tag?.label));
       if (!hasPredictions) {
@@ -313,6 +316,7 @@
       URL.revokeObjectURL(url);
     }
     thumbnailUrls.clear();
+    aiSortRevision++;
     aiWarnings = [];
     updateStore({ files: [] });
     convertedBlob = null;

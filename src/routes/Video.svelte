@@ -130,17 +130,24 @@ import { entryError } from "../lib/engineError";
     isBusy = true;
     let ok = 0;
     let fail = 0;
+    const processedIds = new Set<string>();
     try {
       const idleEntries = videoStore
         .get()
         .files.filter((f) => f.status === "idle" || f.status === "error");
       for (const entry of idleEntries) {
-        if (await compressSingle(entry, false)) ok++;
-        else fail++;
+        if (await compressSingle(entry, false)) {
+          ok++;
+          processedIds.add(entry.id);
+        } else {
+          fail++;
+        }
       }
       const hasWarnings = videoStore
         .get()
-        .files.some((f) => f.warnings && f.warnings.length > 0);
+        .files.some(
+          (f) => processedIds.has(f.id) && f.status === "done" && f.warnings && f.warnings.length > 0,
+        );
       if (ok > 0 && fail === 0) {
         toast(
           hasWarnings
