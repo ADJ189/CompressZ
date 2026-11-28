@@ -14,6 +14,8 @@
  */
 
 import { EngineError, toErrorMessage } from "./engineError";
+import { supportsWasmSimd } from "./browserProfile";
+import type { EngineWarning } from "./types";
 
 export type OcrProfile = "auto" | "printed" | "handwriting" | "mixed";
 export type OcrEngineId = "auto" | "tesseract" | "paddle" | "trocr";
@@ -67,6 +69,7 @@ export interface OcrPageResult {
   language: OcrLanguage;
   profile: OcrProfile;
   warnings?: string[];
+  engineWarnings?: EngineWarning[];
   executionTimeMs?: number;
 }
 
@@ -75,6 +78,8 @@ export const TESS_UMD =
   "https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js";
 export const TESS_CORE =
   "https://cdn.jsdelivr.net/npm/tesseract.js-core@5.1.0/tesseract-core-simd-lstm.wasm.js";
+export const TESS_CORE_NOSIMD =
+  "https://cdn.jsdelivr.net/npm/tesseract.js-core@5.1.0/tesseract-core-lstm.wasm.js";
 export const TESS_LANGS = "https://tessdata.projectnaptha.com/4.0.0";
 export const TESS_WKR =
   "https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/worker.min.js";
@@ -190,7 +195,7 @@ async function getTesseractWorkerInternal(
     activeTessLang = targetLang;
     const worker = await Tesseract.createWorker(targetLang, 1, {
       workerPath: TESS_WKR,
-      corePath: TESS_CORE,
+      corePath: supportsWasmSimd() ? TESS_CORE : TESS_CORE_NOSIMD,
       langPath: TESS_LANGS,
       logger: (m: any) => {
         if (m.status === "recognizing text" && typeof m.progress === "number") {
@@ -288,6 +293,7 @@ export async function runPrintedOcr(
   options: {
     language?: OcrLanguage;
     symbolMode?: boolean;
+    preferredEngine?: OcrEngineId;
     onProgress?: (progress: number, status: string) => void;
   } = {},
 ): Promise<OcrPageResult> {
@@ -320,6 +326,18 @@ export async function runPrintedOcr(
 
   const lines: OcrLineResult[] = [];
   const warnings: string[] = [];
+  const engineWarnings: EngineWarning[] = [];
+
+  if (options.preferredEngine === "paddle") {
+    const msg = "PaddleOCR is not enabled in this build; ran Tesseract OCR instead.";
+    warnings.push(msg);
+    engineWarnings.push({
+      code: "paddle-fallback-tesseract",
+      engine: "ocr",
+      severity: "warn",
+      message: msg,
+    });
+  }
 
   const rawLines = result.data?.lines ?? [];
   for (const l of rawLines) {
@@ -347,7 +365,15 @@ export async function runPrintedOcr(
 
   const overallConfidence = Math.round(result.data?.confidence ?? 0);
   if (overallConfidence < 60 && lines.length > 0) {
-    warnings.push("Low OCR confidence detected; review page preview for fidelity.");
+    const msg = "Low OCR confidence detected; review page preview for fidelity.";
+    warnings.push(msg);
+    engineWarnings.push({
+      code: "ocr-low-confidence",
+      engine: "ocr",
+      severity: "warn",
+      message: msg,
+      detail: `Page confidence: ${overallConfidence}%`,
+    });
   }
 
   return {
@@ -358,6 +384,7 @@ export async function runPrintedOcr(
     language: (options.language ?? "eng"),
     profile: "printed",
     warnings: warnings.length > 0 ? warnings : undefined,
+    ...(engineWarnings.length > 0 ? { engineWarnings } : {}),
     executionTimeMs: Math.round(performance.now() - startTime),
   };
 }

@@ -119,8 +119,8 @@ export function makeTestImage(): Buffer {
 }
 
 /** Upload helper for standard CompressZ file dropzone */
-export async function upload(page: Page, path: string): Promise<void> {
-  await page.locator("#dz-mount input[type=file]").setInputFiles(path);
+export async function upload(page: Page, ...paths: string[]): Promise<void> {
+  await page.locator("#dz-mount input[type=file]").setInputFiles(paths);
 }
 
 /** Read playwright Download stream into Buffer */

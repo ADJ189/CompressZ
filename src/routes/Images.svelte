@@ -16,15 +16,28 @@ import { entryError } from "../lib/engineError";
     naturalOrder,
     type Recommendation,
   } from "../lib/recommendations";
-  import { smartAnalyze, sortByPredictedLabel, type AiModelTier } from "../lib/aiEngine";
+  import {
+    smartAnalyze,
+    sortByPredictedLabel,
+    getAiRuntimeInfo,
+    type AiModelTier,
+  } from "../lib/aiEngine";
   import { getPlatformInfo } from "../lib/platform";
   import { getSettings, resolvedConcurrency, updateSettings } from "../lib/settings";
   import MacIcon from "../components/MacIcon.svelte";
+  import WarningBanner from "../components/WarningBanner.svelte";
+  import type { EngineWarning } from "../lib/types";
 
   let imageState = $state<ImageState>(imageStore.get());
   let isBusy = $state(false);
   let isAiSorting = $state(false);
   let dismissTrigger = $state(0);
+  let aiWarnings = $state<EngineWarning[]>([]);
+  let aiSortRevision = 0;
+  const queueWarnings = $derived([
+    ...aiWarnings,
+    ...imageState.files.flatMap((f) => f.warnings ?? []),
+  ]);
 
   const platform = $derived(getPlatformInfo());
   let settings = $state(getSettings());
@@ -130,16 +143,25 @@ import { entryError } from "../lib/engineError";
   async function handleAiSmartSort() {
     if (imageState.files.length < 2) return;
     isAiSorting = true;
+    const startSortRevision = aiSortRevision;
     toast("Organizing files with on-device AI...");
     try {
       const rawFiles = imageState.files.map((f) => f.file);
       const tier: AiModelTier = (settings.ai?.modelTier as AiModelTier) ?? "efficient";
       const analyses = await smartAnalyze(rawFiles, tier);
+      if (aiSortRevision !== startSortRevision || imageState.files.length === 0) return;
+      const aiWarn = getAiRuntimeInfo()?.lastFallbackWarning;
+      aiWarnings = aiWarn ? [aiWarn] : [];
       const sortedFiles = sortByPredictedLabel(rawFiles, analyses);
       const fileMap = new Map(imageState.files.map((f) => [f.file, f]));
       const sortedEntries = sortedFiles.map((f) => fileMap.get(f)!).filter(Boolean);
       updateStore({ files: sortedEntries });
-      toast("Organized files by predicted content label", "success");
+      toast(
+        aiWarn
+          ? "Organized files using CPU/WASM fallback (WebGPU unavailable)"
+          : "Organized files by predicted content label",
+        aiWarn ? "warn" : "success",
+      );
     } catch (err) {
       console.warn("[aiSmartSort] fallback:", err);
       handleNaturalSort();
@@ -156,13 +178,15 @@ import { entryError } from "../lib/engineError";
     toast(`AI model set to ${tier}`, "success");
   }
 
-  async function compressSingle(entry: FileEntry) {
-    if (entry.status === "compressing") return;
+  async function compressSingle(entry: FileEntry, notify = true): Promise<boolean> {
+    if (entry.status === "compressing") return false;
 
     imageStore.update((curr) => ({
       ...curr,
       files: curr.files.map((f) =>
-        f.id === entry.id ? { ...f, status: "compressing", error: undefined } : f,
+        f.id === entry.id
+          ? { ...f, status: "compressing", error: undefined, warnings: undefined }
+          : f,
       ),
     }));
 
@@ -183,11 +207,19 @@ import { entryError } from "../lib/engineError";
                 compressedBlob: res.blob,
                 compressedSize: res.blob.size,
                 result: res,
+                warnings: res.warnings,
               }
             : f,
         ),
       }));
-      toast(`Compressed ${entry.name}`, "success");
+      if (notify) {
+        if (res.warnings && res.warnings.length > 0) {
+          toast(`Compressed ${entry.name} with fallback/quality notices`, "warn");
+        } else {
+          toast(`Compressed ${entry.name}`, "success");
+        }
+      }
+      return true;
     } catch (err) {
       console.error("[imageCompress] error:", err);
       const failure = entryError(err, "Compression failed");
@@ -204,20 +236,48 @@ import { entryError } from "../lib/engineError";
             : f,
         ),
       }));
-      toast(`${entry.name}: ${failure.error}`, "error", undefined, {
-        log: failure.errorLog,
-      });
+      if (notify) {
+        toast(`${entry.name}: ${failure.error}`, "error", undefined, {
+          log: failure.errorLog,
+        });
+      }
+      return false;
     }
   }
 
   async function handleCompressAll() {
     isBusy = true;
+    let ok = 0;
+    let fail = 0;
+    const processedIds = new Set<string>();
     try {
       const idleEntries = imageStore
         .get()
         .files.filter((f) => f.status === "idle" || f.status === "error");
       for (const entry of idleEntries) {
-        await compressSingle(entry);
+        if (await compressSingle(entry, false)) {
+          ok++;
+          processedIds.add(entry.id);
+        } else {
+          fail++;
+        }
+      }
+      const hasWarnings = imageStore
+        .get()
+        .files.some(
+          (f) => processedIds.has(f.id) && f.status === "done" && f.warnings && f.warnings.length > 0,
+        );
+      if (ok > 0 && fail === 0) {
+        toast(
+          hasWarnings
+            ? `Compressed ${ok} ${ok === 1 ? "image" : "images"} with fallback/quality notices`
+            : `Compressed ${ok} ${ok === 1 ? "image" : "images"}`,
+          hasWarnings ? "warn" : "success",
+        );
+      } else if (ok > 0 && fail > 0) {
+        toast(`Compressed ${ok} ${ok === 1 ? "image" : "images"} (${fail} failed)`, "warn");
+      } else if (fail > 0) {
+        toast(`${fail} ${fail === 1 ? "image" : "images"} failed to compress`, "error");
       }
     } finally {
       isBusy = false;
@@ -254,6 +314,8 @@ import { entryError } from "../lib/engineError";
   }
 
   function handleClear() {
+    aiSortRevision++;
+    aiWarnings = [];
     updateStore({ files: [] });
   }
 </script>
@@ -422,6 +484,8 @@ import { entryError } from "../lib/engineError";
       hasFiles={imageState.files.length > 0}
       onFiles={handleFilesAdded}
     />
+
+    <WarningBanner warnings={queueWarnings} />
 
     <!-- Inset File Queue Table -->
     {#if imageState.files.length > 0}
@@ -759,15 +823,18 @@ import { entryError } from "../lib/engineError";
   @media (max-width: 960px) {
     .cz-apple-workbench {
       grid-template-columns: 1fr;
-      padding: 1.25rem 1rem 3.5rem;
+      padding: 1rem 0.85rem 2.5rem;
     }
   }
 
   @media (max-width: 640px) {
+    .cz-main-title {
+      font-size: 1.2rem;
+    }
     .cz-options-pill-bar {
       flex-direction: column;
       align-items: stretch;
-      gap: 0.85rem;
+      gap: 0.75rem;
       padding: 0.75rem;
     }
     .cz-opt-group {
@@ -780,11 +847,25 @@ import { entryError } from "../lib/engineError";
     .cz-segmented-track {
       width: 100%;
       display: flex;
+      flex-wrap: wrap;
+      border-radius: var(--r-sm);
     }
     .cz-segmented-item {
-      flex: 1;
+      flex: 1 1 60px;
+      min-height: 36px;
       justify-content: center;
       text-align: center;
+      padding: 0.32rem 0.45rem;
+    }
+    .cz-range-slider {
+      flex: 1;
+      min-width: 0;
+    }
+    .cz-select-pill {
+      flex: 1;
+      min-width: 0;
+      min-height: 36px;
+      font-size: 0.85rem;
     }
   }
 </style>

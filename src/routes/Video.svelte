@@ -10,9 +10,11 @@ import { entryError } from "../lib/engineError";
   import { uid, type FileEntry, type VideoCodec, outputFilename } from "../lib/types";
   import { downloadBatch, exceedsZipLimit } from "../lib/batchDownload";
   import { toast } from "../toast";
+  import WarningBanner from "../components/WarningBanner.svelte";
 
   let videoState = $state<VideoState>(videoStore.get());
   let isBusy = $state(false);
+  const queueWarnings = $derived(videoState.files.flatMap((f) => f.warnings ?? []));
 
   $effect(() => {
     const unsub = videoStore.subscribe((val) => {
@@ -57,13 +59,15 @@ import { entryError } from "../lib/engineError";
     return unsub;
   });
 
-  async function compressSingle(entry: FileEntry) {
-    if (entry.status === "compressing") return;
+  async function compressSingle(entry: FileEntry, notify = true): Promise<boolean> {
+    if (entry.status === "compressing") return false;
 
     videoStore.update((curr) => ({
       ...curr,
       files: curr.files.map((f) =>
-        f.id === entry.id ? { ...f, status: "compressing", error: undefined } : f,
+        f.id === entry.id
+          ? { ...f, status: "compressing", error: undefined, warnings: undefined }
+          : f,
       ),
     }));
 
@@ -84,11 +88,19 @@ import { entryError } from "../lib/engineError";
                 compressedBlob: res.blob,
                 compressedSize: res.blob.size,
                 result: res,
+                warnings: res.warnings,
               }
             : f,
         ),
       }));
-      toast(`Compressed ${entry.name}`, "success");
+      if (notify) {
+        if (res.warnings && res.warnings.length > 0) {
+          toast(`Compressed ${entry.name} with engine fallback notices`, "warn");
+        } else {
+          toast(`Compressed ${entry.name}`, "success");
+        }
+      }
+      return true;
     } catch (err) {
       console.error("[videoCompress] error:", err);
       const failure = entryError(err, "Video compression failed");
@@ -105,20 +117,48 @@ import { entryError } from "../lib/engineError";
             : f,
         ),
       }));
-      toast(`${entry.name}: ${failure.error}`, "error", undefined, {
-        log: failure.errorLog,
-      });
+      if (notify) {
+        toast(`${entry.name}: ${failure.error}`, "error", undefined, {
+          log: failure.errorLog,
+        });
+      }
+      return false;
     }
   }
 
   async function handleCompressAll() {
     isBusy = true;
+    let ok = 0;
+    let fail = 0;
+    const processedIds = new Set<string>();
     try {
       const idleEntries = videoStore
         .get()
         .files.filter((f) => f.status === "idle" || f.status === "error");
       for (const entry of idleEntries) {
-        await compressSingle(entry);
+        if (await compressSingle(entry, false)) {
+          ok++;
+          processedIds.add(entry.id);
+        } else {
+          fail++;
+        }
+      }
+      const hasWarnings = videoStore
+        .get()
+        .files.some(
+          (f) => processedIds.has(f.id) && f.status === "done" && f.warnings && f.warnings.length > 0,
+        );
+      if (ok > 0 && fail === 0) {
+        toast(
+          hasWarnings
+            ? `Compressed ${ok} ${ok === 1 ? "video" : "videos"} with engine fallback notices`
+            : `Compressed ${ok} ${ok === 1 ? "video" : "videos"}`,
+          hasWarnings ? "warn" : "success",
+        );
+      } else if (ok > 0 && fail > 0) {
+        toast(`Compressed ${ok} ${ok === 1 ? "video" : "videos"} (${fail} failed)`, "warn");
+      } else if (fail > 0) {
+        toast(`${fail} ${fail === 1 ? "video" : "videos"} failed to compress`, "error");
       }
     } finally {
       isBusy = false;
@@ -240,6 +280,8 @@ import { entryError } from "../lib/engineError";
     onFiles={handleFilesAdded}
   />
 
+  <WarningBanner warnings={queueWarnings} />
+
   {#if videoState.files.length > 0}
     <FileQueue
       files={videoState.files}
@@ -301,5 +343,48 @@ import { entryError } from "../lib/engineError";
   }
   .cz-range {
     width: 110px;
+  }
+  .cz-select {
+    padding: 0.42rem 0.75rem;
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    background: var(--surface2);
+    color: var(--text);
+    font-size: 0.84rem;
+    max-width: 100%;
+  }
+  @media (max-width: 640px) {
+    .cz-tool-view {
+      padding: 1rem 0.85rem 2.5rem;
+      gap: 1.1rem;
+    }
+    .cz-tool-title {
+      font-size: 1.45rem;
+    }
+    .cz-tool-desc {
+      font-size: 0.86rem;
+    }
+    .cz-tool-settings-bar {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 0.85rem;
+      padding: 0.85rem;
+    }
+    .cz-setting-item {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 0.35rem;
+      width: 100%;
+    }
+    .cz-select,
+    .cz-range {
+      width: 100%;
+      max-width: 100%;
+      min-width: 0;
+    }
+    .cz-select {
+      min-height: 40px;
+      font-size: 16px;
+    }
   }
 </style>

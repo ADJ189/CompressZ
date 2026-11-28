@@ -1,10 +1,10 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { crc32 as zlibCrc32 } from "node:zlib";
 import { test, expect, type Browser, type Download, type Page } from "@playwright/test";
 import { packageXlsx } from "../src/lib/conversions/pdfToExcel";
 import { packagePptx } from "../src/lib/conversions/pdfToPpt";
-import { makePdf } from "./helpers";
+import { makePdf, readDownload, upload } from "./helpers";
 
 /**
  * End-to-end conversion matrix.
@@ -157,7 +157,7 @@ async function makeImage(
 ): Promise<Buffer> {
   const page = await browser.newPage();
   try {
-    const base64 = await page.evaluate(
+    const bytes = await page.evaluate(
       async ({ type, width, height }) => {
         const canvas = document.createElement("canvas");
         canvas.width = width;
@@ -179,16 +179,11 @@ async function makeImage(
         const blob = await new Promise<Blob>((resolve) =>
           canvas.toBlob((b) => resolve(b!), type, 0.92),
         );
-        const bytes = new Uint8Array(await blob.arrayBuffer());
-        let binary = "";
-        for (let i = 0; i < bytes.length; i += 0x8000) {
-          binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-        }
-        return btoa(binary);
+        return Array.from(new Uint8Array(await blob.arrayBuffer()));
       },
       { type, width, height },
     );
-    return Buffer.from(base64, "base64");
+    return Buffer.from(bytes);
   } finally {
     await page.close();
   }
@@ -198,7 +193,7 @@ async function makeImage(
 async function makeVideo(browser: Browser): Promise<Buffer | null> {
   const page = await browser.newPage();
   try {
-    const base64 = await page.evaluate(async () => {
+    const bytes = await page.evaluate(async () => {
       if (typeof MediaRecorder === "undefined") return null;
       const mime = ["video/webm;codecs=vp8", "video/webm"]
         .find((t) => MediaRecorder.isTypeSupported(t));
@@ -234,30 +229,15 @@ async function makeVideo(browser: Browser): Promise<Buffer | null> {
       stream.getTracks().forEach((t) => t.stop());
 
       const blob = new Blob(chunks, { type: mime });
-      const bytes = new Uint8Array(await blob.arrayBuffer());
-      let binary = "";
-      for (let i = 0; i < bytes.length; i += 0x8000) {
-        binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-      }
-      return btoa(binary);
-      return new Promise<string>((res, rej) => {
-        const r = new FileReader();
-        r.onload = () => res(String(r.result).split(",")[1]);
-        r.onerror = rej;
-        r.readAsDataURL(blob);
-      });
+      return Array.from(new Uint8Array(await blob.arrayBuffer()));
     });
-    return base64 ? Buffer.from(base64, "base64") : null;
+    return bytes ? Buffer.from(bytes) : null;
   } finally {
     await page.close();
   }
 }
 
 // ── UI helpers ─────────────────────────────────────────────────
-
-async function upload(page: Page, ...paths: string[]) {
-  await page.locator("#dz-mount input[type=file]").setInputFiles(paths);
-}
 
 /** Wait for every queued card to reach `done`, surfacing the engine's error. */
 async function waitForCards(page: Page, count: number, timeout = 120_000) {
@@ -281,12 +261,6 @@ async function waitForCards(page: Page, count: number, timeout = 120_000) {
     }
     await page.waitForTimeout(100);
   }
-}
-
-async function readDownload(download: Download): Promise<Buffer> {
-  const path = await download.path();
-  if (!path) throw new Error("download had no local path");
-  return readFileSync(path);
 }
 
 /** Convert page: pick a source category (its button is `icon + label`). */
@@ -353,6 +327,51 @@ async function runCompression(
   await page.getByRole("button", { name: "Compress all" }).click();
   await waitForCards(page, count, timeout);
   return clickDownload(page);
+}
+
+async function runImageCompressionWithFormat(
+  page: Page,
+  format: string,
+  fixturePath: string,
+  timeout = CDN_TIMEOUT,
+): Promise<void> {
+  test.setTimeout(timeout);
+  await page.goto("/compress/images");
+  await page.locator("#fmt-sel").selectOption(format);
+  await upload(page, fixturePath);
+  await page.getByRole("button", { name: "Compress all" }).click();
+  await waitForCards(page, 1, timeout);
+}
+
+async function runConvertImageToFormat(
+  page: Page,
+  targetFormat: string | null,
+  fixturePath: string,
+  expectedStatusClass: "is-done" | "is-warn" = "is-done",
+  timeout = CDN_TIMEOUT,
+): Promise<{ name: string; bytes: Buffer }> {
+  test.setTimeout(timeout);
+  await page.goto("/convert");
+  await expect(async () => {
+    await category(page, "Image").click();
+    await expect(category(page, "Image")).toHaveAttribute("aria-selected", "true");
+  }).toPass({ timeout: 10_000 });
+  if (targetFormat) {
+    await page.getByRole("button", { name: targetFormat, exact: true }).click();
+  }
+  await upload(page, fixturePath);
+  await page.getByRole("button", { name: "Convert All" }).click();
+  await expect(page.locator(`.cz-status-pill.${expectedStatusClass}`).first()).toBeVisible({
+    timeout,
+  });
+  return clickConvertDownload(page, timeout);
+}
+
+function expectMp3Bytes(bytes: Buffer): void {
+  // ID3 tag or a raw MPEG frame sync.
+  const id3 = bytes.subarray(0, 3).toString("latin1") === "ID3";
+  const frameSync = bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0;
+  expect(id3 || frameSync).toBe(true);
 }
 
 // ── Suite ──────────────────────────────────────────────────────
@@ -436,6 +455,29 @@ test.describe("conversion matrix", () => {
     expect(bytes.length).toBeGreaterThan(200);
   });
 
+  test("Images: PNG → AVIF encodes real ftypavif bytes with zero fallback warnings", async ({ page }) => {
+    await runImageCompressionWithFormat(page, "image/avif", fixtures.png);
+
+    const { name, bytes } = await clickDownload(page);
+    expect(name).toMatch(/-compressed\.avif$/);
+    expect(bytes.subarray(4, 12).toString("latin1")).toBe("ftypavif");
+    await expect(page.locator(".cz-warn-banner")).toHaveCount(0);
+  });
+
+  test("Images: CDN-blocked AVIF fallback surfaces WarningBanner and row warning badge", async ({ page }) => {
+    await page.route("**/avif_enc*", (route) => route.abort());
+    await runImageCompressionWithFormat(page, "image/avif", fixtures.png);
+
+    await expect(page.locator(".cz-warn-banner")).toBeVisible();
+    await expect(page.locator(".cz-warn-banner")).toContainText(/AVIF/i);
+    await expect(page.locator("#file-list .cz-status-pill.is-warn")).toBeVisible();
+    await expect(page.locator("#file-list .cz-card-warn-box")).toBeVisible();
+    await expect(page.locator(".toast-item")).toContainText(/fallback|notice/i);
+
+    const { name } = await clickDownload(page);
+    expect(name).toMatch(/-compressed\.(webp|jpg)$/);
+  });
+
   test("Images → PDF: two images become one readable PDF", async ({ page }) => {
     test.setTimeout(CDN_TIMEOUT);
     await page.goto("/compress/images-to-pdf");
@@ -482,17 +524,24 @@ test.describe("conversion matrix", () => {
   });
 
   test("Convert: image → WebP", async ({ page }) => {
-    await page.goto("/convert");
-    await category(page, "Image").click();
-    await upload(page, fixtures.png);
-    await page.getByRole("button", { name: "Convert All" }).click();
-    await expect(page.locator(".cz-status-pill.is-done").first()).toBeVisible({
-      timeout: 60_000,
-    });
-
-    const { name, bytes } = await clickConvertDownload(page, 60_000);
+    const { name, bytes } = await runConvertImageToFormat(page, null, fixtures.png);
     expect(name).toMatch(/\.webp$/);
     expect(bytes.subarray(8, 12).toString("latin1")).toBe("WEBP");
+  });
+
+  test("Convert: image → AVIF", async ({ page }) => {
+    const { name, bytes } = await runConvertImageToFormat(page, "AVIF", fixtures.png);
+    expect(name).toMatch(/\.avif$/);
+    expect(bytes.subarray(4, 12).toString("latin1")).toBe("ftypavif");
+  });
+
+  test("Convert: CDN-blocked AVIF fallback surfaces WarningBanner and row warning badge", async ({ page }) => {
+    await page.route("**/avif_enc*", (route) => route.abort());
+    const { name } = await runConvertImageToFormat(page, "AVIF", fixtures.png, "is-warn");
+
+    await expect(page.locator(".cz-warn-banner")).toBeVisible();
+    await expect(page.locator("#file-list .cz-card-warn-box")).toBeVisible();
+    expect(name).toMatch(/\.(webp|jpg)$/);
   });
 
   test("Convert: images → PDF", async ({ page }) => {
@@ -569,10 +618,7 @@ test.describe("conversion matrix", () => {
 
     const { name, bytes } = await clickDownload(page);
     expect(name).toMatch(/-compressed\.mp3$/);
-    // ID3 tag or a raw MPEG frame sync.
-    const id3 = bytes.subarray(0, 3).toString("latin1") === "ID3";
-    const frameSync = bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0;
-    expect(id3 || frameSync).toBe(true);
+    expectMp3Bytes(bytes);
   });
 
   test("Video: WebM → MP4", async ({ page }) => {
@@ -613,9 +659,7 @@ test.describe("conversion matrix", () => {
   test("Convert: Audio WAV → MP3", async ({ page }) => {
     const { download, bytes } = await runConvertPipeline(page, "Audio", "MP3", fixtures.wav);
     expect(download.suggestedFilename()).toMatch(/\.mp3$/);
-    const id3 = bytes.subarray(0, 3).toString("latin1") === "ID3";
-    const frameSync = bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0;
-    expect(id3 || frameSync).toBe(true);
+    expectMp3Bytes(bytes);
   });
 
   test("Convert: XLSX → CSV", async ({ page }) => {
