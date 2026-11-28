@@ -39,6 +39,8 @@
 
 import { decodeImageBitmap } from "./imageDecode";
 import { getSettings, resolveExecutionProfile } from "./settings";
+import { toErrorMessage } from "./engineError";
+import type { EngineWarning } from "./types";
 // The exact onnxruntime-web version bundled with @huggingface/transformers —
 // injected at build time (see vite.config.ts) by reading the installed
 // package directly, since onnxruntime-web's package.json isn't exposed
@@ -119,9 +121,27 @@ type Classifier = (
   input: any,
   opts?: any,
 ) => Promise<{ label: string; score: number }[]>;
-const pipelines = new Map<AiModelTier, Promise<Classifier>>();
+interface LoadedClassifierInfo {
+  classifier: Classifier;
+  backend: AiBackend;
+  fallbackWarning: EngineWarning | null;
+}
+const pipelines = new Map<AiModelTier, Promise<LoadedClassifierInfo>>();
 const loadedBackends = new Map<AiModelTier, AiBackend>();
 let _lastLoaded: { tier: AiModelTier; backend: AiBackend } | null = null;
+let _lastFallbackWarning: EngineWarning | null = null;
+type PipelineLoader = (
+  task: string,
+  model: string,
+  opts: Record<string, unknown>,
+) => Promise<Classifier>;
+let _pipelineLoaderOverrideForTesting: PipelineLoader | null = null;
+
+/** Test-only injection hook for offline getClassifier / getAiRuntimeInfo tests. */
+export function setAiPipelineForTesting(fn: PipelineLoader | null): void {
+  _pipelineLoaderOverrideForTesting = fn;
+  _webgpuProbe = null;
+}
 
 /**
  * What the last successful model load actually used. Null until a model has
@@ -132,12 +152,14 @@ export function getAiRuntimeInfo(): {
   tier: AiModelTier;
   model: string;
   backend: AiBackend;
+  lastFallbackWarning?: EngineWarning;
 } | null {
   if (!_lastLoaded) return null;
   return {
     tier: _lastLoaded.tier,
     model: MODEL_IDS[_lastLoaded.tier],
     backend: _lastLoaded.backend,
+    ...(_lastFallbackWarning ? { lastFallbackWarning: _lastFallbackWarning } : {}),
   };
 }
 
@@ -147,6 +169,9 @@ interface LoadAttempt {
 }
 
 async function configureTransformersEnv(): Promise<any> {
+  if (_pipelineLoaderOverrideForTesting) {
+    return _pipelineLoaderOverrideForTesting;
+  }
   const { pipeline, env } = await import("@huggingface/transformers");
   // Keep everything local: don't let transformers.js probe for a local
   // model server, and cache fetched model weights in the browser (IndexedDB)
@@ -180,10 +205,13 @@ async function configureTransformersEnv(): Promise<any> {
 async function loadClassifier(
   tier: AiModelTier,
   attempts: LoadAttempt[],
+  warnOnWasmFallback: boolean,
+  unavailableDetail?: string,
   onProgress?: (pct: number, note: string) => void,
-): Promise<Classifier> {
+): Promise<LoadedClassifierInfo> {
   const pipeline = await configureTransformersEnv();
   let lastError: unknown = null;
+  let webGpuError: unknown = null;
 
   for (const attempt of attempts) {
     try {
@@ -208,11 +236,32 @@ async function loadClassifier(
         },
       });
       loadedBackends.set(tier, attempt.backend);
+      let fallbackWarning: EngineWarning | null = null;
+      if (warnOnWasmFallback && attempt.backend === "wasm") {
+        const detail = webGpuError
+          ? toErrorMessage(webGpuError, "WebGPU unavailable")
+          : unavailableDetail;
+        fallbackWarning = {
+          code: "ai-webgpu-wasm-fallback",
+          engine: "ai",
+          severity: "warn",
+          message: "WebGPU AI inference failed; fell back to CPU/WASM execution.",
+          ...(detail ? { detail } : {}),
+        };
+      }
       _lastLoaded = { tier, backend: attempt.backend };
+      _lastFallbackWarning = fallbackWarning;
       onProgress?.(100, "Ready");
-      return ((input: any, opts?: any) => clf(input, opts)) as Classifier;
+      return {
+        classifier: ((input: any, opts?: any) => clf(input, opts)) as Classifier,
+        backend: attempt.backend,
+        fallbackWarning,
+      };
     } catch (err) {
       lastError = err;
+      if (attempt.backend === "webgpu" && !webGpuError) {
+        webGpuError = err;
+      }
       console.warn(
         `[ai] ${tier} model failed on ${attempt.backend}${attempt.dtype ? ` (${attempt.dtype})` : ""}, trying next backend:`,
         err,
@@ -227,48 +276,66 @@ async function getClassifier(
   onProgress?: (pct: number, note: string) => void,
 ): Promise<Classifier> {
   let p = pipelines.get(tier);
-  if (p) return p;
+  if (!p) {
+    p = (async () => {
+      // Settings → AI Engine → Inference backend. 'wasm' is an explicit
+      // opt-out: never probe or attempt WebGPU in that case. 'auto' and
+      // 'webgpu' both feature-test the adapter, and every path still falls
+      // back to WASM rather than making Smart features unavailable.
+      let preference: "auto" | "webgpu" | "wasm" = "auto";
+      try {
+        preference = getSettings().ai.backend ?? "auto";
+      } catch {
+        /* settings unavailable (test/SSR) — use the auto path */
+      }
+      const canWebGpu =
+        preference !== "wasm" && (await canUseWebGpu());
+      // Dtype matters per backend: q8 is the small, tested WASM export; WebGPU
+      // tries fp16 first (smaller/faster on supported GPUs) then fp32 for
+      // exports that don't publish an fp16 variant. WASM is always the final
+      // fallback, so a WebGPU failure never makes Smart features unavailable.
+      const attempts: LoadAttempt[] = canWebGpu
+        ? [
+            { backend: "webgpu", dtype: "fp16" },
+            { backend: "webgpu", dtype: "fp32" },
+            { backend: "wasm", dtype: "q8" },
+            { backend: "wasm" },
+          ]
+        : [
+            { backend: "wasm", dtype: "q8" },
+            { backend: "wasm" },
+          ];
+      const warnOnWasmFallback = preference === "webgpu" || canWebGpu;
+      const unavailableDetail =
+        preference === "webgpu" && !canWebGpu
+          ? "WebGPU adapter or device unavailable"
+          : undefined;
+      return loadClassifier(
+        tier,
+        attempts,
+        warnOnWasmFallback,
+        unavailableDetail,
+        onProgress,
+      );
+    })();
 
-  p = (async () => {
-    // Settings → AI Engine → Inference backend. 'wasm' is an explicit
-    // opt-out: never probe or attempt WebGPU in that case. 'auto' and
-    // 'webgpu' both feature-test the adapter, and every path still falls
-    // back to WASM rather than making Smart features unavailable.
-    let preference: "auto" | "webgpu" | "wasm" = "auto";
-    try {
-      preference = getSettings().ai.backend ?? "auto";
-    } catch {
-      /* settings unavailable (test/SSR) — use the auto path */
-    }
-    const preferWebGpu =
-      preference !== "wasm" && (await canUseWebGpu());
-    // Dtype matters per backend: q8 is the small, tested WASM export; WebGPU
-    // tries fp16 first (smaller/faster on supported GPUs) then fp32 for
-    // exports that don't publish an fp16 variant. WASM is always the final
-    // fallback, so a WebGPU failure never makes Smart features unavailable.
-    const attempts: LoadAttempt[] = preferWebGpu
-      ? [
-          { backend: "webgpu", dtype: "fp16" },
-          { backend: "webgpu", dtype: "fp32" },
-          { backend: "wasm", dtype: "q8" },
-          { backend: "wasm" },
-        ]
-      : [
-          { backend: "wasm", dtype: "q8" },
-          { backend: "wasm" },
-        ];
-    return loadClassifier(tier, attempts, onProgress);
-  })();
+    // Don't cache a failed load — otherwise one offline/transient failure
+    // makes every later "Smart" action fail until the page is reloaded.
+    p.catch(() => {
+      if (pipelines.get(tier) === p) pipelines.delete(tier);
+      loadedBackends.delete(tier);
+      if (_lastLoaded?.tier === tier) {
+        _lastLoaded = null;
+        _lastFallbackWarning = null;
+      }
+    });
+    pipelines.set(tier, p);
+  }
 
-  // Don't cache a failed load — otherwise one offline/transient failure
-  // makes every later "Smart" action fail until the page is reloaded.
-  p.catch(() => {
-    if (pipelines.get(tier) === p) pipelines.delete(tier);
-    loadedBackends.delete(tier);
-    if (_lastLoaded?.tier === tier) _lastLoaded = null;
-  });
-  pipelines.set(tier, p);
-  return p;
+  const loaded = await p;
+  _lastLoaded = { tier, backend: loaded.backend };
+  _lastFallbackWarning = loaded.fallbackWarning;
+  return loaded.classifier;
 }
 
 /** Drop cached pipelines (e.g. if the user switches AI Engine tier mid-session and wants to free memory). Cached model *weights* stay in the browser cache — only the in-memory session is released. */
@@ -276,6 +343,7 @@ export function unloadModels() {
   pipelines.clear();
   loadedBackends.clear();
   _lastLoaded = null;
+  _lastFallbackWarning = null;
 }
 
 // ── Classification ────────────────────────────────────────────
