@@ -6,6 +6,7 @@ import {
   avifQualityFromUnit,
   encodeAvifWasm,
   setAvifEncoderForTesting,
+  setAvifMainThreadEncoderForTesting,
 } from "../src/lib/avifEncode.ts";
 import { deduplicateBatchNames } from "../src/lib/batchDownload.ts";
 
@@ -25,10 +26,30 @@ Deno.test("avifEncode: targets single-threaded codec/enc/avif_enc.js (never avif
   assert(!codeOnly.includes("avif_enc_mt"));
 });
 
-Deno.test("avifEncode: falls back cleanly when global Worker is undefined", async () => {
+Deno.test("avifEncode: falls back cleanly to main-thread encoder when global Worker is undefined", async () => {
   const globalObj = globalThis as unknown as { Worker?: unknown };
   const origWorker = globalObj.Worker;
   globalObj.Worker = undefined;
+  const fakeImage = { width: 2, height: 2, data: new Uint8ClampedArray(2 * 2 * 4) } as ImageData;
+  let mainThreadCalled = false;
+
+  setAvifMainThreadEncoderForTesting(async () => {
+    mainThreadCalled = true;
+    return new Uint8Array([0, 0, 0, 16, 0x66, 0x74, 0x79, 0x70]).buffer;
+  });
+
+  try {
+    const blob = await encodeAvifWasm(fakeImage, 0.7);
+    assert(mainThreadCalled, "Expected main-thread fallback encoder to run when Worker is undefined");
+    assertEquals(blob.type, "image/avif");
+    assertEquals(blob.size, 8);
+  } finally {
+    setAvifMainThreadEncoderForTesting(null);
+    globalObj.Worker = origWorker;
+  }
+});
+
+Deno.test("avifEncode: setAvifEncoderForTesting passes speed 6 and cqLevel 19", async () => {
   const fakeImage = { width: 2, height: 2, data: new Uint8ClampedArray(2 * 2 * 4) } as ImageData;
 
   setAvifEncoderForTesting(async (_data, options = {}) => {
@@ -43,7 +64,6 @@ Deno.test("avifEncode: falls back cleanly when global Worker is undefined", asyn
     assertEquals(blob.size, 8);
   } finally {
     setAvifEncoderForTesting(null);
-    globalObj.Worker = origWorker;
   }
 });
 

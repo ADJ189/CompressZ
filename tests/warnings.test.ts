@@ -1,6 +1,13 @@
 import { assert, assertEquals } from "./assert.ts";
 import { deduplicateWarnings, mergeWarnings } from "../src/lib/warnings.ts";
 import { runPrintedOcr, terminateOcrWorkers } from "../src/lib/ocrEngines.ts";
+import {
+  classifyImage,
+  getAiRuntimeInfo,
+  setAiPipelineForTesting,
+  unloadModels,
+} from "../src/lib/aiEngine.ts";
+import { updateSettings } from "../src/lib/settings.ts";
 import type { EngineWarning } from "../src/lib/types.ts";
 
 Deno.test("warnings: deduplicateWarnings aggregates identical warnings with counts and upgrades severity", () => {
@@ -83,5 +90,143 @@ Deno.test("warnings: runPrintedOcr emits paddle-fallback-tesseract and ocr-low-c
   } finally {
     await terminateOcrWorkers();
     globalObj.window = origWindow;
+  }
+});
+
+Deno.test("warnings: deduplicateWarnings treats omitted severity as warn regardless of order", () => {
+  const infoThenOmitted = deduplicateWarnings([
+    { code: "x", engine: "ocr", severity: "info", message: "msg" },
+    { code: "x", engine: "ocr", message: "msg" },
+  ]);
+  assertEquals(infoThenOmitted.length, 1);
+  assertEquals(infoThenOmitted[0].severity, "warn");
+  assertEquals(infoThenOmitted[0].count, 2);
+
+  const omittedThenInfo = deduplicateWarnings([
+    { code: "x", engine: "ocr", message: "msg" },
+    { code: "x", engine: "ocr", severity: "info", message: "msg" },
+  ]);
+  assertEquals(omittedThenInfo.length, 1);
+  assertEquals(omittedThenInfo[0].severity, "warn");
+
+  const infoOnly = deduplicateWarnings([
+    { code: "x", engine: "ocr", severity: "info", message: "msg" },
+    { code: "x", engine: "ocr", severity: "info", message: "msg" },
+  ]);
+  assertEquals(infoOnly.length, 1);
+  assertEquals(infoOnly[0].severity, "info");
+});
+
+Deno.test("aiEngine: explicit webgpu request warns on probe failure, wasm stays clean, and cache hits restore tier runtime info", async () => {
+  const storageMap = new Map<string, string>();
+  const globalObj = globalThis as unknown as {
+    localStorage?: Storage;
+    navigator?: { gpu?: unknown };
+  };
+  const origStorage = globalObj.localStorage;
+  const origNavigator = globalObj.navigator;
+  const origCreateObjectURL = URL.createObjectURL;
+  const origRevokeObjectURL = URL.revokeObjectURL;
+
+  globalObj.localStorage = {
+    getItem: (k: string) => storageMap.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      storageMap.set(k, v);
+    },
+    removeItem: (k: string) => {
+      storageMap.delete(k);
+    },
+    clear: () => storageMap.clear(),
+    key: (i: number) => [...storageMap.keys()][i] ?? null,
+    get length() {
+      return storageMap.size;
+    },
+  } as Storage;
+  URL.createObjectURL = () => "blob:mock-ai-image";
+  URL.revokeObjectURL = () => {};
+
+  const file = new File([new Uint8Array([1, 2, 3])], "sample.png", { type: "image/png" });
+
+  try {
+    unloadModels();
+    Object.defineProperty(globalObj, "navigator", {
+      value: {},
+      configurable: true,
+    });
+    updateSettings((s) => {
+      s.ai.backend = "webgpu";
+    });
+    setAiPipelineForTesting(async (_task, _model, opts) => {
+      if (opts.device === "webgpu") {
+        throw new Error("no webgpu");
+      }
+      return async () => [{ label: "tabby cat", score: 0.95 }];
+    });
+
+    const tag1 = await classifyImage(file, "efficient");
+    assertEquals(tag1?.label, "Tabby Cat");
+    const info1 = getAiRuntimeInfo();
+    assertEquals(info1?.tier, "efficient");
+    assertEquals(info1?.backend, "wasm");
+    assertEquals(info1?.lastFallbackWarning?.code, "ai-webgpu-wasm-fallback");
+
+    // Explicit wasm selection must remain warning-free
+    unloadModels();
+    updateSettings((s) => {
+      s.ai.backend = "wasm";
+    });
+    const tagWasm = await classifyImage(file, "efficient");
+    assertEquals(tagWasm?.label, "Tabby Cat");
+    const infoWasm = getAiRuntimeInfo();
+    assertEquals(infoWasm?.backend, "wasm");
+    assertEquals(infoWasm?.lastFallbackWarning, undefined);
+
+    // Load 'efficient' with WebGPU fallback warning, then load 'powerful' on WebGPU (warning-free),
+    // then hit 'efficient' cache and verify getAiRuntimeInfo() restores efficient's backend and warning.
+    unloadModels();
+    Object.defineProperty(globalObj, "navigator", {
+      value: {
+        gpu: {
+          requestAdapter: async () => ({
+            requestDevice: async () => ({ destroy: () => {} }),
+          }),
+        },
+      },
+      configurable: true,
+    });
+    updateSettings((s) => {
+      s.ai.backend = "webgpu";
+    });
+    setAiPipelineForTesting(async (_task, model, opts) => {
+      if (model.includes("mobilenet") && opts.device === "webgpu") {
+        throw new Error("mobilenet webgpu unsupported");
+      }
+      return async () => [{ label: "golden retriever", score: 0.9 }];
+    });
+
+    await classifyImage(file, "efficient");
+    assertEquals(getAiRuntimeInfo()?.tier, "efficient");
+    assertEquals(getAiRuntimeInfo()?.backend, "wasm");
+    assertEquals(getAiRuntimeInfo()?.lastFallbackWarning?.code, "ai-webgpu-wasm-fallback");
+
+    await classifyImage(file, "powerful");
+    assertEquals(getAiRuntimeInfo()?.tier, "powerful");
+    assertEquals(getAiRuntimeInfo()?.backend, "webgpu");
+    assertEquals(getAiRuntimeInfo()?.lastFallbackWarning, undefined);
+
+    await classifyImage(file, "efficient");
+    assertEquals(getAiRuntimeInfo()?.tier, "efficient");
+    assertEquals(getAiRuntimeInfo()?.backend, "wasm");
+    assertEquals(getAiRuntimeInfo()?.lastFallbackWarning?.code, "ai-webgpu-wasm-fallback");
+  } finally {
+    unloadModels();
+    setAiPipelineForTesting(null);
+    URL.createObjectURL = origCreateObjectURL;
+    URL.revokeObjectURL = origRevokeObjectURL;
+    globalObj.localStorage = origStorage;
+    Object.defineProperty(globalObj, "navigator", {
+      value: origNavigator,
+      configurable: true,
+    });
   }
 });
