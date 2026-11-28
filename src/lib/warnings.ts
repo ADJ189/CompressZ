@@ -19,16 +19,17 @@ export function deduplicateWarnings(
   const map = new Map<string, DeduplicatedWarning>();
   for (const w of warnings) {
     const key = `${w.code}\0${w.engine}\0${w.message}\0${w.detail ?? ""}`;
+    const severity = w.severity ?? "warn";
     const existing = map.get(key);
     if (existing) {
       existing.count += 1;
-      if (w.severity === "warn") existing.severity = "warn";
+      if (severity === "warn") existing.severity = "warn";
     } else {
       map.set(key, {
         code: w.code,
         engine: w.engine,
         message: w.message,
-        severity: w.severity ?? "warn",
+        severity,
         ...(w.detail !== undefined ? { detail: w.detail } : {}),
         count: 1,
       });

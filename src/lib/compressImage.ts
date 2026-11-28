@@ -146,7 +146,7 @@ export async function compressImage(
       onProgress?.(95);
     }
 
-    guardNote = fallbackNote(avifFellBack, webpFellBack);
+    guardNote = fallbackNote(avifFellBack && (format === "image/webp" || format === "image/jpeg"), webpFellBack);
     if (format !== "image/png") {
       measured = await measureEncoded(canvas, w, h, blob);
       if (measured) {
@@ -183,7 +183,11 @@ export async function compressImage(
               guardCode = second.code;
             }
             guardNote =
-              fallbackNote(avifFellBack, webpFellBack) ||
+              fallbackNote(
+                avifFellBack &&
+                  (retryRes.actualFormat === "image/webp" || retryRes.actualFormat === "image/jpeg"),
+                webpFellBack,
+              ) ||
               (second.action === "warn" ? guardLabel(second.code) : "");
           } else {
             const second = decideQualityGuard({
@@ -435,7 +439,10 @@ function buildImageWarnings(params: {
   actualFormat: ImageFormat;
 }): EngineWarning[] {
   const warnings: EngineWarning[] = [];
-  if (params.avifFellBack) {
+  if (
+    params.avifFellBack &&
+    (params.actualFormat === "image/webp" || params.actualFormat === "image/jpeg")
+  ) {
     const targetName = params.actualFormat === "image/jpeg" ? "JPEG" : "WebP";
     warnings.push({
       code: "avif-wasm-fallback",
@@ -556,7 +563,10 @@ async function binarySearch(
   return {
     blob: chosen.blob,
     actualFormat: chosen.actualFormat,
-    fellBack: fellBack || chosen.fellBack,
+    fellBack:
+      chosen.actualFormat === "image/avif"
+        ? false
+        : fellBack || chosen.fellBack,
     webpFellBack: webpFellBack || chosen.webpFellBack,
     avifErrorDetail: avifErrorDetail ?? chosen.avifErrorDetail,
   };

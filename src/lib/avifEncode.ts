@@ -24,6 +24,7 @@ type AvifEncodeFn = (
 ) => Promise<ArrayBuffer>;
 
 let _encoderOverrideForTesting: AvifEncodeFn | null = null;
+let _mainThreadEncoderOverrideForTesting: AvifEncodeFn | null = null;
 
 interface PendingWorkerJob {
   resolve: (buffer: ArrayBuffer) => void;
@@ -38,6 +39,11 @@ let _workerQueue: Promise<void> = Promise.resolve();
 /** Test-only injection hook for offline encodeAvifWasm unit tests. */
 export function setAvifEncoderForTesting(fn: AvifEncodeFn | null): void {
   _encoderOverrideForTesting = fn;
+}
+
+/** Test-only injection hook for testing the post-Worker main-thread fallback branch. */
+export function setAvifMainThreadEncoderForTesting(fn: AvifEncodeFn | null): void {
+  _mainThreadEncoderOverrideForTesting = fn;
 }
 
 /** Map unit quality (0.01–0.99) to @jsquash/avif's 1–100 integer scale. */
@@ -166,9 +172,11 @@ export async function encodeAvifWasm(
     }
   }
 
-  const buffer = await encodeAvifBuffer(imageData.data, imageData.width, imageData.height, {
-    cqLevel,
-    speed,
-  });
+  const buffer = _mainThreadEncoderOverrideForTesting
+    ? await _mainThreadEncoderOverrideForTesting(imageData, { cqLevel, speed })
+    : await encodeAvifBuffer(imageData.data, imageData.width, imageData.height, {
+        cqLevel,
+        speed,
+      });
   return new Blob([buffer], { type: "image/avif" });
 }

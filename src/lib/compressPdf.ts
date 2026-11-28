@@ -69,6 +69,7 @@ export async function compressPdf(
 
   // Strategy A: structural — only resamples embedded images, text/vectors untouched
   let structuralFallbackDetail: string | undefined;
+  let structuralLowSavings = false;
   if (!preset.forceCanvas) {
     try {
       const result = await structuralCompress(
@@ -86,6 +87,7 @@ export async function compressPdf(
         decodePDFRawStream,
       );
       if (result.compressedSize < file.size * 0.98) return result;
+      structuralLowSavings = true;
     } catch (e) {
       console.warn("[pdf] structural pass failed, trying canvas render:", e);
       structuralFallbackDetail = toErrorMessage(e, "structural pass failed");
@@ -114,6 +116,14 @@ export async function compressPdf(
       message:
         "Structural PDF compression failed; pages were rasterized to images (text is no longer selectable).",
       detail: structuralFallbackDetail,
+    });
+  } else if (structuralLowSavings) {
+    warnings.push({
+      code: "pdf-canvas-fallback",
+      engine: "pdf",
+      severity: "warn",
+      message:
+        "Structural PDF compression saved under 2%; pages were rasterized to images (text is no longer selectable).",
     });
   }
   const workerWarn = getPdfWorkerFallbackWarning();
