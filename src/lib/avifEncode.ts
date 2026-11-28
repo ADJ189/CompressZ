@@ -9,25 +9,20 @@
  * unavailable.
  */
 
-import { AVIF_DEFAULT_OPTIONS, JSQUASH_AVIF_ST_URL } from "./avifWorker";
+import {
+  AVIF_DEFAULT_OPTIONS,
+  JSQUASH_AVIF_ST_URL,
+  encodeAvifBuffer,
+  type AvifEncodeOptions,
+} from "./avifWorker";
 
 export { AVIF_DEFAULT_OPTIONS, JSQUASH_AVIF_ST_URL };
 
 type AvifEncodeFn = (
   data: ImageData,
-  options?: { cqLevel?: number; speed?: number },
+  options?: AvifEncodeOptions,
 ) => Promise<ArrayBuffer>;
 
-interface AvifWasmModule {
-  encode: (
-    data: Uint8Array | Uint8ClampedArray,
-    width: number,
-    height: number,
-    options: Record<string, unknown>,
-  ) => Uint8Array | ArrayBuffer | Promise<Uint8Array | ArrayBuffer>;
-}
-
-let _mainModulePromise: Promise<AvifWasmModule> | null = null;
 let _encoderOverrideForTesting: AvifEncodeFn | null = null;
 
 interface PendingWorkerJob {
@@ -148,43 +143,6 @@ function encodeInWorker(
   return next;
 }
 
-async function loadAvifEncoder(): Promise<AvifEncodeFn> {
-  if (!_mainModulePromise) {
-    _mainModulePromise = import(/* @vite-ignore */ JSQUASH_AVIF_ST_URL)
-      .then(async (imported: Record<string, unknown>) => {
-        const factory = imported?.default ?? imported;
-        if (typeof factory === "function") {
-          const mod = await (factory as (opts: { noInitialRun: boolean }) => Promise<AvifWasmModule>)({
-            noInitialRun: true,
-          });
-          if (mod && typeof mod.encode === "function") {
-            return mod;
-          }
-        }
-        if (imported && typeof (imported as unknown as AvifWasmModule).encode === "function") {
-          return imported as unknown as AvifWasmModule;
-        }
-        throw new Error("Single-threaded AVIF WASM module did not export encode()");
-      })
-      .catch((err) => {
-        _mainModulePromise = null;
-        throw err;
-      });
-  }
-  const mod = await _mainModulePromise;
-  return async (data: ImageData, options = {}) => {
-    const raw = await mod.encode(data.data, data.width, data.height, {
-      ...AVIF_DEFAULT_OPTIONS,
-      cqLevel: options.cqLevel ?? AVIF_DEFAULT_OPTIONS.cqLevel,
-      speed: options.speed ?? AVIF_DEFAULT_OPTIONS.speed,
-    });
-    const bytes = raw instanceof Uint8Array ? raw : new Uint8Array(raw);
-    const copy = new Uint8Array(bytes.byteLength);
-    copy.set(bytes);
-    return copy.buffer;
-  };
-}
-
 /** Encode raw RGBA ImageData into an `image/avif` Blob via WebAssembly. */
 export async function encodeAvifWasm(
   imageData: ImageData,
@@ -208,7 +166,9 @@ export async function encodeAvifWasm(
     }
   }
 
-  const encodeFn = await loadAvifEncoder();
-  const buffer = await encodeFn(imageData, { cqLevel, speed });
+  const buffer = await encodeAvifBuffer(imageData.data, imageData.width, imageData.height, {
+    cqLevel,
+    speed,
+  });
   return new Blob([buffer], { type: "image/avif" });
 }

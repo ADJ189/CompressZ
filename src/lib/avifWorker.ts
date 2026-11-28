@@ -23,6 +23,11 @@ export const AVIF_DEFAULT_OPTIONS = {
   enableSharpYUV: false,
 } as const;
 
+export interface AvifEncodeOptions {
+  cqLevel?: number;
+  speed?: number;
+}
+
 interface AvifWasmModule {
   encode: (
     data: Uint8Array | Uint8ClampedArray,
@@ -69,6 +74,26 @@ async function getAvifModule(): Promise<AvifWasmModule> {
   return _modulePromise;
 }
 
+/** Encode raw RGBA pixels using the single-threaded AVIF WASM module and copy out of the WASM heap. */
+export async function encodeAvifBuffer(
+  pixels: Uint8Array | Uint8ClampedArray,
+  width: number,
+  height: number,
+  options: AvifEncodeOptions = {},
+): Promise<ArrayBuffer> {
+  const mod = await getAvifModule();
+  const raw = await mod.encode(pixels, width, height, {
+    ...AVIF_DEFAULT_OPTIONS,
+    cqLevel: options.cqLevel ?? AVIF_DEFAULT_OPTIONS.cqLevel,
+    speed: options.speed ?? AVIF_DEFAULT_OPTIONS.speed,
+  });
+  const bytes = raw instanceof Uint8Array ? raw : new Uint8Array(raw);
+  // Copy out of the WASM heap before transferring or wrapping in a Blob.
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  return copy.buffer;
+}
+
 if (
   typeof self !== "undefined" &&
   typeof (self as unknown as { document?: unknown }).document === "undefined"
@@ -76,20 +101,13 @@ if (
   self.onmessage = async (event: MessageEvent<WorkerEncodeRequest>) => {
     const { id, data, width, height, cqLevel, speed } = event.data;
     try {
-      const mod = await getAvifModule();
-      const pixels = new Uint8ClampedArray(data);
-      const raw = await mod.encode(pixels, width, height, {
-        ...AVIF_DEFAULT_OPTIONS,
+      const buffer = await encodeAvifBuffer(new Uint8ClampedArray(data), width, height, {
         cqLevel,
         speed,
       });
-      const bytes = raw instanceof Uint8Array ? raw : new Uint8Array(raw);
-      // Copy out of the WASM heap before transferring the ArrayBuffer.
-      const copy = new Uint8Array(bytes.byteLength);
-      copy.set(bytes);
       self.postMessage(
-        { id, ok: true, buffer: copy.buffer },
-        { transfer: [copy.buffer] } as StructuredSerializeOptions,
+        { id, ok: true, buffer },
+        { transfer: [buffer] } as StructuredSerializeOptions,
       );
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
