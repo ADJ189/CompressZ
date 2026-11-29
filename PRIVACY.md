@@ -88,6 +88,9 @@ privacy-relevant summary is:
 - **Noto Sans (OCR text layer)** — the Unicode font embedded into searchable
   PDFs is fetched from `cdn.jsdelivr.net` on the first OCR run. Only the font
   file is downloaded; OCR text and page images stay in this tab.
+- **7z-wasm** — loaded from `cdn.jsdelivr.net` inside a same-origin module
+  worker only when creating or extracting `.7z` archives. All compression and
+  extraction run locally inside browser WebAssembly memory; nothing is uploaded.
 
 These CDN requests are for static assets (JavaScript, WebAssembly and
 model weights) only. Your file content is never included in these
