@@ -146,6 +146,22 @@ export function resolveUniqueZipPath(name: string, usedNames: Set<string>): stri
 }
 
 export const MAX_ZIP_32_BYTES = 0xffffffff;
+const MAX_ZIP_NAME_BYTES = 0xffff;
+
+function encodeUniqueZipName(
+  rawName: string,
+  usedNames: Set<string>,
+  encoder = new TextEncoder(),
+): Uint8Array {
+  const safeName = resolveUniqueZipPath(rawName, usedNames);
+  const nameBytes = encoder.encode(safeName);
+  if (nameBytes.length > MAX_ZIP_NAME_BYTES) {
+    throw new Error(
+      `ZIP entry filename exceeds the 65,535 UTF-8 byte limit (${nameBytes.length} bytes): "${safeName.slice(0, 80)}"`,
+    );
+  }
+  return nameBytes;
+}
 
 /**
  * Conservatively estimates the uncompressed ZIP archive size including local file headers,
@@ -201,8 +217,7 @@ export async function writeZip(entries: ZipEntryIn[]): Promise<Uint8Array> {
     // Two source names can sanitise to the same path (`a/../b` and `b`), so
     // de-duplicate before writing or the central directory would contain two
     // entries with identical names.
-    const safeName = resolveUniqueZipPath(name, usedNames);
-    const nameBytes = new TextEncoder().encode(safeName);
+    const nameBytes = encodeUniqueZipName(name, usedNames);
     const crc = crc32(data);
     const compressed = await deflateRaw(data);
     const useStore = compressed.length >= data.length;
@@ -361,8 +376,7 @@ export async function writeZip64(
   let needsZip64Archive = Boolean(opts.forceZip64) || entries.length >= 0xffff;
 
   for (const { name, data } of entries) {
-    const safeName = resolveUniqueZipPath(name, usedNames);
-    const nameBytes = new TextEncoder().encode(safeName);
+    const nameBytes = encodeUniqueZipName(name, usedNames);
     const crc = crc32(data);
     const compressed = await deflateRaw(data);
     const useStore = compressed.length >= data.length;
@@ -471,8 +485,7 @@ export async function streamZip(
   const ZIP64_STREAM_INPUT_THRESHOLD = MAX_ZIP_32_BYTES - 16 * 1024 * 1024;
 
   for (const item of items) {
-    const safeName = resolveUniqueZipPath(item.name, usedNames);
-    const nameBytes = new TextEncoder().encode(safeName);
+    const nameBytes = encodeUniqueZipName(item.name, usedNames);
     const entryOffset = offset;
     const entryZip64Sizes =
       Boolean(opts.forceZip64) || item.file.size >= ZIP64_STREAM_INPUT_THRESHOLD;
@@ -539,14 +552,31 @@ export async function streamZip(
       }
     })();
 
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (value && value.byteLength > 0) {
-        await sink(value);
-        compSize += value.byteLength;
-        offset += value.byteLength;
+    let sinkErr: unknown = null;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value && value.byteLength > 0) {
+          try {
+            await sink(value);
+          } catch (err) {
+            sinkErr = err;
+            throw err;
+          }
+          compSize += value.byteLength;
+          offset += value.byteLength;
+        }
       }
+    } catch (err) {
+      try {
+        await reader.cancel(err);
+      } catch {
+        // ignore
+      }
+      await writePromise;
+      if (sinkErr !== null) throw sinkErr;
+      throw writeErr ?? err;
     }
     await writePromise;
     if (writeErr) throw writeErr;
@@ -692,6 +722,11 @@ export async function readZip(
     if (locOffset < 0 || dv.getUint32(locOffset, true) !== 0x07064b50) {
       throw new Error("Invalid or missing Zip64 end-of-central-directory locator");
     }
+    const locDiskWithEocd64 = dv.getUint32(locOffset + 4, true);
+    const locTotalDisks = dv.getUint32(locOffset + 16, true);
+    if (locDiskWithEocd64 !== 0 || locTotalDisks !== 1) {
+      throw new Error("Multi-disk/spanned ZIP archives are not supported");
+    }
     const eocd64OffsetBig = dv.getBigUint64(locOffset + 8, true);
     if (eocd64OffsetBig > BigInt(bytes.length)) {
       throw new Error("Corrupt Zip64 archive: EOCD64 offset points outside the archive");
@@ -703,6 +738,11 @@ export async function readZip(
       dv.getUint32(eocd64Offset, true) !== 0x06064b50
     ) {
       throw new Error("Invalid or truncated Zip64 end-of-central-directory record");
+    }
+    const eocd64Disk = dv.getUint32(eocd64Offset + 16, true);
+    const eocd64DiskWithCentral = dv.getUint32(eocd64Offset + 20, true);
+    if (eocd64Disk !== 0 || eocd64DiskWithCentral !== 0) {
+      throw new Error("Multi-disk/spanned ZIP archives are not supported");
     }
     const totalEntriesBig = dv.getBigUint64(eocd64Offset + 32, true);
     const centralStartBig = dv.getBigUint64(eocd64Offset + 48, true);
@@ -752,7 +792,10 @@ export async function readZip(
       bytes.subarray(p + 46, p + 46 + nameLen),
     );
 
-    if (compSize === 0xffffffff || uncompSize === 0xffffffff || localOffset === 0xffffffff) {
+    const needUncomp64 = uncompSize === 0xffffffff;
+    const needComp64 = compSize === 0xffffffff;
+    const needOffset64 = localOffset === 0xffffffff;
+    if (needUncomp64 || needComp64 || needOffset64) {
       const extraStart = p + 46 + nameLen;
       const extraEnd = extraStart + extraLen;
       if (extraEnd > bytes.length) {
@@ -760,30 +803,44 @@ export async function readZip(
       }
       let ep = extraStart;
       let parsedZip64 = false;
+      let hasUncomp64 = !needUncomp64;
+      let hasComp64 = !needComp64;
+      let hasOffset64 = !needOffset64;
       while (ep + 4 <= extraEnd) {
         const tag = dv.getUint16(ep, true);
         const len = dv.getUint16(ep + 2, true);
         if (ep + 4 + len > extraEnd) break;
         if (tag === 0x0001) {
           let fp = ep + 4;
-          if (uncompSize === 0xffffffff && fp + 8 <= ep + 4 + len) {
+          const fieldEnd = ep + 4 + len;
+          if (needUncomp64 && fp + 8 <= fieldEnd) {
             uncompSize = Number(dv.getBigUint64(fp, true));
+            hasUncomp64 = true;
             fp += 8;
           }
-          if (compSize === 0xffffffff && fp + 8 <= ep + 4 + len) {
+          if (needComp64 && fp + 8 <= fieldEnd) {
             compSize = Number(dv.getBigUint64(fp, true));
+            hasComp64 = true;
             fp += 8;
           }
-          if (localOffset === 0xffffffff && fp + 8 <= ep + 4 + len) {
+          if (needOffset64 && fp + 8 <= fieldEnd) {
             localOffset = Number(dv.getBigUint64(fp, true));
+            hasOffset64 = true;
           }
           parsedZip64 = true;
           break;
         }
         ep += 4 + len;
       }
-      if (!parsedZip64 || compSize === 0xffffffff || uncompSize === 0xffffffff || localOffset === 0xffffffff) {
+      if (!parsedZip64 || !hasUncomp64 || !hasComp64 || !hasOffset64) {
         throw new Error(`"${name}" has incomplete Zip64 metadata`);
+      }
+      if (
+        !Number.isSafeInteger(uncompSize) ||
+        !Number.isSafeInteger(compSize) ||
+        !Number.isSafeInteger(localOffset)
+      ) {
+        throw new Error(`"${name}" Zip64 metadata exceeds safe JavaScript integer bounds`);
       }
     }
     if (method !== 0 && method !== 8) {

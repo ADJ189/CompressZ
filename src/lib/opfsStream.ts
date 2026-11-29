@@ -310,19 +310,15 @@ export async function writeProducerToPickerHandle(
   }
 }
 
-/**
- * Stage produced chunks into temporary OPFS storage (falling back to in-memory Blob)
- * without opening a destination save handle upfront. Cleans up immediately on error;
- * caller owns `cleanup()` on success once the staged Blob is no longer needed.
- */
-export async function stageProducerToTempBlob(
+async function runProducerToTempBlob(
+  prefix: string,
+  mimeType: string,
   producer: (writeChunk: (chunk: Uint8Array) => Promise<void>) => Promise<void>,
-  mimeType = "application/octet-stream",
-): Promise<{ blob: Blob; bytes: number; cleanup: () => Promise<void> }> {
+): Promise<{ blob: Blob; bytes: number; isOpfs: boolean; cleanup: () => Promise<void> }> {
   let opfsHandle: OpfsTempHandle | null = null;
   if (await isOpfsSupported()) {
     try {
-      opfsHandle = await openOpfsTempFile("stage", mimeType);
+      opfsHandle = await openOpfsTempFile(prefix, mimeType);
     } catch {
       opfsHandle = null;
     }
@@ -341,6 +337,7 @@ export async function stageProducerToTempBlob(
       return {
         blob,
         bytes,
+        isOpfs: true,
         cleanup: () => activeOpfsHandle.cleanup(),
       };
     } catch (err) {
@@ -359,7 +356,25 @@ export async function stageProducerToTempBlob(
   return {
     blob: new Blob(chunks, { type: mimeType }),
     bytes,
+    isOpfs: false,
     cleanup: async () => {},
+  };
+}
+
+/**
+ * Stage produced chunks into temporary OPFS storage (falling back to in-memory Blob)
+ * without opening a destination save handle upfront. Cleans up immediately on error;
+ * caller owns `cleanup()` on success once the staged Blob is no longer needed.
+ */
+export async function stageProducerToTempBlob(
+  producer: (writeChunk: (chunk: Uint8Array) => Promise<void>) => Promise<void>,
+  mimeType = "application/octet-stream",
+): Promise<{ blob: Blob; bytes: number; cleanup: () => Promise<void> }> {
+  const staged = await runProducerToTempBlob("stage", mimeType, producer);
+  return {
+    blob: staged.blob,
+    bytes: staged.bytes,
+    cleanup: staged.cleanup,
   };
 }
 
@@ -405,46 +420,17 @@ export async function saveStreamOrBlob(
   // Fallback: collect chunks in OPFS (if supported) or memory and emit Blob.
   // Retain the OPFS temp file across `fallbackTrigger` so the returned lazy File/Blob
   // remains readable while the browser initiates an asynchronous object-URL download.
-  let opfsHandle: OpfsTempHandle | null = null;
-  if (await isOpfsSupported()) {
-    try {
-      opfsHandle = await openOpfsTempFile("save", mimeType);
-    } catch {
-      opfsHandle = null;
+  const staged = await runProducerToTempBlob("save", mimeType, producer);
+  try {
+    await Promise.resolve(fallbackTrigger(staged.blob, filename));
+    if (staged.isOpfs && typeof document !== "undefined") {
+      setTimeout(() => {
+        void staged.cleanup();
+      }, OPFS_DOWNLOAD_CLEANUP_MS);
     }
+    return { method: "blob", bytes: staged.bytes };
+  } catch (err) {
+    await staged.cleanup().catch(() => {});
+    throw err;
   }
-
-  if (opfsHandle) {
-    const activeOpfsHandle = opfsHandle;
-    let bytes = 0;
-    try {
-      await producer(async (chunk) => {
-        if (chunk.byteLength === 0) return;
-        bytes += chunk.byteLength;
-        await activeOpfsHandle.write(chunk);
-      });
-      const blob = await activeOpfsHandle.readBlob();
-      await Promise.resolve(fallbackTrigger(blob, filename));
-      if (typeof document !== "undefined") {
-        setTimeout(() => {
-          void activeOpfsHandle.cleanup();
-        }, OPFS_DOWNLOAD_CLEANUP_MS);
-      }
-      return { method: "blob", bytes };
-    } catch (err) {
-      await activeOpfsHandle.cleanup().catch(() => {});
-      throw err;
-    }
-  }
-
-  const chunks: BlobPart[] = [];
-  let bytes = 0;
-  await producer(async (chunk) => {
-    if (chunk.byteLength === 0) return;
-    bytes += chunk.byteLength;
-    chunks.push(new Uint8Array(chunk));
-  });
-  const blob = new Blob(chunks, { type: mimeType });
-  await Promise.resolve(fallbackTrigger(blob, filename));
-  return { method: "blob", bytes };
 }

@@ -420,13 +420,30 @@ export async function streamCreateArchive(
     }
   })();
 
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (value && value.byteLength > 0) {
-      totalBytes += value.byteLength;
-      await sink(value);
+  let sinkErr: unknown = null;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value && value.byteLength > 0) {
+        totalBytes += value.byteLength;
+        try {
+          await sink(value);
+        } catch (err) {
+          sinkErr = err;
+          throw err;
+        }
+      }
     }
+  } catch (err) {
+    try {
+      await reader.cancel(err);
+    } catch {
+      // ignore
+    }
+    await writePromise;
+    if (sinkErr !== null) throw sinkErr;
+    throw writeErr ?? err;
   }
   await writePromise;
   if (writeErr) throw writeErr;

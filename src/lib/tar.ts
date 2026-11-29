@@ -191,6 +191,9 @@ export async function streamTar(
   opts: { chunkSize?: number; onProgress?: (ratio: number) => void } = {},
 ): Promise<number> {
   const chunkSize = opts.chunkSize ?? 1024 * 1024;
+  if (!Number.isSafeInteger(chunkSize) || chunkSize <= 0) {
+    throw new Error(`Invalid TAR stream chunkSize: ${String(chunkSize)}. Expected a positive safe integer.`);
+  }
   const totalInputBytes = items.reduce((sum, it) => sum + it.file.size, 0);
   let processed = 0;
   let written = 0;

@@ -477,7 +477,7 @@ export function supportsWasmSimd(): boolean {
 let _wasm64Support: boolean | null = null;
 
 /**
- * Probe WebAssembly Memory64 (`index: "i64"`) support. Available on modern
+ * Probe WebAssembly Memory64 (`address: "i64"`) support. Available on modern
  * desktop Chromium/Firefox; false on WebKit and older mobile engines.
  */
 export function supportsWasm64(): boolean {
@@ -490,13 +490,17 @@ export function supportsWasm64(): boolean {
     new WebAssembly.Memory({
       initial: 1n as unknown as number,
       maximum: 1n as unknown as number,
-      index: "i64",
+      address: "i64",
     } as WebAssembly.MemoryDescriptor);
     _wasm64Support = true;
   } catch {
     _wasm64Support = false;
   }
   return _wasm64Support;
+}
+
+export function resetWasm64SupportForTesting(): void {
+  _wasm64Support = null;
 }
 
 /**
