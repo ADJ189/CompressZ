@@ -30,7 +30,8 @@ Unified operational reference synthesized from `docs/` policies, implemented `do
 | **PDF Suite** | Compress, split, merge, watermark, crop, forms, redact, protect, repair | QPDF WASM, `pdf-lib`, PDF.js (`blob:` worker) | Same-origin `blob:` Worker / Virtual FS | 1.0 GiB / task |
 | **Office** | Bidirectional PDF <-> DOCX/XLSX/PPTX | Native OOXML streaming, LibreOffice WASM | Worker / Isolated WASM | 1.0 GiB / task |
 | **OCR** | Printed text, math/Greek, English handwriting | Tesseract.js 5, Transformers.js (TrOCR) | Worker / WebGPU | 1.0 GiB / task |
-| **Archive** | Multi-file `.zip`, `.tar`, `.tar.gz`, `.gz` | `CompressionStream` / `DecompressionStream`, pure TS | In-memory stream | 4 GiB ZIP / 256 MiB decompressed |
+| **Archive** | Multi-file `.zip` (Zip64), `.7z`, `.tar`, `.tar.gz`, `.gz` | `CompressionStream` / `DecompressionStream`, `zip.ts` (Zip64), `tar.ts`, lazy CDN `7z-wasm` | Same-origin Worker (`sevenZipWorker.ts`) / OPFS stream | Zip64 >4 GiB (`streamZip`); `.7z` 128–256 MB capped |
+| **Vault** | Zero-knowledge file encryption/decryption (`CZ25` / chunked `CZ25S`) | WebCrypto AES-256-GCM + PBKDF2-SHA256 | Async hardware crypto | 4 MiB chunks via `showSaveFilePicker` |
 
 ### 2.2 Cross-Browser Worker Isolation & Image/SVG (`avifEncode.ts`, `avifWorker.ts`, `compressImage.ts`, `qualityGuard.ts`, `imageDecode.ts`, `optimizeSvg.ts`)
 

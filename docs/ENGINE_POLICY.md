@@ -14,7 +14,8 @@ This document specifies the technical architecture, operational boundaries, and 
 | **PDF Suite & Studio** | Splitting, merging, watermarking, redaction, AcroForms, repair | QPDF WASM, pdf-lib, PDF.js (same-origin `blob:` worker) | Same-origin `blob:` Worker / Virtual FS | 1.0 GiB per task |
 | **Office Conversion** | Two-way conversions (PDF ↔ Word, Excel, PPTX) | Native OOXML streaming, LibreOffice WASM | Web Worker / Isolated WASM | 1.0 GiB per task |
 | **OCR Engine** | Printed text extraction, CJK character recognition, handwriting | Tesseract.js, PaddleOCR ONNX, Transformers.js | Web Worker / WebGPU | 1.0 GiB per task |
-| **Archive Engine** | Multi-file packaging, ZIP and TAR creation/extraction | Native `CompressionStream`, `DecompressionStream`, pure TS | In-memory stream | 4 GiB hard boundary (32-bit ZIP) |
+| **Archive Engine** | Multi-file packaging, ZIP (Zip64), `.7z`, TAR & GZIP extraction | Native `CompressionStream`/`DecompressionStream`, `zip.ts` (Zip64), `tar.ts`, lazy CDN `7z-wasm` | Worker (`sevenZipWorker.ts`) / OPFS stream | Zip64 >4 GiB (`streamZip`); `.7z` 128–256 MB capped |
+| **Vault Engine** | Zero-knowledge file encryption/decryption (`CZ25` / chunked `CZ25S`) | WebCrypto AES-256-GCM + PBKDF2-SHA256 | Main thread async hardware crypto | 4 MiB chunks via `showSaveFilePicker` |
 
 ---
 
