@@ -34,6 +34,8 @@ Deno.test("sevenZip: sevenZipArgsForPack builds safe single/dual-thread LZMA2 ar
   assertEquals(args.includes("-md=16m"), true);
   // Thread count capped at 2 to prevent dictionary * threads OOM
   assertEquals(args.includes("-mmt=2"), true);
+  assertEquals(args.includes("-spd"), true);
+  assertEquals(args[args.length - 4], "--");
   assertEquals(args.slice(-3), ["bundle.7z", "a.txt", "sub/b.txt"]);
 });
 
@@ -405,10 +407,132 @@ Deno.test("sevenZipWorker: rejects oversized declared archive before extraction 
   }
   assertEquals(wroteSecondFile, false);
   assertEquals(/safety limit/i.test(runtimeErr), true);
+
+  // 3) Stream-write budget via FS.open/stream_ops.write + closes unclosed streams on abort + restores FS.open/FS.close
+  const writtenViaStream = new Map<string, number>();
+  const closedStreams = new Set<string>();
+  let underlyingWritesAfterOverflow = 0;
+  const origOpen = (path: string, _flags?: unknown, _mode?: unknown) => {
+    const stream = {
+      path,
+      stream_ops: {
+        write: (_stream: unknown, _buf: unknown, _off: number, len: number) => {
+          if (len > 500) {
+            underlyingWritesAfterOverflow++;
+          } else {
+            writtenViaStream.set(path, (writtenViaStream.get(path) ?? 0) + len);
+          }
+          return len;
+        },
+      },
+    };
+    return stream;
+  };
+  const origClose = (stream: unknown) => {
+    closedStreams.add((stream as { path: string }).path);
+  };
+  const streamMod = {
+    FS: {
+      mkdir: () => {},
+      writeFile: () => {},
+      readFile: () => new Uint8Array(0),
+      unlink: () => {},
+      rmdir: () => {},
+      readdir: () => [".", ".."],
+      stat: () => ({ mode: 0o100644 }),
+      isDir: () => false,
+      isFile: () => true,
+      open: origOpen,
+      close: origClose,
+    },
+    callMain: (args: string[]) => {
+      if (args[0] === "l") {
+        emitSevenZipStdoutForTesting("----------\nPath = ok.bin\nSize = 100\nPath = boom.bin\nSize = 100");
+        return 0;
+      }
+      if (args[0] === "x") {
+        const s1 = streamMod.FS.open("/out/ok.bin", "w") as {
+          stream_ops: { write: (...a: unknown[]) => unknown };
+        };
+        s1.stream_ops.write(s1, new Uint8Array(256), 0, 256);
+        streamMod.FS.close(s1);
+
+        const s2 = streamMod.FS.open("/out/boom.bin", "w") as {
+          stream_ops: { write: (...a: unknown[]) => unknown };
+        };
+        // Exceeds remaining budget (256 + 1024 > 1024) without calling close before throw
+        s2.stream_ops.write(s2, new Uint8Array(1024), 0, 1024);
+      }
+      return 0;
+    },
+  };
+
+  let streamErr = "";
+  try {
+    await executeSevenZipRequest(streamMod, {
+      op: "extract",
+      archiveName: "stream.7z",
+      archiveBytes: new ArrayBuffer(16),
+      maxTotalBytes: 1024,
+    });
+  } catch (err) {
+    streamErr = String((err as Error).message);
+  }
+  assertEquals(/safety limit/i.test(streamErr), true);
+  assertEquals(writtenViaStream.get("/out/ok.bin"), 256);
+  assertEquals(underlyingWritesAfterOverflow, 0);
+  assertEquals(closedStreams.has("/out/ok.bin"), true);
+  assertEquals(closedStreams.has("/out/boom.bin"), true);
+  assertEquals(streamMod.FS.open === origOpen, true);
+  assertEquals(streamMod.FS.close === origClose, true);
+
+  // 4) Incremental listing budget stops callMain immediately on overflow
+  let linesAfterOverflow = 0;
+  const modListOverflow = {
+    FS: {
+      mkdir: () => {},
+      writeFile: () => {},
+      readFile: () => new Uint8Array(0),
+      unlink: () => {},
+      rmdir: () => {},
+      readdir: () => [".", ".."],
+      stat: () => ({ mode: 0o100644 }),
+      isDir: () => false,
+      isFile: () => true,
+    },
+    callMain: () => {
+      emitSevenZipStdoutForTesting("----------");
+      emitSevenZipStdoutForTesting("Path = bomb.bin");
+      emitSevenZipStdoutForTesting("Size = 2048");
+      linesAfterOverflow++;
+      return 0;
+    },
+  };
+  let listErr = "";
+  try {
+    await executeSevenZipRequest(modListOverflow, {
+      op: "extract",
+      archiveName: "listbomb.7z",
+      archiveBytes: new ArrayBuffer(16),
+      maxTotalBytes: 1024,
+    });
+  } catch (err) {
+    listErr = String((err as Error).message);
+  }
+  assertEquals(/Declared archive size exceeds/i.test(listErr), true);
+  assertEquals(linesAfterOverflow, 0);
 });
 
 Deno.test("sevenZipWorker: getSevenZipModule clears _modulePromise on fetch failure so callers can retry", async () => {
   const prevFetch = globalThis.fetch;
+  const hasCaches = "caches" in globalThis;
+  const prevCachesDesc = Object.getOwnPropertyDescriptor(globalThis, "caches");
+  Object.defineProperty(globalThis, "caches", {
+    value: undefined,
+    configurable: true,
+    writable: true,
+  });
+
   let attempts = 0;
   globalThis.fetch = (async () => {
     attempts++;
@@ -433,5 +557,10 @@ Deno.test("sevenZipWorker: getSevenZipModule clears _modulePromise on fetch fail
     assertEquals(attempts, 2);
   } finally {
     globalThis.fetch = prevFetch;
+    if (hasCaches && prevCachesDesc) {
+      Object.defineProperty(globalThis, "caches", prevCachesDesc);
+    } else if (hasCaches) {
+      delete (globalThis as Record<string, unknown>).caches;
+    }
   }
 });

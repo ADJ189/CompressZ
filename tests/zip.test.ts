@@ -216,7 +216,7 @@ Deno.test("zip: streamZip writes consistent Zip64 local headers and 24B data des
     while (exPos + 4 <= extraLen) {
       const tag = dv.getUint16(extraOffset + exPos, true);
       const sz = dv.getUint16(extraOffset + exPos + 2, true);
-      if (tag === 0x0001 && sz >= 16) foundZip64Extra = true;
+      if (tag === 0x0001 && sz >= 16 && exPos + 4 + sz <= extraLen) foundZip64Extra = true;
       exPos += 4 + sz;
     }
     assertEquals(foundZip64Extra, true, `Expected Zip64 extra field in local header for ${name}`);
@@ -358,5 +358,18 @@ Deno.test("zip: readZip rejects multi-disk Zip64 locator/EOCD64 and handles extr
     missingErr = String((err as Error).message);
   }
   assert(/incomplete Zip64 metadata/i.test(missingErr), `Expected incomplete metadata error, got: ${missingErr}`);
+
+  // Classic EOCD holding 0xffff disk-number sentinels resolves from Zip64 EOCD
+  const sentinelDiskZip64 = new Uint8Array(zip64);
+  const dvSentinel = new DataView(
+    sentinelDiskZip64.buffer,
+    sentinelDiskZip64.byteOffset,
+    sentinelDiskZip64.byteLength,
+  );
+  const sentinelEocdOffset = sentinelDiskZip64.length - 22;
+  dvSentinel.setUint16(sentinelEocdOffset + 4, 0xffff, true);
+  dvSentinel.setUint16(sentinelEocdOffset + 6, 0xffff, true);
+  const resolvedZip = await readZip(sentinelDiskZip64.buffer as ArrayBuffer);
+  assertEquals(new TextDecoder().decode(resolvedZip.get("ok.txt")!), "hi");
 });
 

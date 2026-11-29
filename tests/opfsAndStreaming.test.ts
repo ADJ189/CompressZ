@@ -194,6 +194,9 @@ Deno.test("opfsStream: saveStreamOrBlob retains OPFS entry so lazy Blob remains 
       throw new Error("Expected fallback callback to receive an OPFS-backed Blob");
     }
     assertEquals(await received.blob.text(), "opfs payload");
+    assertEquals(typeof res.cleanup, "function");
+    await res.cleanup?.();
+    assertEquals(opfsFiles.size, 0);
   } finally {
     if (prevWindowDesc) {
       Object.defineProperty(globalThis, "window", prevWindowDesc);

@@ -296,6 +296,18 @@ Deno.test("archives: gzip pre-check rejects a declared size above the limit", as
   assertEquals(/exceeds/.test(message), true);
 });
 
+Deno.test("archives: extractArchive detects magic signature when filename extension is unrecognized", async () => {
+  const created = await createArchive(
+    [{ name: "sig.txt", data: new TextEncoder().encode("Detected by magic") }],
+    "zip",
+    "renamed",
+  );
+  const extracted = await extractArchive(created.data, "backup.dat");
+  assertEquals(extracted.length, 1);
+  assertEquals(extracted[0].name, "sig.txt");
+  assertEquals(new TextDecoder().decode(extracted[0].data), "Detected by magic");
+});
+
 Deno.test("archives: plain tar extraction enforces MAX_DECOMPRESSED_BYTES limit", async () => {
   const fakeTar = new Uint8Array(MAX_DECOMPRESSED_BYTES + 1024);
   let message = "";

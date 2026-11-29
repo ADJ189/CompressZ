@@ -37,6 +37,7 @@ import {
   encryptStreamAesGcm,
   decryptStreamAesGcm,
   isCz25StreamHeader,
+  MAX_AUTO_LEGACY_COLLISION_BYTES,
 } from "../src/lib/fileEncryption.ts";
 
 Deno.test("securityPdf: buildQpdfEncryptionArgs compiles AES-256 arguments and permission flags", () => {
@@ -602,4 +603,43 @@ Deno.test("fileEncryption: encryptStreamAesGcm validates chunkSize, frame count 
     flagErr = String((err as Error).message);
   }
   assertEquals(/flag/i.test(flagErr), true);
+
+  // Larger ambiguous files (> MAX_AUTO_LEGACY_COLLISION_BYTES) must NOT auto-fallback to legacy RAM buffer,
+  // while forceLegacy provides an explicit recovery path and onFormatResolved reports format accurately.
+  const largeCollision = new Uint8Array(MAX_AUTO_LEGACY_COLLISION_BYTES + 64);
+  largeCollision.set(new TextEncoder().encode("CZ25S"), 0);
+  largeCollision[5] = 1;
+  largeCollision[6] = 0;
+  largeCollision[7] = 0;
+  const largeCollisionBlob = {
+    size: largeCollision.length,
+    slice: (start = 0, end = largeCollision.length) =>
+      new Blob([largeCollision.subarray(start, end) as unknown as BlobPart]),
+    arrayBuffer: async () => {
+      throw new Error("arrayBuffer should not run for auto-fallback on oversized ambiguous input");
+    },
+  } as unknown as Blob;
+  let largeErr = "";
+  try {
+    await decryptStreamAesGcm(largeCollisionBlob, "pw");
+  } catch (err) {
+    largeErr = String((err as Error).message);
+  }
+  assertEquals(/corrupted|incorrect/i.test(largeErr), true);
+
+  // forceLegacy explicitly recovers legacy CZ25 when caller opts in and reports "cz25" format
+  const legacyCipher = await encryptFileAesGcm(new TextEncoder().encode("explicit legacy recovery"), "pw-leg");
+  let reportedFmt = "";
+  const recovered = await decryptStreamAesGcm(
+    new Blob([legacyCipher as unknown as BlobPart]),
+    "pw-leg",
+    {
+      forceLegacy: true,
+      onFormatResolved: (fmt) => {
+        reportedFmt = fmt;
+      },
+    },
+  );
+  assertEquals(reportedFmt, "cz25");
+  assertEquals(await recovered.text(), "explicit legacy recovery");
 });
