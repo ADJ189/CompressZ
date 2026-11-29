@@ -2,7 +2,7 @@
   import FileDropzone from "../components/FileDropzone.svelte";
   import HubHeader, { type HubToolItem } from "../components/HubHeader.svelte";
   import { navigate } from "../router";
-  import { convertVideo, type VideoContainer } from "../lib/convertMedia";
+  import { convertVideo, VIDEO_CODECS_BY_CONTAINER, type VideoContainer } from "../lib/convertMedia";
   import { compressAudio } from "../lib/compressAudio";
   import { compressImage } from "../lib/compressImage";
   import { pdfToImages } from "../lib/convertPdf";
@@ -267,6 +267,28 @@
 
   // macOS Inspector Advanced State
   let videoCodec = $state<VideoCodec>("h264");
+  const VIDEO_CODEC_LABELS: Record<VideoCodec, string> = {
+    h264: "H.264 (Universal)",
+    av1: "AV1 (AOMedia Next-Gen)",
+    h265: "H.265 / HEVC",
+    vp9: "VP9 (WebM)",
+    vp8: "VP8 (WebM)",
+  };
+  const availableVideoCodecs = $derived(
+    activeCat === "video"
+      ? (VIDEO_CODECS_BY_CONTAINER[targetFormat as VideoContainer] ?? [])
+      : [],
+  );
+
+  $effect(() => {
+    if (
+      activeCat === "video" &&
+      availableVideoCodecs.length > 0 &&
+      !availableVideoCodecs.includes(videoCodec)
+    ) {
+      videoCodec = availableVideoCodecs[0];
+    }
+  });
   let videoCrf = $state<number>(18);
   let videoResolution = $state<"original" | "1080p" | "720p" | "480p">("original");
   let videoFps = $state<number>(0);
@@ -1477,11 +1499,19 @@
             <span class="cz-mac-prop-label">
               <span class="cz-sf-icon"><MacIcon name="video" size={13} /></span> Codec
             </span>
-            <select class="cz-select-pill" bind:value={videoCodec} aria-label="Video codec">
-              <option value="h264">H.264 (Universal)</option>
-              <option value="av1">AV1 (AOMedia Next-Gen)</option>
-              <option value="h265">H.265 / HEVC</option>
-              <option value="vp9">VP9 (WebM)</option>
+            <select
+              class="cz-select-pill"
+              bind:value={videoCodec}
+              aria-label="Video codec"
+              disabled={availableVideoCodecs.length === 0}
+            >
+              {#if availableVideoCodecs.length === 0}
+                <option value={videoCodec}>Not applicable ({targetFormat.toUpperCase()})</option>
+              {:else}
+                {#each availableVideoCodecs as codec (codec)}
+                  <option value={codec}>{VIDEO_CODEC_LABELS[codec]}</option>
+                {/each}
+              {/if}
             </select>
           </div>
 

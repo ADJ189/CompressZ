@@ -271,10 +271,17 @@
               return { text: res.text, words };
             };
 
+            const throwIfAborted = () => {
+              if (activeSignal.aborted) {
+                throw new DOMException("OCR cancelled by user", "AbortError");
+              }
+            };
+
             if (image) {
               const canvas = await rasteriseImage(entry.file);
               try {
                 const { text, words } = await runRecognition(canvas, 1, 1);
+                throwIfAborted();
                 textPages.push(`--- Page 1 ---\n${text}`);
                 if (builder) {
                   // PNG keeps a screenshot/photograph crisp; it is already on disk,
@@ -305,9 +312,7 @@
               const numPages: number = pdfDoc.numPages;
 
               for (let pageNum = 1; pageNum <= numPages; pageNum++) {
-                if (activeSignal.aborted) {
-                  throw new DOMException("OCR cancelled by user", "AbortError");
-                }
+                throwIfAborted();
                 const page = await pdfDoc.getPage(pageNum);
                 const viewport = page.getViewport({
                   scale: ocrState.renderDpi / 72,
@@ -328,6 +333,7 @@
                     pageNum,
                     numPages,
                   );
+                  throwIfAborted();
                   textPages.push(`--- Page ${pageNum} ---\n${text}`);
 
                   if (builder) {
@@ -359,6 +365,7 @@
 
             const workerWarn = !image ? getPdfWorkerFallbackWarning() : null;
             if (workerWarn) entryWarnings.push(workerWarn);
+            throwIfAborted();
 
             const text = textPages.join("\n\n").trim();
             const base = entry.name.replace(/\.[^/.]+$/, "");

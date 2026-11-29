@@ -19,7 +19,7 @@
   import { acquireWakeLock } from "../lib/wakeLock";
   import { entryError } from "../lib/engineError";
   import { formatBytes, type EngineWarning } from "../lib/types";
-  import { consumeStagedUniversalFile, currentRoute } from "../store";
+  import { consumeStagedUniversalFile, currentRoute, stagedUniversalFile } from "../store";
   import { navigate } from "../router";
   import { toast } from "../toast";
 
@@ -75,7 +75,10 @@
     }
     const staged = consumeStagedUniversalFile("tools/archives");
     if (staged?.file) {
-      if (ARCHIVE_EXT_RE.test(staged.file.name) && staged.actionId !== "pack-archive") {
+      if (
+        staged.actionId === "extract-archive" ||
+        (ARCHIVE_EXT_RE.test(staged.file.name) && staged.actionId !== "pack-archive")
+      ) {
         mode = "extract";
         extractFile = staged.file;
         extractedItems = [];
@@ -94,12 +97,20 @@
   });
 
   $effect(() => {
-    const unsub = currentRoute.subscribe((r) => {
+    const unsubRoute = currentRoute.subscribe((r) => {
       if (r === "tools/archives" || r === "archives") {
         applyQueryAndStaged();
       }
     });
-    return unsub;
+    const unsubStaged = stagedUniversalFile.subscribe((item) => {
+      if (item && (currentRoute.get() === "tools/archives" || currentRoute.get() === "archives")) {
+        applyQueryAndStaged();
+      }
+    });
+    return () => {
+      unsubRoute();
+      unsubStaged();
+    };
   });
 
   function normalizeArchivePassword(raw: string): string | undefined {

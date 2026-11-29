@@ -47,8 +47,15 @@
 
   function handleFileSelected(files: File[]) {
     if (files.length > 0) {
-      selectedFile = files[0];
-      selectedBytesPromise = files[0].arrayBuffer().then((buf) => new Uint8Array(buf));
+      const file = files[0];
+      selectedFile = file;
+      const preload = file.arrayBuffer().then((buf) => new Uint8Array(buf));
+      preload.catch(() => {
+        if (selectedFile === file && selectedBytesPromise === preload) {
+          selectedBytesPromise = null;
+        }
+      });
+      selectedBytesPromise = preload;
       bundleResult = null;
       editableMarkdown = "";
       activePageIndex = 0;

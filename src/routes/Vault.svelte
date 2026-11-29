@@ -23,7 +23,7 @@
   import { acquireWakeLock } from "../lib/wakeLock";
   import { entryError } from "../lib/engineError";
   import { formatBytes } from "../lib/types";
-  import { consumeStagedUniversalFile, currentRoute } from "../store";
+  import { consumeStagedUniversalFile, currentRoute, stagedUniversalFile } from "../store";
   import { navigate } from "../router";
   import { toast } from "../toast";
 
@@ -137,7 +137,15 @@
     }
     const staged = consumeStagedUniversalFile("tools/vault");
     if (staged?.file) {
-      void inspectAndSelect(staged.file);
+      if (staged.actionId === "encrypt-vault" || staged.actionId === "decrypt-vault") {
+        inspectSeq++;
+        mode = staged.actionId === "encrypt-vault" ? "encrypt" : "decrypt";
+        targetFile = staged.file;
+        errorMsg = null;
+        clearResultInfo();
+      } else {
+        void inspectAndSelect(staged.file);
+      }
     }
   }
 
@@ -146,12 +154,20 @@
   });
 
   $effect(() => {
-    const unsub = currentRoute.subscribe((r) => {
+    const unsubRoute = currentRoute.subscribe((r) => {
       if (r === "tools/vault" || r === "vault") {
         applyStaged();
       }
     });
-    return unsub;
+    const unsubStaged = stagedUniversalFile.subscribe((item) => {
+      if (item && (currentRoute.get() === "tools/vault" || currentRoute.get() === "vault")) {
+        applyStaged();
+      }
+    });
+    return () => {
+      unsubRoute();
+      unsubStaged();
+    };
   });
 
   function decryptedName(name: string): string {

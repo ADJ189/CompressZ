@@ -1,15 +1,17 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { navigate } from "../router";
-  import { mountWorkbench } from "../lib/workbench";
+  import { mountWorkbench, matchesWorkbenchTool } from "../lib/workbench";
   import MacIcon from "../components/MacIcon.svelte";
   import UniversalUpload from "../components/UniversalUpload.svelte";
 
   let rootEl: HTMLElement;
+  let allGridEl: HTMLElement | undefined = $state();
   let activeCategory = $state<
     "all" | "compress" | "pdf" | "convert" | "archives" | "ai"
   >("all");
   let searchQuery = $state("");
+  let catTabEls = $state<Array<HTMLButtonElement | undefined>>([]);
 
   const CATEGORIES = [
     { id: "all", label: "All Tools" },
@@ -19,6 +21,23 @@
     { id: "archives", label: "Archives & Vault" },
     { id: "ai", label: "AI & Docs" },
   ] as const;
+
+  function setCategory(next: typeof activeCategory) {
+    activeCategory = next;
+    if (allGridEl) allGridEl.dataset.activeCategory = next;
+  }
+
+  function handleCatTabKeydown(e: KeyboardEvent, idx: number) {
+    let nextIdx: number | null = null;
+    if (e.key === "ArrowRight") nextIdx = (idx + 1) % CATEGORIES.length;
+    else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + CATEGORIES.length) % CATEGORIES.length;
+    else if (e.key === "Home") nextIdx = 0;
+    else if (e.key === "End") nextIdx = CATEGORIES.length - 1;
+    if (nextIdx === null) return;
+    e.preventDefault();
+    setCategory(CATEGORIES[nextIdx].id);
+    catTabEls[nextIdx]?.focus();
+  }
 
   onMount(() => {
     if (rootEl) {
@@ -352,13 +371,18 @@
     <div class="home-tools-head">
       <div class="home-tools-title">Tools</div>
       <div class="cz-home-cat-pills" role="tablist" aria-label="Filter tools by category">
-        {#each CATEGORIES as cat (cat.id)}
+        {#each CATEGORIES as cat, idx (cat.id)}
           <button
+            bind:this={catTabEls[idx]}
+            id="wb-cat-tab-{cat.id}"
             type="button"
             role="tab"
             aria-selected={activeCategory === cat.id}
+            aria-controls="wb-all"
+            tabindex={activeCategory === cat.id ? 0 : -1}
             class="cz-home-cat-pill {activeCategory === cat.id ? 'is-active' : ''}"
-            onclick={() => (activeCategory = cat.id)}
+            onclick={() => setCategory(cat.id)}
+            onkeydown={(e) => handleCatTabKeydown(e, idx)}
           >
             {cat.label}
           </button>
@@ -370,8 +394,9 @@
         id="wb-search"
         type="search"
         bind:value={searchQuery}
-        oninput={() => {
-          if (searchQuery.trim().length > 0) activeCategory = "all";
+        oninput={(e) => {
+          const val = (e.currentTarget as HTMLInputElement).value;
+          if (val.trim().length > 0) setCategory("all");
         }}
         placeholder="Filter tools (e.g. 7z, AV1, SVG, PDF, WebP)..."
         aria-label="Filter tools"
@@ -379,10 +404,19 @@
     </div>
   </div>
 
-  <div id="wb-all" class="home-tools-grid cz-wb-quick">
+  <div
+    bind:this={allGridEl}
+    id="wb-all"
+    role="tabpanel"
+    aria-labelledby="wb-cat-tab-{activeCategory}"
+    data-active-category={activeCategory}
+    class="home-tools-grid cz-wb-quick"
+  >
     {#each TOOLS as tool}
+      {@const visible = matchesWorkbenchTool(tool.category, activeCategory, tool.name, tool.keywords, searchQuery)}
       <div
-        class="htc cz-wb-quick__card cz-wb-all__card {activeCategory !== 'all' && activeCategory !== tool.category ? 'is-cat-hidden' : ''}"
+        class="htc cz-wb-quick__card cz-wb-all__card {visible ? '' : 'is-cat-hidden'}"
+        hidden={!visible}
         data-t={tool.id}
         data-category={tool.category}
         data-nav={tool.route}

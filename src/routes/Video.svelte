@@ -289,7 +289,15 @@ import { entryError } from "../lib/engineError";
           id="vid-mode"
           class="cz-select"
           value={videoState.mode}
-          onchange={(e) => updateStore({ mode: (e.target as HTMLSelectElement).value as VideoState["mode"] })}
+          onchange={(e) => {
+            const nextMode = (e.target as HTMLSelectElement).value as VideoState["mode"];
+            updateStore({
+              mode: nextMode,
+              ...(nextMode === "targetSize" && !(videoState.targetSizeMB > 0)
+                ? { targetSizeMB: 10 }
+                : {}),
+            });
+          }}
         >
           <option value="crf">Constant Quality (CRF)</option>
           <option value="bitrate">Target Bitrate (kbps)</option>
