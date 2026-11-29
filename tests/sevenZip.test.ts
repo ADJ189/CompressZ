@@ -3,6 +3,7 @@
  * dictionary ceilings, and error sanitization.
  */
 import { assertEquals } from "./assert.ts";
+import { EngineError } from "../src/lib/engineError.ts";
 import {
   emitSevenZipStdoutForTesting,
   executeSevenZipRequest,
@@ -107,34 +108,65 @@ Deno.test("sevenZip: packSevenZip and extractSevenZip round-trip through mocked 
 
 Deno.test("sevenZip: password is never leaked when callMain fails", async () => {
   resetSevenZipForTesting();
+  const baseFs = {
+    mkdir: () => {},
+    writeFile: () => {},
+    readFile: () => new Uint8Array(0),
+    unlink: () => {},
+    rmdir: () => {},
+    readdir: () => [".", ".."],
+    stat: () => ({ mode: 0o100644 }),
+    isDir: () => false,
+    isFile: () => true,
+  };
+  const dummyPassword = "SuperSecretPassword123";
+
+  // 1) Error thrown by callMain containing the password must be redacted in both message and detail.log
   setSevenZipModuleForTesting({
-    FS: {
-      mkdir: () => {},
-      writeFile: () => {},
-      readFile: () => new Uint8Array(0),
-      unlink: () => {},
-      rmdir: () => {},
-      readdir: () => [".", ".."],
-      stat: () => ({ mode: 0o100644 }),
-      isDir: () => false,
-      isFile: () => true,
+    FS: baseFs,
+    callMain: () => {
+      throw new Error(`7zz crashed with -p${dummyPassword}`);
     },
-    callMain: () => 2,
   });
 
-  let msg = "";
+  let thrownErr: unknown = null;
   try {
     await extractSevenZip(new Uint8Array([0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c]), "secret.7z", {
-      password: "SuperSecretPassword123",
+      password: dummyPassword,
     });
   } catch (err) {
-    msg = String((err as Error).message);
+    thrownErr = err;
   } finally {
     resetSevenZipForTesting();
   }
 
-  assertEquals(msg.includes("SuperSecretPassword123"), false);
-  assertEquals(msg.length > 0, true);
+  assertEquals(thrownErr instanceof EngineError, true);
+  const engineErr = thrownErr as EngineError;
+  const logText = (engineErr.detail?.log ?? []).join("\n");
+  assertEquals(engineErr.message.includes(dummyPassword), false);
+  assertEquals(engineErr.message.includes("[redacted]"), true);
+  assertEquals(logText.includes(dummyPassword), false);
+  assertEquals(logText.includes("[redacted]"), true);
+
+  // 2) Nonzero exit code from callMain fails safely without leaking the password
+  setSevenZipModuleForTesting({
+    FS: baseFs,
+    callMain: () => 2,
+  });
+
+  let exitMsg = "";
+  try {
+    await extractSevenZip(new Uint8Array([0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c]), "secret.7z", {
+      password: dummyPassword,
+    });
+  } catch (err) {
+    exitMsg = String((err as Error).message);
+  } finally {
+    resetSevenZipForTesting();
+  }
+
+  assertEquals(exitMsg.includes(dummyPassword), false);
+  assertEquals(exitMsg.length > 0, true);
 });
 
 Deno.test("sevenZip: packSevenZip deduplicates colliding filenames instead of overwriting in VFS", async () => {

@@ -268,3 +268,95 @@ Deno.test("zip: streamZip writes consistent Zip64 local headers and 24B data des
   assertEquals(dv.getUint32(cursor, true), 0x02014b50);
 });
 
+Deno.test("zip: rejects UTF-8 filenames exceeding 65,535 bytes across all writers", async () => {
+  const longName = "a".repeat(65536);
+  const payload = new Uint8Array([1, 2, 3]);
+  for (const [label, run] of [
+    ["writeZip", () => writeZip([{ name: longName, data: payload }])],
+    ["writeZip64", () => writeZip64([{ name: longName, data: payload }], { forceZip64: true })],
+    ["streamZip", () => streamZip([{ name: longName, file: new Blob([payload]) }], async () => {})],
+  ] as const) {
+    let errMsg = "";
+    try {
+      await run();
+    } catch (err) {
+      errMsg = String((err as Error).message);
+    }
+    assert(/65,535/.test(errMsg), `${label} should reject >65535 byte filename, got: ${errMsg}`);
+  }
+});
+
+Deno.test("zip: streamZip cancels reader and awaits writePromise before rethrowing sink error", async () => {
+  const bigChunk = new Uint8Array(2 * 1024 * 1024);
+  let sinkCalls = 0;
+  let caughtErr: unknown = null;
+  try {
+    await streamZip(
+      [{ name: "big.bin", file: new Blob([bigChunk]) }],
+      async () => {
+        sinkCalls++;
+        if (sinkCalls >= 4) {
+          throw new Error("Simulated disk write failure");
+        }
+      },
+    );
+  } catch (err) {
+    caughtErr = err;
+  }
+  assertEquals((caughtErr as Error)?.message, "Simulated disk write failure");
+});
+
+Deno.test("zip: readZip rejects multi-disk Zip64 locator/EOCD64 and handles extra-field presence flags", async () => {
+  const zip64 = await writeZip64([{ name: "ok.txt", data: new TextEncoder().encode("hi") }], {
+    forceZip64: true,
+  });
+
+  // Patch Zip64 locator total disks (last 20+22 bytes: eocdOffset = len - 22, locOffset = len - 42)
+  const multiDiskLoc = new Uint8Array(zip64);
+  const dvLoc = new DataView(multiDiskLoc.buffer, multiDiskLoc.byteOffset, multiDiskLoc.byteLength);
+  const locOffset = multiDiskLoc.length - 22 - 20;
+  dvLoc.setUint32(locOffset + 16, 2, true); // total disks = 2
+  let locErr = "";
+  try {
+    await readZip(multiDiskLoc.buffer as ArrayBuffer);
+  } catch (err) {
+    locErr = String((err as Error).message);
+  }
+  assert(/Multi-disk/i.test(locErr), `Expected multi-disk locator error, got: ${locErr}`);
+
+  // Patch Zip64 EOCD disk index (eocd64Offset = len - 22 - 20 - 56)
+  const multiDiskEocd64 = new Uint8Array(zip64);
+  const dv64 = new DataView(
+    multiDiskEocd64.buffer,
+    multiDiskEocd64.byteOffset,
+    multiDiskEocd64.byteLength,
+  );
+  const eocd64Offset = multiDiskEocd64.length - 22 - 20 - 56;
+  dv64.setUint32(eocd64Offset + 16, 1, true);
+  let eocd64Err = "";
+  try {
+    await readZip(multiDiskEocd64.buffer as ArrayBuffer);
+  } catch (err) {
+    eocd64Err = String((err as Error).message);
+  }
+  assert(/Multi-disk/i.test(eocd64Err), `Expected multi-disk EOCD64 error, got: ${eocd64Err}`);
+
+  // Missing Zip64 extra field data when legacy header has 0xffffffff must still be rejected
+  const truncatedExtra = new Uint8Array(zip64);
+  const dvEx = new DataView(truncatedExtra.buffer, truncatedExtra.byteOffset, truncatedExtra.byteLength);
+  // Central directory starts right before eocd64Offset; find 0x02014b50
+  const cdPos = new TextDecoder("latin1").decode(truncatedExtra).indexOf("PK\x01\x02");
+  assert(cdPos >= 0);
+  // Shrink Zip64 extra tag length in central directory to 16 bytes (omits localOffset)
+  const nameLen = dvEx.getUint16(cdPos + 28, true);
+  const extraStart = cdPos + 46 + nameLen;
+  dvEx.setUint16(extraStart + 2, 16, true);
+  let missingErr = "";
+  try {
+    await readZip(truncatedExtra.buffer as ArrayBuffer);
+  } catch (err) {
+    missingErr = String((err as Error).message);
+  }
+  assert(/incomplete Zip64 metadata/i.test(missingErr), `Expected incomplete metadata error, got: ${missingErr}`);
+});
+

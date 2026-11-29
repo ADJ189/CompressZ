@@ -126,6 +126,17 @@ Deno.test("fileEncryption: encryptStreamAesGcm and decryptStreamAesGcm round-tri
     truncErr = String((err as Error).message);
   }
   assertEquals(/failed|truncated|corrupted/i.test(truncErr), true);
+
+  // Flipping a ciphertext byte without changing frame lengths must fail authentication
+  const tamperedBytes = new Uint8Array(encryptedBytes);
+  tamperedBytes[36 + 9] ^= 0xff;
+  let authErr = "";
+  try {
+    await decryptStreamAesGcm(new Blob([tamperedBytes]), password);
+  } catch (err) {
+    authErr = String((err as Error).message);
+  }
+  assertEquals(/failed|incorrect|corrupted/i.test(authErr), true);
 });
 
 Deno.test("repairPdf: salvagePdfObjects locates objects and buildSyntheticXrefTrailer creates valid table", () => {
@@ -505,4 +516,90 @@ Deno.test("fileEncryption: legacy CZ25 header never emits salt[0]='S' and stream
   assertEquals(isCz25StreamHeader(legacy.subarray(0, 8), legacy.length), false);
   const decryptedBlob = await decryptStreamAesGcm(new Blob([legacy]), "pw");
   assertEquals(new TextDecoder().decode(await decryptedBlob.arrayBuffer()), "collision-regression-test");
+});
+
+Deno.test("fileEncryption: legacy CZ25 salt starting with 53 01 00 00 falls back cleanly and honors sink return convention", async () => {
+  const sample = new TextEncoder().encode("full-four-byte-header-collision-fixture");
+  const salt = new Uint8Array(16).fill(9);
+  salt[0] = 0x53;
+  salt[1] = 0x01;
+  salt[2] = 0x00;
+  salt[3] = 0x00;
+  const iv = new Uint8Array(12).fill(5);
+  const keyMat = await crypto.subtle.importKey("raw", new TextEncoder().encode("pw"), { name: "PBKDF2" }, false, ["deriveKey"]);
+  const key = await crypto.subtle.deriveKey({ name: "PBKDF2", salt, iterations: 100000, hash: "SHA-256" }, keyMat, { name: "AES-GCM", length: 256 }, false, ["encrypt"]);
+  const cipher = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, sample));
+  const legacy = new Uint8Array(32 + cipher.length);
+  legacy.set(new TextEncoder().encode("CZ25"), 0);
+  legacy.set(salt, 4);
+  legacy.set(iv, 20);
+  legacy.set(cipher, 32);
+
+  assertEquals(isCz25StreamHeader(legacy.subarray(0, 8), legacy.length), true);
+
+  // Without sink: returns populated Blob
+  const blobOut = await decryptStreamAesGcm(new Blob([legacy]), "pw");
+  assertEquals(await blobOut.text(), "full-four-byte-header-collision-fixture");
+
+  // With sink: writes plaintext to sink and returns empty Blob
+  const sinkChunks: Uint8Array[] = [];
+  const sinkReturn = await decryptStreamAesGcm(new Blob([legacy]), "pw", {
+    sink: async (c) => {
+      sinkChunks.push(new Uint8Array(c));
+    },
+  });
+  assertEquals(sinkReturn.size, 0);
+  assertEquals(sinkChunks.length, 1);
+  assertEquals(new TextDecoder().decode(sinkChunks[0]), "full-four-byte-header-collision-fixture");
+});
+
+Deno.test("fileEncryption: encryptStreamAesGcm validates chunkSize, frame count cap, and decryptStreamAesGcm validates isFinalFlag", async () => {
+  for (const badChunk of [NaN, Infinity, -Infinity]) {
+    let emitted = false;
+    let errMsg = "";
+    try {
+      await encryptStreamAesGcm(new Blob(["abc"]), "pw", {
+        chunkSize: badChunk,
+        sink: async () => {
+          emitted = true;
+        },
+      });
+    } catch (err) {
+      errMsg = String((err as Error).message);
+    }
+    assertEquals(emitted, false, "Must reject invalid chunkSize before emitting header");
+    assertEquals(/finite/i.test(errMsg), true);
+  }
+
+  // Oversized frame count (>= 2^32) must reject before writing frames/header
+  let oversizedEmitted = false;
+  let frameErr = "";
+  const fakeHugeBlob = {
+    size: 16 * 0x1_0000_0000,
+    slice: () => new Blob([]),
+  } as unknown as Blob;
+  try {
+    await encryptStreamAesGcm(fakeHugeBlob, "pw", {
+      chunkSize: 16,
+      sink: async () => {
+        oversizedEmitted = true;
+      },
+    });
+  } catch (err) {
+    frameErr = String((err as Error).message);
+  }
+  assertEquals(oversizedEmitted, false);
+  assertEquals(/frame count/i.test(frameErr), true);
+
+  // Invalid isFinalFlag (anything other than 0 or 1) must be rejected
+  const encBlob = await encryptStreamAesGcm(new Blob(["hello stream"]), "pw", { chunkSize: 32 });
+  const badFlagBytes = new Uint8Array(await encBlob.arrayBuffer());
+  badFlagBytes[36 + 4] = 2;
+  let flagErr = "";
+  try {
+    await decryptStreamAesGcm(new Blob([badFlagBytes]), "pw");
+  } catch (err) {
+    flagErr = String((err as Error).message);
+  }
+  assertEquals(/flag/i.test(flagErr), true);
 });

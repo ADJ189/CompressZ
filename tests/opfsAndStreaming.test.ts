@@ -9,6 +9,7 @@ import {
 import { acquireWakeLock } from "../src/lib/wakeLock.ts";
 import {
   BROWSER_PROFILES,
+  resetWasm64SupportForTesting,
   supportsWasm64,
 } from "../src/lib/browserProfile.ts";
 import { ffHasMT, ffMountInput } from "../src/lib/ffmpeg.ts";
@@ -275,6 +276,45 @@ Deno.test("browserProfile: desktop and mobile profiles define safe 7-Zip diction
   assertEquals(BROWSER_PROFILES["webkit-mobile"].wasm.maxSevenZipDictMB, 16);
   assertEquals(BROWSER_PROFILES["gecko-mobile"].wasm.maxSevenZipDictMB, 16);
   assertEquals(typeof supportsWasm64(), "boolean");
+});
+
+Deno.test("browserProfile: supportsWasm64 detects Memory64 address:'i64' support and rejects unsupported engines", () => {
+  const prevMemory = WebAssembly.Memory;
+  try {
+    resetWasm64SupportForTesting();
+    let seenAddress: unknown = null;
+    let seenInitialType = "";
+    let seenMaximumType = "";
+    (WebAssembly as unknown as { Memory: unknown }).Memory = class MockMemory64 {
+      constructor(desc: Record<string, unknown>) {
+        seenAddress = desc.address;
+        seenInitialType = typeof desc.initial;
+        seenMaximumType = typeof desc.maximum;
+        if (
+          desc.address !== "i64" ||
+          typeof desc.initial !== "bigint" ||
+          typeof desc.maximum !== "bigint"
+        ) {
+          throw new TypeError("Unsupported Memory64 descriptor");
+        }
+      }
+    };
+    assertEquals(supportsWasm64(), true);
+    assertEquals(seenAddress, "i64");
+    assertEquals(seenInitialType, "bigint");
+    assertEquals(seenMaximumType, "bigint");
+
+    resetWasm64SupportForTesting();
+    (WebAssembly as unknown as { Memory: unknown }).Memory = class MockNoMemory64 {
+      constructor() {
+        throw new TypeError("Cannot convert a BigInt value to a number");
+      }
+    };
+    assertEquals(supportsWasm64(), false);
+  } finally {
+    (WebAssembly as unknown as { Memory: typeof prevMemory }).Memory = prevMemory;
+    resetWasm64SupportForTesting();
+  }
 });
 
 Deno.test("ffmpeg: ffMountInput prefers WORKERFS mount and falls back to writeFile cleanly", async () => {

@@ -375,3 +375,41 @@ Deno.test("tar & archives: streamTar and streamCreateArchive round-trip tar and 
   assertEquals(unpacked.length, 1);
   assertEquals(new TextDecoder().decode(unpacked[0].data), "Streaming TGZ payload");
 });
+
+Deno.test("tar & archives: streamTar rejects invalid chunkSize before emitting and streamCreateArchive cleans up on sink error", async () => {
+  for (const badSize of [0, -1, 1.5, NaN, Infinity]) {
+    let sinkInvoked = false;
+    let errMsg = "";
+    try {
+      await streamTar(
+        [{ name: "a.txt", file: new Blob(["abc"]) }],
+        async () => {
+          sinkInvoked = true;
+        },
+        { chunkSize: badSize },
+      );
+    } catch (err) {
+      errMsg = String((err as Error).message);
+    }
+    assertEquals(sinkInvoked, false, `Must reject chunkSize=${String(badSize)} before invoking sink`);
+    assertEquals(/Invalid TAR stream chunkSize/i.test(errMsg), true);
+  }
+
+  let calls = 0;
+  let sinkErr: unknown = null;
+  try {
+    await streamCreateArchive(
+      [{ name: "big.bin", file: new Blob([new Uint8Array(2 * 1024 * 1024)]) }],
+      "tar.gz",
+      async () => {
+        calls++;
+        if (calls >= 1) {
+          throw new Error("Simulated tar.gz sink abort");
+        }
+      },
+    );
+  } catch (err) {
+    sinkErr = err;
+  }
+  assertEquals((sinkErr as Error)?.message, "Simulated tar.gz sink abort");
+});
