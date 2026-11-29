@@ -10,10 +10,12 @@
  * Bounded streaming chunking (64 KiB segments) to minimize heap pressure on low-memory devices.
  */
 
-import { writeZip, readZip, type ZipEntryIn } from "./zip";
-import { writeTar, readTar, type TarEntry } from "./tar";
+import { writeZip, readZip, streamZip, type ZipEntryIn } from "./zip";
+import { writeTar, readTar, streamTar, type TarEntry } from "./tar";
+import { packSevenZip, extractSevenZip, type SevenZipPreset } from "./sevenZip";
+import type { EngineWarning } from "./types";
 
-export type ArchiveFormat = "zip" | "tar.gz" | "gz" | "tar";
+export type ArchiveFormat = "zip" | "tar.gz" | "gz" | "tar" | "7z";
 
 export interface ArchiveFile {
   name: string;
@@ -28,6 +30,7 @@ export interface ArchiveResult {
   uncompressedBytes: number;
   compressedBytes: number;
   ratio: number;
+  warnings?: EngineWarning[];
 }
 
 /**
@@ -208,9 +211,18 @@ export async function createArchive(
   format: ArchiveFormat = "zip",
   bundleBaseName: string = "archive",
   onProgress?: (ratio: number, message: string) => void,
+  options?: { sevenZipPreset?: SevenZipPreset; password?: string },
 ): Promise<ArchiveResult> {
   if (files.length === 0) {
     throw new Error("Cannot create archive: no files provided.");
+  }
+
+  if (format === "7z") {
+    return await packSevenZip(files, bundleBaseName, {
+      preset: options?.sevenZipPreset,
+      password: options?.password,
+      onProgress,
+    });
   }
 
   const uncompressedBytes = files.reduce((acc, f) => acc + f.data.length, 0);
@@ -294,8 +306,16 @@ export async function createArchive(
 export async function extractArchive(
   archiveBytes: Uint8Array,
   filename: string,
+  options?: { password?: string; onProgress?: (ratio: number, message: string) => void },
 ): Promise<ArchiveFile[]> {
   const lower = filename.toLowerCase();
+
+  if (lower.endsWith(".7z")) {
+    return await extractSevenZip(archiveBytes, filename, {
+      password: options?.password,
+      onProgress: options?.onProgress,
+    });
+  }
 
   if (lower.endsWith(".zip")) {
     const arrayBuffer = archiveBytes.buffer.slice(
@@ -334,5 +354,82 @@ export async function extractArchive(
     return [{ name: cleanName, data: decompressed }];
   }
 
-  throw new Error(`Unsupported archive format for file "${filename}". Expected .zip, .tar.gz, .tar, or .gz.`);
+  throw new Error(`Unsupported archive format for file "${filename}". Expected .zip, .tar.gz, .tar, .gz, or .7z.`);
+}
+
+/**
+ * Stream-creates `.zip` (with Zip64 support), `.tar`, or `.tar.gz` archives
+ * directly from Blob/File inputs into a chunk `sink` (OPFS or `showSaveFilePicker`),
+ * keeping memory usage bounded to small chunks instead of buffering full archives.
+ */
+export async function streamCreateArchive(
+  items: Array<{ name: string; file: Blob }>,
+  format: "zip" | "tar" | "tar.gz",
+  sink: (chunk: Uint8Array) => Promise<void>,
+  opts: { forceZip64?: boolean; onProgress?: (ratio: number, message: string) => void } = {},
+): Promise<{ totalBytes: number; isZip64?: boolean }> {
+  if (items.length === 0) {
+    throw new Error("Cannot create archive: no files provided.");
+  }
+
+  if (format === "zip") {
+    opts.onProgress?.(0.05, "Streaming ZIP archive...");
+    const res = await streamZip(items, sink, {
+      forceZip64: opts.forceZip64,
+      onProgress: (r) => opts.onProgress?.(r, `Packing ZIP: ${Math.round(r * 100)}%`),
+    });
+    return { totalBytes: res.totalBytes, isZip64: res.isZip64 };
+  }
+
+  if (format === "tar") {
+    opts.onProgress?.(0.05, "Streaming POSIX TAR archive...");
+    const totalBytes = await streamTar(items, sink, {
+      onProgress: (r) => opts.onProgress?.(r, `Packing TAR: ${Math.round(r * 100)}%`),
+    });
+    return { totalBytes };
+  }
+
+  // tar.gz: streamTar -> CompressionStream('gzip') -> sink
+  opts.onProgress?.(0.05, "Streaming TAR + Gzip...");
+  const cs = new CompressionStream("gzip");
+  const writer = cs.writable.getWriter();
+  const reader = cs.readable.getReader();
+  let totalBytes = 0;
+  let writeErr: unknown = null;
+
+  const writePromise = (async () => {
+    try {
+      await streamTar(
+        items,
+        async (chunk) => {
+          await writer.write(chunk as unknown as BufferSource);
+        },
+        {
+          onProgress: (r) =>
+            opts.onProgress?.(r * 0.95, `Compressing tar.gz: ${Math.round(r * 100)}%`),
+        },
+      );
+      await writer.close();
+    } catch (err) {
+      writeErr = err;
+      try {
+        await writer.abort(err);
+      } catch {
+        // ignore
+      }
+    }
+  })();
+
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value && value.byteLength > 0) {
+      totalBytes += value.byteLength;
+      await sink(value);
+    }
+  }
+  await writePromise;
+  if (writeErr) throw writeErr;
+  opts.onProgress?.(1, "Archive complete.");
+  return { totalBytes };
 }

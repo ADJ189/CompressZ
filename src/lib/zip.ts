@@ -19,7 +19,7 @@
  * silently misread.
  */
 
-import { computeCrc32 } from "./wasmMath";
+import { computeCrc32, crc32Step, crc32Finish } from "./wasmMath";
 
 export function zipSupported(): boolean {
   return (
@@ -282,6 +282,336 @@ export async function zipToBlob(entries: ZipEntryIn[]): Promise<Blob> {
   return new Blob([new Uint8Array(bytes)], { type: "application/zip" });
 }
 
+function buildZip64CdExtra(
+  uncompSize: number,
+  compSize: number,
+  localOffset: number,
+  forceZip64: boolean,
+): { extra: Uint8Array; needSize64: boolean; needOffset64: boolean } {
+  const needSize64 =
+    forceZip64 || uncompSize >= MAX_ZIP_32_BYTES || compSize >= MAX_ZIP_32_BYTES;
+  const needOffset64 = forceZip64 || localOffset >= MAX_ZIP_32_BYTES;
+  if (!needSize64 && !needOffset64) {
+    return { extra: new Uint8Array(0), needSize64: false, needOffset64: false };
+  }
+  const fields: number[] = [];
+  if (needSize64) fields.push(uncompSize, compSize);
+  if (needOffset64) fields.push(localOffset);
+
+  const buf = new ArrayBuffer(4 + fields.length * 8);
+  const dv = new DataView(buf);
+  dv.setUint16(0, 0x0001, true);
+  dv.setUint16(2, fields.length * 8, true);
+  for (let i = 0; i < fields.length; i++) {
+    dv.setBigUint64(4 + i * 8, BigInt(fields[i]), true);
+  }
+  return { extra: new Uint8Array(buf), needSize64, needOffset64 };
+}
+
+function appendZip64Trailer(
+  centralCount: number,
+  centralSize: number,
+  centralStart: number,
+): Uint8Array {
+  const eocd64Offset = centralStart + centralSize;
+  const eocd64 = new ArrayBuffer(56);
+  const dv64 = new DataView(eocd64);
+  dv64.setUint32(0, 0x06064b50, true);
+  dv64.setBigUint64(4, 44n, true);
+  dv64.setUint16(12, 45, true);
+  dv64.setUint16(14, 45, true);
+  dv64.setUint32(16, 0, true);
+  dv64.setUint32(20, 0, true);
+  dv64.setBigUint64(24, BigInt(centralCount), true);
+  dv64.setBigUint64(32, BigInt(centralCount), true);
+  dv64.setBigUint64(40, BigInt(centralSize), true);
+  dv64.setBigUint64(48, BigInt(centralStart), true);
+
+  const loc = new ArrayBuffer(20);
+  const dvLoc = new DataView(loc);
+  dvLoc.setUint32(0, 0x07064b50, true);
+  dvLoc.setUint32(4, 0, true);
+  dvLoc.setBigUint64(8, BigInt(eocd64Offset), true);
+  dvLoc.setUint32(16, 1, true);
+
+  const eocd = new ArrayBuffer(22);
+  const dvEocd = new DataView(eocd);
+  dvEocd.setUint32(0, 0x06054b50, true);
+  dvEocd.setUint16(8, Math.min(0xffff, centralCount), true);
+  dvEocd.setUint16(10, Math.min(0xffff, centralCount), true);
+  dvEocd.setUint32(12, 0xffffffff, true);
+  dvEocd.setUint32(16, 0xffffffff, true);
+
+  return concat([new Uint8Array(eocd64), new Uint8Array(loc), new Uint8Array(eocd)]);
+}
+
+/**
+ * Builds an in-memory ZIP archive with automatic Zip64 extension support
+ * when entry counts reach 65,535+ or sizes/offsets exceed 4 GiB (or `forceZip64` is set).
+ */
+export async function writeZip64(
+  entries: ZipEntryIn[],
+  opts: { forceZip64?: boolean } = {},
+): Promise<Uint8Array> {
+  const { time, date } = dosDateTime();
+  const chunks: Uint8Array[] = [];
+  const central: Uint8Array[] = [];
+  const usedNames = new Set<string>();
+  let offset = 0;
+  let needsZip64Archive = Boolean(opts.forceZip64) || entries.length >= 0xffff;
+
+  for (const { name, data } of entries) {
+    const safeName = resolveUniqueZipPath(name, usedNames);
+    const nameBytes = new TextEncoder().encode(safeName);
+    const crc = crc32(data);
+    const compressed = await deflateRaw(data);
+    const useStore = compressed.length >= data.length;
+    const payload = useStore ? data : compressed;
+    const method = useStore ? 0 : 8;
+
+    const { extra: cdExtra, needSize64, needOffset64 } = buildZip64CdExtra(
+      data.length,
+      payload.length,
+      offset,
+      Boolean(opts.forceZip64),
+    );
+    if (needSize64 || needOffset64) needsZip64Archive = true;
+
+    let localExtra = new Uint8Array(0);
+    if (needSize64) {
+      const le = new ArrayBuffer(20);
+      const ldv = new DataView(le);
+      ldv.setUint16(0, 0x0001, true);
+      ldv.setUint16(2, 16, true);
+      ldv.setBigUint64(4, BigInt(data.length), true);
+      ldv.setBigUint64(12, BigInt(payload.length), true);
+      localExtra = new Uint8Array(le);
+    }
+
+    const local = new DataView(new ArrayBuffer(30));
+    local.setUint32(0, 0x04034b50, true);
+    local.setUint16(4, needSize64 ? 45 : 20, true);
+    local.setUint16(6, 0x0800, true);
+    local.setUint16(8, method, true);
+    local.setUint16(10, time, true);
+    local.setUint16(12, date, true);
+    local.setUint32(14, crc, true);
+    local.setUint32(18, needSize64 ? 0xffffffff : payload.length, true);
+    local.setUint32(22, needSize64 ? 0xffffffff : data.length, true);
+    local.setUint16(26, nameBytes.length, true);
+    local.setUint16(28, localExtra.length, true);
+
+    chunks.push(new Uint8Array(local.buffer), nameBytes, localExtra, payload);
+
+    const ch = new DataView(new ArrayBuffer(46));
+    ch.setUint32(0, 0x02014b50, true);
+    ch.setUint16(4, needSize64 || needOffset64 ? 45 : 20, true);
+    ch.setUint16(6, needSize64 || needOffset64 ? 45 : 20, true);
+    ch.setUint16(8, 0x0800, true);
+    ch.setUint16(10, method, true);
+    ch.setUint16(12, time, true);
+    ch.setUint16(14, date, true);
+    ch.setUint32(16, crc, true);
+    ch.setUint32(20, needSize64 ? 0xffffffff : payload.length, true);
+    ch.setUint32(24, needSize64 ? 0xffffffff : data.length, true);
+    ch.setUint16(28, nameBytes.length, true);
+    ch.setUint16(30, cdExtra.length, true);
+    ch.setUint16(32, 0, true);
+    ch.setUint16(34, 0, true);
+    ch.setUint16(36, 0, true);
+    ch.setUint32(38, 0, true);
+    ch.setUint32(42, needOffset64 ? 0xffffffff : offset, true);
+    central.push(new Uint8Array(ch.buffer), nameBytes, cdExtra);
+
+    offset += 30 + nameBytes.length + localExtra.length + payload.length;
+  }
+
+  const centralStart = offset;
+  const centralSize = central.reduce((s, c) => s + c.length, 0);
+  if (
+    needsZip64Archive ||
+    centralStart >= MAX_ZIP_32_BYTES ||
+    centralSize >= MAX_ZIP_32_BYTES ||
+    centralStart + centralSize + 22 >= MAX_ZIP_32_BYTES
+  ) {
+    const trailer = appendZip64Trailer(entries.length, centralSize, centralStart);
+    return concat([...chunks, ...central, trailer]);
+  }
+
+  const eocd = new DataView(new ArrayBuffer(22));
+  eocd.setUint32(0, 0x06054b50, true);
+  eocd.setUint16(8, entries.length, true);
+  eocd.setUint16(10, entries.length, true);
+  eocd.setUint32(12, centralSize, true);
+  eocd.setUint32(16, centralStart, true);
+  return concat([...chunks, ...central, new Uint8Array(eocd.buffer)]);
+}
+
+/**
+ * Streaming ZIP writer with automatic Zip64 support.
+ * Pipes each Blob/File slice through `CompressionStream('deflate-raw')` while
+ * computing incremental CRC-32, emitting chunks directly to `sink` without
+ * holding entire input files or output archives in RAM.
+ */
+export async function streamZip(
+  items: Array<{ name: string; file: Blob }>,
+  sink: (chunk: Uint8Array) => Promise<void>,
+  opts: { forceZip64?: boolean; onProgress?: (ratio: number) => void } = {},
+): Promise<{ totalBytes: number; isZip64: boolean; entryCount: number }> {
+  const { time, date } = dosDateTime();
+  const central: Uint8Array[] = [];
+  const usedNames = new Set<string>();
+  const totalInputBytes = items.reduce((s, it) => s + it.file.size, 0);
+  let processedInput = 0;
+  let offset = 0;
+  let isZip64 = Boolean(opts.forceZip64) || items.length >= 0xffff;
+  const SLICE_BYTES = 1024 * 1024;
+
+  for (const item of items) {
+    const safeName = resolveUniqueZipPath(item.name, usedNames);
+    const nameBytes = new TextEncoder().encode(safeName);
+    const entryOffset = offset;
+    const entryZip64 = Boolean(opts.forceZip64) || item.file.size >= MAX_ZIP_32_BYTES;
+    if (entryZip64) isZip64 = true;
+
+    // Local header with bit 3 (Data Descriptor) + bit 11 (UTF-8)
+    const local = new DataView(new ArrayBuffer(30));
+    local.setUint32(0, 0x04034b50, true);
+    local.setUint16(4, entryZip64 ? 45 : 20, true);
+    local.setUint16(6, 0x0808, true);
+    local.setUint16(8, 8, true); // Deflate
+    local.setUint16(10, time, true);
+    local.setUint16(12, date, true);
+    local.setUint16(26, nameBytes.length, true);
+    local.setUint16(28, 0, true);
+
+    await sink(new Uint8Array(local.buffer));
+    await sink(nameBytes);
+    offset += 30 + nameBytes.length;
+
+    const cs = new CompressionStream("deflate-raw");
+    const writer = cs.writable.getWriter();
+    const reader = cs.readable.getReader();
+
+    let crcState = 0xffffffff;
+    let compSize = 0;
+    const uncompSize = item.file.size;
+    let writeErr: unknown = null;
+
+    const writePromise = (async () => {
+      try {
+        for (let off = 0; off < item.file.size; off += SLICE_BYTES) {
+          const slice = item.file.slice(off, Math.min(item.file.size, off + SLICE_BYTES));
+          const buf = new Uint8Array(await slice.arrayBuffer());
+          crcState = crc32Step(crcState, buf);
+          await writer.write(buf as unknown as BufferSource);
+          processedInput += buf.byteLength;
+          if (totalInputBytes > 0) {
+            opts.onProgress?.(Math.min(0.95, processedInput / totalInputBytes));
+          }
+        }
+        await writer.close();
+      } catch (err) {
+        writeErr = err;
+        try {
+          await writer.abort(err);
+        } catch {
+          // ignore
+        }
+      }
+    })();
+
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value && value.byteLength > 0) {
+        await sink(value);
+        compSize += value.byteLength;
+        offset += value.byteLength;
+      }
+    }
+    await writePromise;
+    if (writeErr) throw writeErr;
+
+    const crc = crc32Finish(crcState);
+    const { extra: cdExtra, needSize64, needOffset64 } = buildZip64CdExtra(
+      uncompSize,
+      compSize,
+      entryOffset,
+      entryZip64,
+    );
+    if (needSize64 || needOffset64) isZip64 = true;
+
+    // Data descriptor (16B classic or 24B Zip64)
+    if (entryZip64 || compSize >= MAX_ZIP_32_BYTES || uncompSize >= MAX_ZIP_32_BYTES) {
+      const dd = new DataView(new ArrayBuffer(24));
+      dd.setUint32(0, 0x08074b50, true);
+      dd.setUint32(4, crc, true);
+      dd.setBigUint64(8, BigInt(compSize), true);
+      dd.setBigUint64(16, BigInt(uncompSize), true);
+      await sink(new Uint8Array(dd.buffer));
+      offset += 24;
+    } else {
+      const dd = new DataView(new ArrayBuffer(16));
+      dd.setUint32(0, 0x08074b50, true);
+      dd.setUint32(4, crc, true);
+      dd.setUint32(8, compSize, true);
+      dd.setUint32(12, uncompSize, true);
+      await sink(new Uint8Array(dd.buffer));
+      offset += 16;
+    }
+
+    const ch = new DataView(new ArrayBuffer(46));
+    ch.setUint32(0, 0x02014b50, true);
+    ch.setUint16(4, needSize64 || needOffset64 ? 45 : 20, true);
+    ch.setUint16(6, needSize64 || needOffset64 ? 45 : 20, true);
+    ch.setUint16(8, 0x0808, true);
+    ch.setUint16(10, 8, true);
+    ch.setUint16(12, time, true);
+    ch.setUint16(14, date, true);
+    ch.setUint32(16, crc, true);
+    ch.setUint32(20, needSize64 ? 0xffffffff : compSize, true);
+    ch.setUint32(24, needSize64 ? 0xffffffff : uncompSize, true);
+    ch.setUint16(28, nameBytes.length, true);
+    ch.setUint16(30, cdExtra.length, true);
+    ch.setUint32(42, needOffset64 ? 0xffffffff : entryOffset, true);
+    central.push(new Uint8Array(ch.buffer), nameBytes, cdExtra);
+  }
+
+  const centralStart = offset;
+  let centralSize = 0;
+  for (const c of central) {
+    await sink(c);
+    centralSize += c.length;
+    offset += c.length;
+  }
+
+  if (
+    isZip64 ||
+    centralStart >= MAX_ZIP_32_BYTES ||
+    centralSize >= MAX_ZIP_32_BYTES ||
+    centralStart + centralSize + 22 >= MAX_ZIP_32_BYTES
+  ) {
+    isZip64 = true;
+    const trailer = appendZip64Trailer(items.length, centralSize, centralStart);
+    await sink(trailer);
+    offset += trailer.length;
+  } else {
+    const eocd = new DataView(new ArrayBuffer(22));
+    eocd.setUint32(0, 0x06054b50, true);
+    eocd.setUint16(8, items.length, true);
+    eocd.setUint16(10, items.length, true);
+    eocd.setUint32(12, centralSize, true);
+    eocd.setUint32(16, centralStart, true);
+    const eocdBytes = new Uint8Array(eocd.buffer);
+    await sink(eocdBytes);
+    offset += eocdBytes.length;
+  }
+
+  opts.onProgress?.(1);
+  return { totalBytes: offset, isZip64, entryCount: items.length };
+}
+
 // ── Reader ────────────────────────────────────────────────────
 export interface ReadZipOptions {
   maxEntries?: number;
@@ -335,16 +665,37 @@ export async function readZip(
     throw new Error("Multi-disk/spanned ZIP archives are not supported");
   }
 
-  const entryCount = dv.getUint16(eocdOffset + 10, true);
-  const centralStart = dv.getUint32(eocdOffset + 16, true);
+  let entryCount = dv.getUint16(eocdOffset + 10, true);
+  let centralStart = dv.getUint32(eocdOffset + 16, true);
 
-  // 0xFFFFFFFF/0xFFFF sentinel values mean the real values live in a
-  // Zip64 end-of-central-directory record, which this reader doesn't
-  // parse — fail clearly instead of reading garbage offsets.
+  // Parse Zip64 EOCD Locator + Zip64 EOCD record when classic EOCD holds sentinel values
   if (entryCount === 0xffff || centralStart === 0xffffffff) {
-    throw new Error(
-      "This ZIP uses Zip64 (large-archive) extensions, which are not supported",
-    );
+    const locOffset = eocdOffset - 20;
+    if (locOffset < 0 || dv.getUint32(locOffset, true) !== 0x07064b50) {
+      throw new Error("Invalid or missing Zip64 end-of-central-directory locator");
+    }
+    const eocd64OffsetBig = dv.getBigUint64(locOffset + 8, true);
+    if (eocd64OffsetBig > BigInt(bytes.length)) {
+      throw new Error("Corrupt Zip64 archive: EOCD64 offset points outside the archive");
+    }
+    const eocd64Offset = Number(eocd64OffsetBig);
+    if (
+      eocd64Offset < 0 ||
+      eocd64Offset + 56 > bytes.length ||
+      dv.getUint32(eocd64Offset, true) !== 0x06064b50
+    ) {
+      throw new Error("Invalid or truncated Zip64 end-of-central-directory record");
+    }
+    const totalEntriesBig = dv.getBigUint64(eocd64Offset + 32, true);
+    const centralStartBig = dv.getBigUint64(eocd64Offset + 48, true);
+    if (
+      totalEntriesBig > BigInt(Number.MAX_SAFE_INTEGER) ||
+      centralStartBig > BigInt(Number.MAX_SAFE_INTEGER)
+    ) {
+      throw new Error("Zip64 values exceed safe JavaScript integer bounds");
+    }
+    entryCount = Number(totalEntriesBig);
+    centralStart = Number(centralStartBig);
   }
 
   if (entryCount > maxEntries) {
@@ -369,11 +720,12 @@ export async function readZip(
       throw new Error("Corrupt ZIP central directory");
     const method = dv.getUint16(p + 10, true);
     const expectedCrc = dv.getUint32(p + 16, true);
-    const compSize = dv.getUint32(p + 20, true);
+    let compSize = dv.getUint32(p + 20, true);
+    let uncompSize = dv.getUint32(p + 24, true);
     const nameLen = dv.getUint16(p + 28, true);
     const extraLen = dv.getUint16(p + 30, true);
     const commentLen = dv.getUint16(p + 32, true);
-    const localOffset = dv.getUint32(p + 42, true);
+    let localOffset = dv.getUint32(p + 42, true);
 
     if (p + 46 + nameLen > bytes.length) {
       throw new Error("Corrupt ZIP: central directory entry name is truncated");
@@ -382,10 +734,39 @@ export async function readZip(
       bytes.subarray(p + 46, p + 46 + nameLen),
     );
 
-    if (compSize === 0xffffffff || localOffset === 0xffffffff) {
-      throw new Error(
-        `"${name}" uses Zip64 (large-file) extensions, which are not supported`,
-      );
+    if (compSize === 0xffffffff || uncompSize === 0xffffffff || localOffset === 0xffffffff) {
+      const extraStart = p + 46 + nameLen;
+      const extraEnd = extraStart + extraLen;
+      if (extraEnd > bytes.length) {
+        throw new Error(`"${name}" Zip64 extra field is truncated`);
+      }
+      let ep = extraStart;
+      let parsedZip64 = false;
+      while (ep + 4 <= extraEnd) {
+        const tag = dv.getUint16(ep, true);
+        const len = dv.getUint16(ep + 2, true);
+        if (ep + 4 + len > extraEnd) break;
+        if (tag === 0x0001) {
+          let fp = ep + 4;
+          if (uncompSize === 0xffffffff && fp + 8 <= ep + 4 + len) {
+            uncompSize = Number(dv.getBigUint64(fp, true));
+            fp += 8;
+          }
+          if (compSize === 0xffffffff && fp + 8 <= ep + 4 + len) {
+            compSize = Number(dv.getBigUint64(fp, true));
+            fp += 8;
+          }
+          if (localOffset === 0xffffffff && fp + 8 <= ep + 4 + len) {
+            localOffset = Number(dv.getBigUint64(fp, true));
+          }
+          parsedZip64 = true;
+          break;
+        }
+        ep += 4 + len;
+      }
+      if (!parsedZip64 || compSize === 0xffffffff || uncompSize === 0xffffffff || localOffset === 0xffffffff) {
+        throw new Error(`"${name}" has incomplete Zip64 metadata`);
+      }
     }
     if (method !== 0 && method !== 8) {
       throw new Error(

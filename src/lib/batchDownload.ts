@@ -9,7 +9,8 @@
  *  - 2+ items: packaged into a single ZIP archive downloaded immediately
  */
 
-import { writeZip, exceedsZipLimit, MAX_ZIP_32_BYTES, type ZipEntryIn } from "./zip";
+import { writeZip, streamZip, exceedsZipLimit, MAX_ZIP_32_BYTES, type ZipEntryIn } from "./zip";
+import { saveStreamOrBlob } from "./opfsStream";
 
 export interface BatchFileItem {
   name: string;
@@ -118,4 +119,38 @@ export async function downloadBatch(
       triggerDownload(item.blob, item.name);
     }
   }
+}
+
+/**
+ * Streaming Zip64 batch download backed by OPFS / `showSaveFilePicker`.
+ * Suitable for large batches (>512 MiB or >4 GiB) where in-memory ZIP creation
+ * would exhaust browser heap.
+ */
+export async function downloadBatchStreaming(
+  items: BatchFileItem[],
+  archiveName: string,
+): Promise<{ method: "picker" | "blob"; bytes: number } | void> {
+  const validItems = deduplicateBatchNames(items.filter((item) => item && item.blob));
+  if (validItems.length === 0) return;
+
+  if (validItems.length === 1) {
+    triggerDownload(validItems[0].blob, validItems[0].name);
+    return;
+  }
+
+  const safeArchiveName = archiveName.endsWith(".zip")
+    ? archiveName
+    : `${archiveName}.zip`;
+
+  return await saveStreamOrBlob(
+    safeArchiveName,
+    "application/zip",
+    async (writeChunk) => {
+      await streamZip(
+        validItems.map((it) => ({ name: it.name, file: it.blob })),
+        writeChunk,
+      );
+    },
+    triggerDownload,
+  );
 }

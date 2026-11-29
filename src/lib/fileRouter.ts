@@ -12,7 +12,7 @@ export interface FileAction {
   icon: string;
   desc: string;
   route: string;
-  hub: "pdf" | "convert" | "compress" | "ai";
+  hub: "pdf" | "convert" | "compress" | "ai" | "archive";
 }
 
 export interface ConversionTarget {
@@ -40,6 +40,8 @@ export type DetectedCategory =
   | "audio"
   | "svg"
   | "html"
+  | "archive"
+  | "vault"
   | "corrupt"
   | "unknown";
 
@@ -98,6 +100,7 @@ function matchesMagic(bytes: Uint8Array, offset: number, sig: number[]): boolean
 }
 
 const MAGIC_PREFIX_SIGNATURES: [sig: number[], category: DetectedCategory][] = [
+  [[0x43, 0x5a, 0x32, 0x35], "vault"], // CZ25 / CZ25S Vault
   [[0x25, 0x50, 0x44, 0x46], "pdf"], // %PDF-
   [[0x89, 0x50, 0x4e, 0x47], "image"], // PNG
   [[0xff, 0xd8, 0xff], "image"], // JPEG
@@ -106,7 +109,9 @@ const MAGIC_PREFIX_SIGNATURES: [sig: number[], category: DetectedCategory][] = [
   [[0x66, 0x4c, 0x61, 0x43], "audio"], // FLAC
   [[0x4f, 0x67, 0x67, 0x53], "audio"], // OggS
   [[0x1a, 0x45, 0xdf, 0xa3], "video"], // Matroska / WebM EBML
-  [[0x50, 0x4b, 0x03, 0x04], "docx"], // ZIP-based Office container
+  [[0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c], "archive"], // 7z
+  [[0x1f, 0x8b], "archive"], // GZIP / .tar.gz
+  [[0x50, 0x4b, 0x03, 0x04], "docx"], // ZIP-based container (.zip / Office OOXML)
 ];
 
 /**
@@ -236,8 +241,9 @@ const IMAGE_ACTIONS: ActionTuple[] = [
 
 const VIDEO_ACTIONS: ActionTuple[] = [
   ["compress-video", "Compress Video", "🎬", "WebCodecs + Mediabunny fast path and FFmpeg transcoding", "compress/video", "compress"],
-  ["convert-video", "Convert Video Format", "🔁", "Transcode to MP4, WebM, MOV, MKV with custom bitrate", "convert?cat=video", "convert"],
+  ["convert-video", "Convert Video Format", "🔁", "Transcode to MP4, WebM, MOV, MKV with custom codec", "convert?cat=video", "convert"],
   ["video-to-gif", "Convert to Animated GIF", "🎞️", "Two-pass palettegen Bayer dithering GIF conversion", "compress/gif", "compress"],
+  ["repair-video", "Repair MP4 Header (MOOV)", "🩹", "Inspect MP4 container atoms and salvage playable headers", "pdf/repair", "pdf"],
 ];
 
 const AUDIO_ACTIONS: ActionTuple[] = [
@@ -245,11 +251,27 @@ const AUDIO_ACTIONS: ActionTuple[] = [
   ["convert-audio", "Convert Audio Format", "🔁", "Transcode between MP3, AAC, OGG, Opus, FLAC, and WAV", "convert?cat=audio", "convert"],
 ];
 
+const SVG_ACTIONS: ActionTuple[] = [
+  ["optimize-svg", "Optimize SVG", "✨", "Strip scripts, comments, editor bloat & compact vector paths", "compress/images?mode=svg", "compress"],
+  ["convert-svg-raster", "Rasterize to PNG/WebP", "🔁", "Render vector graphic cleanly to WebP, AVIF, PNG, or JPEG", "convert?cat=image", "convert"],
+];
+
 const HTML_ACTIONS: ActionTuple[] = [
   ["convert-html-pdf", "Convert HTML to PDF", "📄", "Render HTML document to PDF pages", "convert?cat=html", "convert"],
 ];
 
+const ARCHIVE_ACTIONS: ActionTuple[] = [
+  ["extract-archive", "Extract Archive", "📦", "Unpack ZIP, 7z, TAR, or TAR.GZ with Zip-slip protection", "tools/archives", "archive"],
+  ["encrypt-vault", "Encrypt in Vault", "🔒", "Lock archive with AES-256-GCM passphrase cipher", "tools/vault", "archive"],
+];
+
+const VAULT_ACTIONS: ActionTuple[] = [
+  ["decrypt-vault", "Decrypt Vault File", "🔓", "Unlock CZ25 / CZ25S encrypted file locally", "tools/vault", "archive"],
+];
+
 const GENERIC_ACTIONS: ActionTuple[] = [
+  ["pack-archive", "Pack into Archive", "📦", "Bundle into ZIP (Zip64), 7-Zip, TAR, or TAR.GZ", "tools/archives", "archive"],
+  ["encrypt-vault", "Encrypt in Vault", "🔒", "Zero-knowledge AES-256-GCM encryption", "tools/vault", "archive"],
   ["repair-general", "Attempt File Repair", "🩹", "Scan for salvageable streams and reconstructed headers", "pdf/repair", "pdf"],
   ["convert-general", "Convert Format", "🔁", "Convert media or document container", "convert", "convert"],
 ];
@@ -333,8 +355,32 @@ const HTML_CONVERSION_GROUPS: ConversionGroup[] = [
   ]),
 ];
 
+const SVG_CONVERSION_GROUPS: ConversionGroup[] = [
+  buildGroup("Vector & Rasterize", [
+    ["optimize-svg", "Clean Optimized SVG", "SVG", "compress/images?mode=svg", "compress", "Zero Deps"],
+    ["image-to-png", "Raster PNG", "PNG", "convert?cat=image&to=png", "convert"],
+    ["image-to-webp", "Raster WebP", "WebP", "convert?cat=image&to=webp", "convert"],
+  ]),
+];
+
+const ARCHIVE_CONVERSION_GROUPS: ConversionGroup[] = [
+  buildGroup("Archive Workbench", [
+    ["extract-archive", "Extract Files", "Unpack", "tools/archives", "archive", "Local"],
+    ["pack-archive", "Repack Archive", "ZIP / 7z", "tools/archives", "archive"],
+    ["encrypt-vault", "Encrypt in Vault", "AES-256", "tools/vault", "archive"],
+  ]),
+];
+
+const VAULT_CONVERSION_GROUPS: ConversionGroup[] = [
+  buildGroup("Zero-Knowledge Vault", [
+    ["decrypt-vault", "Decrypt Vault File", "Unlock", "tools/vault", "archive", "AES-256-GCM"],
+  ]),
+];
+
 const GENERIC_CONVERSION_GROUPS: ConversionGroup[] = [
-  buildGroup("General Utilities", [
+  buildGroup("Archive, Vault & Repair", [
+    ["pack-archive", "Create Archive", "ZIP / 7z", "tools/archives", "archive"],
+    ["encrypt-vault", "Encrypt Vault", "CZ25", "tools/vault", "archive", "AES-256-GCM"],
     ["convert-general", "Convert Format", "Convert", "convert", "convert"],
     ["repair-general", "Attempt File Repair", "Repair", "pdf/repair", "pdf"],
   ]),
@@ -404,8 +450,22 @@ export function detectFileTypeAndActions(
   const ext = name.split(".").pop() ?? "";
   const headerCategory = headerBytes ? identifyHeader(headerBytes) : "unknown";
 
+  if (headerCategory === "vault" || ext === "cz25") {
+    return buildDetection(
+      "vault",
+      "CompressZ Encrypted Vault",
+      "application/octet-stream",
+      VAULT_ACTIONS,
+      VAULT_CONVERSION_GROUPS,
+    );
+  }
+
   if (headerCategory === "pdf" || file.type === "application/pdf" || name.endsWith(".pdf")) {
     return buildDetection("pdf", "PDF Document", "application/pdf", PDF_ACTION_DEFS, PDF_CONVERSION_GROUPS);
+  }
+
+  if (ext === "svg" || file.type === "image/svg+xml" || name.endsWith(".svg")) {
+    return buildDetection("svg", "SVG Vector Graphic", "image/svg+xml", SVG_ACTIONS, SVG_CONVERSION_GROUPS);
   }
 
   if (ext === "html" || ext === "htm" || file.type === "text/html" || name.endsWith(".html") || name.endsWith(".htm")) {
@@ -415,6 +475,25 @@ export function detectFileTypeAndActions(
   if (ext === "docx" || ext === "pptx" || ext === "xlsx") {
     const cfg = OFFICE_CONFIGS[ext];
     return buildDetection(ext, cfg.label, cfg.mime, cfg.actions, cfg.conversionGroups);
+  }
+
+  if (
+    headerCategory === "archive" ||
+    headerCategory === "docx" ||
+    ext === "zip" ||
+    ext === "tar" ||
+    ext === "tgz" ||
+    ext === "gz" ||
+    ext === "7z" ||
+    name.endsWith(".tar.gz")
+  ) {
+    return buildDetection(
+      "archive",
+      "Compressed Archive",
+      file.type || "application/zip",
+      ARCHIVE_ACTIONS,
+      ARCHIVE_CONVERSION_GROUPS,
+    );
   }
 
   for (const cfg of MEDIA_CONFIGS) {

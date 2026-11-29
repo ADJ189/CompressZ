@@ -10,12 +10,16 @@
  * compression tier. Audio conversion is already fully format-parameterised
  * in compressAudio.ts, so it's reused directly with a high-quality bitrate.
  */
-import { getFFmpeg, ffFetch, ffJob, setProgressHandler, ffExec } from "./ffmpeg";
+import { getFFmpeg, ffMountInput, ffHasMT, ffJob, setProgressHandler, ffExec } from "./ffmpeg";
+import { acquireWakeLock } from "./wakeLock";
+import { videoViaWebCodecs } from "./webcodecsVideo";
+import type { VideoCodec } from "./types";
 
 export type VideoContainer = "mp4" | "webm" | "mov" | "mkv" | "avi" | "gif";
 
 export interface ConvertVideoOptions {
   crf?: number; // 18 (visually lossless), 23 (balanced), 28 (small file)
+  codec?: VideoCodec;
   resolution?: "original" | "1080p" | "720p" | "480p";
   fps?: number; // 0 (original), 60, 30, 24
   muteAudio?: boolean;
@@ -40,13 +44,55 @@ export interface ConvertResult {
   format: string;
 }
 
-export function convertVideo(
+export async function convertVideo(
   file: File,
   target: VideoContainer,
   options?: ConvertVideoOptions,
   onProgress?: (pct: number) => void,
 ): Promise<ConvertResult> {
-  return ffJob(() => runConvertVideo(file, target, options, onProgress));
+  const releaseWake = await acquireWakeLock();
+  try {
+    // Fast path via WebCodecs + Mediabunny for simple MP4/WebM requests (including AV1)
+    const canTryWebCodecs =
+      (target === "mp4" || target === "webm") &&
+      !options?.muteAudio &&
+      !options?.stripMetadata &&
+      (!options?.fps || options.fps === 0) &&
+      (!options?.resolution || options.resolution === "original") &&
+      (!options?.audioBitrate || options.audioBitrate === "192k");
+    if (canTryWebCodecs) {
+      const requestedCodec: VideoCodec =
+        options?.codec ?? (target === "webm" ? "vp9" : "h264");
+      const compatible =
+        (target === "mp4" && (requestedCodec === "h264" || requestedCodec === "h265" || requestedCodec === "av1")) ||
+        (target === "webm" && (requestedCodec === "vp9" || requestedCodec === "vp8"));
+      if (compatible) {
+        try {
+          const crf = options?.crf ?? (target === "webm" ? 24 : 18);
+          const quality = Math.max(0.01, Math.min(0.99, 1 - (crf - 18) / 17));
+          const native = await videoViaWebCodecs(
+            file,
+            { videoCodec: requestedCodec, videoPreset: "fast", quality },
+            onProgress,
+          );
+          if (native) {
+            return {
+              blob: native.blob,
+              originalSize: file.size,
+              convertedSize: native.compressedSize,
+              format: native.format,
+            };
+          }
+        } catch {
+          // Fall back cleanly to FFmpeg.wasm below
+        }
+      }
+    }
+
+    return await ffJob(() => runConvertVideo(file, target, options, onProgress));
+  } finally {
+    await releaseWake();
+  }
 }
 
 async function runConvertVideo(
@@ -61,9 +107,8 @@ async function runConvertVideo(
     onProgress?.(4 + Math.round(progress * 90)),
   );
 
-  const ext = file.name.match(/\.[^.]+$/)?.[0] ?? ".mp4";
-  const inN = `cvin${ext}`;
-  await ff.writeFile(inN, await ffFetch(file));
+  const mounted = await ffMountInput(ff, file, "cvin");
+  const inN = mounted.inputPath;
 
   let outN: string;
   let fmtLabel: string;
@@ -125,16 +170,17 @@ async function runConvertVideo(
 
       const crfVal = String(options?.crf ?? (target === "webm" ? 24 : 18));
       const aBitrate = options?.audioBitrate ?? "192k";
+      const requestedCodec = options?.codec;
+      let codecTag = "";
 
       if (target === "webm") {
-        args.push(
-          "-c:v",
-          "libvpx-vp9",
-          "-crf",
-          crfVal,
-          "-b:v",
-          "0",
-        );
+        if (requestedCodec === "av1") {
+          args.push("-c:v", "libaom-av1", "-crf", crfVal, "-b:v", "0", "-cpu-used", "6");
+          codecTag = "AV1/Opus";
+        } else {
+          args.push("-c:v", "libvpx-vp9", "-crf", crfVal, "-b:v", "0");
+          codecTag = "VP9/Opus";
+        }
         if (options?.muteAudio) {
           args.push("-an");
         } else {
@@ -147,6 +193,7 @@ async function runConvertVideo(
           "-qscale:v",
           "3",
         );
+        codecTag = "MPEG-4/MP3";
         if (options?.muteAudio) {
           args.push("-an");
         } else {
@@ -154,16 +201,28 @@ async function runConvertVideo(
         }
       } else {
         // mp4 / mov / mkv
-        args.push(
-          "-c:v",
-          "libx264",
-          "-crf",
-          crfVal,
-          "-preset",
-          "medium",
-          "-pix_fmt",
-          "yuv420p",
-        );
+        if (requestedCodec === "av1" && (target === "mp4" || target === "mkv")) {
+          args.push("-c:v", "libaom-av1", "-crf", crfVal, "-b:v", "0", "-cpu-used", "6");
+          codecTag = "AV1/AAC";
+        } else if (requestedCodec === "h265") {
+          args.push("-c:v", "libx265", "-crf", crfVal, "-preset", "medium", "-pix_fmt", "yuv420p");
+          codecTag = "H.265/AAC";
+        } else if (requestedCodec === "vp9" && target === "mkv") {
+          args.push("-c:v", "libvpx-vp9", "-crf", crfVal, "-b:v", "0");
+          codecTag = "VP9/AAC";
+        } else {
+          args.push(
+            "-c:v",
+            "libx264",
+            "-crf",
+            crfVal,
+            "-preset",
+            "medium",
+            "-pix_fmt",
+            "yuv420p",
+          );
+          codecTag = "H.264/AAC";
+        }
         if (options?.muteAudio) {
           args.push("-an");
         } else {
@@ -175,7 +234,7 @@ async function runConvertVideo(
       }
       args.push("-y", outN);
       await ffExec(ff, args, "convert the video");
-      fmtLabel = `${target.toUpperCase()} · ${target === "webm" ? "VP9/Opus" : target === "avi" ? "MPEG-4/MP3" : "H.264/AAC"}`;
+      fmtLabel = `${target.toUpperCase()} · ${codecTag}`;
     }
 
     const data = await ff.readFile(outN);
@@ -185,10 +244,10 @@ async function runConvertVideo(
       blob,
       originalSize: file.size,
       convertedSize: blob.size,
-      format: `${fmtLabel} · FFmpeg.wasm`,
+      format: `${fmtLabel} · FFmpeg.wasm${ffHasMT() ? " MT" : ""}`,
     };
   } finally {
-    await ff.deleteFile(inN).catch(() => {});
+    await mounted.cleanup();
     // outN may not exist if exec threw before writing it — deleteFile
     // failures are already swallowed above per-file, this just covers the
     // success path's output file too.

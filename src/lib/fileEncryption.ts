@@ -25,6 +25,11 @@ export async function encryptFileAesGcm(
   }
 
   const salt = crypto.getRandomValues(new Uint8Array(16));
+  // Guard salt[0] against 'S' (0x53) so a 4-byte CZ25 header + salt never
+  // superficially begins with the 5-byte "CZ25S" streaming magic prefix.
+  while (salt[0] === 0x53) {
+    crypto.getRandomValues(salt.subarray(0, 1));
+  }
   const iv = crypto.getRandomValues(new Uint8Array(12));
 
   const keyMaterial = await crypto.subtle.importKey(
@@ -118,4 +123,257 @@ export async function decryptFileAesGcm(
   } catch {
     throw new Error("Decryption failed: incorrect password or corrupted ciphertext.");
   }
+}
+
+const STREAM_MAGIC = new TextEncoder().encode("CZ25S");
+const STREAM_HEADER_BYTES = 5 + 1 + 2 + 16 + 12; // 36 bytes
+export const DEFAULT_VAULT_CHUNK_BYTES = 4 * 1024 * 1024;
+
+function deriveChunkIv(baseIv: Uint8Array, chunkIndex: number): Uint8Array {
+  const iv = new Uint8Array(baseIv);
+  const dv = new DataView(iv.buffer, iv.byteOffset, iv.byteLength);
+  const tail = dv.getUint32(8, false);
+  dv.setUint32(8, (tail ^ (chunkIndex >>> 0)) >>> 0, false);
+  return iv;
+}
+
+function buildChunkAad(chunkIndex: number, isFinal: boolean): Uint8Array {
+  const aad = new Uint8Array(5);
+  const dv = new DataView(aad.buffer);
+  dv.setUint32(0, chunkIndex >>> 0, false);
+  aad[4] = isFinal ? 1 : 0;
+  return aad;
+}
+
+async function deriveAes256Key(
+  passphrase: string,
+  salt: Uint8Array,
+  usage: "encrypt" | "decrypt",
+): Promise<CryptoKey> {
+  const keyMaterial = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(passphrase),
+    { name: "PBKDF2" },
+    false,
+    ["deriveKey"],
+  );
+  return await crypto.subtle.deriveKey(
+    {
+      name: "PBKDF2",
+      salt: salt as BufferSource,
+      iterations: 100000,
+      hash: "SHA-256",
+    },
+    keyMaterial,
+    { name: "AES-GCM", length: 256 },
+    false,
+    [usage],
+  );
+}
+
+/**
+ * Stream-encrypt a large Blob/File using chunked AES-256-GCM (`CZ25S` format).
+ * Each chunk binds its sequence index and `isFinal` flag via GCM AAD so chunks
+ * cannot be reordered, dropped, or truncated.
+ */
+export async function encryptStreamAesGcm(
+  input: Blob,
+  passphrase: string,
+  opts: {
+    chunkSize?: number;
+    onProgress?: (ratio: number) => void;
+    sink?: (chunk: Uint8Array) => Promise<void>;
+  } = {},
+): Promise<Blob> {
+  if (!passphrase) {
+    throw new Error("Password cannot be empty.");
+  }
+  const chunkSize = Math.max(16, Math.floor(opts.chunkSize ?? DEFAULT_VAULT_CHUNK_BYTES));
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const baseIv = crypto.getRandomValues(new Uint8Array(12));
+  const key = await deriveAes256Key(passphrase, salt, "encrypt");
+
+  const header = new Uint8Array(STREAM_HEADER_BYTES);
+  header.set(STREAM_MAGIC, 0);
+  header[5] = 1; // version 1
+  header.set(salt, 8);
+  header.set(baseIv, 24);
+
+  const collected: BlobPart[] = [];
+  const emit = async (chunk: Uint8Array) => {
+    if (opts.sink) await opts.sink(chunk);
+    else collected.push(new Uint8Array(chunk));
+  };
+
+  await emit(header);
+
+  const total = input.size;
+  let offset = 0;
+  let chunkIndex = 0;
+
+  do {
+    const end = Math.min(total, offset + chunkSize);
+    const isFinal = end >= total;
+    const plain = new Uint8Array(await input.slice(offset, end).arrayBuffer());
+    const iv = deriveChunkIv(baseIv, chunkIndex);
+    const aad = buildChunkAad(chunkIndex, isFinal);
+    const cipherBuf = await crypto.subtle.encrypt(
+      { name: "AES-GCM", iv: iv as BufferSource, additionalData: aad as BufferSource },
+      key,
+      plain as BufferSource,
+    );
+    const cipherBytes = new Uint8Array(cipherBuf);
+    const frameHead = new Uint8Array(9);
+    const dv = new DataView(frameHead.buffer);
+    dv.setUint32(0, plain.byteLength >>> 0, false);
+    frameHead[4] = isFinal ? 1 : 0;
+    dv.setUint32(5, cipherBytes.byteLength >>> 0, false);
+
+    await emit(frameHead);
+    await emit(cipherBytes);
+
+    offset = end;
+    chunkIndex++;
+    if (total > 0) opts.onProgress?.(offset / total);
+  } while (offset < total);
+
+  opts.onProgress?.(1);
+  return new Blob(collected, { type: "application/octet-stream" });
+}
+
+export const CZ25_STREAM_MIN_BYTES = STREAM_HEADER_BYTES + 9 + 16;
+
+/**
+ * Inspect at least the first 8 header bytes to distinguish a chunked CZ25S stream
+ * (`['C','Z','2','5','S', version=1, 0x00, 0x00]`) from a legacy CZ25 buffer whose
+ * random salt byte at index 4 may happen to be 0x53 ('S').
+ */
+export function isCz25StreamHeader(headerBytes: Uint8Array, totalSize?: number): boolean {
+  if (headerBytes.length < 8) return false;
+  if (
+    headerBytes[0] !== 0x43 ||
+    headerBytes[1] !== 0x5a ||
+    headerBytes[2] !== 0x32 ||
+    headerBytes[3] !== 0x35 ||
+    headerBytes[4] !== 0x53
+  ) {
+    return false;
+  }
+  const matchesReserved = headerBytes[5] === 1 && headerBytes[6] === 0 && headerBytes[7] === 0;
+  if (!matchesReserved) return false;
+  if (totalSize !== undefined && totalSize < CZ25_STREAM_MIN_BYTES) return false;
+  return true;
+}
+
+/**
+ * Stream-decrypt either a legacy `CZ25` payload or a chunked `CZ25S` payload.
+ */
+export async function decryptStreamAesGcm(
+  input: Blob,
+  passphrase: string,
+  opts: {
+    onProgress?: (ratio: number) => void;
+    sink?: (chunk: Uint8Array) => Promise<void>;
+  } = {},
+): Promise<Blob> {
+  if (!passphrase) {
+    throw new Error("Password cannot be empty.");
+  }
+  if (input.size < 4) {
+    throw new Error("Invalid encrypted payload: file is too small or truncated.");
+  }
+
+  const headBytes = new Uint8Array(await input.slice(0, Math.min(8, input.size)).arrayBuffer());
+  const headMagic = new TextDecoder().decode(headBytes.subarray(0, 4));
+  if (headMagic === "CZ25" && !isCz25StreamHeader(headBytes, input.size)) {
+    const full = new Uint8Array(await input.arrayBuffer());
+    const plain = await decryptFileAesGcm(full, passphrase);
+    if (opts.sink) await opts.sink(plain);
+    opts.onProgress?.(1);
+    return new Blob([new Uint8Array(plain)], { type: "application/octet-stream" });
+  }
+
+  if (
+    headBytes.length < 5 ||
+    new TextDecoder().decode(headBytes.subarray(0, 5)) !== "CZ25S" ||
+    input.size < STREAM_HEADER_BYTES + 9
+  ) {
+    throw new Error("Invalid file header: not a CompressZ AES-256 encrypted payload.");
+  }
+
+  const header = new Uint8Array(await input.slice(0, STREAM_HEADER_BYTES).arrayBuffer());
+  const version = header[5];
+  if (version !== 1) {
+    throw new Error(`Unsupported CZ25S stream version ${version}.`);
+  }
+  const salt = header.subarray(8, 24);
+  const baseIv = header.subarray(24, 36);
+  const key = await deriveAes256Key(passphrase, salt, "decrypt");
+
+  const collected: BlobPart[] = [];
+  const emit = async (chunk: Uint8Array) => {
+    if (opts.sink) await opts.sink(chunk);
+    else collected.push(new Uint8Array(chunk));
+  };
+
+  let offset = STREAM_HEADER_BYTES;
+  let chunkIndex = 0;
+  let sawFinal = false;
+
+  while (offset < input.size) {
+    if (offset + 9 > input.size) {
+      throw new Error("Decryption failed: truncated encrypted chunk header.");
+    }
+    const frameHead = new Uint8Array(await input.slice(offset, offset + 9).arrayBuffer());
+    const dv = new DataView(frameHead.buffer);
+    const plainLen = dv.getUint32(0, false);
+    const isFinalFlag = frameHead[4];
+    const cipherLen = dv.getUint32(5, false);
+    offset += 9;
+
+    if (cipherLen < 16 || offset + cipherLen > input.size || cipherLen > 64 * 1024 * 1024) {
+      throw new Error("Decryption failed: corrupted encrypted chunk length.");
+    }
+    const cipherBytes = new Uint8Array(
+      await input.slice(offset, offset + cipherLen).arrayBuffer(),
+    );
+    offset += cipherLen;
+
+    const isFinal = isFinalFlag === 1;
+    const iv = deriveChunkIv(baseIv, chunkIndex);
+    const aad = buildChunkAad(chunkIndex, isFinal);
+    let plainBuf: ArrayBuffer;
+    try {
+      plainBuf = await crypto.subtle.decrypt(
+        { name: "AES-GCM", iv: iv as BufferSource, additionalData: aad as BufferSource },
+        key,
+        cipherBytes as BufferSource,
+      );
+    } catch {
+      throw new Error("Decryption failed: incorrect password or corrupted ciphertext.");
+    }
+
+    if (plainBuf.byteLength !== plainLen) {
+      throw new Error("Decryption failed: chunk length mismatch.");
+    }
+
+    await emit(new Uint8Array(plainBuf));
+    chunkIndex++;
+    opts.onProgress?.(offset / input.size);
+
+    if (isFinal) {
+      sawFinal = true;
+      if (offset !== input.size) {
+        throw new Error("Decryption failed: unexpected trailing data after final chunk.");
+      }
+      break;
+    }
+  }
+
+  if (!sawFinal) {
+    throw new Error("Decryption failed: encrypted stream was truncated before the final chunk.");
+  }
+
+  opts.onProgress?.(1);
+  return new Blob(collected, { type: "application/octet-stream" });
 }

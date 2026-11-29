@@ -182,6 +182,52 @@ export function writeTar(entries: TarEntry[]): Uint8Array {
 }
 
 /**
+ * Streams multiple Blob/File entries as a POSIX UStar TAR archive to `sink`
+ * in 1 MiB slices, keeping memory O(chunk) regardless of total archive size.
+ */
+export async function streamTar(
+  items: Array<{ name: string; file: Blob; mtime?: number }>,
+  sink: (chunk: Uint8Array) => Promise<void>,
+  opts: { chunkSize?: number; onProgress?: (ratio: number) => void } = {},
+): Promise<number> {
+  const chunkSize = opts.chunkSize ?? 1024 * 1024;
+  const totalInputBytes = items.reduce((sum, it) => sum + it.file.size, 0);
+  let processed = 0;
+  let written = 0;
+
+  for (const item of items) {
+    const cleanName = sanitizeTarPath(item.name);
+    const header = createUstarHeader(cleanName, item.file.size, item.mtime);
+    await sink(header);
+    written += 512;
+
+    for (let off = 0; off < item.file.size; off += chunkSize) {
+      const slice = item.file.slice(off, Math.min(item.file.size, off + chunkSize));
+      const chunk = new Uint8Array(await slice.arrayBuffer());
+      await sink(chunk);
+      written += chunk.byteLength;
+      processed += chunk.byteLength;
+      if (totalInputBytes > 0) {
+        opts.onProgress?.(Math.min(0.98, processed / totalInputBytes));
+      }
+    }
+
+    const remainder = item.file.size % 512;
+    if (remainder > 0) {
+      const pad = new Uint8Array(512 - remainder);
+      await sink(pad);
+      written += pad.byteLength;
+    }
+  }
+
+  const terminator = new Uint8Array(1024);
+  await sink(terminator);
+  written += 1024;
+  opts.onProgress?.(1);
+  return written;
+}
+
+/**
  * Unpacks a POSIX UStar tar byte array into entries.
  *
  * Entry sizes are validated before they reach the offset math: a negative or

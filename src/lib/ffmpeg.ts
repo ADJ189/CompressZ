@@ -2,13 +2,12 @@
 // Uses multithreaded core when SharedArrayBuffer is available (requires COOP/COEP headers).
 
 import { EngineError, cleanLogLines, engineFailure, toErrorMessage } from "./engineError";
+import { resolveExecutionProfile } from "./settings";
 
 const FFMPEG_PKG = "https://esm.sh/@ffmpeg/ffmpeg@0.12.10";
 const FFMPEG_UTIL = "https://esm.sh/@ffmpeg/util@0.12.2";
-// The single-threaded core is self-contained and loads reliably via blob URLs.
-// Multi-threaded core-mt requires self-hosted worker files due to browser
-// cross-origin blob import restrictions, so CORE_ST is used for the web build.
 const CORE_ST = "https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.6/dist/esm";
+const CORE_MT = "https://cdn.jsdelivr.net/npm/@ffmpeg/core-mt@0.12.6/dist/esm";
 
 // `@ffmpeg/ffmpeg` spawns its own module Worker from
 // `new URL("./worker.js", import.meta.url)`. Inside the esm.sh bundle that
@@ -62,6 +61,7 @@ async function classWorkerURL(): Promise<string> {
 
 let _instance: unknown = null;
 let _loading: Promise<unknown> | null = null;
+let _hasMT = false;
 
 export async function getFFmpeg(): Promise<unknown> {
   if (_instance) return _instance;
@@ -77,31 +77,67 @@ export async function getFFmpeg(): Promise<unknown> {
       const ff = new FFmpeg();
       const workerBlob = await classWorkerURL();
 
-      const coreURLs: string[] = [];
-      try {
-        // Wait for both creations to settle so a late success is also cleaned up.
-        const urls = await Promise.allSettled([
-          toBlobURL(`${CORE_ST}/ffmpeg-core.js`, "text/javascript"),
-          toBlobURL(`${CORE_ST}/ffmpeg-core.wasm`, "application/wasm"),
-        ]);
-        for (const result of urls) {
-          if (result.status === "fulfilled") coreURLs.push(result.value);
-        }
-        for (const result of urls) {
-          if (result.status === "rejected") throw result.reason;
-        }
-        let timer: ReturnType<typeof setTimeout> | undefined;
+      const tryLoadCore = async (multiThread: boolean): Promise<boolean> => {
+        const coreURLs: string[] = [];
         try {
-          await Promise.race([
-            ff.load({ classWorkerURL: workerBlob, coreURL: coreURLs[0], wasmURL: coreURLs[1] }),
-            new Promise<never>((_, reject) => {
-              // Allow slower devices time to compile the WASM core. Worker
-              // startup errors can leave the wrapper's load promise pending.
-              timer = setTimeout(() => reject(new EngineError("FFmpeg initialization timed out", "ffmpeg")), 120_000);
-            }),
-          ]);
+          const base = multiThread ? CORE_MT : CORE_ST;
+          const fetches = [
+            toBlobURL(`${base}/ffmpeg-core.js`, "text/javascript"),
+            toBlobURL(`${base}/ffmpeg-core.wasm`, "application/wasm"),
+            ...(multiThread
+              ? [toBlobURL(`${base}/ffmpeg-core.worker.js`, "text/javascript")]
+              : []),
+          ];
+          const urls = await Promise.allSettled(fetches);
+          for (const result of urls) {
+            if (result.status === "fulfilled") coreURLs.push(result.value);
+          }
+          for (const result of urls) {
+            if (result.status === "rejected") throw result.reason;
+          }
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          try {
+            await Promise.race([
+              ff.load({
+                classWorkerURL: workerBlob,
+                coreURL: coreURLs[0],
+                wasmURL: coreURLs[1],
+                ...(multiThread && coreURLs[2] ? { workerURL: coreURLs[2] } : {}),
+              }),
+              new Promise<never>((_, reject) => {
+                timer = setTimeout(
+                  () => reject(new EngineError("FFmpeg initialization timed out", "ffmpeg")),
+                  120_000,
+                );
+              }),
+            ]);
+          } finally {
+            clearTimeout(timer);
+          }
+          return true;
         } finally {
-          clearTimeout(timer);
+          for (const url of coreURLs) URL.revokeObjectURL(url);
+        }
+      };
+
+      const wantMT =
+        typeof crossOriginIsolated !== "undefined" &&
+        crossOriginIsolated &&
+        resolveExecutionProfile().ffmpegThreaded;
+
+      try {
+        if (wantMT) {
+          try {
+            await tryLoadCore(true);
+            _hasMT = true;
+          } catch (mtErr) {
+            console.warn("[ffmpeg] core-mt failed, falling back to single-threaded core:", mtErr);
+            await tryLoadCore(false);
+            _hasMT = false;
+          }
+        } else {
+          await tryLoadCore(false);
+          _hasMT = false;
         }
       } catch (error) {
         ff.terminate();
@@ -111,16 +147,12 @@ export async function getFFmpeg(): Promise<unknown> {
           "ffmpeg",
         );
       } finally {
-        for (const url of coreURLs) URL.revokeObjectURL(url);
         URL.revokeObjectURL(workerBlob);
       }
 
       _instance = ff;
       return ff;
     } finally {
-      // Always release the lock — on success this is a no-op (guarded by
-      // _instance above), but on failure it lets the *next* call retry
-      // instead of permanently replaying a cached rejected promise.
       _loading = null;
     }
   })();
@@ -215,8 +247,57 @@ export async function ffFetch(file: File | Blob | string): Promise<Uint8Array> {
   return fetchFile(file);
 }
 
+/**
+ * Mount a File via FFmpeg WORKERFS when available so inputs are read directly
+ * via `File.slice()` without duplicating the whole file into Emscripten MEMFS.
+ * Falls back transparently to `ffFetch` + `writeFile` when `mount` is absent.
+ */
+export async function ffMountInput(
+  ff: any,
+  file: File,
+  fallbackPrefix = "in",
+  minWorkerFsBytes = 0,
+): Promise<{ inputPath: string; cleanup: () => Promise<void> }> {
+  if (
+    file.size >= minWorkerFsBytes &&
+    typeof ff?.createDir === "function" &&
+    typeof ff?.mount === "function" &&
+    typeof ff?.unmount === "function"
+  ) {
+    const mountDir = `/work_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    try {
+      await ff.createDir(mountDir);
+      await ff.mount("WORKERFS", { files: [file] }, mountDir);
+      return {
+        inputPath: `${mountDir}/${file.name}`,
+        cleanup: async () => {
+          await ff.unmount(mountDir).catch(() => {});
+          if (typeof ff.deleteDir === "function") {
+            await ff.deleteDir(mountDir).catch(() => {});
+          }
+        },
+      };
+    } catch {
+      await ff.unmount(mountDir).catch(() => {});
+      if (typeof ff.deleteDir === "function") {
+        await ff.deleteDir(mountDir).catch(() => {});
+      }
+    }
+  }
+
+  const ext = file.name.match(/\.[^.]+$/)?.[0] ?? ".bin";
+  const fallbackName = `${fallbackPrefix}${ext}`;
+  await ff.writeFile(fallbackName, await ffFetch(file));
+  return {
+    inputPath: fallbackName,
+    cleanup: async () => {
+      await ff.deleteFile(fallbackName).catch(() => {});
+    },
+  };
+}
+
 export function ffHasMT(): boolean {
-  return false;
+  return _hasMT;
 }
 
 // ── Progress handler management ────────────────────────────────

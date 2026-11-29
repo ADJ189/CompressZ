@@ -58,6 +58,7 @@ export interface BrowserProfile {
     ocrRecommendedEngine: "tesseract" | "paddle";
     ocrMaxRenderDpi: number;
     pdfMaxRenderScale: number;
+    maxSevenZipDictMB: number;
   };
   ui: {
     chromeStyle: "crisp-layered" | "vibrancy-glass" | "gecko-vibrant";
@@ -114,6 +115,7 @@ export const BROWSER_PROFILES: Record<BrowserProfileId, BrowserProfile> = {
       ocrRecommendedEngine: "tesseract",
       ocrMaxRenderDpi: 200,
       pdfMaxRenderScale: 3.0,
+      maxSevenZipDictMB: 32,
     },
     ui: {
       chromeStyle: "crisp-layered",
@@ -158,6 +160,7 @@ export const BROWSER_PROFILES: Record<BrowserProfileId, BrowserProfile> = {
       ocrRecommendedEngine: "tesseract",
       ocrMaxRenderDpi: 150,
       pdfMaxRenderScale: 2.0,
+      maxSevenZipDictMB: 16,
     },
     ui: {
       chromeStyle: "crisp-layered",
@@ -202,6 +205,7 @@ export const BROWSER_PROFILES: Record<BrowserProfileId, BrowserProfile> = {
       ocrRecommendedEngine: "tesseract",
       ocrMaxRenderDpi: 200,
       pdfMaxRenderScale: 2.5,
+      maxSevenZipDictMB: 32,
     },
     ui: {
       chromeStyle: "vibrancy-glass",
@@ -242,6 +246,7 @@ export const BROWSER_PROFILES: Record<BrowserProfileId, BrowserProfile> = {
       ocrRecommendedEngine: "tesseract",
       ocrMaxRenderDpi: 150,
       pdfMaxRenderScale: 1.5,
+      maxSevenZipDictMB: 16,
     },
     ui: {
       chromeStyle: "vibrancy-glass",
@@ -286,6 +291,7 @@ export const BROWSER_PROFILES: Record<BrowserProfileId, BrowserProfile> = {
       ocrRecommendedEngine: "tesseract",
       ocrMaxRenderDpi: 200,
       pdfMaxRenderScale: 2.5,
+      maxSevenZipDictMB: 32,
     },
     ui: {
       chromeStyle: "gecko-vibrant",
@@ -330,6 +336,7 @@ export const BROWSER_PROFILES: Record<BrowserProfileId, BrowserProfile> = {
       ocrRecommendedEngine: "tesseract",
       ocrMaxRenderDpi: 150,
       pdfMaxRenderScale: 1.5,
+      maxSevenZipDictMB: 16,
     },
     ui: {
       chromeStyle: "gecko-vibrant",
@@ -465,6 +472,31 @@ export function supportsWasmSimd(): boolean {
     _wasmSimdSupport = false;
   }
   return _wasmSimdSupport;
+}
+
+let _wasm64Support: boolean | null = null;
+
+/**
+ * Probe WebAssembly Memory64 (`index: "i64"`) support. Available on modern
+ * desktop Chromium/Firefox; false on WebKit and older mobile engines.
+ */
+export function supportsWasm64(): boolean {
+  if (_wasm64Support !== null) return _wasm64Support;
+  if (typeof WebAssembly === "undefined" || typeof WebAssembly.Memory !== "function") {
+    _wasm64Support = false;
+    return false;
+  }
+  try {
+    new WebAssembly.Memory({
+      initial: 1n as unknown as number,
+      maximum: 1n as unknown as number,
+      index: "i64",
+    } as WebAssembly.MemoryDescriptor);
+    _wasm64Support = true;
+  } catch {
+    _wasm64Support = false;
+  }
+  return _wasm64Support;
 }
 
 /**
