@@ -15,7 +15,7 @@ This document specifies the technical architecture, operational boundaries, and 
 | **Office Conversion** | Two-way conversions (PDF ↔ Word, Excel, PPTX) | Native OOXML streaming, LibreOffice WASM | Web Worker / Isolated WASM | 1.0 GiB per task |
 | **OCR Engine** | Printed text extraction, CJK character recognition, handwriting | Tesseract.js, PaddleOCR ONNX, Transformers.js | Web Worker / WebGPU | 1.0 GiB per task |
 | **Archive Engine** | Multi-file packaging, ZIP (Zip64), `.7z`, TAR & GZIP extraction | Native `CompressionStream`/`DecompressionStream`, `zip.ts` (Zip64), `tar.ts`, lazy CDN `7z-wasm` | Worker (`sevenZipWorker.ts`) / OPFS stream | Zip64 >4 GiB (`streamZip`); `.7z` 128–256 MB capped |
-| **Vault Engine** | Zero-knowledge file encryption/decryption (`CZ25` / chunked `CZ25S`) | WebCrypto AES-256-GCM + PBKDF2-SHA256 | Main thread async hardware crypto | 4 MiB chunks via `showSaveFilePicker` |
+| **Vault Engine** | Zero-knowledge file encryption/decryption (`CZ25` / chunked `CZ25S`) | WebCrypto AES-256-GCM + PBKDF2-SHA256 | Main thread async WebCrypto | 4 MiB chunks via `showSaveFilePicker` |
 
 ---
 
