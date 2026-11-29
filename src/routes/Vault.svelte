@@ -32,7 +32,8 @@
     { id: "tools/vault", name: "Encrypted Vault", icon: "security", desc: "AES-256-GCM lock" },
   ];
 
-  // Files above 16 MiB switch automatically to CZ25S 4 MiB chunked streaming.
+  // Encryption switches to CZ25S 4 MiB chunked streaming above 16 MiB; CZ25S files always
+  // decrypt in chunks, while 16 MiB also controls staged disk output for legacy CZ25 files.
   const STREAMING_THRESHOLD = 16 * 1024 * 1024;
 
   let mode = $state<"encrypt" | "decrypt">("encrypt");
@@ -55,6 +56,11 @@
     cleanup?: () => Promise<void>;
   } | null>(null);
 
+  let inspectSeq = 0;
+  let activeRunId = 0;
+  let encryptTabEl = $state<HTMLButtonElement | undefined>(undefined);
+  let decryptTabEl = $state<HTMLButtonElement | undefined>(undefined);
+
   function clearResultInfo() {
     const prevCleanup = resultInfo?.cleanup;
     resultInfo = null;
@@ -64,20 +70,56 @@
   }
 
   onDestroy(() => {
+    inspectSeq++;
+    activeRunId++;
     clearResultInfo();
   });
 
+  function selectMode(next: "encrypt" | "decrypt", focusTab = false) {
+    if (isBusy) return;
+    inspectSeq++;
+    mode = next;
+    errorMsg = null;
+    clearResultInfo();
+    if (focusTab) {
+      (next === "encrypt" ? encryptTabEl : decryptTabEl)?.focus();
+    }
+  }
+
+  function handleTabKeydown(e: KeyboardEvent) {
+    if (isBusy) return;
+    if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+      e.preventDefault();
+      selectMode(mode === "encrypt" ? "decrypt" : "encrypt", true);
+    } else if (e.key === "Home") {
+      e.preventDefault();
+      selectMode("encrypt", true);
+    } else if (e.key === "End") {
+      e.preventDefault();
+      selectMode("decrypt", true);
+    }
+  }
+
   async function inspectAndSelect(file: File) {
+    if (isBusy) return;
+    const mySeq = ++inspectSeq;
+    const modeAtStart = mode;
     targetFile = file;
     errorMsg = null;
     clearResultInfo();
     try {
       const head = new Uint8Array(await file.slice(0, 5).arrayBuffer());
+      if (mySeq !== inspectSeq || targetFile !== file || mode !== modeAtStart || isBusy) {
+        return;
+      }
       const magic = new TextDecoder().decode(head);
       if (magic.startsWith("CZ25") || file.name.toLowerCase().endsWith(".cz25")) {
         mode = "decrypt";
       }
     } catch {
+      if (mySeq !== inspectSeq || targetFile !== file || mode !== modeAtStart || isBusy) {
+        return;
+      }
       if (file.name.toLowerCase().endsWith(".cz25")) {
         mode = "decrypt";
       }
@@ -85,9 +127,13 @@
   }
 
   function applyStaged() {
+    if (isBusy) return;
     if (typeof window !== "undefined") {
       const qMode = new URLSearchParams(window.location.search).get("mode");
-      if (qMode === "decrypt" || qMode === "encrypt") mode = qMode;
+      if (qMode === "decrypt" || qMode === "encrypt") {
+        inspectSeq++;
+        mode = qMode;
+      }
     }
     const staged = consumeStagedUniversalFile("tools/vault");
     if (staged?.file) {
@@ -134,6 +180,7 @@
       return;
     }
 
+    const opId = ++activeRunId;
     isBusy = true;
     progress = 0.05;
     statusMessage =
@@ -141,6 +188,7 @@
     errorMsg = null;
     clearResultInfo();
 
+    const isCurrentOp = () => opId === activeRunId;
     let releaseWake: () => Promise<void> = async () => {};
     try {
       if (snapshotMode === "encrypt") {
@@ -150,13 +198,7 @@
         // Open save picker immediately on user click before awaiting wake lock or scheduler admission.
         let preOpenedPicker: SavePickerHandle | null = null;
         if (useChunkedStream) {
-          try {
-            preOpenedPicker = await tryOpenSaveFilePicker(outName);
-          } catch (err) {
-            if ((err as { name?: string })?.name === "AbortError") {
-              return;
-            }
-          }
+          preOpenedPicker = await tryOpenSaveFilePicker(outName);
         }
 
         releaseWake = await acquireWakeLock();
@@ -168,6 +210,7 @@
               await writeProducerToPickerHandle(picker, async (writeChunk) => {
                 await encryptStreamAesGcm(snapshotFile, snapshotPassphrase, {
                   onProgress: (r) => {
+                    if (!isCurrentOp()) return;
                     progress = r;
                     statusMessage = `Encrypting chunks (${Math.round(r * 100)}%)...`;
                   },
@@ -175,6 +218,7 @@
                 });
               }),
           );
+          if (!isCurrentOp()) return;
           resultInfo = {
             filename: outName,
             bytes: bytesWritten,
@@ -189,6 +233,7 @@
               await stageProducerToTempBlob(async (writeChunk) => {
                 await encryptStreamAesGcm(snapshotFile, snapshotPassphrase, {
                   onProgress: (r) => {
+                    if (!isCurrentOp()) return;
                     progress = r;
                     statusMessage = `Encrypting chunks (${Math.round(r * 100)}%)...`;
                   },
@@ -196,6 +241,10 @@
                 });
               }, "application/octet-stream"),
           );
+          if (!isCurrentOp()) {
+            await staged.cleanup().catch(() => {});
+            return;
+          }
           resultInfo = {
             filename: outName,
             bytes: staged.bytes,
@@ -210,13 +259,16 @@
             { kind: "vault", label: outName, bytes: snapshotFile.size },
             async () => {
               const raw = new Uint8Array(await snapshotFile.arrayBuffer());
-              progress = 0.35;
-              statusMessage = "Encrypting with AES-256-GCM...";
+              if (isCurrentOp()) {
+                progress = 0.35;
+                statusMessage = "Encrypting with AES-256-GCM...";
+              }
               const cipher = await encryptFileAesGcm(raw, snapshotPassphrase);
-              progress = 1;
+              if (isCurrentOp()) progress = 1;
               return new Blob([cipher as unknown as BlobPart], { type: "application/octet-stream" });
             },
           );
+          if (!isCurrentOp()) return;
           resultInfo = {
             filename: outName,
             bytes: outBlob.size,
@@ -242,6 +294,7 @@
               await stageProducerToTempBlob(async (writeChunk) => {
                 await decryptStreamAesGcm(snapshotFile, snapshotPassphrase, {
                   onProgress: (r) => {
+                    if (!isCurrentOp()) return;
                     progress = r;
                     statusMessage = `Decrypting & authenticating (${Math.round(r * 100)}%)...`;
                   },
@@ -249,6 +302,10 @@
                 });
               }, "application/octet-stream"),
           );
+          if (!isCurrentOp()) {
+            await staged.cleanup().catch(() => {});
+            return;
+          }
           resultInfo = {
             filename: outName,
             bytes: staged.bytes,
@@ -263,13 +320,16 @@
             { kind: "vault", label: outName, bytes: snapshotFile.size },
             async () => {
               const raw = new Uint8Array(await snapshotFile.arrayBuffer());
-              progress = 0.4;
-              statusMessage = "Authenticating & decrypting...";
+              if (isCurrentOp()) {
+                progress = 0.4;
+                statusMessage = "Authenticating & decrypting...";
+              }
               const plain = await decryptFileAesGcm(raw, snapshotPassphrase);
-              progress = 1;
+              if (isCurrentOp()) progress = 1;
               return new Blob([plain as unknown as BlobPart], { type: "application/octet-stream" });
             },
           );
+          if (!isCurrentOp()) return;
           resultInfo = {
             filename: outName,
             bytes: outBlob.size,
@@ -280,6 +340,10 @@
         }
       }
     } catch (err) {
+      if ((err as { name?: string })?.name === "AbortError") {
+        return;
+      }
+      if (!isCurrentOp()) return;
       const failure = entryError(err, "Vault operation failed");
       errorMsg = failure.error;
       toast(failure.error, "error", undefined, { log: failure.errorLog });
@@ -318,33 +382,43 @@
 
   <div class="cz-vault-mode-bar" role="tablist" aria-label="Vault mode">
     <button
+      bind:this={encryptTabEl}
+      id="vault-tab-encrypt"
       type="button"
       role="tab"
       aria-selected={mode === "encrypt"}
+      aria-controls="vault-panel"
+      tabindex={mode === "encrypt" ? 0 : -1}
+      disabled={isBusy}
       class="cz-seg-btn {mode === 'encrypt' ? 'is-active' : ''}"
-      onclick={() => {
-        mode = "encrypt";
-        errorMsg = null;
-        clearResultInfo();
-      }}
+      onclick={() => selectMode("encrypt")}
+      onkeydown={handleTabKeydown}
     >
       Encrypt (.cz25)
     </button>
     <button
+      bind:this={decryptTabEl}
+      id="vault-tab-decrypt"
       type="button"
       role="tab"
       aria-selected={mode === "decrypt"}
+      aria-controls="vault-panel"
+      tabindex={mode === "decrypt" ? 0 : -1}
+      disabled={isBusy}
       class="cz-seg-btn {mode === 'decrypt' ? 'is-active' : ''}"
-      onclick={() => {
-        mode = "decrypt";
-        errorMsg = null;
-        clearResultInfo();
-      }}
+      onclick={() => selectMode("decrypt")}
+      onkeydown={handleTabKeydown}
     >
       Decrypt (.cz25)
     </button>
   </div>
 
+  <div
+    id="vault-panel"
+    role="tabpanel"
+    aria-labelledby={mode === "encrypt" ? "vault-tab-encrypt" : "vault-tab-decrypt"}
+    class="cz-vault-tabpanel"
+  >
   <div class="cz-tool-settings-bar">
     <div class="cz-setting-item">
       <label class="cz-setting-label" for="vault-pw">Passphrase</label>
@@ -382,8 +456,8 @@
     {/if}
 
     <label class="cz-checkbox-label">
-      <input type="checkbox" bind:checked={forceStreamToDisk} />
-      <span>Stream chunked cipher directly to disk (for &gt;16 MB files)</span>
+      <input type="checkbox" bind:checked={forceStreamToDisk} disabled={isBusy} />
+      <span>Stream encryption &amp; output saving to disk (auto &gt;16 MiB; CZ25S always decrypts in chunks)</span>
     </label>
   </div>
 
@@ -391,11 +465,11 @@
     accept={mode === "decrypt" ? ".cz25,*/*" : "*/*"}
     icon={mode === "encrypt" ? "🔒" : "🔓"}
     title={mode === "encrypt" ? "Drop any file to lock with AES-256-GCM" : "Drop a .cz25 vault file to unlock"}
-    subtitle="Files larger than 16 MiB stream in authenticated 4 MiB CZ25S chunks"
+    subtitle="Encryptions over 16 MiB switch to 4 MiB CZ25S chunks; CZ25S always decrypts in chunks (16 MiB controls staged saving for legacy files)"
     multiple={false}
     hasFiles={targetFile !== null}
     onFiles={(files) => {
-      if (files[0]) void inspectAndSelect(files[0]);
+      if (!isBusy && files[0]) void inspectAndSelect(files[0]);
     }}
   />
 
@@ -412,6 +486,8 @@
             class="cz-btn cz-btn-ghost cz-btn-sm"
             disabled={isBusy}
             onclick={() => {
+              if (isBusy) return;
+              inspectSeq++;
               targetFile = null;
               clearResultInfo();
               errorMsg = null;
@@ -477,6 +553,7 @@
       {/if}
     </div>
   {/if}
+  </div>
 </div>
 
 <style>
@@ -484,6 +561,11 @@
     max-width: 1060px;
     margin: 0 auto;
     padding: 2rem 1.5rem 4rem;
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+  }
+  .cz-vault-tabpanel {
     display: flex;
     flex-direction: column;
     gap: 1.25rem;

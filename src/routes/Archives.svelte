@@ -46,6 +46,7 @@
   let extractPassword = $state("");
   let showExtractPw = $state(false);
   let extractedItems = $state<ArchiveFile[]>([]);
+  let pendingConflicts = $state<File[]>([]);
 
   let isBusy = $state(false);
   let progress = $state(0);
@@ -101,23 +102,79 @@
     return unsub;
   });
 
+  function normalizeArchivePassword(raw: string): string | undefined {
+    return raw.trim().length > 0 ? raw : undefined;
+  }
+
+  function uniquePackFilename(name: string, existingNames: Set<string>): string {
+    if (!existingNames.has(name)) return name;
+    const dot = name.lastIndexOf(".");
+    const hasExt = dot > 0;
+    const stem = hasExt ? name.slice(0, dot) : name;
+    const ext = hasExt ? name.slice(dot) : "";
+    let n = 2;
+    while (existingNames.has(`${stem} (${n})${ext}`)) n++;
+    return `${stem} (${n})${ext}`;
+  }
+
+  function switchGzToTarGzIfNeeded(count: number) {
+    if (format === "gz" && count > 1) {
+      format = "tar.gz";
+      toast("Multiple files switched format from .gz to .tar.gz", "info");
+    }
+  }
+
   function addPackFiles(incoming: File[]) {
+    if (isBusy) return;
     errorMsg = null;
     packedOutput = null;
     const seen = new Set(packFiles.map((f) => `${f.name}:${f.size}`));
     const merged = [...packFiles];
+    const conflicts: File[] = [];
     for (const f of incoming) {
       const key = `${f.name}:${f.size}`;
       if (!seen.has(key)) {
         seen.add(key);
         merged.push(f);
+      } else {
+        conflicts.push(f);
       }
     }
     packFiles = merged;
-    if (format === "gz" && merged.length > 1) {
-      format = "tar.gz";
-      toast("Multiple files switched format from .gz to .tar.gz", "info");
+    if (conflicts.length > 0) {
+      pendingConflicts = [...pendingConflicts, ...conflicts];
     }
+    switchGzToTarGzIfNeeded(merged.length);
+  }
+
+  function resolvePackConflict(action: "rename" | "replace" | "skip") {
+    const conflict = pendingConflicts[0];
+    if (!conflict) return;
+    pendingConflicts = pendingConflicts.slice(1);
+    packedOutput = null;
+    if (action === "skip") return;
+
+    if (action === "replace") {
+      const idx = packFiles.findIndex(
+        (f) => f.name === conflict.name && f.size === conflict.size,
+      );
+      if (idx >= 0) {
+        packFiles = packFiles.map((f, i) => (i === idx ? conflict : f));
+      } else {
+        packFiles = [...packFiles, conflict];
+      }
+      return;
+    }
+
+    const existingNames = new Set(packFiles.map((f) => f.name));
+    const renamed = uniquePackFilename(conflict.name, existingNames);
+    const renamedFile = new File([conflict], renamed, {
+      type: conflict.type,
+      lastModified: conflict.lastModified,
+    });
+    const nextFiles = [...packFiles, renamedFile];
+    packFiles = nextFiles;
+    switchGzToTarGzIfNeeded(nextFiles.length);
   }
 
   function removePackFile(idx: number) {
@@ -157,33 +214,45 @@
 
   async function handlePack() {
     if (packFiles.length === 0 || isBusy) return;
-    if (format === "gz" && packFiles.length > 1) {
+    const selectedFormat = format;
+    const filesSnapshot = [...packFiles];
+    const totalBytesSnapshot = filesSnapshot.reduce((acc, f) => acc + f.size, 0);
+    const selectedBundleName = bundleName;
+    const selectedSevenZipPreset = sevenZipPreset;
+    const selectedSevenZipPassword = normalizeArchivePassword(sevenZipPassword);
+    const selectedStreamDirect = streamDirectToDisk;
+
+    if (selectedFormat === "gz" && filesSnapshot.length > 1) {
       errorMsg = "Gzip (.gz) holds a single file. Select TAR.GZ, ZIP, or 7-Zip for multiple files.";
       return;
     }
 
     isBusy = true;
     progress = 0.02;
-    statusMessage = `Preparing ${format.toUpperCase()} archive...`;
+    statusMessage = `Preparing ${selectedFormat.toUpperCase()} archive...`;
     errorMsg = null;
     warnings = [];
     packedOutput = null;
 
     const releaseWake = await acquireWakeLock();
     try {
-      const cleanBase = (bundleName.trim() || "archive").replace(/[^a-zA-Z0-9._-]+/g, "_");
+      const cleanBase = (selectedBundleName.trim() || "archive").replace(/[^a-zA-Z0-9._-]+/g, "_");
       const filename =
-        format === "gz" ? `${packFiles[0].name}.gz` : `${cleanBase}${outputExtFor(format)}`;
+        selectedFormat === "gz"
+          ? `${filesSnapshot[0].name}.gz`
+          : `${cleanBase}${outputExtFor(selectedFormat)}`;
+      const canStream =
+        selectedFormat === "zip" || selectedFormat === "tar" || selectedFormat === "tar.gz";
       const useStreaming =
-        supportsDiskStream &&
-        (streamDirectToDisk || totalPackBytes >= STREAMING_THRESHOLD_BYTES);
+        canStream &&
+        (selectedStreamDirect || totalBytesSnapshot >= STREAMING_THRESHOLD_BYTES);
 
-      if (useStreaming && (format === "zip" || format === "tar" || format === "tar.gz")) {
-        const streamFormat = format;
+      if (useStreaming && (selectedFormat === "zip" || selectedFormat === "tar" || selectedFormat === "tar.gz")) {
+        const streamFormat = selectedFormat;
         const result = await runScheduled(
-          { kind: "archive", label: filename, bytes: totalPackBytes },
+          { kind: "archive", label: filename, bytes: totalBytesSnapshot },
           async () => {
-            const items = packFiles.map((f) => ({ name: f.name, file: f }));
+            const items = filesSnapshot.map((f) => ({ name: f.name, file: f }));
             let totalOut = 0;
             const saved = await saveStreamOrBlob(
               filename,
@@ -205,7 +274,7 @@
 
         packedOutput = {
           filename,
-          uncompressedBytes: totalPackBytes,
+          uncompressedBytes: totalBytesSnapshot,
           compressedBytes: result.totalOut,
           blob: null,
           savedDirectly: true,
@@ -218,13 +287,13 @@
         );
       } else {
         const res = await runScheduled(
-          { kind: "archive", label: filename, bytes: totalPackBytes },
+          { kind: "archive", label: filename, bytes: totalBytesSnapshot },
           async () => {
             const entries: ArchiveFile[] = [];
-            for (let i = 0; i < packFiles.length; i++) {
-              const f = packFiles[i];
-              statusMessage = `Reading ${f.name} (${i + 1}/${packFiles.length})...`;
-              progress = ((i + 0.5) / packFiles.length) * 0.35;
+            for (let i = 0; i < filesSnapshot.length; i++) {
+              const f = filesSnapshot[i];
+              statusMessage = `Reading ${f.name} (${i + 1}/${filesSnapshot.length})...`;
+              progress = ((i + 0.5) / filesSnapshot.length) * 0.35;
               entries.push({
                 name: f.name,
                 data: new Uint8Array(await f.arrayBuffer()),
@@ -232,15 +301,15 @@
             }
             return await createArchive(
               entries,
-              format,
+              selectedFormat,
               cleanBase,
               (r, msg) => {
                 progress = 0.35 + r * 0.65;
                 statusMessage = msg;
               },
               {
-                sevenZipPreset,
-                password: sevenZipPassword.trim() || undefined,
+                sevenZipPreset: selectedSevenZipPreset,
+                password: selectedSevenZipPassword,
               },
             );
           },
@@ -274,6 +343,7 @@
   async function handleExtract() {
     const targetFile = extractFile;
     if (!targetFile || isBusy) return;
+    const selectedExtractPassword = normalizeArchivePassword(extractPassword);
 
     isBusy = true;
     progress = 0.05;
@@ -291,7 +361,7 @@
           progress = 0.25;
           statusMessage = `Extracting ${targetFile.name}...`;
           return await extractArchive(bytes, targetFile.name, {
-            password: extractPassword.trim() || undefined,
+            password: selectedExtractPassword,
             onProgress: (r, msg) => {
               progress = 0.25 + r * 0.75;
               statusMessage = msg;
@@ -382,7 +452,7 @@
     <div class="cz-tool-settings-bar">
       <div class="cz-setting-item">
         <label class="cz-setting-label" for="arch-fmt">Format</label>
-        <select id="arch-fmt" class="cz-select" bind:value={format}>
+        <select id="arch-fmt" class="cz-select" bind:value={format} disabled={isBusy}>
           <option value="zip">.zip (Universal / Zip64)</option>
           <option value="7z">.7z (7-Zip LZMA2 — lazy CDN WASM)</option>
           <option value="tar.gz">.tar.gz (POSIX Tar + Gzip)</option>
@@ -461,6 +531,42 @@
       onFiles={addPackFiles}
     />
 
+    {#if pendingConflicts.length > 0}
+      {@const nextConflict = pendingConflicts[0]}
+      <div class="cz-arch-conflict" role="alert">
+        <div class="cz-arch-conflict-copy">
+          <strong>File already queued:</strong>
+          <span>{nextConflict.name} ({formatBytes(nextConflict.size)}) matches a queued file name and size.</span>
+        </div>
+        <div class="cz-arch-actions">
+          <button
+            type="button"
+            class="cz-btn cz-btn-secondary cz-btn-sm"
+            disabled={isBusy}
+            onclick={() => resolvePackConflict("rename")}
+          >
+            Keep Both (Rename)
+          </button>
+          <button
+            type="button"
+            class="cz-btn cz-btn-primary cz-btn-sm"
+            disabled={isBusy}
+            onclick={() => resolvePackConflict("replace")}
+          >
+            Replace Existing
+          </button>
+          <button
+            type="button"
+            class="cz-btn cz-btn-ghost cz-btn-sm"
+            disabled={isBusy}
+            onclick={() => resolvePackConflict("skip")}
+          >
+            Skip
+          </button>
+        </div>
+      </div>
+    {/if}
+
     {#if packFiles.length > 0}
       <div class="cz-arch-panel">
         <div class="cz-arch-panel-head">
@@ -475,6 +581,7 @@
               disabled={isBusy}
               onclick={() => {
                 packFiles = [];
+                pendingConflicts = [];
                 packedOutput = null;
               }}
             >
@@ -719,7 +826,8 @@
     margin: 0;
   }
   .cz-arch-panel,
-  .cz-arch-result {
+  .cz-arch-result,
+  .cz-arch-conflict {
     border: 1px solid var(--border);
     border-radius: var(--r);
     background: var(--surface);
@@ -727,6 +835,19 @@
     display: flex;
     flex-direction: column;
     gap: 0.85rem;
+  }
+  .cz-arch-conflict {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    border-color: var(--brand);
+  }
+  .cz-arch-conflict-copy {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    font-size: 0.86rem;
   }
   .cz-arch-result {
     flex-direction: row;

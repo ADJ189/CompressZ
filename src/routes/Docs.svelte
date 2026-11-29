@@ -135,7 +135,7 @@
           <tr>
             <td><strong>Encrypted Vault</strong></td>
             <td>Heap limit if buffered whole</td>
-            <td>Unlimited via 4 MiB chunked CZ25S stream</td>
+            <td>Unlimited via 4 MiB chunked CZ25S stream when save picker or OPFS is available; in-memory fallback is heap-bound</td>
             <td>WebCrypto AES-256-GCM + PBKDF2-SHA256</td>
           </tr>
           <tr>
