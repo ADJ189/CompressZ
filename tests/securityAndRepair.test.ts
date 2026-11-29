@@ -34,6 +34,9 @@ import {
 import {
   encryptFileAesGcm,
   decryptFileAesGcm,
+  encryptStreamAesGcm,
+  decryptStreamAesGcm,
+  isCz25StreamHeader,
 } from "../src/lib/fileEncryption.ts";
 
 Deno.test("securityPdf: buildQpdfEncryptionArgs compiles AES-256 arguments and permission flags", () => {
@@ -100,6 +103,29 @@ Deno.test("fileEncryption: encryptFileAesGcm and decryptFileAesGcm round-trip co
 
   const decrypted = await decryptFileAesGcm(encrypted, password);
   assertEquals(new TextDecoder().decode(decrypted), plainText);
+});
+
+Deno.test("fileEncryption: encryptStreamAesGcm and decryptStreamAesGcm round-trip multi-chunk CZ25S and reject tampering", async () => {
+  const payloadText = "Chunked AES-256-GCM streaming vault payload! ".repeat(8);
+  const inputBlob = new Blob([payloadText]);
+  const password = "StreamVaultPassword#2026";
+
+  const encryptedBlob = await encryptStreamAesGcm(inputBlob, password, { chunkSize: 32 });
+  const encryptedBytes = new Uint8Array(await encryptedBlob.arrayBuffer());
+  assertEquals(new TextDecoder().decode(encryptedBytes.subarray(0, 5)), "CZ25S");
+
+  const decryptedBlob = await decryptStreamAesGcm(encryptedBlob, password);
+  assertEquals(await decryptedBlob.text(), payloadText);
+
+  // Truncated stream (missing final chunk) must reject cleanly
+  const truncatedBlob = new Blob([encryptedBytes.subarray(0, encryptedBytes.length - 12)]);
+  let truncErr = "";
+  try {
+    await decryptStreamAesGcm(truncatedBlob, password);
+  } catch (err) {
+    truncErr = String((err as Error).message);
+  }
+  assertEquals(/failed|truncated|corrupted/i.test(truncErr), true);
 });
 
 Deno.test("repairPdf: salvagePdfObjects locates objects and buildSyntheticXrefTrailer creates valid table", () => {
@@ -454,4 +480,29 @@ Deno.test("pdfTools: all document manipulation engines reject encrypted PDFs cle
   } finally {
     resetPdfLibForTesting();
   }
+});
+
+Deno.test("fileEncryption: legacy CZ25 header never emits salt[0]='S' and stream detector ignores salt[0]=0x53 collision", async () => {
+  const sample = new TextEncoder().encode("collision-regression-test");
+  for (let i = 0; i < 8; i++) {
+    const out = await encryptFileAesGcm(sample, "pass123");
+    assertEquals(out[4] !== 0x53, true, "encryptFileAesGcm salt[0] must not equal 'S'");
+  }
+  // Construct a legacy CZ25 buffer whose random salt[0] happens to be 0x53 ('S') and salt[1]=202
+  const salt = new Uint8Array(16).fill(7);
+  salt[0] = 0x53;
+  salt[1] = 202;
+  const iv = new Uint8Array(12).fill(3);
+  const keyMat = await crypto.subtle.importKey("raw", new TextEncoder().encode("pw"), { name: "PBKDF2" }, false, ["deriveKey"]);
+  const key = await crypto.subtle.deriveKey({ name: "PBKDF2", salt, iterations: 100000, hash: "SHA-256" }, keyMat, { name: "AES-GCM", length: 256 }, false, ["encrypt"]);
+  const cipher = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, sample));
+  const legacy = new Uint8Array(32 + cipher.length);
+  legacy.set(new TextEncoder().encode("CZ25"), 0);
+  legacy.set(salt, 4);
+  legacy.set(iv, 20);
+  legacy.set(cipher, 32);
+
+  assertEquals(isCz25StreamHeader(legacy.subarray(0, 8), legacy.length), false);
+  const decryptedBlob = await decryptStreamAesGcm(new Blob([legacy]), "pw");
+  assertEquals(new TextDecoder().decode(await decryptedBlob.arrayBuffer()), "collision-regression-test");
 });

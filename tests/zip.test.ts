@@ -1,5 +1,5 @@
 import { assert, assertEquals } from "./assert.ts";
-import { writeZip, readZip, sanitizeZipPath, estimateZipArchiveSize } from "../src/lib/zip.ts";
+import { writeZip, writeZip64, streamZip, readZip, sanitizeZipPath, estimateZipArchiveSize } from "../src/lib/zip.ts";
 
 Deno.test("zip: sanitizeZipPath strips directory traversal and leading slashes", () => {
   assertEquals(sanitizeZipPath("../secret.txt"), "secret.txt");
@@ -114,5 +114,56 @@ Deno.test("zip: writeZip rejects archive with 65535 or more entries to prevent 1
     message = String((err as Error)?.message || err);
   }
   assert(/65534 entries/i.test(message) || /65535 entries/i.test(message), `Expected 16-bit limit error, got: "${message}"`);
+});
+
+Deno.test("zip: writeZip64 and readZip round-trip Zip64 archives cleanly", async () => {
+  const payloadA = new TextEncoder().encode("Zip64 payload alpha");
+  const payloadB = new Uint8Array([10, 20, 30, 40, 50]);
+
+  const zip64Bytes = await writeZip64(
+    [
+      { name: "alpha.txt", data: payloadA },
+      { name: "dir/beta.bin", data: payloadB },
+    ],
+    { forceZip64: true },
+  );
+
+  // Verify Zip64 EOCD signature (0x06064b50) is present
+  const textLatin1 = new TextDecoder("latin1").decode(zip64Bytes);
+  assert(textLatin1.includes("PK\x06\x06"), "Missing Zip64 EOCD record");
+  assert(textLatin1.includes("PK\x06\x07"), "Missing Zip64 EOCD locator");
+
+  const parsed = await readZip(zip64Bytes.buffer as ArrayBuffer);
+  assertEquals(parsed.size, 2);
+  assertEquals(new TextDecoder().decode(parsed.get("alpha.txt")!), "Zip64 payload alpha");
+  assertEquals(Array.from(parsed.get("dir/beta.bin")!), [10, 20, 30, 40, 50]);
+});
+
+Deno.test("zip: streamZip emits valid ZIP readable by readZip", async () => {
+  const chunks: Uint8Array[] = [];
+  const res = await streamZip(
+    [
+      { name: "one.txt", file: new Blob(["Streamed One"]) },
+      { name: "sub/two.txt", file: new Blob(["Streamed Two"]) },
+    ],
+    async (c) => {
+      chunks.push(new Uint8Array(c));
+    },
+    { forceZip64: true },
+  );
+
+  assertEquals(res.entryCount, 2);
+  assertEquals(res.isZip64, true);
+
+  const combined = new Uint8Array(chunks.reduce((s, c) => s + c.length, 0));
+  let off = 0;
+  for (const c of chunks) {
+    combined.set(c, off);
+    off += c.length;
+  }
+
+  const parsed = await readZip(combined.buffer as ArrayBuffer);
+  assertEquals(new TextDecoder().decode(parsed.get("one.txt")!), "Streamed One");
+  assertEquals(new TextDecoder().decode(parsed.get("sub/two.txt")!), "Streamed Two");
 });
 
