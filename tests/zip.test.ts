@@ -167,3 +167,104 @@ Deno.test("zip: streamZip emits valid ZIP readable by readZip", async () => {
   assertEquals(new TextDecoder().decode(parsed.get("sub/two.txt")!), "Streamed Two");
 });
 
+Deno.test("zip: streamZip writes consistent Zip64 local headers and 24B data descriptors without relying on central directory", async () => {
+  const chunks: Uint8Array[] = [];
+  const sampleA = new TextEncoder().encode("Small Zip64 streaming payload A");
+  const sampleB = new Uint8Array([9, 8, 7, 6, 5, 4, 3, 2, 1]);
+
+  await streamZip(
+    [
+      { name: "alpha.txt", file: new Blob([sampleA]) },
+      { name: "nested/beta.bin", file: new Blob([sampleB]) },
+    ],
+    async (c) => {
+      chunks.push(new Uint8Array(c));
+    },
+    { forceZip64: true },
+  );
+
+  const bytes = new Uint8Array(chunks.reduce((s, c) => s + c.length, 0));
+  let pos = 0;
+  for (const c of chunks) {
+    bytes.set(c, pos);
+    pos += c.length;
+  }
+
+  // Independent sequential streaming parser reading ONLY local headers + inline data descriptors
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let cursor = 0;
+  const decoded = new Map<string, Uint8Array>();
+
+  while (cursor + 4 <= bytes.length && dv.getUint32(cursor, true) === 0x04034b50) {
+    const versionNeeded = dv.getUint16(cursor + 4, true);
+    const flags = dv.getUint16(cursor + 6, true);
+    const compSize32 = dv.getUint32(cursor + 18, true);
+    const uncompSize32 = dv.getUint32(cursor + 22, true);
+    const nameLen = dv.getUint16(cursor + 26, true);
+    const extraLen = dv.getUint16(cursor + 28, true);
+
+    assertEquals(versionNeeded, 45);
+    assertEquals((flags & 0x0008) !== 0, true);
+    assertEquals(compSize32, 0xffffffff);
+    assertEquals(uncompSize32, 0xffffffff);
+    assertEquals(extraLen >= 20, true);
+
+    const name = new TextDecoder().decode(bytes.subarray(cursor + 30, cursor + 30 + nameLen));
+    const extraOffset = cursor + 30 + nameLen;
+    let foundZip64Extra = false;
+    let exPos = 0;
+    while (exPos + 4 <= extraLen) {
+      const tag = dv.getUint16(extraOffset + exPos, true);
+      const sz = dv.getUint16(extraOffset + exPos + 2, true);
+      if (tag === 0x0001 && sz >= 16) foundZip64Extra = true;
+      exPos += 4 + sz;
+    }
+    assertEquals(foundZip64Extra, true, `Expected Zip64 extra field in local header for ${name}`);
+
+    const dataStart = extraOffset + extraLen;
+    // Locate the 24-byte Zip64 Data Descriptor following the deflate stream
+    let ddOffset = -1;
+    for (let scan = dataStart; scan + 24 <= bytes.length; scan++) {
+      if (dv.getUint32(scan, true) === 0x08074b50) {
+        const ddComp = Number(dv.getBigUint64(scan + 8, true));
+        if (scan - dataStart === ddComp) {
+          ddOffset = scan;
+          break;
+        }
+      }
+    }
+    assert(ddOffset >= dataStart, `Missing aligned 24-byte Zip64 Data Descriptor for ${name}`);
+
+    const ddCompSize = Number(dv.getBigUint64(ddOffset + 8, true));
+    const ddUncompSize = Number(dv.getBigUint64(ddOffset + 16, true));
+    const compressedSlice = bytes.subarray(dataStart, ddOffset);
+
+    const ds = new DecompressionStream("deflate-raw");
+    const writer = ds.writable.getWriter();
+    void writer.write(compressedSlice as unknown as BufferSource).then(() => writer.close());
+    const reader = ds.readable.getReader();
+    const outChunks: Uint8Array[] = [];
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) outChunks.push(value);
+    }
+    const plain = new Uint8Array(outChunks.reduce((s, c) => s + c.length, 0));
+    let pOff = 0;
+    for (const c of outChunks) {
+      plain.set(c, pOff);
+      pOff += c.length;
+    }
+    assertEquals(ddCompSize, compressedSlice.byteLength);
+    assertEquals(ddUncompSize, plain.byteLength);
+
+    decoded.set(name, plain);
+    cursor = ddOffset + 24;
+  }
+
+  assertEquals(decoded.size, 2);
+  assertEquals(new TextDecoder().decode(decoded.get("alpha.txt")!), "Small Zip64 streaming payload A");
+  assertEquals(Array.from(decoded.get("nested/beta.bin")!), [9, 8, 7, 6, 5, 4, 3, 2, 1]);
+  assertEquals(dv.getUint32(cursor, true), 0x02014b50);
+});
+

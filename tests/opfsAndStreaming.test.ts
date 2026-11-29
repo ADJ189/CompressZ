@@ -31,8 +31,7 @@ Deno.test("opfsStream: isOpfsSupported returns false safely in headless environm
 });
 
 Deno.test("opfsStream: saveStreamOrBlob falls back to blob callback when picker is unavailable", async () => {
-  let receivedBlob: Blob | null = null;
-  let receivedName = "";
+  const received: { blob: Blob | null; name: string } = { blob: null, name: "" };
   const enc = new TextEncoder();
 
   const res = await saveStreamOrBlob(
@@ -43,16 +42,18 @@ Deno.test("opfsStream: saveStreamOrBlob falls back to blob callback when picker 
       await writeChunk(enc.encode("world"));
     },
     (blob, name) => {
-      receivedBlob = blob;
-      receivedName = name;
+      received.blob = blob;
+      received.name = name;
     },
   );
 
   assertEquals(res.method, "blob");
   assertEquals(res.bytes, 11);
-  assertEquals(receivedName, "archive.zip");
-  assertEquals(receivedBlob !== null, true);
-  assertEquals(await receivedBlob!.text(), "hello world");
+  assertEquals(received.name, "archive.zip");
+  if (!received.blob) {
+    throw new Error("Expected fallback callback to receive a Blob");
+  }
+  assertEquals(await received.blob.text(), "hello world");
 });
 
 Deno.test("opfsStream: saveStreamOrBlob aborts picker stream instead of committing on producer error", async () => {
@@ -172,7 +173,7 @@ Deno.test("opfsStream: saveStreamOrBlob retains OPFS entry so lazy Blob remains 
     writable: true,
   });
 
-  let receivedBlob: Blob | null = null;
+  const received: { blob: Blob | null } = { blob: null };
   try {
     const enc = new TextEncoder();
     const res = await saveStreamOrBlob(
@@ -183,19 +184,83 @@ Deno.test("opfsStream: saveStreamOrBlob retains OPFS entry so lazy Blob remains 
         await writeChunk(enc.encode("payload"));
       },
       (blob) => {
-        receivedBlob = blob;
+        received.blob = blob;
       },
     );
     assertEquals(res.method, "blob");
     assertEquals(res.bytes, 12);
-    assertEquals(receivedBlob !== null, true);
-    assertEquals(await receivedBlob!.text(), "opfs payload");
+    if (!received.blob) {
+      throw new Error("Expected fallback callback to receive an OPFS-backed Blob");
+    }
+    assertEquals(await received.blob.text(), "opfs payload");
   } finally {
     if (prevWindowDesc) {
       Object.defineProperty(globalThis, "window", prevWindowDesc);
     } else {
       delete (globalThis as Record<string, unknown>).window;
     }
+    if (prevNavDesc) {
+      Object.defineProperty(globalThis, "navigator", prevNavDesc);
+    } else {
+      delete (globalThis as Record<string, unknown>).navigator;
+    }
+  }
+});
+
+Deno.test("opfsStream: stale sweep skips active locked OPFS entries and removes abandoned ones", async () => {
+  const oldTs = String(Date.now() - 20 * 60 * 1000).padStart(13, "0");
+  const activeName = `save-${oldTs}-act111.bin`;
+  const abandonedName = `save-${oldTs}-old222.bin`;
+  const opfsFiles = new Map<string, Uint8Array>([
+    [activeName, new Uint8Array([1, 2])],
+    [abandonedName, new Uint8Array([3, 4])],
+  ]);
+
+  const prevNavDesc = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  const activeLocks = new Set<string>([`cz-opfs-tmp:${activeName}`]);
+
+  Object.defineProperty(globalThis, "navigator", {
+    value: {
+      locks: {
+        request: async <T>(
+          lockName: string,
+          optsOrCb: { ifAvailable?: boolean } | ((lock: unknown) => Promise<T>),
+          maybeCb?: (lock: unknown) => Promise<T>,
+        ) => {
+          const cb = typeof optsOrCb === "function" ? optsOrCb : maybeCb!;
+          const opts = typeof optsOrCb === "function" ? {} : optsOrCb;
+          if (opts.ifAvailable && activeLocks.has(lockName)) {
+            return await cb(null);
+          }
+          return await cb({ name: lockName });
+        },
+      },
+      storage: {
+        getDirectory: async () => ({
+          getDirectoryHandle: async () => ({
+            keys: async function* () {
+              for (const k of Array.from(opfsFiles.keys())) yield k;
+            },
+            removeEntry: async (name: string) => {
+              opfsFiles.delete(name);
+            },
+            getFileHandle: async () => { throw new Error("unused"); },
+            getDirectoryHandle: async () => { throw new Error("unused"); },
+          }),
+        }),
+      },
+    },
+    configurable: true,
+    writable: true,
+  });
+
+  try {
+    await isOpfsSupported();
+    // Allow microtasks from non-blocking sweepStaleOpfsFiles to settle
+    await new Promise((r) => setTimeout(r, 20));
+    assertEquals(opfsFiles.has(activeName), true);
+    assertEquals(opfsFiles.has(abandonedName), false);
+  } finally {
     if (prevNavDesc) {
       Object.defineProperty(globalThis, "navigator", prevNavDesc);
     } else {
