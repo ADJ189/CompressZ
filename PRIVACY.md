@@ -35,8 +35,18 @@ AES-256 password protection, and corrupt file recovery), two-way Office document
 PDF to Markdown extraction, OCR (printed and English handwriting recognition), and local-AI
 operations run entirely inside your browser using WebAssembly, the Canvas API, and Web platform
 APIs. Your files are read from your device into browser memory (RAM), processed locally,
-and the output is written back to your device. At no point do your files traverse a network
-connection to our infrastructure.
+and the output is written back to your device. For large streaming jobs (such as
+chunked Vault encryption/decryption or streaming archive downloads when
+`showSaveFilePicker` is unavailable), CompressZ also writes temporary output bytes
+as scratch files in your browser's Origin Private File System (OPFS, under
+`cz-tmp`) so multi-hundred-MB or multi-GB outputs do not overflow RAM. Staged
+OPFS files are deleted when cleared, replaced, or when the view unmounts, and
+fallback Blob downloads schedule cleanup after 60 seconds. Closing or leaving the
+tab before explicit cleanup or that 60-second timer completes can leave scratch
+files in OPFS until an abandoned unlocked entry older than 10 minutes is swept
+on a later OPFS run—or until you clear site data / storage for this origin in
+your browser settings. At no point do your files traverse a network connection to
+our infrastructure.
 
 When extracting Markdown from a PDF, document layout analysis, reading order
 reconstruction, figure crop generation, and ZIP packaging run entirely client-side.
@@ -153,11 +163,13 @@ file metadata, file contents, or file paths are stored in localStorage. The
 home page's "Pinned & recent" panel stores tool route names only.
 
 Model/binary caches (including `CacheStorage` entries such as
-`compressz-engines-v1` for QPDF and 7-Zip WASM) are managed by your browser's
-HTTP, `CacheStorage`, and IndexedDB storage and can be removed by clearing site
-data / storage for this origin in your browser settings. (Settings → General →
-Clear Local Cache clears UI recents, pins, and dismissed hints stored in
-`localStorage`.)
+`compressz-engines-v1` for QPDF and 7-Zip WASM) and temporary OPFS scratch files
+(`cz-tmp`, retained up to 60 seconds after fallback Blob downloads or until
+cleared/unmounted, with 10-minute stale sweeps if the tab is closed early) are
+managed by your browser's HTTP, `CacheStorage`, OPFS, and IndexedDB storage and
+can be removed immediately at any time by clearing site data / storage for this
+origin in your browser settings. (Settings → General → Clear Local Cache clears
+UI recents, pins, and dismissed hints stored in `localStorage`.)
 
 ## 6. Hosting and infrastructure
 
