@@ -1107,7 +1107,11 @@
       else if (staged.actionId === "crop-pdf") activeTool = "crop";
       else if (staged.actionId === "fill-forms") activeTool = "forms";
       else if (staged.actionId === "redact-pdf") activeTool = "redact";
-      else if (staged.actionId === "repair-pdf") activeTool = "repair";
+      else if (
+        staged.actionId === "repair-pdf" ||
+        staged.actionId === "repair-video" ||
+        staged.actionId === "repair-general"
+      ) activeTool = "repair";
       else if (staged.actionId === "protect-pdf") activeTool = "security";
       else if (staged.actionId === "edit-sign") activeTool = "studio";
     }

@@ -681,6 +681,16 @@
     const cat = activeCat;
     const target = targetFormat;
     const filesToConvert = [...selectedFiles];
+    const videoSettingsSnapshot = {
+      codec: videoCodec,
+      crf: videoCrf,
+      resolution: videoResolution,
+      fps: videoFps,
+      muteAudio,
+      fastStart,
+      stripMetadata,
+      audioBitrate,
+    };
     isConverting = true;
     convertedResults = [];
 
@@ -734,17 +744,7 @@
           if (cat === "video") {
             const res = await runScheduled(
               { kind: "video", label: file.name, bytes: file.size },
-              () =>
-                convertVideo(file, target as VideoContainer, {
-                  codec: videoCodec,
-                  crf: videoCrf,
-                  resolution: videoResolution,
-                  fps: videoFps,
-                  muteAudio,
-                  fastStart,
-                  stripMetadata,
-                  audioBitrate,
-                }),
+              () => convertVideo(file, target as VideoContainer, { ...videoSettingsSnapshot }),
             );
             blob = res.blob;
             formatNote = res.format;

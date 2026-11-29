@@ -135,7 +135,7 @@
       activePageIndex = 0;
       toast("PDF successfully extracted to Markdown", "success");
     } catch (err) {
-      if ((err as Error)?.name === "AbortError") {
+      if (controller.signal.aborted || (err as Error)?.name === "AbortError") {
         statusMessage = "Cancelled by user";
         return;
       }

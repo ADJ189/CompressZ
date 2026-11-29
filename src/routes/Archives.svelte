@@ -13,7 +13,13 @@
     type ArchiveFormat,
   } from "../lib/archives";
   import type { SevenZipPreset } from "../lib/sevenZip";
-  import { isOpfsSupported, saveStreamOrBlob, triggerBlobDownload } from "../lib/opfsStream";
+  import {
+    isOpfsSupported,
+    saveStreamOrBlob,
+    triggerBlobDownload,
+    tryOpenSaveFilePicker,
+    type SavePickerHandle,
+  } from "../lib/opfsStream";
   import { downloadBatch, downloadBatchStreaming, MAX_ZIP_MEMORY_BUDGET } from "../lib/batchDownload";
   import { runScheduled } from "../lib/resourceManager";
   import { acquireWakeLock } from "../lib/wakeLock";
@@ -46,7 +52,7 @@
   let extractPassword = $state("");
   let showExtractPw = $state(false);
   let extractedItems = $state<ArchiveFile[]>([]);
-  let pendingConflicts = $state<File[]>([]);
+  let pendingConflicts = $state<Array<{ incoming: File; target: File }>>([]);
 
   let isBusy = $state(false);
   let progress = $state(0);
@@ -67,12 +73,19 @@
   );
   const opfsReady = $state({ available: false });
 
-  function applyQueryAndStaged() {
-    if (typeof window !== "undefined") {
-      const qMode = new URLSearchParams(window.location.search).get("mode");
-      if (qMode === "extract") mode = "extract";
-      else if (qMode === "pack") mode = "pack";
-    }
+  function isArchivesRoute(route: string | null | undefined): boolean {
+    return route === "tools/archives" || route === "archives";
+  }
+
+  function applyQueryMode() {
+    if (isBusy || typeof window === "undefined") return;
+    const qMode = new URLSearchParams(window.location.search).get("mode");
+    if (qMode === "extract") mode = "extract";
+    else if (qMode === "pack") mode = "pack";
+  }
+
+  function applyStaged() {
+    if (isBusy) return;
     const staged = consumeStagedUniversalFile("tools/archives");
     if (staged?.file) {
       if (
@@ -93,18 +106,21 @@
     void isOpfsSupported().then((ok) => {
       opfsReady.available = ok;
     });
-    applyQueryAndStaged();
-  });
+    applyQueryMode();
+    applyStaged();
 
-  $effect(() => {
+    let prevRoute = currentRoute.get();
     const unsubRoute = currentRoute.subscribe((r) => {
-      if (r === "tools/archives" || r === "archives") {
-        applyQueryAndStaged();
+      const enteredRoute = r !== prevRoute;
+      prevRoute = r;
+      if (isArchivesRoute(r)) {
+        if (enteredRoute) applyQueryMode();
+        applyStaged();
       }
     });
     const unsubStaged = stagedUniversalFile.subscribe((item) => {
-      if (item && (currentRoute.get() === "tools/archives" || currentRoute.get() === "archives")) {
-        applyQueryAndStaged();
+      if (item && isArchivesRoute(currentRoute.get())) {
+        applyStaged();
       }
     });
     return () => {
@@ -114,7 +130,7 @@
   });
 
   function normalizeArchivePassword(raw: string): string | undefined {
-    return raw.trim().length > 0 ? raw : undefined;
+    return raw.length > 0 ? raw : undefined;
   }
 
   function uniquePackFilename(name: string, existingNames: Set<string>): string {
@@ -139,16 +155,21 @@
     if (isBusy) return;
     errorMsg = null;
     packedOutput = null;
-    const seen = new Set(packFiles.map((f) => `${f.name}:${f.size}`));
+    const seen = new Map<string, File>();
+    for (const f of packFiles) {
+      const key = `${f.name}:${f.size}`;
+      if (!seen.has(key)) seen.set(key, f);
+    }
     const merged = [...packFiles];
-    const conflicts: File[] = [];
+    const conflicts: Array<{ incoming: File; target: File }> = [];
     for (const f of incoming) {
       const key = `${f.name}:${f.size}`;
-      if (!seen.has(key)) {
-        seen.add(key);
+      const existing = seen.get(key);
+      if (!existing) {
+        seen.set(key, f);
         merged.push(f);
       } else {
-        conflicts.push(f);
+        conflicts.push({ incoming: f, target: existing });
       }
     }
     packFiles = merged;
@@ -161,27 +182,33 @@
   function resolvePackConflict(action: "rename" | "replace" | "skip") {
     const conflict = pendingConflicts[0];
     if (!conflict) return;
-    pendingConflicts = pendingConflicts.slice(1);
+    const remaining = pendingConflicts.slice(1);
     packedOutput = null;
-    if (action === "skip") return;
+    if (action === "skip") {
+      pendingConflicts = remaining;
+      return;
+    }
 
     if (action === "replace") {
-      const idx = packFiles.findIndex(
-        (f) => f.name === conflict.name && f.size === conflict.size,
-      );
+      const idx = packFiles.indexOf(conflict.target);
       if (idx >= 0) {
-        packFiles = packFiles.map((f, i) => (i === idx ? conflict : f));
+        packFiles = packFiles.map((f, i) => (i === idx ? conflict.incoming : f));
+        pendingConflicts = remaining.map((c) =>
+          c.target === conflict.target ? { ...c, target: conflict.incoming } : c,
+        );
       } else {
-        packFiles = [...packFiles, conflict];
+        packFiles = [...packFiles, conflict.incoming];
+        pendingConflicts = remaining;
       }
       return;
     }
 
+    pendingConflicts = remaining;
     const existingNames = new Set(packFiles.map((f) => f.name));
-    const renamed = uniquePackFilename(conflict.name, existingNames);
-    const renamedFile = new File([conflict], renamed, {
-      type: conflict.type,
-      lastModified: conflict.lastModified,
+    const renamed = uniquePackFilename(conflict.incoming.name, existingNames);
+    const renamedFile = new File([conflict.incoming], renamed, {
+      type: conflict.incoming.type,
+      lastModified: conflict.incoming.lastModified,
     });
     const nextFiles = [...packFiles, renamedFile];
     packFiles = nextFiles;
@@ -224,12 +251,16 @@
   }
 
   async function handlePack() {
-    if (packFiles.length === 0 || isBusy) return;
+    if (packFiles.length === 0 || isBusy || pendingConflicts.length > 0) return;
     const selectedFormat = format;
     const filesSnapshot = [...packFiles];
     const totalBytesSnapshot = filesSnapshot.reduce((acc, f) => acc + f.size, 0);
     const selectedBundleName = bundleName;
     const selectedSevenZipPreset = sevenZipPreset;
+    if (selectedFormat === "7z" && sevenZipPassword.length > 0 && sevenZipPassword.trim().length === 0) {
+      errorMsg = "Password cannot contain only whitespace. Enter non-whitespace characters or leave it empty for an unencrypted archive.";
+      return;
+    }
     const selectedSevenZipPassword = normalizeArchivePassword(sevenZipPassword);
     const selectedStreamDirect = streamDirectToDisk;
 
@@ -245,7 +276,7 @@
     warnings = [];
     packedOutput = null;
 
-    const releaseWake = await acquireWakeLock();
+    let releaseWake: () => Promise<void> = async () => {};
     try {
       const cleanBase = (selectedBundleName.trim() || "archive").replace(/[^a-zA-Z0-9._-]+/g, "_");
       const filename =
@@ -258,6 +289,13 @@
         canStream &&
         (selectedStreamDirect || totalBytesSnapshot >= STREAMING_THRESHOLD_BYTES);
 
+      // Open save destination picker immediately on user click before awaiting wake lock or scheduler.
+      let preOpenedPicker: SavePickerHandle | null = null;
+      if (useStreaming) {
+        preOpenedPicker = await tryOpenSaveFilePicker(filename);
+      }
+
+      releaseWake = await acquireWakeLock();
       if (useStreaming && (selectedFormat === "zip" || selectedFormat === "tar" || selectedFormat === "tar.gz")) {
         const streamFormat = selectedFormat;
         const result = await runScheduled(
@@ -278,6 +316,7 @@
                 totalOut = res.totalBytes;
               },
               (blob, name) => triggerBlobDownload(blob, name),
+              preOpenedPicker,
             );
             return { totalOut: saved.bytes || totalOut, method: saved.method };
           },
@@ -342,12 +381,17 @@
         }
       }
     } catch (err) {
+      if ((err as { name?: string })?.name === "AbortError") {
+        statusMessage = "Cancelled by user";
+        return;
+      }
       const failure = entryError(err, "Archive creation failed");
       errorMsg = failure.error;
       toast(failure.error, "error", undefined, { log: failure.errorLog });
     } finally {
       isBusy = false;
       await releaseWake();
+      if (isArchivesRoute(currentRoute.get())) applyStaged();
     }
   }
 
@@ -393,6 +437,7 @@
     } finally {
       isBusy = false;
       await releaseWake();
+      if (isArchivesRoute(currentRoute.get())) applyStaged();
     }
   }
 
@@ -543,7 +588,7 @@
     />
 
     {#if pendingConflicts.length > 0}
-      {@const nextConflict = pendingConflicts[0]}
+      {@const nextConflict = pendingConflicts[0].incoming}
       <div class="cz-arch-conflict" role="alert">
         <div class="cz-arch-conflict-copy">
           <strong>File already queued:</strong>
@@ -601,7 +646,7 @@
             <button
               type="button"
               class="cz-btn cz-btn-primary"
-              disabled={isBusy}
+              disabled={isBusy || pendingConflicts.length > 0}
               onclick={handlePack}
             >
               {isBusy ? "Packing..." : `Create ${outputExtFor(format)} Archive`}

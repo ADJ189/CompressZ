@@ -416,6 +416,10 @@
         { signal: activeSignal },
       );
 
+      if (activeSignal.aborted) {
+        throw new DOMException("OCR cancelled by user", "AbortError");
+      }
+
       patchEntry(entry.id, {
         status: "done",
         progress: 100,

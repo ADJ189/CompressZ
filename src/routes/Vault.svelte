@@ -10,6 +10,7 @@
     encryptStreamAesGcm,
     decryptStreamAesGcm,
     isCz25StreamHeader,
+    MAX_AUTO_LEGACY_COLLISION_BYTES,
   } from "../lib/fileEncryption";
   import {
     saveBlobViaPickerOrDownload,
@@ -44,9 +45,12 @@
   let forceStreamToDisk = $state(false);
 
   let isBusy = $state(false);
+  let isInspecting = $state(false);
+  let isSaving = $state(false);
   let progress = $state(0);
   let statusMessage = $state("");
   let errorMsg = $state<string | null>(null);
+  let canRetryLegacy = $state(false);
   let resultInfo = $state<{
     filename: string;
     bytes: number;
@@ -58,13 +62,20 @@
 
   let inspectSeq = 0;
   let activeRunId = 0;
+  let saveInFlightCount = 0;
+  const deferredCleanups: Array<() => Promise<void>> = [];
   let encryptTabEl = $state<HTMLButtonElement | undefined>(undefined);
   let decryptTabEl = $state<HTMLButtonElement | undefined>(undefined);
 
-  function clearResultInfo() {
+  function clearResultInfo(allowDeferredOnDestroy = false) {
     const prevCleanup = resultInfo?.cleanup;
     resultInfo = null;
-    if (prevCleanup) {
+    if (!prevCleanup) return;
+    if (saveInFlightCount > 0) {
+      deferredCleanups.push(prevCleanup);
+      return;
+    }
+    if (!allowDeferredOnDestroy || saveInFlightCount === 0) {
       void prevCleanup().catch(() => {});
     }
   }
@@ -72,14 +83,16 @@
   onDestroy(() => {
     inspectSeq++;
     activeRunId++;
-    clearResultInfo();
+    clearResultInfo(true);
   });
 
   function selectMode(next: "encrypt" | "decrypt", focusTab = false) {
     if (isBusy) return;
     inspectSeq++;
+    isInspecting = false;
     mode = next;
     errorMsg = null;
+    canRetryLegacy = false;
     clearResultInfo();
     if (focusTab) {
       (next === "encrypt" ? encryptTabEl : decryptTabEl)?.focus();
@@ -105,7 +118,9 @@
     const mySeq = ++inspectSeq;
     const modeAtStart = mode;
     targetFile = file;
+    isInspecting = true;
     errorMsg = null;
+    canRetryLegacy = false;
     clearResultInfo();
     try {
       const head = new Uint8Array(await file.slice(0, 5).arrayBuffer());
@@ -123,25 +138,38 @@
       if (file.name.toLowerCase().endsWith(".cz25")) {
         mode = "decrypt";
       }
+    } finally {
+      if (mySeq === inspectSeq) {
+        isInspecting = false;
+      }
+    }
+  }
+
+  function isVaultRoute(route: string | null | undefined): boolean {
+    return route === "tools/vault" || route === "vault";
+  }
+
+  function applyQueryMode() {
+    if (isBusy || typeof window === "undefined") return;
+    const qMode = new URLSearchParams(window.location.search).get("mode");
+    if (qMode === "decrypt" || qMode === "encrypt") {
+      inspectSeq++;
+      isInspecting = false;
+      mode = qMode;
     }
   }
 
   function applyStaged() {
     if (isBusy) return;
-    if (typeof window !== "undefined") {
-      const qMode = new URLSearchParams(window.location.search).get("mode");
-      if (qMode === "decrypt" || qMode === "encrypt") {
-        inspectSeq++;
-        mode = qMode;
-      }
-    }
     const staged = consumeStagedUniversalFile("tools/vault");
     if (staged?.file) {
       if (staged.actionId === "encrypt-vault" || staged.actionId === "decrypt-vault") {
         inspectSeq++;
+        isInspecting = false;
         mode = staged.actionId === "encrypt-vault" ? "encrypt" : "decrypt";
         targetFile = staged.file;
         errorMsg = null;
+        canRetryLegacy = false;
         clearResultInfo();
       } else {
         void inspectAndSelect(staged.file);
@@ -150,17 +178,20 @@
   }
 
   onMount(() => {
+    applyQueryMode();
     applyStaged();
-  });
 
-  $effect(() => {
+    let prevRoute = currentRoute.get();
     const unsubRoute = currentRoute.subscribe((r) => {
-      if (r === "tools/vault" || r === "vault") {
+      const enteredRoute = r !== prevRoute;
+      prevRoute = r;
+      if (isVaultRoute(r)) {
+        if (enteredRoute) applyQueryMode();
         applyStaged();
       }
     });
     const unsubStaged = stagedUniversalFile.subscribe((item) => {
-      if (item && (currentRoute.get() === "tools/vault" || currentRoute.get() === "vault")) {
+      if (item && isVaultRoute(currentRoute.get())) {
         applyStaged();
       }
     });
@@ -178,10 +209,10 @@
     return `decrypted-${name}`;
   }
 
-  async function handleRun() {
+  async function handleRun(forceLegacyRetry = false) {
     // Capture a complete input snapshot before any await so later UI edits cannot mutate this job.
     const snapshotFile = targetFile;
-    if (!snapshotFile || isBusy) return;
+    if (!snapshotFile || isBusy || isInspecting) return;
     const snapshotMode = mode;
     const snapshotPassphrase = passphrase;
     const snapshotConfirm = confirmPassphrase;
@@ -202,10 +233,12 @@
     statusMessage =
       snapshotMode === "encrypt" ? "Deriving AES-256 key (PBKDF2)..." : "Verifying passphrase...";
     errorMsg = null;
+    canRetryLegacy = false;
     clearResultInfo();
 
     const isCurrentOp = () => opId === activeRunId;
     let releaseWake: () => Promise<void> = async () => {};
+    let wasAmbiguousLargeDecrypt = false;
     try {
       if (snapshotMode === "encrypt") {
         const outName = `${snapshotFile.name}.cz25`;
@@ -300,8 +333,13 @@
           await snapshotFile.slice(0, Math.min(8, snapshotFile.size)).arrayBuffer(),
         );
         const isStream = isCz25StreamHeader(headBytes, snapshotFile.size);
+        wasAmbiguousLargeDecrypt =
+          !forceLegacyRetry &&
+          isStream &&
+          snapshotFile.size > MAX_AUTO_LEGACY_COLLISION_BYTES;
 
         if (isStream || snapshotStream || snapshotFile.size > STREAMING_THRESHOLD) {
+          let authenticatedFormat: "cz25s" | "cz25" | null = null;
           // Stage decrypted chunks in temporary storage until the full stream (and final frame)
           // authenticates cleanly; expose user-triggered Save action only after verification.
           const staged = await runScheduled(
@@ -309,6 +347,10 @@
             async () =>
               await stageProducerToTempBlob(async (writeChunk) => {
                 await decryptStreamAesGcm(snapshotFile, snapshotPassphrase, {
+                  forceLegacy: forceLegacyRetry,
+                  onFormatResolved: (fmt) => {
+                    authenticatedFormat = fmt;
+                  },
                   onProgress: (r) => {
                     if (!isCurrentOp()) return;
                     progress = r;
@@ -322,10 +364,16 @@
             await staged.cleanup().catch(() => {});
             return;
           }
+          const resolvedFormat = authenticatedFormat;
           resultInfo = {
             filename: outName,
             bytes: staged.bytes,
-            formatNote: isStream ? "CZ25S Verified & Unlocked" : "CZ25 Unlocked",
+            formatNote:
+              resolvedFormat === "cz25s"
+                ? "CZ25S Verified & Unlocked"
+                : resolvedFormat === "cz25"
+                  ? "CZ25 Unlocked"
+                  : "AES-256-GCM Tag Verified",
             blob: staged.blob,
             streamed: true,
             cleanup: staged.cleanup,
@@ -360,18 +408,22 @@
         return;
       }
       if (!isCurrentOp()) return;
+      canRetryLegacy = wasAmbiguousLargeDecrypt;
       const failure = entryError(err, "Vault operation failed");
       errorMsg = failure.error;
       toast(failure.error, "error", undefined, { log: failure.errorLog });
     } finally {
       isBusy = false;
       await releaseWake();
+      if (isVaultRoute(currentRoute.get())) applyStaged();
     }
   }
 
   async function handleSaveResult() {
     const info = resultInfo;
-    if (!info?.blob) return;
+    if (!info?.blob || isSaving) return;
+    saveInFlightCount++;
+    isSaving = true;
     try {
       const res = await saveBlobViaPickerOrDownload(info.blob, info.filename);
       if (res.method === "picker") {
@@ -382,6 +434,15 @@
       const failure = entryError(err, "Save failed");
       errorMsg = failure.error;
       toast(failure.error, "error", undefined, { log: failure.errorLog });
+    } finally {
+      saveInFlightCount = Math.max(0, saveInFlightCount - 1);
+      isSaving = saveInFlightCount > 0;
+      if (saveInFlightCount === 0 && deferredCleanups.length > 0) {
+        const pending = deferredCleanups.splice(0, deferredCleanups.length);
+        for (const fn of pending) {
+          void fn().catch(() => {});
+        }
+      }
     }
   }
 </script>
@@ -504,7 +565,9 @@
             onclick={() => {
               if (isBusy) return;
               inspectSeq++;
+              isInspecting = false;
               targetFile = null;
+              canRetryLegacy = false;
               clearResultInfo();
               errorMsg = null;
             }}
@@ -514,11 +577,13 @@
           <button
             type="button"
             class="cz-btn cz-btn-primary"
-            disabled={isBusy}
-            onclick={handleRun}
+            disabled={isBusy || isInspecting}
+            onclick={() => void handleRun()}
           >
             {#if isBusy}
               Processing...
+            {:else if isInspecting}
+              Inspecting...
             {:else if mode === "encrypt"}
               Encrypt File
             {:else}
@@ -537,6 +602,17 @@
   {#if errorMsg}
     <div class="cz-error-box" role="alert">
       <strong>Vault error:</strong> {errorMsg}
+      {#if canRetryLegacy && !isBusy && targetFile && mode === "decrypt"}
+        <div style="margin-top: 0.65rem;">
+          <button
+            type="button"
+            class="cz-btn cz-btn-secondary cz-btn-sm"
+            onclick={() => void handleRun(true)}
+          >
+            Retry as Legacy CZ25 Format
+          </button>
+        </div>
+      {/if}
     </div>
   {/if}
 
@@ -552,9 +628,10 @@
         <button
           type="button"
           class="cz-btn cz-btn-primary"
+          disabled={isSaving}
           onclick={handleSaveResult}
         >
-          <MacIcon name="download" size={14} /> Save {resultInfo.filename}
+          <MacIcon name="download" size={14} /> {isSaving ? "Saving..." : `Save ${resultInfo.filename}`}
         </button>
       {:else if resultInfo.blob}
         <button

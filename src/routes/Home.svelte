@@ -6,7 +6,6 @@
   import UniversalUpload from "../components/UniversalUpload.svelte";
 
   let rootEl: HTMLElement;
-  let allGridEl: HTMLElement | undefined = $state();
   let activeCategory = $state<
     "all" | "compress" | "pdf" | "convert" | "archives" | "ai"
   >("all");
@@ -24,7 +23,6 @@
 
   function setCategory(next: typeof activeCategory) {
     activeCategory = next;
-    if (allGridEl) allGridEl.dataset.activeCategory = next;
   }
 
   function handleCatTabKeydown(e: KeyboardEvent, idx: number) {
@@ -199,9 +197,9 @@
       icon: "🔁",
       iconName: "convert",
       name: "Universal Media Converter",
-      desc: "Convert MP4/WebM/MKV/MOV video (H.264, AV1, H.265, VP9), audio formats, and WebP/AVIF/PNG/JPEG.",
-      tags: ["AV1 · WebCodecs", "Video · Audio · Img"],
-      keywords: "convert video audio images av1 aomedia h265 vp9 mp4 webm mkv mov transcode",
+      desc: "Convert MP4/WebM/MKV/MOV video (H.264, H.265, VP9), audio formats, and WebP/AVIF/PNG/JPEG.",
+      tags: ["WebCodecs · FFmpeg", "Video · Audio · Img"],
+      keywords: "convert video audio images h264 h265 vp9 mp4 webm mkv mov transcode",
     },
     {
       id: "convert-pdf-office",
@@ -292,6 +290,13 @@
       keywords: "handwriting cursive notes paper pen ink neural transcribe",
     },
   ];
+
+  const visibleTools = $derived(
+    TOOLS.filter((tool) =>
+      matchesWorkbenchTool(tool.category, activeCategory, tool.name, tool.keywords, searchQuery),
+    ),
+  );
+  const visibleToolIds = $derived(new Set(visibleTools.map((tool) => tool.id)));
 </script>
 
 <div class="home-wrap page-enter cz-workbench" bind:this={rootEl}>
@@ -398,14 +403,20 @@
           const val = (e.currentTarget as HTMLInputElement).value;
           if (val.trim().length > 0) setCategory("all");
         }}
-        placeholder="Filter tools (e.g. 7z, AV1, SVG, PDF, WebP)..."
+        onkeydown={(e) => {
+          if (e.key !== "Enter") return;
+          const first = visibleTools[0];
+          if (!first) return;
+          e.preventDefault();
+          navigate(first.route);
+        }}
+        placeholder="Filter tools (e.g. 7z, SVG, PDF, WebP)..."
         aria-label="Filter tools"
       />
     </div>
   </div>
 
   <div
-    bind:this={allGridEl}
     id="wb-all"
     role="tabpanel"
     aria-labelledby="wb-cat-tab-{activeCategory}"
@@ -413,10 +424,9 @@
     class="home-tools-grid cz-wb-quick"
   >
     {#each TOOLS as tool}
-      {@const visible = matchesWorkbenchTool(tool.category, activeCategory, tool.name, tool.keywords, searchQuery)}
       <div
-        class="htc cz-wb-quick__card cz-wb-all__card {visible ? '' : 'is-cat-hidden'}"
-        hidden={!visible}
+        class="htc cz-wb-quick__card cz-wb-all__card"
+        hidden={!visibleToolIds.has(tool.id)}
         data-t={tool.id}
         data-category={tool.category}
         data-nav={tool.route}
@@ -536,9 +546,6 @@
     background: var(--brand);
     border-color: var(--brand);
     color: #fff;
-  }
-  .is-cat-hidden {
-    display: none;
   }
   .cz-wb-quick-settings {
     position: fixed;
