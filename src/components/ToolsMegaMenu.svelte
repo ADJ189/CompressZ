@@ -76,7 +76,7 @@
       title: "Format Conversions",
       icon: "convert",
       items: [
-        { id: "conv-hub", route: "convert", name: "Universal Converter", desc: "Video (with AV1), audio, images, office, and PDF cross-format", icon: "convert" },
+        { id: "conv-hub", route: "convert", name: "Universal Converter", desc: "Video (H.264, H.265, VP9), audio, images, office, and PDF cross-format", icon: "convert" },
         { id: "conv-md", route: "convert/pdf-markdown", name: "PDF to Markdown", desc: "Extract structured markdown with equations & tables", icon: "markdown", badge: "New" },
         { id: "conv-merge", route: "compress/merge-pdf", name: "Merge PDF", desc: "Combine multiple PDF documents into one sequence", icon: "merge" },
         { id: "conv-word", route: "convert?type=pdf-word", name: "PDF to Word (DOCX)", desc: "Export formatted Word document from PDF layout", icon: "word", badge: "Office" },
