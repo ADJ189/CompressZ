@@ -71,6 +71,20 @@ function crc32Js(data: Uint8Array): number {
   return (c ^ 0xffffffff) >>> 0;
 }
 
+/** Update a running IEEE 802.3 CRC-32 state (initialized with `0xffffffff`). */
+export function crc32Step(state: number, data: Uint8Array): number {
+  let c = state >>> 0;
+  for (let i = 0; i < data.length; i++) {
+    c = CRC_TABLE[(c ^ data[i]) & 0xff] ^ (c >>> 8);
+  }
+  return c >>> 0;
+}
+
+/** Finalize a running CRC-32 state into an unsigned 32-bit checksum. */
+export function crc32Finish(state: number): number {
+  return ((state >>> 0) ^ 0xffffffff) >>> 0;
+}
+
 /**
  * Compute IEEE 802.3 CRC-32 checksum over byte data.
  * Uses hardware-speed WebAssembly when available, falling back to pure JS.

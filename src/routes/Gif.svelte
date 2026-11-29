@@ -9,6 +9,7 @@
 import { entryError } from "../lib/engineError";
   import { uid, type FileEntry, outputFilename } from "../lib/types";
   import { downloadBatch } from "../lib/batchDownload";
+  import CompressHubHeader from "../components/CompressHubHeader.svelte";
   import { toast } from "../toast";
 
   let gifState = $state<GifState>(gifStore.get());
@@ -174,12 +175,12 @@ import { entryError } from "../lib/engineError";
 </script>
 
 <div class="tool-wrap cz-tool-view">
-  <div class="cz-tool-header">
-    <h1 class="cz-tool-title">GIF Optimizer</h1>
-    <p class="cz-tool-desc">
-      Compress animated GIFs using FFmpeg two-pass palettegen/paletteuse optimization or convert to WebM video.
-    </p>
-  </div>
+  <CompressHubHeader
+    activeRoute="compress/gif"
+    title="GIF Optimizer"
+    description="Compress animated GIFs using FFmpeg two-pass palettegen/paletteuse optimization or convert to WebM video."
+    icon="gif"
+  />
 
   <div class="cz-tool-settings-bar">
     <div class="cz-setting-item">
@@ -266,22 +267,6 @@ import { entryError } from "../lib/engineError";
     flex-direction: column;
     gap: 1.5rem;
   }
-  .cz-tool-header {
-    display: flex;
-    flex-direction: column;
-    gap: 0.35rem;
-  }
-  .cz-tool-title {
-    font-family: var(--display);
-    font-size: 1.85rem;
-    font-weight: 800;
-    color: var(--text);
-  }
-  .cz-tool-desc {
-    font-size: 0.95rem;
-    color: var(--text-3);
-    max-width: 65ch;
-  }
   .cz-tool-settings-bar {
     display: flex;
     flex-wrap: wrap;
@@ -318,12 +303,6 @@ import { entryError } from "../lib/engineError";
     .cz-tool-view {
       padding: 1rem 0.85rem 2.5rem;
       gap: 1.1rem;
-    }
-    .cz-tool-title {
-      font-size: 1.45rem;
-    }
-    .cz-tool-desc {
-      font-size: 0.86rem;
     }
     .cz-tool-settings-bar {
       flex-direction: column;

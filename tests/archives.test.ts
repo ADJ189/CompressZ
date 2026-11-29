@@ -3,10 +3,11 @@
  */
 
 import { assertEquals } from "./assert.ts";
-import { writeTar, readTar, sanitizeTarPath } from "../src/lib/tar.ts";
+import { writeTar, readTar, streamTar, sanitizeTarPath } from "../src/lib/tar.ts";
 import {
   createArchive,
   extractArchive,
+  streamCreateArchive,
   streamCompressBytes,
   streamDecompressBytes,
   gzipUncompressedSize,
@@ -295,6 +296,18 @@ Deno.test("archives: gzip pre-check rejects a declared size above the limit", as
   assertEquals(/exceeds/.test(message), true);
 });
 
+Deno.test("archives: extractArchive detects magic signature when filename extension is unrecognized", async () => {
+  const created = await createArchive(
+    [{ name: "sig.txt", data: new TextEncoder().encode("Detected by magic") }],
+    "zip",
+    "renamed",
+  );
+  const extracted = await extractArchive(created.data, "backup.dat");
+  assertEquals(extracted.length, 1);
+  assertEquals(extracted[0].name, "sig.txt");
+  assertEquals(new TextDecoder().decode(extracted[0].data), "Detected by magic");
+});
+
 Deno.test("archives: plain tar extraction enforces MAX_DECOMPRESSED_BYTES limit", async () => {
   const fakeTar = new Uint8Array(MAX_DECOMPRESSED_BYTES + 1024);
   let message = "";
@@ -335,4 +348,80 @@ Deno.test("archives: streamCompressBytes propagates writer errors when stream ab
   } finally {
     globalThis.CompressionStream = origCS;
   }
+});
+
+Deno.test("tar & archives: streamTar and streamCreateArchive round-trip tar and tar.gz", async () => {
+  const tarChunks: Uint8Array[] = [];
+  await streamTar(
+    [
+      { name: "a.txt", file: new Blob(["Streaming TAR alpha"]) },
+      { name: "nested/b.txt", file: new Blob(["Streaming TAR beta"]) },
+    ],
+    async (c) => { tarChunks.push(new Uint8Array(c)); },
+    { chunkSize: 8 },
+  );
+
+  const rawTar = new Uint8Array(tarChunks.reduce((s, c) => s + c.length, 0));
+  let pos = 0;
+  for (const c of tarChunks) {
+    rawTar.set(c, pos);
+    pos += c.length;
+  }
+  const tarEntries = readTar(rawTar);
+  assertEquals(tarEntries.length, 2);
+  assertEquals(new TextDecoder().decode(tarEntries[0].data), "Streaming TAR alpha");
+
+  const tgzChunks: Uint8Array[] = [];
+  await streamCreateArchive(
+    [{ name: "x.txt", file: new Blob(["Streaming TGZ payload"]) }],
+    "tar.gz",
+    async (c) => { tgzChunks.push(new Uint8Array(c)); },
+  );
+  const tgzBytes = new Uint8Array(tgzChunks.reduce((s, c) => s + c.length, 0));
+  let tPos = 0;
+  for (const c of tgzChunks) {
+    tgzBytes.set(c, tPos);
+    tPos += c.length;
+  }
+  const unpacked = await extractArchive(tgzBytes, "bundle.tar.gz");
+  assertEquals(unpacked.length, 1);
+  assertEquals(new TextDecoder().decode(unpacked[0].data), "Streaming TGZ payload");
+});
+
+Deno.test("tar & archives: streamTar rejects invalid chunkSize before emitting and streamCreateArchive cleans up on sink error", async () => {
+  for (const badSize of [0, -1, 1.5, NaN, Infinity]) {
+    let sinkInvoked = false;
+    let errMsg = "";
+    try {
+      await streamTar(
+        [{ name: "a.txt", file: new Blob(["abc"]) }],
+        async () => {
+          sinkInvoked = true;
+        },
+        { chunkSize: badSize },
+      );
+    } catch (err) {
+      errMsg = String((err as Error).message);
+    }
+    assertEquals(sinkInvoked, false, `Must reject chunkSize=${String(badSize)} before invoking sink`);
+    assertEquals(/Invalid TAR stream chunkSize/i.test(errMsg), true);
+  }
+
+  let calls = 0;
+  let sinkErr: unknown = null;
+  try {
+    await streamCreateArchive(
+      [{ name: "big.bin", file: new Blob([new Uint8Array(2 * 1024 * 1024)]) }],
+      "tar.gz",
+      async () => {
+        calls++;
+        if (calls >= 1) {
+          throw new Error("Simulated tar.gz sink abort");
+        }
+      },
+    );
+  } catch (err) {
+    sinkErr = err;
+  }
+  assertEquals((sinkErr as Error)?.message, "Simulated tar.gz sink abort");
 });

@@ -11,9 +11,11 @@ import { entryError } from "../lib/engineError";
   import { downloadBatch, exceedsZipLimit } from "../lib/batchDownload";
   import { toast } from "../toast";
   import WarningBanner from "../components/WarningBanner.svelte";
+  import CompressHubHeader from "../components/CompressHubHeader.svelte";
 
   let videoState = $state<VideoState>(videoStore.get());
   let isBusy = $state(false);
+  let showAdvanced = $state(false);
   const queueWarnings = $derived(videoState.files.flatMap((f) => f.warnings ?? []));
 
   $effect(() => {
@@ -203,13 +205,12 @@ import { entryError } from "../lib/engineError";
 </script>
 
 <div class="tool-wrap cz-tool-view">
-  <div class="cz-tool-header">
-    <h1 class="cz-tool-title">Video Compressor</h1>
-    <p class="cz-tool-desc">
-      Browser-native video compression via WebCodecs + Mediabunny with seamless FFmpeg.wasm fallback.
-      Processes entirely within this browser tab.
-    </p>
-  </div>
+  <CompressHubHeader
+    activeRoute="compress/video"
+    title="Video Compressor"
+    description="Browser-native video compression via WebCodecs + Mediabunny with seamless FFmpeg.wasm fallback. Processes entirely within this browser tab."
+    icon="video"
+  />
 
   <div class="cz-tool-settings-bar">
     <div class="cz-setting-item">
@@ -269,7 +270,144 @@ import { entryError } from "../lib/engineError";
         <option value="854">480p (Max 854px)</option>
       </select>
     </div>
+
+    <button
+      type="button"
+      class="cz-btn cz-btn-ghost cz-btn-sm"
+      aria-expanded={showAdvanced}
+      onclick={() => (showAdvanced = !showAdvanced)}
+    >
+      {showAdvanced ? "Hide Advanced" : "Advanced Options"}
+    </button>
   </div>
+
+  {#if showAdvanced}
+    <div class="cz-tool-settings-bar cz-video-adv">
+      <div class="cz-setting-item">
+        <label class="cz-setting-label" for="vid-mode">Rate Control</label>
+        <select
+          id="vid-mode"
+          class="cz-select"
+          value={videoState.mode}
+          onchange={(e) => {
+            const nextMode = (e.target as HTMLSelectElement).value as VideoState["mode"];
+            updateStore({
+              mode: nextMode,
+              ...(nextMode === "targetSize" && !(videoState.targetSizeMB > 0)
+                ? { targetSizeMB: 10 }
+                : {}),
+            });
+          }}
+        >
+          <option value="crf">Constant Quality (CRF)</option>
+          <option value="bitrate">Target Bitrate (kbps)</option>
+          <option value="targetSize">Target File Size (MB)</option>
+        </select>
+      </div>
+
+      {#if videoState.mode === "bitrate"}
+        <div class="cz-setting-item">
+          <label class="cz-setting-label" for="vid-bitrate">Bitrate (kbps)</label>
+          <input
+            id="vid-bitrate"
+            type="number"
+            min="200"
+            step="100"
+            class="cz-input-sm"
+            value={videoState.bitrate}
+            oninput={(e) => updateStore({ bitrate: Math.max(200, Number((e.target as HTMLInputElement).value) || 2000) })}
+          />
+        </div>
+      {:else if videoState.mode === "targetSize"}
+        <div class="cz-setting-item">
+          <label class="cz-setting-label" for="vid-target-mb">Target (MB)</label>
+          <input
+            id="vid-target-mb"
+            type="number"
+            min="1"
+            step="1"
+            class="cz-input-sm"
+            value={videoState.targetSizeMB || 10}
+            oninput={(e) => updateStore({ targetSizeMB: Math.max(1, Number((e.target as HTMLInputElement).value) || 10) })}
+          />
+        </div>
+      {/if}
+
+      <div class="cz-setting-item">
+        <label class="cz-setting-label" for="vid-fps">FPS Cap</label>
+        <select
+          id="vid-fps"
+          class="cz-select"
+          value={String(videoState.fps)}
+          onchange={(e) => updateStore({ fps: Number((e.target as HTMLSelectElement).value) })}
+        >
+          <option value="0">Native</option>
+          <option value="60">60 fps</option>
+          <option value="30">30 fps</option>
+          <option value="24">24 fps</option>
+        </select>
+      </div>
+
+      <div class="cz-setting-item">
+        <label class="cz-setting-label" for="vid-aud-tracks">Audio Tracks</label>
+        <select
+          id="vid-aud-tracks"
+          class="cz-select"
+          value={videoState.audioTrackMode}
+          onchange={(e) => updateStore({ audioTrackMode: (e.target as HTMLSelectElement).value as "first" | "all" })}
+        >
+          <option value="first">First track</option>
+          <option value="all">Keep all (.mkv)</option>
+        </select>
+      </div>
+
+      <div class="cz-setting-item">
+        <label class="cz-setting-label" for="vid-subs">Subtitles</label>
+        <select
+          id="vid-subs"
+          class="cz-select"
+          value={videoState.subtitleMode}
+          onchange={(e) => updateStore({ subtitleMode: (e.target as HTMLSelectElement).value as "none" | "all" })}
+        >
+          <option value="none">None</option>
+          <option value="all">Passthrough (.mkv)</option>
+        </select>
+      </div>
+
+      <label class="cz-checkbox-label">
+        <input
+          type="checkbox"
+          checked={videoState.twoPass}
+          onchange={(e) => updateStore({ twoPass: (e.target as HTMLInputElement).checked })}
+        />
+        <span>Two-pass</span>
+      </label>
+      <label class="cz-checkbox-label">
+        <input
+          type="checkbox"
+          checked={videoState.tenBit}
+          onchange={(e) => updateStore({ tenBit: (e.target as HTMLInputElement).checked })}
+        />
+        <span>10-bit</span>
+      </label>
+      <label class="cz-checkbox-label">
+        <input
+          type="checkbox"
+          checked={videoState.proxy}
+          onchange={(e) => updateStore({ proxy: (e.target as HTMLInputElement).checked })}
+        />
+        <span>Edit proxy</span>
+      </label>
+      <label class="cz-checkbox-label">
+        <input
+          type="checkbox"
+          checked={videoState.audioPassthrough}
+          onchange={(e) => updateStore({ audioPassthrough: (e.target as HTMLInputElement).checked })}
+        />
+        <span>Copy audio</span>
+      </label>
+    </div>
+  {/if}
 
   <FileDropzone
     accept="video/*"
@@ -305,21 +443,22 @@ import { entryError } from "../lib/engineError";
     flex-direction: column;
     gap: 1.5rem;
   }
-  .cz-tool-header {
-    display: flex;
-    flex-direction: column;
-    gap: 0.35rem;
-  }
-  .cz-tool-title {
-    font-family: var(--display);
-    font-size: 1.85rem;
-    font-weight: 800;
+  .cz-input-sm {
+    width: 88px;
+    padding: 0.38rem 0.6rem;
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    background: var(--surface2);
     color: var(--text);
+    font-size: 0.84rem;
   }
-  .cz-tool-desc {
-    font-size: 0.95rem;
-    color: var(--text-3);
-    max-width: 65ch;
+  .cz-checkbox-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-size: 0.84rem;
+    color: var(--text-2);
+    cursor: pointer;
   }
   .cz-tool-settings-bar {
     display: flex;
@@ -357,12 +496,6 @@ import { entryError } from "../lib/engineError";
     .cz-tool-view {
       padding: 1rem 0.85rem 2.5rem;
       gap: 1.1rem;
-    }
-    .cz-tool-title {
-      font-size: 1.45rem;
-    }
-    .cz-tool-desc {
-      font-size: 0.86rem;
     }
     .cz-tool-settings-bar {
       flex-direction: column;

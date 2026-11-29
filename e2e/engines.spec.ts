@@ -7,6 +7,11 @@ import {
   webCodecsRouteLabel,
   type WebCodecsRoute,
 } from "../src/lib/webcodecsVideo";
+import {
+  VIDEO_CODECS_BY_CONTAINER,
+  isSupportedVideoCodec,
+} from "../src/lib/convertMedia";
+import { matchesWorkbenchTool } from "../src/lib/workbench";
 import { planVideoSize } from "../src/lib/videoMeta";
 import {
   SSIM_FLOOR,
@@ -82,6 +87,7 @@ test.describe("WebCodecs routing", () => {
   test("reserves the container's audio bitrate in target-size math", () => {
     expect(audioBitrateFor(MP4_AVC)).toBe(128_000);
     expect(audioBitrateFor({ ...MP4_AVC, audioCodec: "opus" })).toBe(96_000);
+    expect(audioBitrateFor(MP4_AVC, { audioBitrate: 192 })).toBe(192_000);
   });
 
   test("passes an explicit video bitrate through unchanged", () => {
@@ -108,6 +114,33 @@ test.describe("WebCodecs routing", () => {
 
   test("returns null when the user chose quality mode", () => {
     expect(videoBitrateFor({ quality: 0.8 }, 30, MP4_AVC)).toBeNull();
+  });
+
+  test("validates container/codec compatibility while keeping MKV+VP9", () => {
+    expect(VIDEO_CODECS_BY_CONTAINER.mkv).toContain("vp9");
+    expect(isSupportedVideoCodec("mkv", "vp9")).toBe(true);
+    expect(isSupportedVideoCodec("mp4", "vp9")).toBe(false);
+    expect(isSupportedVideoCodec("webm", "h264")).toBe(false);
+    expect(isSupportedVideoCodec("mp4", "h264")).toBe(true);
+    expect(isSupportedVideoCodec("webm", "vp9")).toBe(true);
+    expect(isSupportedVideoCodec("webm", "av1")).toBe(false);
+    expect(isSupportedVideoCodec("mp4", "av1")).toBe(false);
+    expect(isSupportedVideoCodec("mkv", "av1")).toBe(false);
+  });
+
+  test("matchesWorkbenchTool enforces both activeCategory and search query", () => {
+    expect(
+      matchesWorkbenchTool("pdf", "pdf", "Split & Organize PDF", "split pdf", "split"),
+    ).toBe(true);
+    expect(
+      matchesWorkbenchTool("pdf", "archives", "Split & Organize PDF", "split pdf", "split"),
+    ).toBe(false);
+    expect(
+      matchesWorkbenchTool("archives", "archives", "Archives & 7-Zip", "zip 7z", ""),
+    ).toBe(true);
+    expect(
+      matchesWorkbenchTool("archives", "all", "Archives & 7-Zip", "zip 7z", "7z"),
+    ).toBe(true);
   });
 });
 

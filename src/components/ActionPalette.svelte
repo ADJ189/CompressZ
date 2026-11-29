@@ -153,6 +153,13 @@
       "video-to-gif": "gif",
       "compress-audio": "audio",
       "convert-audio": "convert",
+      "repair-video": "repair",
+      "optimize-svg": "svg",
+      "convert-svg-raster": "image",
+      "extract-archive": "archive",
+      "pack-archive": "archive",
+      "encrypt-vault": "security",
+      "decrypt-vault": "security",
       "repair-general": "repair",
       "convert-general": "convert",
     };
@@ -161,6 +168,7 @@
     if (hub === "compress") return "compress";
     if (hub === "convert") return "convert";
     if (hub === "ai") return "ocr";
+    if (hub === "archive") return "archive";
     return "tools";
   }
 

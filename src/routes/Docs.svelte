@@ -127,6 +127,18 @@
             <td>Tesseract.js WASM + layout engine</td>
           </tr>
           <tr>
+            <td><strong>Archives &amp; 7-Zip</strong></td>
+            <td>32-bit WASM heap for .7z; classic ZIP 4 GiB cap</td>
+            <td>Zip64 + streamZip/Tar &gt;4 GiB; .7z dict-capped</td>
+            <td>zip.ts (Zip64), CompressionStream, lazy CDN 7z-wasm</td>
+          </tr>
+          <tr>
+            <td><strong>Encrypted Vault</strong></td>
+            <td>Heap limit if buffered whole</td>
+            <td>Unlimited via 4 MiB chunked CZ25S stream when save picker or OPFS is available; in-memory fallback is heap-bound</td>
+            <td>WebCrypto AES-256-GCM + PBKDF2-SHA256</td>
+          </tr>
+          <tr>
             <td><strong>Multi-threading</strong></td>
             <td>COOP/COEP isolation required</td>
             <td>4 to 8 Web Workers</td>

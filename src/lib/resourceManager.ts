@@ -36,6 +36,8 @@ export type JobKind =
   | 'gif'
   | 'convert'
   | 'document'
+  | 'archive'
+  | 'vault'
   | 'thumbnail';
 
 export interface JobDescriptor {
@@ -233,6 +235,16 @@ export function estimateJob(job: JobDescriptor): JobEstimate {
       return estimate('medium', 'Conversion job.');
     case 'document':
       return estimate('medium', 'Document conversion.');
+    case 'archive':
+      if (bytes >= 25 * 1024 * 1024) {
+        return estimate('heavy', 'Large archive pack or extraction.');
+      }
+      return estimate('medium', 'Archive compression or extraction.');
+    case 'vault':
+      if (bytes >= 64 * 1024 * 1024) {
+        return estimate('heavy', 'Large streaming AES-GCM vault job.');
+      }
+      return estimate('medium', 'Client-side AES-256-GCM vault cipher.');
     case 'thumbnail':
       return estimate('light', 'Preview thumbnail.');
     default:

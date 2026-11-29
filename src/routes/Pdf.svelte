@@ -9,6 +9,7 @@
 import { entryError } from "../lib/engineError";
   import { uid, type FileEntry, type PdfLevel, outputFilename } from "../lib/types";
   import { downloadBatch } from "../lib/batchDownload";
+  import CompressHubHeader from "../components/CompressHubHeader.svelte";
   import { toast } from "../toast";
   import WarningBanner from "../components/WarningBanner.svelte";
 
@@ -200,13 +201,12 @@ import { entryError } from "../lib/engineError";
 </script>
 
 <div class="tool-wrap cz-tool-view">
-  <div class="cz-tool-header">
-    <h1 class="cz-tool-title">PDF Compressor</h1>
-    <p class="cz-tool-desc">
-      Shrink PDF file sizes locally. Structural XObject image compression leaves text and vector
-      drawings untouched.
-    </p>
-  </div>
+  <CompressHubHeader
+    activeRoute="compress/pdf"
+    title="PDF Compressor"
+    description="Shrink PDF file sizes locally. Structural XObject image compression leaves text and vector drawings untouched."
+    icon="pdf"
+  />
 
   <div class="cz-tool-settings-bar">
     <div class="cz-setting-item">
@@ -262,6 +262,31 @@ import { entryError } from "../lib/engineError";
         </button>
       </div>
     </div>
+
+    <div class="cz-setting-item">
+      <label class="cz-setting-label" for="pdf-target">Target Size</label>
+      <div class="cz-target-row">
+        <input
+          id="pdf-target"
+          type="number"
+          min="0"
+          step="any"
+          placeholder="Optional"
+          class="cz-target-input"
+          value={pdfState.targetInput}
+          oninput={(e) => updateStore({ targetInput: (e.target as HTMLInputElement).value })}
+        />
+        <select
+          aria-label="Target size unit"
+          class="cz-select-sm"
+          value={pdfState.targetUnit}
+          onchange={(e) => updateStore({ targetUnit: (e.target as HTMLSelectElement).value as "MB" | "KB" })}
+        >
+          <option value="MB">MB</option>
+          <option value="KB">KB</option>
+        </select>
+      </div>
+    </div>
   </div>
 
   <FileDropzone
@@ -298,21 +323,27 @@ import { entryError } from "../lib/engineError";
     flex-direction: column;
     gap: 1.5rem;
   }
-  .cz-tool-header {
-    display: flex;
-    flex-direction: column;
+  .cz-target-row {
+    display: inline-flex;
+    align-items: center;
     gap: 0.35rem;
   }
-  .cz-tool-title {
-    font-family: var(--display);
-    font-size: 1.85rem;
-    font-weight: 800;
+  .cz-target-input {
+    width: 84px;
+    padding: 0.35rem 0.55rem;
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    background: var(--surface2);
     color: var(--text);
+    font-size: 0.82rem;
   }
-  .cz-tool-desc {
-    font-size: 0.95rem;
-    color: var(--text-3);
-    max-width: 65ch;
+  .cz-select-sm {
+    padding: 0.35rem 0.5rem;
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    background: var(--surface2);
+    color: var(--text);
+    font-size: 0.82rem;
   }
   .cz-tool-settings-bar {
     display: flex;
@@ -371,12 +402,6 @@ import { entryError } from "../lib/engineError";
     .cz-tool-view {
       padding: 1rem 0.85rem 2.5rem;
       gap: 1.1rem;
-    }
-    .cz-tool-title {
-      font-size: 1.45rem;
-    }
-    .cz-tool-desc {
-      font-size: 0.86rem;
     }
     .cz-tool-settings-bar {
       flex-direction: column;

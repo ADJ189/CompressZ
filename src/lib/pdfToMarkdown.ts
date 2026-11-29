@@ -641,7 +641,9 @@ export async function convertPdfToMarkdown(
   try {
     for (let pageNum = 1; pageNum <= pageCount; pageNum++) {
       if (signal?.aborted) {
-        throw new Error("Conversion cancelled by user.");
+        const abortErr = new Error("Conversion cancelled by user.");
+        abortErr.name = "AbortError";
+        throw abortErr;
       }
 
       onProgress?.(
