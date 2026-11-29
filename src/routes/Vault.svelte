@@ -1,0 +1,531 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+  import HubHeader from "../components/HubHeader.svelte";
+  import FileDropzone from "../components/FileDropzone.svelte";
+  import ProgressStatus from "../components/ProgressStatus.svelte";
+  import MacIcon from "../components/MacIcon.svelte";
+  import {
+    encryptFileAesGcm,
+    decryptFileAesGcm,
+    encryptStreamAesGcm,
+    decryptStreamAesGcm,
+    isCz25StreamHeader,
+  } from "../lib/fileEncryption";
+  import { saveStreamOrBlob, triggerBlobDownload } from "../lib/opfsStream";
+  import { runScheduled } from "../lib/resourceManager";
+  import { acquireWakeLock } from "../lib/wakeLock";
+  import { entryError } from "../lib/engineError";
+  import { formatBytes } from "../lib/types";
+  import { consumeStagedUniversalFile, currentRoute } from "../store";
+  import { navigate } from "../router";
+  import { toast } from "../toast";
+
+  const ARCHIVE_HUB_TOOLS = [
+    { id: "tools/archives", name: "Archives & 7-Zip", icon: "archive", desc: "ZIP, 7z, TAR & GZIP" },
+    { id: "tools/vault", name: "Encrypted Vault", icon: "security", desc: "AES-256-GCM lock" },
+  ];
+
+  // Files above 16 MiB switch automatically to CZ25S 4 MiB chunked streaming.
+  const STREAMING_THRESHOLD = 16 * 1024 * 1024;
+
+  let mode = $state<"encrypt" | "decrypt">("encrypt");
+  let targetFile = $state<File | null>(null);
+  let passphrase = $state("");
+  let confirmPassphrase = $state("");
+  let showPassphrase = $state(false);
+  let forceStreamToDisk = $state(false);
+
+  let isBusy = $state(false);
+  let progress = $state(0);
+  let statusMessage = $state("");
+  let errorMsg = $state<string | null>(null);
+  let resultInfo = $state<{
+    filename: string;
+    bytes: number;
+    formatNote: string;
+    blob: Blob | null;
+  } | null>(null);
+
+  async function inspectAndSelect(file: File) {
+    targetFile = file;
+    errorMsg = null;
+    resultInfo = null;
+    try {
+      const head = new Uint8Array(await file.slice(0, 5).arrayBuffer());
+      const magic = new TextDecoder().decode(head);
+      if (magic.startsWith("CZ25") || file.name.toLowerCase().endsWith(".cz25")) {
+        mode = "decrypt";
+      }
+    } catch {
+      if (file.name.toLowerCase().endsWith(".cz25")) {
+        mode = "decrypt";
+      }
+    }
+  }
+
+  function applyStaged() {
+    if (typeof window !== "undefined") {
+      const qMode = new URLSearchParams(window.location.search).get("mode");
+      if (qMode === "decrypt" || qMode === "encrypt") mode = qMode;
+    }
+    const staged = consumeStagedUniversalFile("tools/vault");
+    if (staged?.file) {
+      void inspectAndSelect(staged.file);
+    }
+  }
+
+  onMount(() => {
+    applyStaged();
+  });
+
+  $effect(() => {
+    const unsub = currentRoute.subscribe((r) => {
+      if (r === "tools/vault" || r === "vault") {
+        applyStaged();
+      }
+    });
+    return unsub;
+  });
+
+  function decryptedName(name: string): string {
+    if (/\.cz25$/i.test(name)) {
+      const stripped = name.replace(/\.cz25$/i, "");
+      return stripped || "unlocked-file";
+    }
+    return `decrypted-${name}`;
+  }
+
+  async function handleRun() {
+    if (!targetFile || isBusy) return;
+    if (!passphrase) {
+      errorMsg = "Enter a passphrase to continue.";
+      return;
+    }
+    if (mode === "encrypt" && passphrase !== confirmPassphrase) {
+      errorMsg = "Passphrases do not match.";
+      return;
+    }
+
+    isBusy = true;
+    progress = 0.05;
+    statusMessage = mode === "encrypt" ? "Deriving AES-256 key (PBKDF2)..." : "Verifying passphrase...";
+    errorMsg = null;
+    resultInfo = null;
+
+    const releaseWake = await acquireWakeLock();
+    try {
+      const file = targetFile;
+      if (mode === "encrypt") {
+        const outName = `${file.name}.cz25`;
+        const useChunkedStream = forceStreamToDisk || file.size > STREAMING_THRESHOLD;
+
+        if (useChunkedStream) {
+          let bytesWritten = 0;
+          const saved = await runScheduled(
+            { kind: "vault", label: outName, bytes: file.size },
+            async () =>
+              await saveStreamOrBlob(
+                outName,
+                "application/octet-stream",
+                async (writeChunk) => {
+                  await encryptStreamAesGcm(file, passphrase, {
+                    onProgress: (r) => {
+                      progress = r;
+                      statusMessage = `Encrypting chunks (${Math.round(r * 100)}%)...`;
+                    },
+                    sink: async (chunk) => {
+                      bytesWritten += chunk.byteLength;
+                      await writeChunk(chunk);
+                    },
+                  });
+                },
+                (blob, name) => triggerBlobDownload(blob, name),
+              ),
+          );
+          resultInfo = {
+            filename: outName,
+            bytes: saved.bytes || bytesWritten,
+            formatNote: "CZ25S Stream (4 MiB authenticated GCM chunks)",
+            blob: null,
+          };
+          toast(`Encrypted ${outName}`, "success");
+        } else {
+          const outBlob = await runScheduled(
+            { kind: "vault", label: outName, bytes: file.size },
+            async () => {
+              const raw = new Uint8Array(await file.arrayBuffer());
+              progress = 0.35;
+              statusMessage = "Encrypting with AES-256-GCM...";
+              const cipher = await encryptFileAesGcm(raw, passphrase);
+              progress = 1;
+              return new Blob([cipher as unknown as BlobPart], { type: "application/octet-stream" });
+            },
+          );
+          resultInfo = {
+            filename: outName,
+            bytes: outBlob.size,
+            formatNote: "CZ25 Standard Vault",
+            blob: outBlob,
+          };
+          toast(`Encrypted ${outName}`, "success");
+        }
+      } else {
+        const outName = decryptedName(file.name);
+        const headBytes = new Uint8Array(await file.slice(0, Math.min(8, file.size)).arrayBuffer());
+        const isStream = isCz25StreamHeader(headBytes, file.size);
+
+        if (isStream || forceStreamToDisk || file.size > STREAMING_THRESHOLD) {
+          let bytesWritten = 0;
+          const saved = await runScheduled(
+            { kind: "vault", label: outName, bytes: file.size },
+            async () =>
+              await saveStreamOrBlob(
+                outName,
+                "application/octet-stream",
+                async (writeChunk) => {
+                  await decryptStreamAesGcm(file, passphrase, {
+                    onProgress: (r) => {
+                      progress = r;
+                      statusMessage = `Decrypting & authenticating (${Math.round(r * 100)}%)...`;
+                    },
+                    sink: async (chunk) => {
+                      bytesWritten += chunk.byteLength;
+                      await writeChunk(chunk);
+                    },
+                  });
+                },
+                (blob, name) => triggerBlobDownload(blob, name),
+              ),
+          );
+          resultInfo = {
+            filename: outName,
+            bytes: saved.bytes || bytesWritten,
+            formatNote: isStream ? "CZ25S Verified & Unlocked" : "CZ25 Unlocked",
+            blob: null,
+          };
+          toast(`Decrypted ${outName}`, "success");
+        } else {
+          const outBlob = await runScheduled(
+            { kind: "vault", label: outName, bytes: file.size },
+            async () => {
+              const raw = new Uint8Array(await file.arrayBuffer());
+              progress = 0.4;
+              statusMessage = "Authenticating & decrypting...";
+              const plain = await decryptFileAesGcm(raw, passphrase);
+              progress = 1;
+              return new Blob([plain as unknown as BlobPart], { type: "application/octet-stream" });
+            },
+          );
+          resultInfo = {
+            filename: outName,
+            bytes: outBlob.size,
+            formatNote: "AES-256-GCM Tag Verified",
+            blob: outBlob,
+          };
+          toast(`Decrypted ${outName}`, "success");
+        }
+      }
+    } catch (err) {
+      const failure = entryError(err, "Vault operation failed");
+      errorMsg = failure.error;
+      toast(failure.error, "error", undefined, { log: failure.errorLog });
+    } finally {
+      isBusy = false;
+      await releaseWake();
+    }
+  }
+</script>
+
+<div class="tool-wrap cz-tool-view">
+  <HubHeader
+    title="Encrypted Vault (AES-256-GCM)"
+    description="Zero-knowledge client-side file encryption using native WebCrypto AES-256-GCM and PBKDF2-SHA256. Never loses passphrases to a server — keep your passphrase safe."
+    icon="security"
+    tools={ARCHIVE_HUB_TOOLS}
+    activeToolId="tools/vault"
+    onSelectTool={(id) => navigate(id)}
+  />
+
+  <div class="cz-vault-mode-bar" role="tablist" aria-label="Vault mode">
+    <button
+      type="button"
+      role="tab"
+      aria-selected={mode === "encrypt"}
+      class="cz-seg-btn {mode === 'encrypt' ? 'is-active' : ''}"
+      onclick={() => {
+        mode = "encrypt";
+        errorMsg = null;
+        resultInfo = null;
+      }}
+    >
+      Encrypt (.cz25)
+    </button>
+    <button
+      type="button"
+      role="tab"
+      aria-selected={mode === "decrypt"}
+      class="cz-seg-btn {mode === 'decrypt' ? 'is-active' : ''}"
+      onclick={() => {
+        mode = "decrypt";
+        errorMsg = null;
+        resultInfo = null;
+      }}
+    >
+      Decrypt (.cz25)
+    </button>
+  </div>
+
+  <div class="cz-tool-settings-bar">
+    <div class="cz-setting-item">
+      <label class="cz-setting-label" for="vault-pw">Passphrase</label>
+      <div class="cz-pw-row">
+        <input
+          id="vault-pw"
+          type={showPassphrase ? "text" : "password"}
+          class="cz-input"
+          bind:value={passphrase}
+          placeholder="Strong passphrase"
+          autocomplete={mode === "encrypt" ? "new-password" : "current-password"}
+        />
+        <button
+          type="button"
+          class="cz-btn cz-btn-ghost cz-btn-sm"
+          onclick={() => (showPassphrase = !showPassphrase)}
+        >
+          {showPassphrase ? "Hide" : "Show"}
+        </button>
+      </div>
+    </div>
+
+    {#if mode === "encrypt"}
+      <div class="cz-setting-item">
+        <label class="cz-setting-label" for="vault-pw2">Confirm Passphrase</label>
+        <input
+          id="vault-pw2"
+          type={showPassphrase ? "text" : "password"}
+          class="cz-input"
+          bind:value={confirmPassphrase}
+          placeholder="Repeat passphrase"
+          autocomplete="new-password"
+        />
+      </div>
+    {/if}
+
+    <label class="cz-checkbox-label">
+      <input type="checkbox" bind:checked={forceStreamToDisk} />
+      <span>Stream chunked cipher directly to disk (for &gt;16 MB files)</span>
+    </label>
+  </div>
+
+  <FileDropzone
+    accept={mode === "decrypt" ? ".cz25,*/*" : "*/*"}
+    icon={mode === "encrypt" ? "🔒" : "🔓"}
+    title={mode === "encrypt" ? "Drop any file to lock with AES-256-GCM" : "Drop a .cz25 vault file to unlock"}
+    subtitle="Files larger than 16 MiB stream in authenticated 4 MiB CZ25S chunks"
+    multiple={false}
+    hasFiles={targetFile !== null}
+    onFiles={(files) => {
+      if (files[0]) void inspectAndSelect(files[0]);
+    }}
+  />
+
+  {#if targetFile}
+    <div class="cz-vault-panel">
+      <div class="cz-vault-head">
+        <div>
+          <strong>{targetFile.name}</strong>
+          <span class="cz-muted">({formatBytes(targetFile.size)})</span>
+        </div>
+        <div class="cz-vault-actions">
+          <button
+            type="button"
+            class="cz-btn cz-btn-ghost cz-btn-sm"
+            disabled={isBusy}
+            onclick={() => {
+              targetFile = null;
+              resultInfo = null;
+              errorMsg = null;
+            }}
+          >
+            Clear
+          </button>
+          <button
+            type="button"
+            class="cz-btn cz-btn-primary"
+            disabled={isBusy}
+            onclick={handleRun}
+          >
+            {#if isBusy}
+              Processing...
+            {:else if mode === "encrypt"}
+              Encrypt File
+            {:else}
+              Decrypt File
+            {/if}
+          </button>
+        </div>
+      </div>
+    </div>
+  {/if}
+
+  {#if isBusy}
+    <ProgressStatus {progress} {statusMessage} />
+  {/if}
+
+  {#if errorMsg}
+    <div class="cz-error-box" role="alert">
+      <strong>Vault error:</strong> {errorMsg}
+    </div>
+  {/if}
+
+  {#if resultInfo}
+    <div class="cz-vault-result">
+      <div>
+        <strong>{resultInfo.filename}</strong>
+        <div class="cz-muted">
+          {formatBytes(resultInfo.bytes)} · {resultInfo.formatNote}
+        </div>
+      </div>
+      {#if resultInfo.blob}
+        <button
+          type="button"
+          class="cz-btn cz-btn-primary"
+          onclick={() => resultInfo?.blob && triggerBlobDownload(resultInfo.blob, resultInfo.filename)}
+        >
+          <MacIcon name="download" size={14} /> Download {resultInfo.filename}
+        </button>
+      {:else}
+        <span class="cz-badge">Saved cleanly</span>
+      {/if}
+    </div>
+  {/if}
+</div>
+
+<style>
+  .cz-tool-view {
+    max-width: 1060px;
+    margin: 0 auto;
+    padding: 2rem 1.5rem 4rem;
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+  }
+  .cz-vault-mode-bar {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    padding: 0.35rem;
+    border-radius: var(--r);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    align-self: flex-start;
+  }
+  .cz-seg-btn {
+    padding: 0.5rem 0.95rem;
+    border: none;
+    border-radius: var(--r-sm);
+    background: transparent;
+    color: var(--text-2);
+    font-size: 0.86rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background var(--t-fast), color var(--t-fast);
+  }
+  .cz-seg-btn.is-active {
+    background: var(--brand);
+    color: #fff;
+  }
+  .cz-tool-settings-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 1.1rem;
+    padding: 1rem 1.25rem;
+    border: 1px solid var(--border);
+    border-radius: var(--r);
+    background: var(--surface);
+  }
+  .cz-setting-item {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+  }
+  .cz-setting-label {
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--text-2);
+  }
+  .cz-input {
+    padding: 0.42rem 0.72rem;
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    background: var(--surface2);
+    color: var(--text);
+    font-size: 0.84rem;
+    max-width: 100%;
+  }
+  .cz-pw-row {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+  }
+  .cz-checkbox-label {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    font-size: 0.85rem;
+    color: var(--text-2);
+    cursor: pointer;
+  }
+  .cz-vault-panel,
+  .cz-vault-result {
+    border: 1px solid var(--border);
+    border-radius: var(--r);
+    background: var(--surface);
+    padding: 1rem 1.25rem;
+  }
+  .cz-vault-head,
+  .cz-vault-result {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+  }
+  .cz-vault-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .cz-muted {
+    font-size: 0.82rem;
+    color: var(--text-3);
+    margin-left: 0.35rem;
+  }
+  .cz-error-box {
+    padding: 0.85rem 1rem;
+    border-radius: var(--r-sm);
+    background: rgba(220, 38, 38, 0.08);
+    border: 1px solid rgba(220, 38, 38, 0.35);
+    color: var(--text);
+    font-size: 0.86rem;
+  }
+  @media (max-width: 640px) {
+    .cz-tool-view {
+      padding: 1rem 0.85rem 2.5rem;
+    }
+    .cz-tool-settings-bar {
+      flex-direction: column;
+      align-items: stretch;
+    }
+    .cz-setting-item {
+      flex-direction: column;
+      align-items: stretch;
+    }
+    .cz-input {
+      width: 100%;
+      min-height: 40px;
+      font-size: 16px;
+    }
+  }
+</style>

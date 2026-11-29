@@ -15,10 +15,13 @@
     type PageDelimiter,
   } from "../lib/pdfToMarkdown";
   import type { OcrLanguage } from "../lib/ocrEngines";
+  import { runScheduled } from "../lib/resourceManager";
+  import { acquireWakeLock } from "../lib/wakeLock";
   import { toast } from "../toast";
   import { formatBytes } from "../lib/types";
 
   let selectedFile = $state<File | null>(null);
+  let selectedBytesPromise: Promise<Uint8Array> | null = null;
   let profile = $state<PdfMarkdownProfile>("auto");
   let language = $state<OcrLanguage>("eng");
   let exportMode = $state<ExportMode>("standalone-md"); // Default: standalone .md!
@@ -45,6 +48,7 @@
   function handleFileSelected(files: File[]) {
     if (files.length > 0) {
       selectedFile = files[0];
+      selectedBytesPromise = files[0].arrayBuffer().then((buf) => new Uint8Array(buf));
       bundleResult = null;
       editableMarkdown = "";
       activePageIndex = 0;
@@ -73,6 +77,7 @@
 
   function handleClear() {
     selectedFile = null;
+    selectedBytesPromise = null;
     bundleResult = null;
     editableMarkdown = "";
     activePageIndex = 0;
@@ -86,25 +91,35 @@
     statusMessage = "Starting PDF analysis...";
     abortController = new AbortController();
 
+    const releaseWake = await acquireWakeLock();
     try {
-      const bytes = new Uint8Array(await selectedFile.arrayBuffer());
-      const res = await convertPdfToMarkdown(bytes, selectedFile.name, {
-        profile,
-        language,
-        exportMode,
-        formulaFormat,
-        tableFormat,
-        stripHeadersFooters,
-        pageDelimiters,
-        includeFrontmatter,
-        includeVisuals: exportMode === "bundle-zip" ? includeVisuals : false,
-        includeOriginalPdf: exportMode === "bundle-zip" ? includeOriginalPdf : false,
-        onProgress: (p, msg) => {
-          progress = p;
-          statusMessage = msg;
+      const targetFile = selectedFile;
+      const preloadedPromise = selectedBytesPromise;
+      const res = await runScheduled(
+        { kind: "ocr", label: targetFile.name, bytes: targetFile.size },
+        async () => {
+          const bytes = preloadedPromise
+            ? await preloadedPromise
+            : new Uint8Array(await targetFile.arrayBuffer());
+          return await convertPdfToMarkdown(bytes, targetFile.name, {
+            profile,
+            language,
+            exportMode,
+            formulaFormat,
+            tableFormat,
+            stripHeadersFooters,
+            pageDelimiters,
+            includeFrontmatter,
+            includeVisuals: exportMode === "bundle-zip" ? includeVisuals : false,
+            includeOriginalPdf: exportMode === "bundle-zip" ? includeOriginalPdf : false,
+            onProgress: (p, msg) => {
+              progress = p;
+              statusMessage = msg;
+            },
+            signal: abortController!.signal,
+          });
         },
-        signal: abortController.signal,
-      });
+      );
 
       bundleResult = res;
       editableMarkdown = res.markdown;
@@ -116,6 +131,7 @@
     } finally {
       isProcessing = false;
       abortController = null;
+      await releaseWake();
     }
   }
 

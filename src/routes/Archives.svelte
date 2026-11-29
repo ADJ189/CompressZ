@@ -1,0 +1,813 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+  import HubHeader from "../components/HubHeader.svelte";
+  import FileDropzone from "../components/FileDropzone.svelte";
+  import ProgressStatus from "../components/ProgressStatus.svelte";
+  import WarningBanner from "../components/WarningBanner.svelte";
+  import MacIcon from "../components/MacIcon.svelte";
+  import {
+    createArchive,
+    extractArchive,
+    streamCreateArchive,
+    type ArchiveFile,
+    type ArchiveFormat,
+  } from "../lib/archives";
+  import type { SevenZipPreset } from "../lib/sevenZip";
+  import { isOpfsSupported, saveStreamOrBlob, triggerBlobDownload } from "../lib/opfsStream";
+  import { downloadBatch, downloadBatchStreaming, MAX_ZIP_MEMORY_BUDGET } from "../lib/batchDownload";
+  import { runScheduled } from "../lib/resourceManager";
+  import { acquireWakeLock } from "../lib/wakeLock";
+  import { entryError } from "../lib/engineError";
+  import { formatBytes, type EngineWarning } from "../lib/types";
+  import { consumeStagedUniversalFile, currentRoute } from "../store";
+  import { navigate } from "../router";
+  import { toast } from "../toast";
+
+  const ARCHIVE_HUB_TOOLS = [
+    { id: "tools/archives", name: "Archives & 7-Zip", icon: "archive", desc: "ZIP, 7z, TAR & GZIP" },
+    { id: "tools/vault", name: "Encrypted Vault", icon: "security", desc: "AES-256-GCM lock" },
+  ];
+
+  const ARCHIVE_EXT_RE = /\.(zip|7z|tar|tar\.gz|tgz|gz)$/i;
+  const STREAMING_THRESHOLD_BYTES = 64 * 1024 * 1024;
+
+  type ArchiveMode = "pack" | "extract";
+
+  let mode = $state<ArchiveMode>("pack");
+  let packFiles = $state<File[]>([]);
+  let format = $state<ArchiveFormat>("zip");
+  let bundleName = $state("archive");
+  let sevenZipPreset = $state<SevenZipPreset>("balanced");
+  let sevenZipPassword = $state("");
+  let showSevenZipPw = $state(false);
+  let streamDirectToDisk = $state(false);
+
+  let extractFile = $state<File | null>(null);
+  let extractPassword = $state("");
+  let showExtractPw = $state(false);
+  let extractedItems = $state<ArchiveFile[]>([]);
+
+  let isBusy = $state(false);
+  let progress = $state(0);
+  let statusMessage = $state("");
+  let errorMsg = $state<string | null>(null);
+  let warnings = $state<EngineWarning[]>([]);
+  let packedOutput = $state<{
+    filename: string;
+    uncompressedBytes: number;
+    compressedBytes: number;
+    blob: Blob | null;
+    savedDirectly: boolean;
+  } | null>(null);
+
+  const totalPackBytes = $derived(packFiles.reduce((acc, f) => acc + f.size, 0));
+  const supportsDiskStream = $derived(
+    format === "zip" || format === "tar" || format === "tar.gz",
+  );
+  const opfsReady = $state({ available: false });
+
+  function applyQueryAndStaged() {
+    if (typeof window !== "undefined") {
+      const qMode = new URLSearchParams(window.location.search).get("mode");
+      if (qMode === "extract") mode = "extract";
+      else if (qMode === "pack") mode = "pack";
+    }
+    const staged = consumeStagedUniversalFile("tools/archives");
+    if (staged?.file) {
+      if (ARCHIVE_EXT_RE.test(staged.file.name) && staged.actionId !== "pack-archive") {
+        mode = "extract";
+        extractFile = staged.file;
+        extractedItems = [];
+      } else {
+        mode = "pack";
+        addPackFiles([staged.file]);
+      }
+    }
+  }
+
+  onMount(() => {
+    void isOpfsSupported().then((ok) => {
+      opfsReady.available = ok;
+    });
+    applyQueryAndStaged();
+  });
+
+  $effect(() => {
+    const unsub = currentRoute.subscribe((r) => {
+      if (r === "tools/archives" || r === "archives") {
+        applyQueryAndStaged();
+      }
+    });
+    return unsub;
+  });
+
+  function addPackFiles(incoming: File[]) {
+    errorMsg = null;
+    packedOutput = null;
+    const seen = new Set(packFiles.map((f) => `${f.name}:${f.size}`));
+    const merged = [...packFiles];
+    for (const f of incoming) {
+      const key = `${f.name}:${f.size}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        merged.push(f);
+      }
+    }
+    packFiles = merged;
+    if (format === "gz" && merged.length > 1) {
+      format = "tar.gz";
+      toast("Multiple files switched format from .gz to .tar.gz", "info");
+    }
+  }
+
+  function removePackFile(idx: number) {
+    packFiles = packFiles.filter((_, i) => i !== idx);
+    packedOutput = null;
+  }
+
+  function handleExtractSelected(files: File[]) {
+    if (files.length === 0) return;
+    extractFile = files[0];
+    extractedItems = [];
+    errorMsg = null;
+    warnings = [];
+  }
+
+  function outputExtFor(fmt: ArchiveFormat): string {
+    return fmt === "zip"
+      ? ".zip"
+      : fmt === "tar.gz"
+        ? ".tar.gz"
+        : fmt === "tar"
+          ? ".tar"
+          : fmt === "7z"
+            ? ".7z"
+            : ".gz";
+  }
+
+  function mimeFor(fmt: ArchiveFormat): string {
+    return fmt === "zip"
+      ? "application/zip"
+      : fmt === "7z"
+        ? "application/x-7z-compressed"
+        : fmt === "tar"
+          ? "application/x-tar"
+          : "application/gzip";
+  }
+
+  async function handlePack() {
+    if (packFiles.length === 0 || isBusy) return;
+    if (format === "gz" && packFiles.length > 1) {
+      errorMsg = "Gzip (.gz) holds a single file. Select TAR.GZ, ZIP, or 7-Zip for multiple files.";
+      return;
+    }
+
+    isBusy = true;
+    progress = 0.02;
+    statusMessage = `Preparing ${format.toUpperCase()} archive...`;
+    errorMsg = null;
+    warnings = [];
+    packedOutput = null;
+
+    const releaseWake = await acquireWakeLock();
+    try {
+      const cleanBase = (bundleName.trim() || "archive").replace(/[^a-zA-Z0-9._-]+/g, "_");
+      const filename =
+        format === "gz" ? `${packFiles[0].name}.gz` : `${cleanBase}${outputExtFor(format)}`;
+      const useStreaming =
+        supportsDiskStream &&
+        (streamDirectToDisk || totalPackBytes >= STREAMING_THRESHOLD_BYTES);
+
+      if (useStreaming && (format === "zip" || format === "tar" || format === "tar.gz")) {
+        const streamFormat = format;
+        const result = await runScheduled(
+          { kind: "archive", label: filename, bytes: totalPackBytes },
+          async () => {
+            const items = packFiles.map((f) => ({ name: f.name, file: f }));
+            let totalOut = 0;
+            const saved = await saveStreamOrBlob(
+              filename,
+              mimeFor(streamFormat),
+              async (writeChunk) => {
+                const res = await streamCreateArchive(items, streamFormat, writeChunk, {
+                  onProgress: (r, msg) => {
+                    progress = r;
+                    statusMessage = msg;
+                  },
+                });
+                totalOut = res.totalBytes;
+              },
+              (blob, name) => triggerBlobDownload(blob, name),
+            );
+            return { totalOut: saved.bytes || totalOut, method: saved.method };
+          },
+        );
+
+        packedOutput = {
+          filename,
+          uncompressedBytes: totalPackBytes,
+          compressedBytes: result.totalOut,
+          blob: null,
+          savedDirectly: true,
+        };
+        toast(
+          result.method === "picker"
+            ? `Streamed ${filename} directly to disk`
+            : `Created ${filename}`,
+          "success",
+        );
+      } else {
+        const res = await runScheduled(
+          { kind: "archive", label: filename, bytes: totalPackBytes },
+          async () => {
+            const entries: ArchiveFile[] = [];
+            for (let i = 0; i < packFiles.length; i++) {
+              const f = packFiles[i];
+              statusMessage = `Reading ${f.name} (${i + 1}/${packFiles.length})...`;
+              progress = ((i + 0.5) / packFiles.length) * 0.35;
+              entries.push({
+                name: f.name,
+                data: new Uint8Array(await f.arrayBuffer()),
+              });
+            }
+            return await createArchive(
+              entries,
+              format,
+              cleanBase,
+              (r, msg) => {
+                progress = 0.35 + r * 0.65;
+                statusMessage = msg;
+              },
+              {
+                sevenZipPreset,
+                password: sevenZipPassword.trim() || undefined,
+              },
+            );
+          },
+        );
+
+        warnings = res.warnings ?? [];
+        const blob = new Blob([res.data as unknown as BlobPart], { type: res.mimeType });
+        packedOutput = {
+          filename: res.filename,
+          uncompressedBytes: res.uncompressedBytes,
+          compressedBytes: res.compressedBytes,
+          blob,
+          savedDirectly: false,
+        };
+        if (warnings.length > 0) {
+          toast(warnings[0].message, "warn");
+        } else {
+          toast(`Packed ${res.filename}`, "success");
+        }
+      }
+    } catch (err) {
+      const failure = entryError(err, "Archive creation failed");
+      errorMsg = failure.error;
+      toast(failure.error, "error", undefined, { log: failure.errorLog });
+    } finally {
+      isBusy = false;
+      await releaseWake();
+    }
+  }
+
+  async function handleExtract() {
+    if (!extractFile || isBusy) return;
+
+    isBusy = true;
+    progress = 0.05;
+    statusMessage = `Inspecting ${extractFile.name}...`;
+    errorMsg = null;
+    warnings = [];
+    extractedItems = [];
+
+    const releaseWake = await acquireWakeLock();
+    try {
+      const targetFile = extractFile;
+      const items = await runScheduled(
+        { kind: "archive", label: targetFile.name, bytes: targetFile.size },
+        async () => {
+          const bytes = new Uint8Array(await targetFile.arrayBuffer());
+          progress = 0.25;
+          statusMessage = `Extracting ${targetFile.name}...`;
+          return await extractArchive(bytes, targetFile.name, {
+            password: extractPassword.trim() || undefined,
+            onProgress: (r, msg) => {
+              progress = 0.25 + r * 0.75;
+              statusMessage = msg;
+            },
+          });
+        },
+      );
+      extractedItems = items;
+      progress = 1;
+      statusMessage = `Extracted ${items.length} file${items.length === 1 ? "" : "s"}.`;
+      toast(`Extracted ${items.length} file${items.length === 1 ? "" : "s"}`, "success");
+    } catch (err) {
+      const failure = entryError(err, "Archive extraction failed");
+      errorMsg = failure.error;
+      toast(failure.error, "error", undefined, { log: failure.errorLog });
+    } finally {
+      isBusy = false;
+      await releaseWake();
+    }
+  }
+
+  function downloadExtractedItem(item: ArchiveFile) {
+    const clean = item.name.split("/").pop() || "extracted-file";
+    const blob = new Blob([item.data as unknown as BlobPart], { type: "application/octet-stream" });
+    triggerBlobDownload(blob, clean);
+  }
+
+  async function downloadAllExtracted() {
+    if (extractedItems.length === 0) return;
+    const total = extractedItems.reduce((acc, it) => acc + it.data.byteLength, 0);
+    const items = extractedItems.map((it) => ({
+      name: it.name,
+      blob: new Blob([it.data as unknown as BlobPart], { type: "application/octet-stream" }),
+    }));
+    const base = (extractFile?.name ?? "extracted").replace(ARCHIVE_EXT_RE, "") || "extracted";
+    if (total > MAX_ZIP_MEMORY_BUDGET) {
+      await downloadBatchStreaming(items, `${base}-files.zip`);
+    } else {
+      await downloadBatch(items, `${base}-files.zip`);
+    }
+  }
+</script>
+
+<div class="tool-wrap cz-tool-view">
+  <HubHeader
+    title="Archives & 7-Zip"
+    description="Create and extract ZIP (Zip64), 7-Zip (.7z), TAR, TAR.GZ, and GZIP archives locally in your browser with path-traversal protection and chunked streaming."
+    icon="archive"
+    tools={ARCHIVE_HUB_TOOLS}
+    activeToolId="tools/archives"
+    onSelectTool={(id) => navigate(id)}
+  />
+
+  <div class="cz-arch-mode-bar" role="tablist" aria-label="Archive operation">
+    <button
+      type="button"
+      role="tab"
+      aria-selected={mode === "pack"}
+      class="cz-seg-btn {mode === 'pack' ? 'is-active' : ''}"
+      onclick={() => {
+        mode = "pack";
+        errorMsg = null;
+      }}
+    >
+      Create Archive (Pack)
+    </button>
+    <button
+      type="button"
+      role="tab"
+      aria-selected={mode === "extract"}
+      class="cz-seg-btn {mode === 'extract' ? 'is-active' : ''}"
+      onclick={() => {
+        mode = "extract";
+        errorMsg = null;
+      }}
+    >
+      Extract Archive (Unpack)
+    </button>
+  </div>
+
+  {#if warnings.length > 0}
+    <WarningBanner {warnings} onDismiss={() => (warnings = [])} />
+  {/if}
+
+  {#if mode === "pack"}
+    <div class="cz-tool-settings-bar">
+      <div class="cz-setting-item">
+        <label class="cz-setting-label" for="arch-fmt">Format</label>
+        <select id="arch-fmt" class="cz-select" bind:value={format}>
+          <option value="zip">.zip (Universal / Zip64)</option>
+          <option value="7z">.7z (7-Zip LZMA2 — lazy CDN WASM)</option>
+          <option value="tar.gz">.tar.gz (POSIX Tar + Gzip)</option>
+          <option value="tar">.tar (Uncompressed POSIX Tar)</option>
+          <option value="gz">.gz (Single-file Gzip)</option>
+        </select>
+      </div>
+
+      {#if format !== "gz"}
+        <div class="cz-setting-item">
+          <label class="cz-setting-label" for="arch-name">Archive Name</label>
+          <input
+            id="arch-name"
+            type="text"
+            class="cz-input"
+            bind:value={bundleName}
+            placeholder="archive"
+          />
+        </div>
+      {/if}
+
+      {#if format === "7z"}
+        <div class="cz-setting-item">
+          <label class="cz-setting-label" for="arch-7z-preset">Compression</label>
+          <select id="arch-7z-preset" class="cz-select" bind:value={sevenZipPreset}>
+            <option value="fast">Fast (Low RAM)</option>
+            <option value="balanced">Balanced (Recommended)</option>
+            <option value="high">High Ratio (Dictionary capped)</option>
+          </select>
+        </div>
+
+        <div class="cz-setting-item">
+          <label class="cz-setting-label" for="arch-7z-pw">Password (optional)</label>
+          <div class="cz-pw-row">
+            <input
+              id="arch-7z-pw"
+              type={showSevenZipPw ? "text" : "password"}
+              class="cz-input"
+              bind:value={sevenZipPassword}
+              placeholder="Optional AES-256 password"
+              autocomplete="new-password"
+            />
+            <button
+              type="button"
+              class="cz-btn cz-btn-ghost cz-btn-sm"
+              onclick={() => (showSevenZipPw = !showSevenZipPw)}
+            >
+              {showSevenZipPw ? "Hide" : "Show"}
+            </button>
+          </div>
+        </div>
+      {:else if supportsDiskStream}
+        <label class="cz-checkbox-label">
+          <input type="checkbox" bind:checked={streamDirectToDisk} />
+          <span>Stream directly to disk (ideal for &gt;64 MB archives)</span>
+        </label>
+      {/if}
+    </div>
+
+    {#if format === "7z"}
+      <p class="cz-engine-note">
+        7-Zip WASM (~1.2 MB) is loaded lazily from <code>cdn.jsdelivr.net</code> on first use and never touches any server with your files. Memory dictionary caps protect 32-bit WebAssembly tabs.
+        {#if opfsReady.available}
+          OPFS scratch streaming is available in this browser.
+        {/if}
+      </p>
+    {/if}
+
+    <FileDropzone
+      accept="*/*"
+      icon="📦"
+      title="Drop any files to bundle into {outputExtFor(format)}"
+      subtitle={format === "gz" ? "Single file for .gz compression" : "Multiple files, documents, media, or folders' contents"}
+      hasFiles={packFiles.length > 0}
+      multiple={format !== "gz"}
+      onFiles={addPackFiles}
+    />
+
+    {#if packFiles.length > 0}
+      <div class="cz-arch-panel">
+        <div class="cz-arch-panel-head">
+          <div>
+            <strong>{packFiles.length} file{packFiles.length === 1 ? "" : "s"} queued</strong>
+            <span class="cz-muted">({formatBytes(totalPackBytes)} total)</span>
+          </div>
+          <div class="cz-arch-actions">
+            <button
+              type="button"
+              class="cz-btn cz-btn-ghost cz-btn-sm"
+              disabled={isBusy}
+              onclick={() => {
+                packFiles = [];
+                packedOutput = null;
+              }}
+            >
+              Clear
+            </button>
+            <button
+              type="button"
+              class="cz-btn cz-btn-primary"
+              disabled={isBusy}
+              onclick={handlePack}
+            >
+              {isBusy ? "Packing..." : `Create ${outputExtFor(format)} Archive`}
+            </button>
+          </div>
+        </div>
+
+        <ul class="cz-arch-file-list">
+          {#each packFiles as f, idx (`${f.name}:${f.size}:${idx}`)}
+            <li class="cz-arch-file-row">
+              <span class="cz-arch-file-name" title={f.name}>{f.name}</span>
+              <span class="cz-arch-file-size">{formatBytes(f.size)}</span>
+              <button
+                type="button"
+                class="cz-btn cz-btn-ghost cz-btn-sm"
+                aria-label="Remove {f.name}"
+                disabled={isBusy}
+                onclick={() => removePackFile(idx)}
+              >
+                <MacIcon name="close" size={12} />
+              </button>
+            </li>
+          {/each}
+        </ul>
+      </div>
+    {/if}
+
+    {#if packedOutput}
+      <div class="cz-arch-result">
+        <div>
+          <strong>{packedOutput.filename}</strong>
+          <div class="cz-muted">
+            {formatBytes(packedOutput.uncompressedBytes)} → {formatBytes(packedOutput.compressedBytes)}
+          </div>
+        </div>
+        {#if packedOutput.blob}
+          <button
+            type="button"
+            class="cz-btn cz-btn-primary"
+            onclick={() => packedOutput?.blob && triggerBlobDownload(packedOutput.blob, packedOutput.filename)}
+          >
+            <MacIcon name="download" size={14} /> Download {packedOutput.filename}
+          </button>
+        {:else}
+          <span class="cz-badge">Saved cleanly</span>
+        {/if}
+      </div>
+    {/if}
+  {:else}
+    <div class="cz-tool-settings-bar">
+      <div class="cz-setting-item">
+        <label class="cz-setting-label" for="arch-ext-pw">Archive Password (if encrypted .7z)</label>
+        <div class="cz-pw-row">
+          <input
+            id="arch-ext-pw"
+            type={showExtractPw ? "text" : "password"}
+            class="cz-input"
+            bind:value={extractPassword}
+            placeholder="Leave blank if unencrypted"
+            autocomplete="off"
+          />
+          <button
+            type="button"
+            class="cz-btn cz-btn-ghost cz-btn-sm"
+            onclick={() => (showExtractPw = !showExtractPw)}
+          >
+            {showExtractPw ? "Hide" : "Show"}
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <FileDropzone
+      accept=".zip,.7z,.tar,.gz,.tgz,.tar.gz,application/zip,application/x-7z-compressed,application/gzip,application/x-tar"
+      icon="📂"
+      title="Drop a .zip, .7z, .tar, .tar.gz, or .gz archive"
+      subtitle="Zip-slip path traversal guards & decompression bomb limits enforced"
+      multiple={false}
+      hasFiles={extractFile !== null}
+      onFiles={handleExtractSelected}
+    />
+
+    {#if extractFile}
+      <div class="cz-arch-panel">
+        <div class="cz-arch-panel-head">
+          <div>
+            <strong>{extractFile.name}</strong>
+            <span class="cz-muted">({formatBytes(extractFile.size)})</span>
+          </div>
+          <div class="cz-arch-actions">
+            <button
+              type="button"
+              class="cz-btn cz-btn-ghost cz-btn-sm"
+              disabled={isBusy}
+              onclick={() => {
+                extractFile = null;
+                extractedItems = [];
+              }}
+            >
+              Clear
+            </button>
+            <button
+              type="button"
+              class="cz-btn cz-btn-primary"
+              disabled={isBusy}
+              onclick={handleExtract}
+            >
+              {isBusy ? "Extracting..." : "Extract Files"}
+            </button>
+          </div>
+        </div>
+
+        {#if extractedItems.length > 0}
+          <div class="cz-arch-extracted-head">
+            <span>{extractedItems.length} file{extractedItems.length === 1 ? "" : "s"} extracted</span>
+            {#if extractedItems.length > 1}
+              <button type="button" class="cz-btn cz-btn-secondary cz-btn-sm" onclick={downloadAllExtracted}>
+                <MacIcon name="download" size={13} /> Download All (.zip)
+              </button>
+            {/if}
+          </div>
+          <ul class="cz-arch-file-list">
+            {#each extractedItems as item, idx (`${item.name}:${idx}`)}
+              <li class="cz-arch-file-row">
+                <span class="cz-arch-file-name" title={item.name}>{item.name}</span>
+                <span class="cz-arch-file-size">{formatBytes(item.data.byteLength)}</span>
+                <button
+                  type="button"
+                  class="cz-btn cz-btn-ghost cz-btn-sm"
+                  onclick={() => downloadExtractedItem(item)}
+                >
+                  Save
+                </button>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      </div>
+    {/if}
+  {/if}
+
+  {#if isBusy}
+    <ProgressStatus {progress} {statusMessage} />
+  {/if}
+
+  {#if errorMsg}
+    <div class="cz-error-box" role="alert">
+      <strong>Archive error:</strong> {errorMsg}
+    </div>
+  {/if}
+</div>
+
+<style>
+  .cz-tool-view {
+    max-width: 1060px;
+    margin: 0 auto;
+    padding: 2rem 1.5rem 4rem;
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+  }
+  .cz-arch-mode-bar {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    padding: 0.35rem;
+    border-radius: var(--r);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    align-self: flex-start;
+  }
+  .cz-seg-btn {
+    padding: 0.5rem 0.95rem;
+    border: none;
+    border-radius: var(--r-sm);
+    background: transparent;
+    color: var(--text-2);
+    font-size: 0.86rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background var(--t-fast), color var(--t-fast);
+  }
+  .cz-seg-btn.is-active {
+    background: var(--brand);
+    color: #fff;
+  }
+  .cz-tool-settings-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 1.1rem;
+    padding: 1rem 1.25rem;
+    border: 1px solid var(--border);
+    border-radius: var(--r);
+    background: var(--surface);
+  }
+  .cz-setting-item {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+  }
+  .cz-setting-label {
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--text-2);
+  }
+  .cz-select,
+  .cz-input {
+    padding: 0.42rem 0.72rem;
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    background: var(--surface2);
+    color: var(--text);
+    font-size: 0.84rem;
+    max-width: 100%;
+  }
+  .cz-pw-row {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+  }
+  .cz-checkbox-label {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    font-size: 0.85rem;
+    color: var(--text-2);
+    cursor: pointer;
+  }
+  .cz-engine-note {
+    font-size: 0.82rem;
+    color: var(--text-3);
+    margin: 0;
+  }
+  .cz-arch-panel,
+  .cz-arch-result {
+    border: 1px solid var(--border);
+    border-radius: var(--r);
+    background: var(--surface);
+    padding: 1rem 1.25rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+  }
+  .cz-arch-result {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+  }
+  .cz-arch-panel-head,
+  .cz-arch-extracted-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+  }
+  .cz-arch-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .cz-arch-file-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    max-height: 280px;
+    overflow-y: auto;
+  }
+  .cz-arch-file-row {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    padding: 0.45rem 0.65rem;
+    border-radius: var(--r-sm);
+    background: var(--surface2);
+    border: 1px solid var(--border);
+  }
+  .cz-arch-file-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 0.84rem;
+    font-family: var(--mono);
+  }
+  .cz-arch-file-size {
+    font-size: 0.78rem;
+    color: var(--text-3);
+    flex-shrink: 0;
+  }
+  .cz-muted {
+    font-size: 0.82rem;
+    color: var(--text-3);
+    margin-left: 0.35rem;
+  }
+  .cz-error-box {
+    padding: 0.85rem 1rem;
+    border-radius: var(--r-sm);
+    background: rgba(220, 38, 38, 0.08);
+    border: 1px solid rgba(220, 38, 38, 0.35);
+    color: var(--text);
+    font-size: 0.86rem;
+  }
+  @media (max-width: 640px) {
+    .cz-tool-view {
+      padding: 1rem 0.85rem 2.5rem;
+    }
+    .cz-tool-settings-bar {
+      flex-direction: column;
+      align-items: stretch;
+    }
+    .cz-setting-item {
+      flex-direction: column;
+      align-items: stretch;
+    }
+    .cz-select,
+    .cz-input {
+      width: 100%;
+      min-height: 40px;
+      font-size: 16px;
+    }
+  }
+</style>

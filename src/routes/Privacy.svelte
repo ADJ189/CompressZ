@@ -44,7 +44,8 @@
   <section class="cz-content-section">
     <h2 class="cz-content-heading">3. Runtime Asset Disclosures</h2>
     <p>
-      Public runtimes and model weights (e.g. Tesseract language data, TrOCR model weights, FFmpeg WASM)
+      Public runtimes and model weights (e.g. Tesseract language data, TrOCR model weights, FFmpeg WASM,
+      and optional 7-Zip WASM)
       are downloaded on first use from public CDNs (jsdelivr.net, huggingface.co, esm.sh) and cached
       locally. Your document content is never included in these download requests.
     </p>
