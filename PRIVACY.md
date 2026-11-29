@@ -89,7 +89,10 @@ privacy-relevant summary is:
   PDFs is fetched from `cdn.jsdelivr.net` on the first OCR run. Only the font
   file is downloaded; OCR text and page images stay in this tab.
 - **7z-wasm** — loaded from `cdn.jsdelivr.net` inside a same-origin module
-  worker only when creating or extracting `.7z` archives. All compression and
+  worker only when creating or extracting `.7z` archives. Its WebAssembly binary
+  (`7zz.wasm`) is cached in browser `CacheStorage` under `compressz-engines-v1`
+  (alongside QPDF WASM) and can be removed anytime by clearing site data /
+  storage for this origin in your browser settings. All compression and
   extraction run locally inside browser WebAssembly memory; nothing is uploaded.
 
 These CDN requests are for static assets (JavaScript, WebAssembly and
@@ -149,9 +152,12 @@ never run a model unless you explicitly allow local AI for suggestions. No
 file metadata, file contents, or file paths are stored in localStorage. The
 home page's "Pinned & recent" panel stores tool route names only.
 
-Model/binary caches are managed by the browser's own HTTP/IndexedDB cache and
-can be cleared through browser settings, or through
-Settings → AI engine → Clear model cache.
+Model/binary caches (including `CacheStorage` entries such as
+`compressz-engines-v1` for QPDF and 7-Zip WASM) are managed by your browser's
+HTTP, `CacheStorage`, and IndexedDB storage and can be removed by clearing site
+data / storage for this origin in your browser settings. (Settings → General →
+Clear Local Cache clears UI recents, pins, and dismissed hints stored in
+`localStorage`.)
 
 ## 6. Hosting and infrastructure
 
