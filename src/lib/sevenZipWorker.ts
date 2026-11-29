@@ -22,6 +22,9 @@ export interface SevenZipFsLike {
   stat: (path: string) => { mode: number };
   isDir: (mode: number) => boolean;
   isFile: (mode: number) => boolean;
+  chdir?: (path: string) => void;
+  cwd?: () => string;
+  open?: (path: string, flags: unknown, mode?: unknown) => unknown;
 }
 
 export interface SevenZipModuleLike {
@@ -35,6 +38,10 @@ const _logSink = {
   out: (_line: string) => {},
   err: (_line: string) => {},
 };
+
+export function emitSevenZipStdoutForTesting(line: string): void {
+  _logSink.out(line);
+}
 
 async function fetchCachedWasmBlobUrl(): Promise<string> {
   let response: Response | undefined;
@@ -70,8 +77,10 @@ async function fetchCachedWasmBlobUrl(): Promise<string> {
 export async function getSevenZipModule(): Promise<SevenZipModuleLike> {
   if (_modulePromise) return _modulePromise;
   _modulePromise = (async () => {
-    const wasmBlobUrl = await fetchCachedWasmBlobUrl();
+    let wasmBlobUrl: string | null = null;
     try {
+      wasmBlobUrl = await fetchCachedWasmBlobUrl();
+      const resolvedWasmUrl = wasmBlobUrl;
       const imported = (await import(/* @vite-ignore */ SEVENZIP_ESM_URL)) as {
         default?: (opts: Record<string, unknown>) => Promise<SevenZipModuleLike>;
       };
@@ -81,7 +90,7 @@ export async function getSevenZipModule(): Promise<SevenZipModuleLike> {
       }
       return await factory({
         noInitialRun: true,
-        locateFile: (path: string) => (path.endsWith(".wasm") ? wasmBlobUrl : path),
+        locateFile: (path: string) => (path.endsWith(".wasm") ? resolvedWasmUrl : path),
         print: (text: string) => _logSink.out(text),
         printErr: (text: string) => _logSink.err(text),
       });
@@ -89,7 +98,7 @@ export async function getSevenZipModule(): Promise<SevenZipModuleLike> {
       _modulePromise = null;
       throw err;
     } finally {
-      URL.revokeObjectURL(wasmBlobUrl);
+      if (wasmBlobUrl) URL.revokeObjectURL(wasmBlobUrl);
     }
   })();
   return _modulePromise;
@@ -186,6 +195,126 @@ export interface SevenZipExtractRequest {
   maxTotalBytes?: number;
 }
 
+function verifyListingWithinBudget(
+  listLines: string[],
+  maxEntries: number,
+  maxTotalBytes: number,
+): void {
+  let inMembersSection = false;
+  let declaredEntries = 0;
+  let declaredBytes = 0;
+
+  for (const rawLine of listLines) {
+    const line = rawLine.trim();
+    if (!inMembersSection) {
+      if (line === "----------") {
+        inMembersSection = true;
+      }
+      continue;
+    }
+    if (line.startsWith("Path = ")) {
+      declaredEntries++;
+      if (declaredEntries > maxEntries) {
+        throw new Error(`Archive exceeds maximum entry limit (${maxEntries}).`);
+      }
+    } else if (line.startsWith("Size = ")) {
+      const rawSize = line.slice("Size = ".length).trim();
+      if (rawSize.length > 0) {
+        const size = Number(rawSize);
+        if (!Number.isFinite(size) || size < 0) {
+          throw new Error("Archive contains invalid declared entry size.");
+        }
+        declaredBytes += size;
+        if (declaredBytes > maxTotalBytes) {
+          throw new Error(
+            `Declared archive size exceeds ${Math.round(maxTotalBytes / (1024 * 1024))} MB browser safety limit.`,
+          );
+        }
+      }
+    }
+  }
+}
+
+function installExtractionWriteBudget(
+  fs: SevenZipFsLike,
+  outRoot: string,
+  maxEntries: number,
+  maxTotalBytes: number,
+): () => void {
+  const outPrefix = `${outRoot}/`;
+  const writtenPaths = new Set<string>();
+  let writtenBytes = 0;
+
+  const trackEntry = (path: string) => {
+    if (!path.startsWith(outPrefix)) return;
+    writtenPaths.add(path);
+    if (writtenPaths.size > maxEntries) {
+      throw new Error(`Archive exceeds maximum entry limit (${maxEntries}).`);
+    }
+  };
+
+  const trackBytes = (delta: number) => {
+    if (delta <= 0) return;
+    writtenBytes += delta;
+    if (writtenBytes > maxTotalBytes) {
+      throw new Error(
+        `Extracted archive exceeds ${Math.round(maxTotalBytes / (1024 * 1024))} MB browser safety limit.`,
+      );
+    }
+  };
+
+  const origOpen = fs.open;
+  const origWriteFile = fs.writeFile;
+
+  if (typeof origOpen === "function") {
+    fs.open = function wrappedOpen(path: string, flags: unknown, mode?: unknown) {
+      const stream = origOpen.call(this, path, flags, mode) as {
+        path?: string;
+        stream_ops?: {
+          write?: (...args: unknown[]) => unknown;
+        };
+      } | null;
+
+      if (stream && typeof stream.path === "string" && stream.path.startsWith(outPrefix)) {
+        const streamPath = stream.path;
+        const ops = stream.stream_ops;
+        if (ops && typeof ops.write === "function") {
+          const origStreamWrite = ops.write;
+          let entryTracked = false;
+          stream.stream_ops = {
+            ...ops,
+            write(...args: unknown[]) {
+              if (!entryTracked) {
+                entryTracked = true;
+                trackEntry(streamPath);
+              }
+              const len = typeof args[3] === "number" ? args[3] : 0;
+              trackBytes(len);
+              return origStreamWrite.apply(this, args);
+            },
+          };
+        }
+      }
+      return stream;
+    };
+  } else {
+    fs.writeFile = function wrappedWriteFile(path: string, data: Uint8Array) {
+      if (path.startsWith(outPrefix)) {
+        trackEntry(path);
+        trackBytes(data.byteLength);
+      }
+      return origWriteFile.call(this, path, data);
+    };
+  }
+
+  return () => {
+    if (typeof origOpen === "function") {
+      fs.open = origOpen;
+    }
+    fs.writeFile = origWriteFile;
+  };
+}
+
 export async function executeSevenZipRequest(
   mod: SevenZipModuleLike,
   req: SevenZipPackRequest | SevenZipExtractRequest,
@@ -206,6 +335,7 @@ export async function executeSevenZipRequest(
   const fs = mod.FS;
   if (req.op === "pack") {
     const inRoot = "/in";
+    const prevCwd = typeof fs.cwd === "function" ? fs.cwd() : "/";
     ensureDirTree(fs, inRoot);
     try {
       for (const f of req.files) {
@@ -214,6 +344,9 @@ export async function executeSevenZipRequest(
         const slash = full.lastIndexOf("/");
         if (slash > 0) ensureDirTree(fs, full.slice(0, slash));
         fs.writeFile(full, new Uint8Array(f.data));
+      }
+      if (typeof fs.chdir === "function") {
+        fs.chdir(inRoot);
       }
       const exitCode = mod.callMain(req.args);
       if (exitCode !== 0) {
@@ -224,6 +357,13 @@ export async function executeSevenZipRequest(
       copy.set(outRaw);
       return { ok: true, archiveBytes: copy.buffer, logs };
     } finally {
+      if (typeof fs.chdir === "function") {
+        try {
+          fs.chdir(prevCwd || "/");
+        } catch {
+          // ignore
+        }
+      }
       _logSink.out = () => {};
       _logSink.err = () => {};
       removeTree(fs, inRoot);
@@ -236,17 +376,46 @@ export async function executeSevenZipRequest(
   } else {
     const archivePath = `/${sanitizePath(req.archiveName)}`;
     const outRoot = "/out";
+    const maxEntries = 10_000;
+    const maxTotalBytes = req.maxTotalBytes ?? 256 * 1024 * 1024;
     ensureDirTree(fs, outRoot);
     try {
       fs.writeFile(archivePath, new Uint8Array(req.archiveBytes));
+      const pwArg = req.password ? `-p${req.password}` : "-p";
+
+      // Inspect archive metadata via `l -slt` before extracting any bytes.
+      const listLines: string[] = [];
+      const prevOut = _logSink.out;
+      _logSink.out = (s) => {
+        listLines.push(s);
+        prevOut(s);
+      };
+      const listExit = mod.callMain(["l", "-slt", archivePath, pwArg]);
+      _logSink.out = prevOut;
+      if (listExit !== 0) {
+        throw new Error(`7-Zip archive listing exited with code ${listExit}.`);
+      }
+      verifyListingWithinBudget(listLines, maxEntries, maxTotalBytes);
+
       const args = [
         "x",
         archivePath,
         `-o${outRoot}`,
         "-y",
-        ...(req.password ? [`-p${req.password}`] : ["-p"]),
+        pwArg,
       ];
-      const exitCode = mod.callMain(args);
+      const restoreBudgetHook = installExtractionWriteBudget(
+        fs,
+        outRoot,
+        maxEntries,
+        maxTotalBytes,
+      );
+      let exitCode: number;
+      try {
+        exitCode = mod.callMain(args);
+      } finally {
+        restoreBudgetHook();
+      }
       if (exitCode !== 0) {
         throw new Error(`7-Zip extraction exited with code ${exitCode}.`);
       }
@@ -254,8 +423,8 @@ export async function executeSevenZipRequest(
         fs,
         outRoot,
         "",
-        10_000,
-        req.maxTotalBytes ?? 256 * 1024 * 1024,
+        maxEntries,
+        maxTotalBytes,
       );
       return {
         ok: true,

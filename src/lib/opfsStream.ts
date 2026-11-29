@@ -44,15 +44,72 @@ const OPFS_STALE_MS = 10 * 60 * 1000;
 const OPFS_DOWNLOAD_CLEANUP_MS = 60 * 1000;
 const TMP_NAME_TS_RE = /^[^-]+-(\d{13})-[a-z0-9]+\.bin$/i;
 
+function opfsLockName(fileName: string): string {
+  return `cz-opfs-tmp:${fileName}`;
+}
+
+interface LocksLike {
+  request: <T>(
+    name: string,
+    optsOrCb: { ifAvailable?: boolean; mode?: "exclusive" | "shared" } | ((lock: unknown) => Promise<T>),
+    cb?: (lock: unknown) => Promise<T>,
+  ) => Promise<T>;
+}
+
+function getLocksApi(): LocksLike | null {
+  if (typeof navigator === "undefined") return null;
+  const locks = (navigator as unknown as { locks?: LocksLike }).locks;
+  return locks && typeof locks.request === "function" ? locks : null;
+}
+
+async function acquireOpfsEntryLock(fileName: string): Promise<() => void> {
+  const locks = getLocksApi();
+  if (!locks) return () => {};
+
+  let release: () => void = () => {};
+  let settled = false;
+  await new Promise<void>((ready) => {
+    const finishReady = () => {
+      if (!settled) {
+        settled = true;
+        ready();
+      }
+    };
+    void locks
+      .request(
+        opfsLockName(fileName),
+        () =>
+          new Promise<void>((done) => {
+            release = done;
+            finishReady();
+          }),
+      )
+      .catch(() => {
+        finishReady();
+      });
+  });
+  return release;
+}
+
 async function sweepStaleOpfsFiles(dir: DirectoryHandleLike): Promise<void> {
   if (typeof dir.keys !== "function") return;
   const cutoff = Date.now() - OPFS_STALE_MS;
+  const locks = getLocksApi();
   try {
     for await (const name of dir.keys()) {
       const m = TMP_NAME_TS_RE.exec(name);
       if (!m) continue;
       const ts = Number(m[1]);
-      if (Number.isFinite(ts) && ts < cutoff) {
+      if (!Number.isFinite(ts) || ts >= cutoff) continue;
+
+      if (locks) {
+        await locks
+          .request(opfsLockName(name), { ifAvailable: true }, async (lock) => {
+            if (!lock) return;
+            await dir.removeEntry(name).catch(() => {});
+          })
+          .catch(() => {});
+      } else {
         await dir.removeEntry(name).catch(() => {});
       }
     }
@@ -100,13 +157,23 @@ async function openOpfsTempFile(
 
   const safePrefix = prefix.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 24) || "tmp";
   const fileName = `${safePrefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.bin`;
-  const fileHandle = await dir.getFileHandle(fileName, { create: true });
-  if (typeof fileHandle.createWritable !== "function") {
-    await dir.removeEntry(fileName).catch(() => {});
-    throw new Error("OPFS writable streams are not supported in this browser context.");
+  // Hold a cross-tab exclusive Web Lock from entry creation through cleanup so stale sweeps
+  // in other tabs never remove an active entry while writing or between close() and getFile().
+  const releaseLock = await acquireOpfsEntryLock(fileName);
+  let writable: WritableLike;
+  let fileHandle: FileHandleLike;
+  try {
+    fileHandle = await dir.getFileHandle(fileName, { create: true });
+    if (typeof fileHandle.createWritable !== "function") {
+      await dir.removeEntry(fileName).catch(() => {});
+      throw new Error("OPFS writable streams are not supported in this browser context.");
+    }
+    writable = await fileHandle.createWritable();
+  } catch (err) {
+    releaseLock();
+    throw err;
   }
 
-  const writable = await fileHandle.createWritable();
   let closed = false;
   let cleaned = false;
 
@@ -132,15 +199,19 @@ async function openOpfsTempFile(
     async cleanup() {
       if (cleaned) return;
       cleaned = true;
-      if (!closed) {
-        closed = true;
-        if (typeof writable.abort === "function") {
-          await writable.abort().catch(() => {});
-        } else {
-          await writable.close().catch(() => {});
+      try {
+        if (!closed) {
+          closed = true;
+          if (typeof writable.abort === "function") {
+            await writable.abort().catch(() => {});
+          } else {
+            await writable.close().catch(() => {});
+          }
         }
+        await dir.removeEntry(fileName).catch(() => {});
+      } finally {
+        releaseLock();
       }
-      await dir.removeEntry(fileName).catch(() => {});
     },
   };
 }
@@ -180,6 +251,141 @@ export function triggerBlobDownload(blob: Blob, filename: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
 
+export interface SavePickerHandle {
+  createWritable: () => Promise<WritableLike>;
+}
+
+/**
+ * Prompt `showSaveFilePicker` immediately within a user-activation gesture.
+ * Re-throws `AbortError` when the user cancels; returns `null` when unavailable.
+ */
+export async function tryOpenSaveFilePicker(
+  filename: string,
+): Promise<SavePickerHandle | null> {
+  const picker =
+    typeof window !== "undefined"
+      ? (window as unknown as {
+          showSaveFilePicker?: (opts: {
+            suggestedName: string;
+          }) => Promise<SavePickerHandle>;
+        }).showSaveFilePicker
+      : undefined;
+
+  if (typeof picker !== "function") return null;
+  try {
+    return await picker({ suggestedName: filename });
+  } catch (err) {
+    if ((err as { name?: string })?.name === "AbortError") {
+      throw err;
+    }
+    return null;
+  }
+}
+
+/**
+ * Stream produced chunks into an already-opened `SavePickerHandle`,
+ * aborting (never committing) the writable swap file if writing fails.
+ */
+export async function writeProducerToPickerHandle(
+  pickerHandle: SavePickerHandle,
+  producer: (writeChunk: (chunk: Uint8Array) => Promise<void>) => Promise<void>,
+): Promise<number> {
+  const writable = await pickerHandle.createWritable();
+  let bytes = 0;
+  try {
+    await producer(async (chunk) => {
+      if (chunk.byteLength === 0) return;
+      bytes += chunk.byteLength;
+      await writable.write(chunk as unknown as BufferSource);
+    });
+    await writable.close();
+    return bytes;
+  } catch (err) {
+    if (typeof writable.abort === "function") {
+      await writable.abort(err).catch(() => {});
+    } else {
+      await writable.close().catch(() => {});
+    }
+    throw err;
+  }
+}
+
+/**
+ * Stage produced chunks into temporary OPFS storage (falling back to in-memory Blob)
+ * without opening a destination save handle upfront. Cleans up immediately on error;
+ * caller owns `cleanup()` on success once the staged Blob is no longer needed.
+ */
+export async function stageProducerToTempBlob(
+  producer: (writeChunk: (chunk: Uint8Array) => Promise<void>) => Promise<void>,
+  mimeType = "application/octet-stream",
+): Promise<{ blob: Blob; bytes: number; cleanup: () => Promise<void> }> {
+  let opfsHandle: OpfsTempHandle | null = null;
+  if (await isOpfsSupported()) {
+    try {
+      opfsHandle = await openOpfsTempFile("stage", mimeType);
+    } catch {
+      opfsHandle = null;
+    }
+  }
+
+  if (opfsHandle) {
+    const activeOpfsHandle = opfsHandle;
+    let bytes = 0;
+    try {
+      await producer(async (chunk) => {
+        if (chunk.byteLength === 0) return;
+        bytes += chunk.byteLength;
+        await activeOpfsHandle.write(chunk);
+      });
+      const blob = await activeOpfsHandle.readBlob();
+      return {
+        blob,
+        bytes,
+        cleanup: () => activeOpfsHandle.cleanup(),
+      };
+    } catch (err) {
+      await activeOpfsHandle.cleanup().catch(() => {});
+      throw err;
+    }
+  }
+
+  const chunks: BlobPart[] = [];
+  let bytes = 0;
+  await producer(async (chunk) => {
+    if (chunk.byteLength === 0) return;
+    bytes += chunk.byteLength;
+    chunks.push(new Uint8Array(chunk));
+  });
+  return {
+    blob: new Blob(chunks, { type: mimeType }),
+    bytes,
+    cleanup: async () => {},
+  };
+}
+
+/**
+ * Prompt `showSaveFilePicker` directly inside a Save click handler and stream
+ * `blob` to disk, falling back to `triggerBlobDownload` if picker is unavailable.
+ */
+export async function saveBlobViaPickerOrDownload(
+  blob: Blob,
+  filename: string,
+  chunkSize = 4 * 1024 * 1024,
+): Promise<{ method: "picker" | "blob"; bytes: number }> {
+  const pickerHandle = await tryOpenSaveFilePicker(filename);
+  if (pickerHandle) {
+    const bytes = await writeProducerToPickerHandle(pickerHandle, async (writeChunk) => {
+      for (let offset = 0; offset < blob.size; offset += chunkSize) {
+        const slice = blob.slice(offset, Math.min(blob.size, offset + chunkSize));
+        await writeChunk(new Uint8Array(await slice.arrayBuffer()));
+      }
+    });
+    return { method: "picker", bytes };
+  }
+  triggerBlobDownload(blob, filename);
+  return { method: "blob", bytes: blob.size };
+}
+
 /**
  * Stream produced chunks directly to disk via `showSaveFilePicker` when supported,
  * otherwise buffer chunks (preferring OPFS when available) and emit a Blob download.
@@ -190,46 +396,10 @@ export async function saveStreamOrBlob(
   producer: (writeChunk: (chunk: Uint8Array) => Promise<void>) => Promise<void>,
   fallbackTrigger: (blob: Blob, filename: string) => void | Promise<void> = triggerBlobDownload,
 ): Promise<{ method: "picker" | "blob"; bytes: number }> {
-  const picker =
-    typeof window !== "undefined"
-      ? (window as unknown as {
-          showSaveFilePicker?: (opts: {
-            suggestedName: string;
-          }) => Promise<{ createWritable: () => Promise<WritableLike> }>;
-        }).showSaveFilePicker
-      : undefined;
-
-  if (typeof picker === "function") {
-    let pickerHandle: { createWritable: () => Promise<WritableLike> } | null;
-    try {
-      pickerHandle = await picker({ suggestedName: filename });
-    } catch (err) {
-      if ((err as { name?: string })?.name === "AbortError") {
-        throw err;
-      }
-      pickerHandle = null;
-    }
-
-    if (pickerHandle) {
-      const writable = await pickerHandle.createWritable();
-      let bytes = 0;
-      try {
-        await producer(async (chunk) => {
-          if (chunk.byteLength === 0) return;
-          bytes += chunk.byteLength;
-          await writable.write(chunk as unknown as BufferSource);
-        });
-        await writable.close();
-        return { method: "picker", bytes };
-      } catch (err) {
-        if (typeof writable.abort === "function") {
-          await writable.abort(err).catch(() => {});
-        } else {
-          await writable.close().catch(() => {});
-        }
-        throw err;
-      }
-    }
+  const pickerHandle = await tryOpenSaveFilePicker(filename);
+  if (pickerHandle) {
+    const bytes = await writeProducerToPickerHandle(pickerHandle, producer);
+    return { method: "picker", bytes };
   }
 
   // Fallback: collect chunks in OPFS (if supported) or memory and emit Blob.

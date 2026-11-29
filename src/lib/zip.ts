@@ -466,28 +466,46 @@ export async function streamZip(
   let offset = 0;
   let isZip64 = Boolean(opts.forceZip64) || items.length >= 0xffff;
   const SLICE_BYTES = 1024 * 1024;
+  // Reserve Zip64 local format whenever forceZip64 is set or input nears 4 GiB
+  // (leaving headroom for deflate-raw overhead on incompressible inputs).
+  const ZIP64_STREAM_INPUT_THRESHOLD = MAX_ZIP_32_BYTES - 16 * 1024 * 1024;
 
   for (const item of items) {
     const safeName = resolveUniqueZipPath(item.name, usedNames);
     const nameBytes = new TextEncoder().encode(safeName);
     const entryOffset = offset;
-    const entryZip64 = Boolean(opts.forceZip64) || item.file.size >= MAX_ZIP_32_BYTES;
-    if (entryZip64) isZip64 = true;
+    const entryZip64Sizes =
+      Boolean(opts.forceZip64) || item.file.size >= ZIP64_STREAM_INPUT_THRESHOLD;
+    if (entryZip64Sizes) isZip64 = true;
+
+    let localExtra = new Uint8Array(0);
+    if (entryZip64Sizes) {
+      const le = new ArrayBuffer(20);
+      const ldv = new DataView(le);
+      ldv.setUint16(0, 0x0001, true);
+      ldv.setUint16(2, 16, true);
+      ldv.setBigUint64(4, 0n, true);
+      ldv.setBigUint64(12, 0n, true);
+      localExtra = new Uint8Array(le);
+    }
 
     // Local header with bit 3 (Data Descriptor) + bit 11 (UTF-8)
     const local = new DataView(new ArrayBuffer(30));
     local.setUint32(0, 0x04034b50, true);
-    local.setUint16(4, entryZip64 ? 45 : 20, true);
+    local.setUint16(4, entryZip64Sizes ? 45 : 20, true);
     local.setUint16(6, 0x0808, true);
     local.setUint16(8, 8, true); // Deflate
     local.setUint16(10, time, true);
     local.setUint16(12, date, true);
+    local.setUint32(18, entryZip64Sizes ? 0xffffffff : 0, true);
+    local.setUint32(22, entryZip64Sizes ? 0xffffffff : 0, true);
     local.setUint16(26, nameBytes.length, true);
-    local.setUint16(28, 0, true);
+    local.setUint16(28, localExtra.length, true);
 
     await sink(new Uint8Array(local.buffer));
     await sink(nameBytes);
-    offset += 30 + nameBytes.length;
+    if (localExtra.length > 0) await sink(localExtra);
+    offset += 30 + nameBytes.length + localExtra.length;
 
     const cs = new CompressionStream("deflate-raw");
     const writer = cs.writable.getWriter();
@@ -538,12 +556,12 @@ export async function streamZip(
       uncompSize,
       compSize,
       entryOffset,
-      entryZip64,
+      entryZip64Sizes,
     );
     if (needSize64 || needOffset64) isZip64 = true;
 
-    // Data descriptor (16B classic or 24B Zip64)
-    if (entryZip64 || compSize >= MAX_ZIP_32_BYTES || uncompSize >= MAX_ZIP_32_BYTES) {
+    // Data descriptor (must match local header size width: 24B Zip64 or 16B classic)
+    if (entryZip64Sizes) {
       const dd = new DataView(new ArrayBuffer(24));
       dd.setUint32(0, 0x08074b50, true);
       dd.setUint32(4, crc, true);

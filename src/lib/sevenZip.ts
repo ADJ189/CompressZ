@@ -228,7 +228,7 @@ export async function packSevenZip(
     const copy = new Uint8Array(f.data.byteLength);
     copy.set(f.data);
     cleanEntries.push({ name: clean, data: copy.buffer });
-    relativeInputs.push(`/in/${clean}`);
+    relativeInputs.push(clean);
   }
 
   const args = sevenZipArgsForPack(
