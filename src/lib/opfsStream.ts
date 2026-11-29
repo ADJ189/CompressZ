@@ -410,8 +410,12 @@ export async function saveStreamOrBlob(
   mimeType: string,
   producer: (writeChunk: (chunk: Uint8Array) => Promise<void>) => Promise<void>,
   fallbackTrigger: (blob: Blob, filename: string) => void | Promise<void> = triggerBlobDownload,
-): Promise<{ method: "picker" | "blob"; bytes: number }> {
-  const pickerHandle = await tryOpenSaveFilePicker(filename);
+  preOpenedPicker?: SavePickerHandle | null,
+): Promise<{ method: "picker" | "blob"; bytes: number; cleanup?: () => Promise<void> }> {
+  const pickerHandle =
+    preOpenedPicker !== undefined
+      ? preOpenedPicker
+      : await tryOpenSaveFilePicker(filename);
   if (pickerHandle) {
     const bytes = await writeProducerToPickerHandle(pickerHandle, producer);
     return { method: "picker", bytes };
@@ -423,12 +427,29 @@ export async function saveStreamOrBlob(
   const staged = await runProducerToTempBlob("save", mimeType, producer);
   try {
     await Promise.resolve(fallbackTrigger(staged.blob, filename));
-    if (staged.isOpfs && typeof document !== "undefined") {
-      setTimeout(() => {
-        void staged.cleanup();
+    let cleanup: (() => Promise<void>) | undefined;
+    if (staged.isOpfs) {
+      let cleaned = false;
+      let timer: ReturnType<typeof setTimeout>;
+      const runCleanup = async () => {
+        if (cleaned) return;
+        cleaned = true;
+        clearTimeout(timer);
+        await staged.cleanup().catch(() => {});
+      };
+      timer = setTimeout(() => {
+        void runCleanup();
       }, OPFS_DOWNLOAD_CLEANUP_MS);
+      if (typeof document === "undefined") {
+        (timer as unknown as { unref?: () => void }).unref?.();
+      }
+      cleanup = runCleanup;
     }
-    return { method: "blob", bytes: staged.bytes };
+    return {
+      method: "blob",
+      bytes: staged.bytes,
+      ...(cleanup ? { cleanup } : {}),
+    };
   } catch (err) {
     await staged.cleanup().catch(() => {});
     throw err;

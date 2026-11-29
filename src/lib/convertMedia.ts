@@ -18,10 +18,10 @@ import type { VideoCodec } from "./types";
 export type VideoContainer = "mp4" | "webm" | "mov" | "mkv" | "avi" | "gif";
 
 export const VIDEO_CODECS_BY_CONTAINER: Record<VideoContainer, readonly VideoCodec[]> = {
-  mp4: ["h264", "av1", "h265"],
-  webm: ["vp9", "av1"],
+  mp4: ["h264", "h265"],
+  webm: ["vp9"],
   mov: ["h264", "h265"],
-  mkv: ["h264", "av1", "h265", "vp9"],
+  mkv: ["h264", "h265", "vp9"],
   avi: [],
   gif: [],
 };
@@ -82,7 +82,7 @@ export async function convertVideo(
 
   const releaseWake = await acquireWakeLock();
   try {
-    // Fast path via WebCodecs + Mediabunny for simple MP4/WebM requests (including AV1)
+    // Fast path via WebCodecs + Mediabunny for simple MP4/WebM requests
     const canTryWebCodecs =
       (target === "mp4" || target === "webm") &&
       !options?.muteAudio &&
@@ -94,7 +94,7 @@ export async function convertVideo(
       const requestedCodec: VideoCodec =
         options?.codec ?? (target === "webm" ? "vp9" : "h264");
       const compatible =
-        (target === "mp4" && (requestedCodec === "h264" || requestedCodec === "h265" || requestedCodec === "av1")) ||
+        (target === "mp4" && (requestedCodec === "h264" || requestedCodec === "h265")) ||
         (target === "webm" && (requestedCodec === "vp9" || requestedCodec === "vp8"));
       if (compatible) {
         try {
@@ -211,13 +211,8 @@ async function runConvertVideo(
       let codecTag = "";
 
       if (target === "webm") {
-        if (requestedCodec === "av1") {
-          args.push("-c:v", "libaom-av1", "-crf", crfVal, "-b:v", "0", "-cpu-used", "6");
-          codecTag = "AV1/Opus";
-        } else {
-          args.push("-c:v", "libvpx-vp9", "-crf", crfVal, "-b:v", "0");
-          codecTag = "VP9/Opus";
-        }
+        args.push("-c:v", "libvpx-vp9", "-crf", crfVal, "-b:v", "0");
+        codecTag = "VP9/Opus";
         if (options?.muteAudio) {
           args.push("-an");
         } else {
@@ -238,10 +233,7 @@ async function runConvertVideo(
         }
       } else {
         // mp4 / mov / mkv
-        if (requestedCodec === "av1" && (target === "mp4" || target === "mkv")) {
-          args.push("-c:v", "libaom-av1", "-crf", crfVal, "-b:v", "0", "-cpu-used", "6");
-          codecTag = "AV1/AAC";
-        } else if (requestedCodec === "h265") {
+        if (requestedCodec === "h265") {
           args.push("-c:v", "libx265", "-crf", crfVal, "-preset", "medium", "-pix_fmt", "yuv420p");
           codecTag = "H.265/AAC";
         } else if (requestedCodec === "vp9" && target === "mkv") {

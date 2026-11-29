@@ -709,15 +709,21 @@ export async function readZip(
 
   const diskNumber = dv.getUint16(eocdOffset + 4, true);
   const diskWithCentral = dv.getUint16(eocdOffset + 6, true);
-  if (diskNumber !== 0 || diskWithCentral !== 0) {
-    throw new Error("Multi-disk/spanned ZIP archives are not supported");
-  }
-
+  const entriesOnDisk = dv.getUint16(eocdOffset + 8, true);
   let entryCount = dv.getUint16(eocdOffset + 10, true);
+  const centralSize = dv.getUint32(eocdOffset + 12, true);
   let centralStart = dv.getUint32(eocdOffset + 16, true);
 
+  const needsZip64Eocd =
+    diskNumber === 0xffff ||
+    diskWithCentral === 0xffff ||
+    entriesOnDisk === 0xffff ||
+    entryCount === 0xffff ||
+    centralSize === 0xffffffff ||
+    centralStart === 0xffffffff;
+
   // Parse Zip64 EOCD Locator + Zip64 EOCD record when classic EOCD holds sentinel values
-  if (entryCount === 0xffff || centralStart === 0xffffffff) {
+  if (needsZip64Eocd) {
     const locOffset = eocdOffset - 20;
     if (locOffset < 0 || dv.getUint32(locOffset, true) !== 0x07064b50) {
       throw new Error("Invalid or missing Zip64 end-of-central-directory locator");
@@ -741,7 +747,15 @@ export async function readZip(
     }
     const eocd64Disk = dv.getUint32(eocd64Offset + 16, true);
     const eocd64DiskWithCentral = dv.getUint32(eocd64Offset + 20, true);
-    if (eocd64Disk !== 0 || eocd64DiskWithCentral !== 0) {
+    const resolvedDisk = diskNumber === 0xffff ? eocd64Disk : diskNumber;
+    const resolvedDiskWithCentral =
+      diskWithCentral === 0xffff ? eocd64DiskWithCentral : diskWithCentral;
+    if (
+      eocd64Disk !== 0 ||
+      eocd64DiskWithCentral !== 0 ||
+      resolvedDisk !== 0 ||
+      resolvedDiskWithCentral !== 0
+    ) {
       throw new Error("Multi-disk/spanned ZIP archives are not supported");
     }
     const totalEntriesBig = dv.getBigUint64(eocd64Offset + 32, true);
@@ -754,6 +768,8 @@ export async function readZip(
     }
     entryCount = Number(totalEntriesBig);
     centralStart = Number(centralStartBig);
+  } else if (diskNumber !== 0 || diskWithCentral !== 0) {
+    throw new Error("Multi-disk/spanned ZIP archives are not supported");
   }
 
   if (entryCount > maxEntries) {

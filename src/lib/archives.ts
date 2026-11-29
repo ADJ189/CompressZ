@@ -300,8 +300,42 @@ export async function createArchive(
   };
 }
 
+async function extractZipBytes(archiveBytes: Uint8Array): Promise<ArchiveFile[]> {
+  const arrayBuffer = archiveBytes.buffer.slice(
+    archiveBytes.byteOffset,
+    archiveBytes.byteOffset + archiveBytes.byteLength,
+  ) as ArrayBuffer;
+  const entries = await readZip(arrayBuffer);
+  const result: ArchiveFile[] = [];
+  for (const [name, data] of entries.entries()) {
+    result.push({ name, data });
+  }
+  return result;
+}
+
+function extractTarBytes(archiveBytes: Uint8Array): ArchiveFile[] {
+  if (archiveBytes.byteLength > MAX_DECOMPRESSED_BYTES) {
+    throw new Error(
+      `Decompressed data exceeds ${Math.round(MAX_DECOMPRESSED_BYTES / (1024 * 1024))} MB limit.`,
+    );
+  }
+  const tarEntries = readTar(archiveBytes, { maxTotalBytes: MAX_DECOMPRESSED_BYTES });
+  return tarEntries.map((t) => ({ name: t.name, data: t.data }));
+}
+
+function hasUstarMagic(bytes: Uint8Array): boolean {
+  return (
+    bytes.length >= 263 &&
+    bytes[257] === 0x75 &&
+    bytes[258] === 0x73 &&
+    bytes[259] === 0x74 &&
+    bytes[260] === 0x61 &&
+    bytes[261] === 0x72
+  );
+}
+
 /**
- * Extracts files from a supported archive (.zip, .tar.gz, .tgz, .tar, .gz).
+ * Extracts files from a supported archive (.zip, .7z, .tar.gz, .tgz, .tar, .gz).
  */
 export async function extractArchive(
   archiveBytes: Uint8Array,
@@ -318,33 +352,20 @@ export async function extractArchive(
   }
 
   if (lower.endsWith(".zip")) {
-    const arrayBuffer = archiveBytes.buffer.slice(
-      archiveBytes.byteOffset,
-      archiveBytes.byteOffset + archiveBytes.byteLength,
-    ) as ArrayBuffer;
-    const entries = await readZip(arrayBuffer);
-    const result: ArchiveFile[] = [];
-    for (const [name, data] of entries.entries()) {
-      result.push({ name, data });
-    }
-    return result;
+    return await extractZipBytes(archiveBytes);
   }
 
   if (lower.endsWith(".tar.gz") || lower.endsWith(".tgz")) {
     assertGzipWithinLimit(archiveBytes);
     const rawTar = await streamDecompressBytes(archiveBytes, "gzip");
-    const tarEntries = readTar(rawTar, { maxTotalBytes: MAX_DECOMPRESSED_BYTES });
-    return tarEntries.map((t) => ({ name: t.name, data: t.data }));
+    return readTar(rawTar, { maxTotalBytes: MAX_DECOMPRESSED_BYTES }).map((t) => ({
+      name: t.name,
+      data: t.data,
+    }));
   }
 
   if (lower.endsWith(".tar")) {
-    if (archiveBytes.byteLength > MAX_DECOMPRESSED_BYTES) {
-      throw new Error(
-        `Decompressed data exceeds ${Math.round(MAX_DECOMPRESSED_BYTES / (1024 * 1024))} MB limit.`,
-      );
-    }
-    const tarEntries = readTar(archiveBytes, { maxTotalBytes: MAX_DECOMPRESSED_BYTES });
-    return tarEntries.map((t) => ({ name: t.name, data: t.data }));
+    return extractTarBytes(archiveBytes);
   }
 
   if (lower.endsWith(".gz")) {
@@ -352,6 +373,51 @@ export async function extractArchive(
     const decompressed = await streamDecompressBytes(archiveBytes, "gzip");
     const cleanName = filename.replace(/\.gz$/i, "");
     return [{ name: cleanName, data: decompressed }];
+  }
+
+  // Fallback to binary magic signature detection when the filename extension is unrecognized.
+  if (
+    archiveBytes.length >= 6 &&
+    archiveBytes[0] === 0x37 &&
+    archiveBytes[1] === 0x7a &&
+    archiveBytes[2] === 0xbc &&
+    archiveBytes[3] === 0xaf &&
+    archiveBytes[4] === 0x27 &&
+    archiveBytes[5] === 0x1c
+  ) {
+    return await extractSevenZip(archiveBytes, filename, {
+      password: options?.password,
+      onProgress: options?.onProgress,
+    });
+  }
+
+  if (
+    archiveBytes.length >= 4 &&
+    archiveBytes[0] === 0x50 &&
+    archiveBytes[1] === 0x4b &&
+    ((archiveBytes[2] === 0x03 && archiveBytes[3] === 0x04) ||
+      (archiveBytes[2] === 0x05 && archiveBytes[3] === 0x06))
+  ) {
+    return await extractZipBytes(archiveBytes);
+  }
+
+  if (archiveBytes.length >= 2 && archiveBytes[0] === 0x1f && archiveBytes[1] === 0x8b) {
+    assertGzipWithinLimit(archiveBytes);
+    const decompressed = await streamDecompressBytes(archiveBytes, "gzip");
+    if (hasUstarMagic(decompressed)) {
+      return readTar(decompressed, { maxTotalBytes: MAX_DECOMPRESSED_BYTES }).map((t) => ({
+        name: t.name,
+        data: t.data,
+      }));
+    }
+    const cleanName = filename.includes(".")
+      ? filename.replace(/\.[^.]+$/, "") || "extracted-file"
+      : `${filename}-decompressed`;
+    return [{ name: cleanName, data: decompressed }];
+  }
+
+  if (archiveBytes.length >= 512 && hasUstarMagic(archiveBytes)) {
+    return extractTarBytes(archiveBytes);
   }
 
   throw new Error(`Unsupported archive format for file "${filename}". Expected .zip, .tar.gz, .tar, .gz, or .7z.`);

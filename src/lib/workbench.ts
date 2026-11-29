@@ -119,71 +119,15 @@ function renderQueue(host: HTMLElement, snapshot: ResourceSnapshot): void {
 /** Wire the home workbench. Safe to call on every visit; replaces listeners. */
 export function mountWorkbench(root: HTMLElement): void {
   // One mount per rendered host. A late dynamic-import callback must not wire
-  // the same markup twice (duplicate search/star/queue handlers).
+  // the same markup twice (duplicate star/queue handlers).
   if (root.dataset.wbMounted === '1') return;
   root.dataset.wbMounted = '1';
 
   const tools = readTools(root);
   const byRoute = new Map(tools.map((tool) => [tool.route, tool]));
-  const quickCards = Array.from(
-    root.querySelectorAll<HTMLElement>('[data-wb-quick]'),
-  );
 
-  const search = root.querySelector<HTMLInputElement>('#wb-search');
-  const filter = root.querySelector<HTMLInputElement>('#wb-filter');
-  const allHost = root.querySelector<HTMLElement>('#wb-all');
-  const empty = root.querySelector<HTMLElement>('#wb-empty');
   const pinnedHost = root.querySelector<HTMLElement>('#wb-pinned');
   const queueHost = root.querySelector<HTMLElement>('#wb-queue');
-
-  // ── Filtering ────────────────────────────────────────────────
-  function applyFilter(query: string) {
-    const activeCat = allHost?.dataset.activeCategory ?? 'all';
-    let visible = 0;
-    for (const tool of tools) {
-      const match = matchesWorkbenchTool(
-        tool.category,
-        activeCat,
-        tool.name,
-        tool.keywords,
-        query,
-      );
-      tool.el.hidden = !match;
-      if (match) visible++;
-    }
-    for (const card of quickCards) {
-      card.hidden = !matchesWorkbenchTool(
-        card.dataset.category ?? '',
-        activeCat,
-        card.dataset.label ?? '',
-        card.dataset.keywords ?? '',
-        query,
-      );
-    }
-    if (empty) empty.hidden = visible > 0;
-    return tools.filter(
-      (tool) => !tool.el.hidden && !tool.el.classList.contains('is-cat-hidden'),
-    );
-  }
-
-  function onSearchInput(value: string) {
-    if (filter && filter.value !== value) filter.value = value;
-    if (search && search.value !== value) search.value = value;
-    applyFilter(value);
-  }
-
-  search?.addEventListener('input', () => onSearchInput(search.value));
-  filter?.addEventListener('input', () => onSearchInput(filter.value));
-
-  for (const input of [search, filter]) {
-    input?.addEventListener('keydown', (event) => {
-      if (event.key !== 'Enter') return;
-      const first = applyFilter(input.value)[0];
-      if (!first) return;
-      event.preventDefault();
-      navigate(first.route);
-    });
-  }
 
   // ── Favourites ───────────────────────────────────────────────
   for (const tool of tools) {

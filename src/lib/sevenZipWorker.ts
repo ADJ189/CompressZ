@@ -25,6 +25,7 @@ export interface SevenZipFsLike {
   chdir?: (path: string) => void;
   cwd?: () => string;
   open?: (path: string, flags: unknown, mode?: unknown) => unknown;
+  close?: (stream: unknown) => void;
 }
 
 export interface SevenZipModuleLike {
@@ -195,44 +196,44 @@ export interface SevenZipExtractRequest {
   maxTotalBytes?: number;
 }
 
-function verifyListingWithinBudget(
-  listLines: string[],
-  maxEntries: number,
-  maxTotalBytes: number,
-): void {
+function createListingBudgetTracker(maxEntries: number, maxTotalBytes: number) {
   let inMembersSection = false;
   let declaredEntries = 0;
   let declaredBytes = 0;
 
-  for (const rawLine of listLines) {
-    const line = rawLine.trim();
-    if (!inMembersSection) {
-      if (line === "----------") {
-        inMembersSection = true;
-      }
-      continue;
-    }
-    if (line.startsWith("Path = ")) {
-      declaredEntries++;
-      if (declaredEntries > maxEntries) {
-        throw new Error(`Archive exceeds maximum entry limit (${maxEntries}).`);
-      }
-    } else if (line.startsWith("Size = ")) {
-      const rawSize = line.slice("Size = ".length).trim();
-      if (rawSize.length > 0) {
-        const size = Number(rawSize);
-        if (!Number.isFinite(size) || size < 0) {
-          throw new Error("Archive contains invalid declared entry size.");
+  return {
+    pushChunk(rawText: string): void {
+      for (const rawLine of rawText.split(/\r?\n/)) {
+        const line = rawLine.trim();
+        if (!inMembersSection) {
+          if (line === "----------") {
+            inMembersSection = true;
+          }
+          continue;
         }
-        declaredBytes += size;
-        if (declaredBytes > maxTotalBytes) {
-          throw new Error(
-            `Declared archive size exceeds ${Math.round(maxTotalBytes / (1024 * 1024))} MB browser safety limit.`,
-          );
+        if (line.startsWith("Path = ")) {
+          declaredEntries++;
+          if (declaredEntries > maxEntries) {
+            throw new Error(`Archive exceeds maximum entry limit (${maxEntries}).`);
+          }
+        } else if (line.startsWith("Size = ")) {
+          const rawSize = line.slice("Size = ".length).trim();
+          if (rawSize.length > 0) {
+            const size = Number(rawSize);
+            if (!Number.isFinite(size) || size < 0) {
+              throw new Error("Archive contains invalid declared entry size.");
+            }
+            declaredBytes += size;
+            if (declaredBytes > maxTotalBytes) {
+              throw new Error(
+                `Declared archive size exceeds ${Math.round(maxTotalBytes / (1024 * 1024))} MB browser safety limit.`,
+              );
+            }
+          }
         }
       }
-    }
-  }
+    },
+  };
 }
 
 function installExtractionWriteBudget(
@@ -243,6 +244,7 @@ function installExtractionWriteBudget(
 ): () => void {
   const outPrefix = `${outRoot}/`;
   const writtenPaths = new Set<string>();
+  const openStreams = new Set<unknown>();
   let writtenBytes = 0;
 
   const trackEntry = (path: string) => {
@@ -264,6 +266,7 @@ function installExtractionWriteBudget(
   };
 
   const origOpen = fs.open;
+  const origClose = fs.close;
   const origWriteFile = fs.writeFile;
 
   if (typeof origOpen === "function") {
@@ -276,6 +279,7 @@ function installExtractionWriteBudget(
       } | null;
 
       if (stream && typeof stream.path === "string" && stream.path.startsWith(outPrefix)) {
+        openStreams.add(stream);
         const streamPath = stream.path;
         const ops = stream.stream_ops;
         if (ops && typeof ops.write === "function") {
@@ -297,6 +301,12 @@ function installExtractionWriteBudget(
       }
       return stream;
     };
+    if (typeof origClose === "function") {
+      fs.close = function wrappedClose(stream: unknown) {
+        openStreams.delete(stream);
+        return origClose.call(this, stream);
+      };
+    }
   } else {
     fs.writeFile = function wrappedWriteFile(path: string, data: Uint8Array) {
       if (path.startsWith(outPrefix)) {
@@ -311,7 +321,20 @@ function installExtractionWriteBudget(
     if (typeof origOpen === "function") {
       fs.open = origOpen;
     }
+    if (typeof origClose === "function") {
+      fs.close = origClose;
+    }
     fs.writeFile = origWriteFile;
+    if (typeof origClose === "function") {
+      for (const stream of openStreams) {
+        try {
+          origClose.call(fs, stream);
+        } catch {
+          // ignore stream cleanup failure
+        }
+      }
+    }
+    openStreams.clear();
   };
 }
 
@@ -384,18 +407,23 @@ export async function executeSevenZipRequest(
       const pwArg = req.password ? `-p${req.password}` : "-p";
 
       // Inspect archive metadata via `l -slt` before extracting any bytes.
-      const listLines: string[] = [];
+      // Stream-enforce entry and byte budgets as stdout arrives so 7-Zip stops
+      // immediately on overflow without buffering unbounded listing metadata.
+      const listingTracker = createListingBudgetTracker(maxEntries, maxTotalBytes);
       const prevOut = _logSink.out;
       _logSink.out = (s) => {
-        listLines.push(s);
         prevOut(s);
+        listingTracker.pushChunk(s);
       };
-      const listExit = mod.callMain(["l", "-slt", archivePath, pwArg]);
-      _logSink.out = prevOut;
+      let listExit: number;
+      try {
+        listExit = mod.callMain(["l", "-slt", archivePath, pwArg]);
+      } finally {
+        _logSink.out = prevOut;
+      }
       if (listExit !== 0) {
         throw new Error(`7-Zip archive listing exited with code ${listExit}.`);
       }
-      verifyListingWithinBudget(listLines, maxEntries, maxTotalBytes);
 
       const args = [
         "x",

@@ -86,11 +86,12 @@ export function sevenZipArgsForPack(
     `-mx=${mx}`,
     `-md=${dictMB}m`,
     `-mmt=${safeThreads}`,
+    "-spd",
   ];
   if (password) {
     args.push(`-p${password}`, "-mhe=on");
   }
-  args.push("-y", archiveName, ...entryNames);
+  args.push("-y", "--", archiveName, ...entryNames);
   return args;
 }
 

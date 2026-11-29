@@ -260,6 +260,7 @@ export async function encryptStreamAesGcm(
 }
 
 export const CZ25_STREAM_MIN_BYTES = STREAM_HEADER_BYTES + 9 + 16;
+export const MAX_AUTO_LEGACY_COLLISION_BYTES = 16 * 1024 * 1024;
 
 /**
  * Inspect at least the first 8 header bytes to distinguish a chunked CZ25S stream
@@ -289,6 +290,7 @@ async function decryptLegacyBlob(
   opts: {
     onProgress?: (ratio: number) => void;
     sink?: (chunk: Uint8Array) => Promise<void>;
+    onFormatResolved?: (format: "cz25s" | "cz25") => void;
   },
   allowSinkWrite = true,
 ): Promise<Blob> {
@@ -297,9 +299,11 @@ async function decryptLegacyBlob(
   if (opts.sink && allowSinkWrite) {
     await opts.sink(plain);
     opts.onProgress?.(1);
+    opts.onFormatResolved?.("cz25");
     return new Blob([], { type: "application/octet-stream" });
   }
   opts.onProgress?.(1);
+  opts.onFormatResolved?.("cz25");
   return new Blob([new Uint8Array(plain)], { type: "application/octet-stream" });
 }
 
@@ -312,6 +316,8 @@ export async function decryptStreamAesGcm(
   opts: {
     onProgress?: (ratio: number) => void;
     sink?: (chunk: Uint8Array) => Promise<void>;
+    forceLegacy?: boolean;
+    onFormatResolved?: (format: "cz25s" | "cz25") => void;
   } = {},
 ): Promise<Blob> {
   if (!passphrase) {
@@ -324,7 +330,7 @@ export async function decryptStreamAesGcm(
   const headBytes = new Uint8Array(await input.slice(0, Math.min(8, input.size)).arrayBuffer());
   const headMagic = new TextDecoder().decode(headBytes.subarray(0, 4));
   const provisionalStream = isCz25StreamHeader(headBytes, input.size);
-  if (headMagic === "CZ25" && !provisionalStream) {
+  if (headMagic === "CZ25" && (opts.forceLegacy || !provisionalStream)) {
     return await decryptLegacyBlob(input, passphrase, opts);
   }
 
@@ -337,6 +343,8 @@ export async function decryptStreamAesGcm(
   }
 
   let streamWroteToSink = false;
+  let authenticatedFrameCount = 0;
+  let outputCallbackFailed = false;
   try {
     const header = new Uint8Array(await input.slice(0, STREAM_HEADER_BYTES).arrayBuffer());
     const version = header[5];
@@ -349,11 +357,16 @@ export async function decryptStreamAesGcm(
 
     const collected: BlobPart[] = [];
     const emit = async (chunk: Uint8Array) => {
-      if (opts.sink) {
-        streamWroteToSink = true;
-        await opts.sink(chunk);
-      } else {
-        collected.push(new Uint8Array(chunk));
+      try {
+        if (opts.sink) {
+          streamWroteToSink = true;
+          await opts.sink(chunk);
+        } else {
+          collected.push(new Uint8Array(chunk));
+        }
+      } catch (err) {
+        outputCallbackFailed = true;
+        throw err;
       }
     };
 
@@ -408,9 +421,15 @@ export async function decryptStreamAesGcm(
         throw new Error("Decryption failed: chunk length mismatch.");
       }
 
+      authenticatedFrameCount++;
       await emit(new Uint8Array(plainBuf));
       chunkIndex++;
-      opts.onProgress?.(offset / input.size);
+      try {
+        opts.onProgress?.(offset / input.size);
+      } catch (err) {
+        outputCallbackFailed = true;
+        throw err;
+      }
 
       if (isFinal) {
         sawFinal = true;
@@ -425,12 +444,25 @@ export async function decryptStreamAesGcm(
       throw new Error("Decryption failed: encrypted stream was truncated before the final chunk.");
     }
 
-    opts.onProgress?.(1);
+    try {
+      opts.onProgress?.(1);
+    } catch (err) {
+      outputCallbackFailed = true;
+      throw err;
+    }
+    opts.onFormatResolved?.("cz25s");
     return new Blob(collected, { type: "application/octet-stream" });
   } catch (streamErr) {
-    if (provisionalStream && headMagic === "CZ25") {
+    const canAutoFallbackLegacy =
+      provisionalStream &&
+      headMagic === "CZ25" &&
+      input.size <= MAX_AUTO_LEGACY_COLLISION_BYTES &&
+      authenticatedFrameCount === 0 &&
+      !streamWroteToSink &&
+      !outputCallbackFailed;
+    if (canAutoFallbackLegacy) {
       try {
-        return await decryptLegacyBlob(input, passphrase, opts, !streamWroteToSink);
+        return await decryptLegacyBlob(input, passphrase, opts, true);
       } catch {
         throw streamErr;
       }
