@@ -74,10 +74,13 @@ export async function getFFmpeg(): Promise<unknown> {
         import(/* @vite-ignore */ FFMPEG_UTIL),
       ]);
 
-      const ff = new FFmpeg();
+      let ff = new FFmpeg();
       const workerBlob = await classWorkerURL();
 
-      const tryLoadCore = async (multiThread: boolean): Promise<boolean> => {
+      const tryLoadCore = async (
+        targetFf: InstanceType<typeof FFmpeg>,
+        multiThread: boolean,
+      ): Promise<boolean> => {
         const coreURLs: string[] = [];
         try {
           const base = multiThread ? CORE_MT : CORE_ST;
@@ -98,7 +101,7 @@ export async function getFFmpeg(): Promise<unknown> {
           let timer: ReturnType<typeof setTimeout> | undefined;
           try {
             await Promise.race([
-              ff.load({
+              targetFf.load({
                 classWorkerURL: workerBlob,
                 coreURL: coreURLs[0],
                 wasmURL: coreURLs[1],
@@ -128,15 +131,21 @@ export async function getFFmpeg(): Promise<unknown> {
       try {
         if (wantMT) {
           try {
-            await tryLoadCore(true);
+            await tryLoadCore(ff, true);
             _hasMT = true;
           } catch (mtErr) {
             console.warn("[ffmpeg] core-mt failed, falling back to single-threaded core:", mtErr);
-            await tryLoadCore(false);
+            try {
+              ff.terminate();
+            } catch {
+              // ignore termination failure on timed-out instance
+            }
+            ff = new FFmpeg();
+            await tryLoadCore(ff, false);
             _hasMT = false;
           }
         } else {
-          await tryLoadCore(false);
+          await tryLoadCore(ff, false);
           _hasMT = false;
         }
       } catch (error) {

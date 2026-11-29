@@ -21,10 +21,26 @@ const MAX_RECENT = 5;
 
 interface ToolMeta {
   route: string;
+  category: string;
   icon: string;
   name: string;
   keywords: string;
   el: HTMLElement;
+}
+
+export function matchesWorkbenchTool(
+  toolCategory: string,
+  activeCategory: string,
+  name: string,
+  keywords: string,
+  query: string,
+): boolean {
+  if (activeCategory && activeCategory !== 'all' && toolCategory !== activeCategory) {
+    return false;
+  }
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  return name.toLowerCase().includes(q) || keywords.toLowerCase().includes(q);
 }
 
 function readTools(root: HTMLElement): ToolMeta[] {
@@ -32,6 +48,7 @@ function readTools(root: HTMLElement): ToolMeta[] {
     root.querySelectorAll<HTMLElement>('[data-wb-tool]'),
   ).map((el) => ({
     route: el.dataset.nav ?? '',
+    category: el.dataset.category ?? '',
     icon: el.dataset.icon ?? '•',
     name: el.dataset.label ?? el.textContent?.trim() ?? '',
     keywords: (el.dataset.keywords ?? '').toLowerCase(),
@@ -114,30 +131,39 @@ export function mountWorkbench(root: HTMLElement): void {
 
   const search = root.querySelector<HTMLInputElement>('#wb-search');
   const filter = root.querySelector<HTMLInputElement>('#wb-filter');
+  const allHost = root.querySelector<HTMLElement>('#wb-all');
   const empty = root.querySelector<HTMLElement>('#wb-empty');
   const pinnedHost = root.querySelector<HTMLElement>('#wb-pinned');
   const queueHost = root.querySelector<HTMLElement>('#wb-queue');
 
   // ── Filtering ────────────────────────────────────────────────
   function applyFilter(query: string) {
-    const q = query.trim().toLowerCase();
-    const matches = (name: string, keywords: string) =>
-      !q || name.toLowerCase().includes(q) || keywords.includes(q);
-
+    const activeCat = allHost?.dataset.activeCategory ?? 'all';
     let visible = 0;
     for (const tool of tools) {
-      const match = matches(tool.name, tool.keywords);
+      const match = matchesWorkbenchTool(
+        tool.category,
+        activeCat,
+        tool.name,
+        tool.keywords,
+        query,
+      );
       tool.el.hidden = !match;
       if (match) visible++;
     }
     for (const card of quickCards) {
-      card.hidden = !matches(
+      card.hidden = !matchesWorkbenchTool(
+        card.dataset.category ?? '',
+        activeCat,
         card.dataset.label ?? '',
-        (card.dataset.keywords ?? '').toLowerCase(),
+        card.dataset.keywords ?? '',
+        query,
       );
     }
     if (empty) empty.hidden = visible > 0;
-    return tools.filter((tool) => !tool.el.hidden);
+    return tools.filter(
+      (tool) => !tool.el.hidden && !tool.el.classList.contains('is-cat-hidden'),
+    );
   }
 
   function onSearchInput(value: string) {

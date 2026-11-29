@@ -92,7 +92,17 @@ export function webCodecsRouteFor(
 }
 
 /** Audio bitrate reserved out of a target-size budget for this container. */
-export function audioBitrateFor(route: WebCodecsRoute): number {
+export function audioBitrateFor(
+  route: WebCodecsRoute,
+  options?: CompressOptions,
+): number {
+  if (
+    options?.audioBitrate &&
+    Number.isFinite(options.audioBitrate) &&
+    options.audioBitrate > 0
+  ) {
+    return Math.round(options.audioBitrate * 1000);
+  }
   return route.audioCodec === "opus" ? OPUS_BPS : AAC_BPS;
 }
 
@@ -113,7 +123,7 @@ export function videoBitrateFor(
   if (options.targetSizeKB && options.targetSizeKB > 0) {
     const duration = Math.max(1, durationSec || 1);
     const total = (options.targetSizeKB * 1024 * 8) / duration;
-    const audio = hasAudio ? audioBitrateFor(route) : 0;
+    const audio = hasAudio ? audioBitrateFor(route, options) : 0;
     const overhead = total * 0.02;
     return Math.max(32_000, Math.round(total - audio - overhead));
   }
@@ -280,7 +290,7 @@ export async function videoViaWebCodecs(
     if (options.fps && options.fps > 0) videoProbe.frameRate = options.fps;
     if (!(await mb.canEncodeVideo(route.videoCodec, videoProbe))) return null;
 
-    const audioQuality = new mb.Quality({ bitrate: audioBitrateFor(route) });
+    const audioQuality = new mb.Quality({ bitrate: audioBitrateFor(route, options) });
     if (
       hasAudio &&
       !(await mb.canEncodeAudio(route.audioCodec, {

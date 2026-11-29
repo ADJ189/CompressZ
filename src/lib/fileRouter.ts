@@ -262,7 +262,7 @@ const HTML_ACTIONS: ActionTuple[] = [
 
 const ARCHIVE_ACTIONS: ActionTuple[] = [
   ["extract-archive", "Extract Archive", "📦", "Unpack ZIP, 7z, TAR, or TAR.GZ with Zip-slip protection", "tools/archives", "archive"],
-  ["encrypt-vault", "Encrypt in Vault", "🔒", "Lock archive with AES-256-GCM passphrase cipher", "tools/vault", "archive"],
+  ["encrypt-vault", "Encrypt in Vault", "🔒", "Lock archive with AES-256-GCM passphrase cipher", "tools/vault?mode=encrypt", "archive"],
 ];
 
 const VAULT_ACTIONS: ActionTuple[] = [
@@ -271,7 +271,7 @@ const VAULT_ACTIONS: ActionTuple[] = [
 
 const GENERIC_ACTIONS: ActionTuple[] = [
   ["pack-archive", "Pack into Archive", "📦", "Bundle into ZIP (Zip64), 7-Zip, TAR, or TAR.GZ", "tools/archives", "archive"],
-  ["encrypt-vault", "Encrypt in Vault", "🔒", "Zero-knowledge AES-256-GCM encryption", "tools/vault", "archive"],
+  ["encrypt-vault", "Encrypt in Vault", "🔒", "Zero-knowledge AES-256-GCM encryption", "tools/vault?mode=encrypt", "archive"],
   ["repair-general", "Attempt File Repair", "🩹", "Scan for salvageable streams and reconstructed headers", "pdf/repair", "pdf"],
   ["convert-general", "Convert Format", "🔁", "Convert media or document container", "convert", "convert"],
 ];
@@ -367,7 +367,7 @@ const ARCHIVE_CONVERSION_GROUPS: ConversionGroup[] = [
   buildGroup("Archive Workbench", [
     ["extract-archive", "Extract Files", "Unpack", "tools/archives", "archive", "Local"],
     ["pack-archive", "Repack Archive", "ZIP / 7z", "tools/archives", "archive"],
-    ["encrypt-vault", "Encrypt in Vault", "AES-256", "tools/vault", "archive"],
+    ["encrypt-vault", "Encrypt in Vault", "AES-256", "tools/vault?mode=encrypt", "archive"],
   ]),
 ];
 
@@ -380,7 +380,7 @@ const VAULT_CONVERSION_GROUPS: ConversionGroup[] = [
 const GENERIC_CONVERSION_GROUPS: ConversionGroup[] = [
   buildGroup("Archive, Vault & Repair", [
     ["pack-archive", "Create Archive", "ZIP / 7z", "tools/archives", "archive"],
-    ["encrypt-vault", "Encrypt Vault", "CZ25", "tools/vault", "archive", "AES-256-GCM"],
+    ["encrypt-vault", "Encrypt Vault", "CZ25", "tools/vault?mode=encrypt", "archive", "AES-256-GCM"],
     ["convert-general", "Convert Format", "Convert", "convert", "convert"],
     ["repair-general", "Attempt File Repair", "Repair", "pdf/repair", "pdf"],
   ]),

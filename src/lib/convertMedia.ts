@@ -17,6 +17,24 @@ import type { VideoCodec } from "./types";
 
 export type VideoContainer = "mp4" | "webm" | "mov" | "mkv" | "avi" | "gif";
 
+export const VIDEO_CODECS_BY_CONTAINER: Record<VideoContainer, readonly VideoCodec[]> = {
+  mp4: ["h264", "av1", "h265"],
+  webm: ["vp9", "av1"],
+  mov: ["h264", "h265"],
+  mkv: ["h264", "av1", "h265", "vp9"],
+  avi: [],
+  gif: [],
+};
+
+export function isSupportedVideoCodec(
+  target: VideoContainer,
+  codec?: VideoCodec,
+): boolean {
+  if (!codec) return true;
+  const supported = VIDEO_CODECS_BY_CONTAINER[target];
+  return (supported as readonly string[]).includes(codec);
+}
+
 export interface ConvertVideoOptions {
   crf?: number; // 18 (visually lossless), 23 (balanced), 28 (small file)
   codec?: VideoCodec;
@@ -50,6 +68,18 @@ export async function convertVideo(
   options?: ConvertVideoOptions,
   onProgress?: (pct: number) => void,
 ): Promise<ConvertResult> {
+  if (target !== "gif" && target !== "avi" && !isSupportedVideoCodec(target, options?.codec)) {
+    throw new Error(
+      `Video codec "${options?.codec}" is not supported for ${target.toUpperCase()} output.`,
+    );
+  }
+  const parsedAudioBitrateKbps = options?.audioBitrate
+    ? Number(options.audioBitrate.replace(/k$/i, ""))
+    : undefined;
+  const hasValidAudioBitrate =
+    parsedAudioBitrateKbps === undefined ||
+    (Number.isFinite(parsedAudioBitrateKbps) && parsedAudioBitrateKbps > 0);
+
   const releaseWake = await acquireWakeLock();
   try {
     // Fast path via WebCodecs + Mediabunny for simple MP4/WebM requests (including AV1)
@@ -59,7 +89,7 @@ export async function convertVideo(
       !options?.stripMetadata &&
       (!options?.fps || options.fps === 0) &&
       (!options?.resolution || options.resolution === "original") &&
-      (!options?.audioBitrate || options.audioBitrate === "192k");
+      hasValidAudioBitrate;
     if (canTryWebCodecs) {
       const requestedCodec: VideoCodec =
         options?.codec ?? (target === "webm" ? "vp9" : "h264");
@@ -72,7 +102,14 @@ export async function convertVideo(
           const quality = Math.max(0.01, Math.min(0.99, 1 - (crf - 18) / 17));
           const native = await videoViaWebCodecs(
             file,
-            { videoCodec: requestedCodec, videoPreset: "fast", quality },
+            {
+              videoCodec: requestedCodec,
+              videoPreset: "fast",
+              quality,
+              ...(parsedAudioBitrateKbps !== undefined
+                ? { audioBitrate: parsedAudioBitrateKbps }
+                : {}),
+            },
             onProgress,
           );
           if (native) {
