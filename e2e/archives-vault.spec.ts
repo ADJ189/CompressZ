@@ -87,13 +87,15 @@ test.describe("Archives, Vault & Navigation discovery", () => {
     expect(readFileSync(decryptedPath!, "utf8")).toBe("Top secret local bytes");
   });
 
-  test("Convert Video inspector exposes AOMedia AV1 codec option", async ({ page }) => {
+  test("Convert Video inspector exposes supported container codecs and filters unsupported ones", async ({ page }) => {
     await page.route(/^https?:\/\/(?!localhost|127\.0\.0\.1)/, (r) => r.abort());
     await page.goto("/convert?cat=video");
 
     const codecSel = page.getByLabel("Video codec");
     await expect(codecSel).toBeVisible();
-    await expect(codecSel.locator('option[value="av1"]')).toContainText(/AV1/i);
+    await expect(codecSel.locator('option[value="h264"]')).toContainText(/H\.264/i);
+    await expect(codecSel.locator('option[value="h265"]')).toContainText(/H\.265/i);
+    await expect(codecSel.locator('option[value="av1"]')).toHaveCount(0);
   });
 
   test("Home category pills filter cleanly without breaking search", async ({ page }) => {
