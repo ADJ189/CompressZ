@@ -1,11 +1,41 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { navigate } from "../router";
-  import { mountWorkbench } from "../lib/workbench";
+  import { mountWorkbench, matchesWorkbenchTool } from "../lib/workbench";
   import MacIcon from "../components/MacIcon.svelte";
   import UniversalUpload from "../components/UniversalUpload.svelte";
 
   let rootEl: HTMLElement;
+  let activeCategory = $state<
+    "all" | "compress" | "pdf" | "convert" | "archives" | "ai"
+  >("all");
+  let searchQuery = $state("");
+  let catTabEls = $state<Array<HTMLButtonElement | undefined>>([]);
+
+  const CATEGORIES = [
+    { id: "all", label: "All Tools" },
+    { id: "compress", label: "Compress" },
+    { id: "pdf", label: "PDF Suite" },
+    { id: "convert", label: "Convert" },
+    { id: "archives", label: "Archives & Vault" },
+    { id: "ai", label: "AI & Docs" },
+  ] as const;
+
+  function setCategory(next: typeof activeCategory) {
+    activeCategory = next;
+  }
+
+  function handleCatTabKeydown(e: KeyboardEvent, idx: number) {
+    let nextIdx: number | null = null;
+    if (e.key === "ArrowRight") nextIdx = (idx + 1) % CATEGORIES.length;
+    else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + CATEGORIES.length) % CATEGORIES.length;
+    else if (e.key === "Home") nextIdx = 0;
+    else if (e.key === "End") nextIdx = CATEGORIES.length - 1;
+    if (nextIdx === null) return;
+    e.preventDefault();
+    setCategory(CATEGORIES[nextIdx].id);
+    catTabEls[nextIdx]?.focus();
+  }
 
   onMount(() => {
     if (rootEl) {
@@ -26,118 +56,247 @@
     }
   }
 
-  const TOOLS = [
+  interface HomeToolCard {
+    id: string;
+    category: "compress" | "pdf" | "convert" | "archives" | "ai";
+    route: string;
+    icon: string;
+    iconName: string;
+    name: string;
+    desc: string;
+    tags: string[];
+    keywords: string;
+  }
+
+  const TOOLS: HomeToolCard[] = [
     {
       id: "images",
+      category: "compress",
       route: "compress/images",
       icon: "🖼️",
       iconName: "image",
       name: "Compress Images",
-      desc: "GPU-accelerated encoding via OffscreenCanvas. Binary search to hit exact target sizes. SSIM quality guard.",
-      tags: ["WebP · AVIF · JPEG", "✨ SSIM Guard"],
-      keywords: "image photo jpg jpeg png webp avif jxl svg gif heic compress quality reduce shrink ssim ai",
+      desc: "WebGL2-assisted encoding via OffscreenCanvas. Binary search for target KB sizes with SSIM quality guard.",
+      tags: ["WebP · AVIF · JPEG", "SSIM Guard"],
+      keywords: "image photo jpg jpeg png webp avif heic compress quality reduce shrink ssim target size",
+    },
+    {
+      id: "svg-opt",
+      category: "compress",
+      route: "compress/images?mode=svg",
+      icon: "✨",
+      iconName: "svg",
+      name: "Optimize SVG",
+      desc: "Clean and minify SVG vectors in pure TypeScript — strips scripts, editor metadata, and compacts paths.",
+      tags: ["Vector Minify", "Script Strip"],
+      keywords: "svg vector optimize minify path xml sanitize graphic compress",
     },
     {
       id: "pdf",
+      category: "compress",
       route: "compress/pdf",
       icon: "📄",
       iconName: "pdf",
       name: "Compress PDF",
-      desc: "Structural image resampling — text and vectors untouched. Compress to exact MB/KB target.",
+      desc: "Structural image resampling — text and vectors untouched. Compress to exact MB or KB target.",
       tags: ["Structural", "Target Size"],
       keywords: "pdf document shrink compress clean fonts downscale dpi structural pdf-lib target size",
     },
     {
-      id: "merge",
-      route: "compress/merge-pdf",
-      icon: "🧷",
-      iconName: "merge",
-      name: "Merge PDF",
-      desc: "Combine multiple PDFs into one, in any order — pages copied directly, nothing rasterised.",
-      tags: ["Vector Native", "Reorderable"],
-      keywords: "merge pdf combine join concatenate append reorder pages vector pdf-lib preview",
-    },
-    {
-      id: "pdf-markdown",
-      route: "convert/pdf-markdown",
-      icon: "📝",
-      iconName: "markdown",
-      name: "PDF to Markdown",
-      desc: "High-fidelity structural extraction with column-aware reading order, table preservation, and figure crops.",
-      tags: ["Markdown", "Tables & Math"],
-      keywords: "pdf markdown convert export extract tables text layout doc handwriting math zip bundle",
-    },
-    {
-      id: "pdf-suite",
-      route: "pdf",
-      icon: "🛠️",
-      iconName: "studio",
-      name: "PDF Suite & Studio",
-      desc: "Split, organize, watermark, crop margins, fill forms, redact, sign, and repair PDF files in browser.",
-      tags: ["Edit & Annotate", "Fill & Sign"],
-      keywords: "pdf suite studio edit split organize watermark crop forms redact sign repair",
-    },
-    {
-      id: "images-to-pdf",
-      route: "compress/images-to-pdf",
-      icon: "🧩",
-      iconName: "image",
-      name: "Images to PDF",
-      desc: "Combine photos or screenshots into one PDF, one page each, reorderable with visual previews.",
-      tags: ["Image Sequence", "✨ AI Sort"],
-      keywords: "images to pdf photo jpg png sequence pages sheet album pdf-lib reorderable gpu ai",
-    },
-    {
       id: "video",
+      category: "compress",
       route: "compress/video",
       icon: "🎬",
       iconName: "video",
       name: "Compress Video",
-      desc: "WebCodecs + Mediabunny fast path with FFmpeg.wasm fallback for filters & edit proxies.",
-      tags: ["WebCodecs", "FFmpeg"],
-      keywords: "video mp4 webm h264 h265 av1 vp9 webcodecs mediabunny ffmpeg hardware",
+      desc: "WebCodecs + Mediabunny fast path and FFmpeg.wasm MT for H.264, H.265, VP9, and AV1.",
+      tags: ["WebCodecs", "FFmpeg MT"],
+      keywords: "video mp4 webm h264 h265 av1 aomedia vp9 webcodecs mediabunny ffmpeg target bitrate",
     },
     {
       id: "audio",
+      category: "compress",
       route: "compress/audio",
       icon: "🎵",
       iconName: "audio",
       name: "Compress Audio",
-      desc: "FFmpeg.wasm encodes to 6 formats with custom bitrate, sample rate, and volume normalization.",
-      tags: ["FFmpeg", "Bitrate Control"],
-      keywords: "audio mp3 aac opus flac wav normalize bitrate transcode ffmpeg",
+      desc: "FFmpeg.wasm encodes MP3, AAC, OGG, Opus, FLAC, and WAV with sample-rate & bitrate controls.",
+      tags: ["FFmpeg", "6 Formats"],
+      keywords: "audio mp3 aac opus flac ogg wav normalize bitrate sample rate transcode ffmpeg",
     },
     {
       id: "gif",
+      category: "compress",
       route: "compress/gif",
       icon: "🎞️",
       iconName: "gif",
       name: "Compress GIF",
-      desc: "Gold-standard two-pass palettegen + paletteuse Bayer dithering or WebM VP9 conversion.",
+      desc: "Two-pass palettegen + paletteuse Bayer dithering or high-efficiency GIF to WebM VP9 conversion.",
       tags: ["Two-Pass Bayer", "WebM Export"],
       keywords: "gif webm vp9 palettegen animation motion ffmpeg bayer",
     },
     {
+      id: "pdf-suite",
+      category: "pdf",
+      route: "pdf",
+      icon: "🛠️",
+      iconName: "studio",
+      name: "PDF Suite & Studio",
+      desc: "Annotate, ink-draw, fill forms, sign documents, watermark, and crop PDF pages locally.",
+      tags: ["Edit & Annotate", "Fill & Sign"],
+      keywords: "pdf suite studio edit annotate watermark crop forms sign draw",
+    },
+    {
+      id: "pdf-split",
+      category: "pdf",
+      route: "pdf/split",
+      icon: "✂️",
+      iconName: "split",
+      name: "Split & Organize PDF",
+      desc: "Extract page ranges, burst to ZIP, remove pages, reorder visuals, add page numbers, or N-Up print.",
+      tags: ["Split & N-Up", "Organize"],
+      keywords: "split remove pages organize rotate reorder nup multi-page bates page numbers",
+    },
+    {
+      id: "merge",
+      category: "pdf",
+      route: "compress/merge-pdf",
+      icon: "🧷",
+      iconName: "merge",
+      name: "Merge PDF",
+      desc: "Combine multiple PDFs into one in any order — pages copied directly, nothing rasterised.",
+      tags: ["Vector Native", "Reorderable"],
+      keywords: "merge pdf combine join concatenate append reorder pages vector pdf-lib preview",
+    },
+    {
+      id: "pdf-protect",
+      category: "pdf",
+      route: "pdf/protect",
+      icon: "🛡️",
+      iconName: "security",
+      name: "Protect & Redact PDF",
+      desc: "AES-256 QPDF encryption/decryption, permanent visual redaction, and metadata sanitization.",
+      tags: ["AES-256 QPDF", "Redact"],
+      keywords: "protect password encrypt decrypt redact metadata privacy qpdf security",
+    },
+    {
+      id: "repair",
+      category: "pdf",
+      route: "pdf/repair",
+      icon: "🩹",
+      iconName: "repair",
+      name: "Repair File (PDF & MP4)",
+      desc: "Rebuild broken PDF xref tables via QPDF salvage and inspect damaged MP4 MOOV headers.",
+      tags: ["XREF Salvage", "MP4 Atoms"],
+      keywords: "repair corrupt broken pdf xref mp4 moov atom header fix salvage",
+    },
+    {
+      id: "convert",
+      category: "convert",
+      route: "convert",
+      icon: "🔁",
+      iconName: "convert",
+      name: "Universal Media Converter",
+      desc: "Convert MP4/WebM/MKV/MOV video (H.264, H.265, VP9), audio formats, and WebP/AVIF/PNG/JPEG.",
+      tags: ["WebCodecs · FFmpeg", "Video · Audio · Img"],
+      keywords: "convert video audio images h264 h265 vp9 mp4 webm mkv mov transcode",
+    },
+    {
+      id: "convert-pdf-office",
+      category: "convert",
+      route: "convert?type=pdf-word",
+      icon: "📊",
+      iconName: "word",
+      name: "PDF to Word, Excel & PPT",
+      desc: "Export PDF text and tables into editable DOCX, XLSX spreadsheets, PPTX slides, or page images.",
+      tags: ["DOCX · XLSX", "PPTX · PNG"],
+      keywords: "pdf word docx excel xlsx powerpoint pptx images export convert office",
+    },
+    {
+      id: "convert-office-pdf",
+      category: "convert",
+      route: "convert?type=office-pdf",
+      icon: "📈",
+      iconName: "excel",
+      name: "Office, Excel & HTML to PDF",
+      desc: "Convert Word DOCX, PowerPoint PPTX, Excel XLSX (or clean CSV), and HTML pages to PDF.",
+      tags: ["DOCX · HTML", "XLSX to CSV"],
+      keywords: "office docx pptx xlsx csv html web pdf convert spreadsheet table",
+    },
+    {
+      id: "images-to-pdf",
+      category: "convert",
+      route: "compress/images-to-pdf",
+      icon: "🧩",
+      iconName: "image",
+      name: "Images to PDF",
+      desc: "Compile photos or screenshots into one PDF with custom page size and optional local AI label sorting.",
+      tags: ["Image Sequence", "AI Sort"],
+      keywords: "images to pdf photo jpg png sequence pages sheet album pdf-lib reorderable ai",
+    },
+    {
+      id: "pdf-markdown",
+      category: "convert",
+      route: "convert/pdf-markdown",
+      icon: "📝",
+      iconName: "markdown",
+      name: "PDF to Markdown",
+      desc: "Column-aware reading order parser exporting pure Markdown, GFM pipe tables, LaTeX math, or ZIP.",
+      tags: ["Markdown", "Tables & Math"],
+      keywords: "pdf markdown convert export extract tables text layout math zip bundle",
+    },
+    {
+      id: "archives",
+      category: "archives",
+      route: "tools/archives",
+      icon: "📦",
+      iconName: "archive",
+      name: "Archives & 7-Zip",
+      desc: "Create & extract ZIP (Zip64 disk stream), 7-Zip (.7z via lazy CDN WASM), TAR, TAR.GZ & GZ.",
+      tags: ["ZIP · 7z · TAR.GZ", "Zip64 Stream"],
+      keywords: "archive zip zip64 7z 7zip tar tgz targz gz gzip compress extract unpack pack",
+    },
+    {
+      id: "vault",
+      category: "archives",
+      route: "tools/vault",
+      icon: "🔒",
+      iconName: "security",
+      name: "Encrypted Vault (.cz25)",
+      desc: "Zero-knowledge AES-256-GCM file encryption & chunked CZ25S streaming directly via native WebCrypto.",
+      tags: ["AES-256-GCM", "Chunked CZ25S"],
+      keywords: "vault encrypt decrypt aes256 password cz25 cz25s security privacy webcrypto",
+    },
+    {
       id: "ocr",
+      category: "ai",
       route: "compress/ocr",
       icon: "🔍",
       iconName: "ocr",
       name: "Searchable PDF OCR",
-      desc: "Turn scanned PDFs and images into searchable PDFs. Tesseract.js LSTM neural OCR in WebAssembly (100+ langs).",
+      desc: "Turn scanned PDFs and images into searchable PDFs with Tesseract.js LSTM neural engine in WASM.",
       tags: ["Tesseract 5", "Searchable PDF"],
       keywords: "ocr pdf searchable tesseract scanned text document extract wasm",
     },
     {
-      id: "convert",
-      route: "convert",
-      icon: "🔁",
-      iconName: "convert",
-      name: "Convert Formats",
-      desc: "Format conversion for video, audio, images, PDF ⇄ images, Word DOCX, and PowerPoint PPTX.",
-      tags: ["Cross-Format", "Office & Media"],
-      keywords: "convert video audio images docx pptx pdf transcode office media",
+      id: "handwriting",
+      category: "ai",
+      route: "compress/ocr?profile=handwriting",
+      icon: "✍️",
+      iconName: "studio",
+      name: "Handwriting Recognition",
+      desc: "Dedicated English handwriting line segmentation & neural transcription running on-device.",
+      tags: ["English Script", "Line Segments"],
+      keywords: "handwriting cursive notes paper pen ink neural transcribe",
     },
   ];
+
+  const visibleTools = $derived(
+    TOOLS.filter((tool) =>
+      matchesWorkbenchTool(tool.category, activeCategory, tool.name, tool.keywords, searchQuery),
+    ),
+  );
+  const visibleToolIds = $derived(new Set(visibleTools.map((tool) => tool.id)));
 </script>
 
 <div class="home-wrap page-enter cz-workbench" bind:this={rootEl}>
@@ -214,22 +373,62 @@
   <div id="wb-pinned" class="cz-wb-pinned" style="display: flex; gap: 0.5rem; flex-wrap: wrap;"></div>
 
   <div class="home-tools-bar">
-    <div class="home-tools-title">Tools</div>
+    <div class="home-tools-head">
+      <div class="home-tools-title">Tools</div>
+      <div class="cz-home-cat-pills" role="tablist" aria-label="Filter tools by category">
+        {#each CATEGORIES as cat, idx (cat.id)}
+          <button
+            bind:this={catTabEls[idx]}
+            id="wb-cat-tab-{cat.id}"
+            type="button"
+            role="tab"
+            aria-selected={activeCategory === cat.id}
+            aria-controls="wb-all"
+            tabindex={activeCategory === cat.id ? 0 : -1}
+            class="cz-home-cat-pill {activeCategory === cat.id ? 'is-active' : ''}"
+            onclick={() => setCategory(cat.id)}
+            onkeydown={(e) => handleCatTabKeydown(e, idx)}
+          >
+            {cat.label}
+          </button>
+        {/each}
+      </div>
+    </div>
     <div class="cz-wb-search">
       <input
         id="wb-search"
         type="search"
-        placeholder="Filter tools (e.g. PDF, WebP, Video)..."
+        bind:value={searchQuery}
+        oninput={(e) => {
+          const val = (e.currentTarget as HTMLInputElement).value;
+          if (val.trim().length > 0) setCategory("all");
+        }}
+        onkeydown={(e) => {
+          if (e.key !== "Enter") return;
+          const first = visibleTools[0];
+          if (!first) return;
+          e.preventDefault();
+          navigate(first.route);
+        }}
+        placeholder="Filter tools (e.g. 7z, SVG, PDF, WebP)..."
         aria-label="Filter tools"
       />
     </div>
   </div>
 
-  <div id="wb-all" class="home-tools-grid cz-wb-quick">
+  <div
+    id="wb-all"
+    role="tabpanel"
+    aria-labelledby="wb-cat-tab-{activeCategory}"
+    data-active-category={activeCategory}
+    class="home-tools-grid cz-wb-quick"
+  >
     {#each TOOLS as tool}
       <div
         class="htc cz-wb-quick__card cz-wb-all__card"
+        hidden={!visibleToolIds.has(tool.id)}
         data-t={tool.id}
+        data-category={tool.category}
         data-nav={tool.route}
         data-label={tool.name}
         data-icon={tool.icon}
@@ -317,6 +516,37 @@
 </div>
 
 <style>
+  .home-tools-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem 1rem;
+  }
+  .cz-home-cat-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+  }
+  .cz-home-cat-pill {
+    padding: 0.3rem 0.7rem;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text-2);
+    font-size: 0.78rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background var(--t-fast), border-color var(--t-fast), color var(--t-fast);
+  }
+  .cz-home-cat-pill:hover {
+    border-color: var(--brand);
+    color: var(--text);
+  }
+  .cz-home-cat-pill.is-active {
+    background: var(--brand);
+    border-color: var(--brand);
+    color: #fff;
+  }
   .cz-wb-quick-settings {
     position: fixed;
     bottom: 8px;

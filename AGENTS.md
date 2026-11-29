@@ -119,6 +119,8 @@ src/routes/                route components (Svelte 5)
   ImagesToPdf.svelte      images to PDF with optional local AI sort
   Convert.svelte          multi-format converter (video, audio, office, images)
   PdfMarkdown.svelte      PDF → Markdown extraction & ZIP export
+  Archives.svelte         ZIP (Zip64), 7-Zip (lazy CDN), TAR, TAR.GZ & GZIP workbench
+  Vault.svelte            AES-256-GCM & chunked CZ25S file encryption vault
   About.svelte, Docs.svelte, Privacy.svelte, Settings.svelte
 src/components/            reusable UI atoms (Svelte 5)
   FileDropzone.svelte     drag & drop file ingestion area
@@ -126,6 +128,7 @@ src/components/            reusable UI atoms (Svelte 5)
   FileQueue.svelte        ordered list of jobs with batch actions
   ProgressStatus.svelte   real-time progress bar and status line
   HubHeader.svelte        unified wrapped hub tool strip with zero sideways scrolling
+  CompressHubHeader.svelte compression hub quick switcher (Images/PDF/Video/Audio/GIF)
   MacIcon.svelte          macOS-style vector icon glyphs & squircles
   ToolCard.svelte         rectangular interactive tool card with squircle icon
   ToolGrid.svelte         responsive CSS grid container for tool discovery
@@ -139,11 +142,13 @@ src/styles/workbench.css   scoped utility styles (`.cz-*`)
 src/lib/                   pure framework-independent TypeScript engines
   pdfTools/                modular PDF suite utilities (split, organize, crop, watermark, forms, redact, security, repair)
   conversions/             multi-format conversions (pdfToWord, pdfToExcel, pdfToPpt, excelToPdf, libreOfficeWasm, common)
-  archives.ts              multi-file archive packing & unpacking (.tar.gz, .tgz, .tar, .zip)
+  archives.ts              multi-file archive packing & unpacking (.tar.gz, .tgz, .tar, .zip, .7z)
+  sevenZip.ts / sevenZipWorker.ts  lazy CDN 7z-wasm bridge & worker execution
+  opfsStream.ts / wakeLock.ts      OPFS/picker disk streaming & Screen Wake Lock guard
   tar.ts                   bounded streaming UStar TAR writer & reader with traversal guards
   fileRouter.ts            binary magic signature detection & routing
-  fileEncryption.ts        hardware-accelerated WebCrypto AES-256-GCM vault encryption
-  qpdfWasm.ts              isolated QPDF WebAssembly execution bridge
+  fileEncryption.ts        hardware-accelerated WebCrypto AES-256-GCM vault encryption (CZ25/CZ25S)
+  qpdfWasm.ts / qpdfWorker.ts      isolated QPDF WebAssembly execution bridge & worker
   engineError.ts           typed EngineError diagnostic reports & bounded logging
   warnings.ts              EngineWarning deduplication & merge helpers
   pdfToMarkdown.ts         column-aware PDF to Markdown + ZIP bundle

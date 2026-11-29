@@ -20,6 +20,7 @@
     describeTextLayerGap,
   } from "../lib/searchablePdf";
   import { runScheduled } from "../lib/resourceManager";
+  import { acquireWakeLock } from "../lib/wakeLock";
   import { entryError } from "../lib/engineError";
   import { uid, type EngineWarning, type FileEntry } from "../lib/types";
   import { downloadBatch } from "../lib/batchDownload";
@@ -28,6 +29,7 @@
 
   let ocrState = $state<OcrState>(ocrStore.get());
   let isBusy = $state(false);
+  let ocrAbort: AbortController | null = null;
   const queueWarnings = $derived(ocrState.files.flatMap((f) => f.warnings ?? []));
 
   $effect(() => {
@@ -187,12 +189,26 @@
     return canvas;
   }
 
+  function handleCancelOcr() {
+    if (ocrAbort) {
+      ocrAbort.abort();
+      toast("Cancelling OCR after the current step...", "info");
+    }
+  }
+
   async function processOcrSingle(
     entry: FileEntry,
     notify = true,
     gapNotes?: string[],
+    signal?: AbortSignal,
   ): Promise<boolean> {
     if (entry.status === "compressing") return false;
+    const ownController = signal ? null : new AbortController();
+    const activeSignal = signal ?? ownController!.signal;
+    if (!signal) {
+      ocrAbort = ownController;
+      isBusy = true;
+    }
 
     patchEntry(entry.id, {
       status: "compressing",
@@ -201,6 +217,7 @@
       warnings: undefined,
     });
 
+    const releaseWake = await acquireWakeLock();
     try {
       const handwriting = ocrState.profile === "handwriting";
       const wantsPdf = ocrState.outputKind !== "txt" && !handwriting;
@@ -254,10 +271,17 @@
               return { text: res.text, words };
             };
 
+            const throwIfAborted = () => {
+              if (activeSignal.aborted) {
+                throw new DOMException("OCR cancelled by user", "AbortError");
+              }
+            };
+
             if (image) {
               const canvas = await rasteriseImage(entry.file);
               try {
                 const { text, words } = await runRecognition(canvas, 1, 1);
+                throwIfAborted();
                 textPages.push(`--- Page 1 ---\n${text}`);
                 if (builder) {
                   // PNG keeps a screenshot/photograph crisp; it is already on disk,
@@ -288,6 +312,7 @@
               const numPages: number = pdfDoc.numPages;
 
               for (let pageNum = 1; pageNum <= numPages; pageNum++) {
+                throwIfAborted();
                 const page = await pdfDoc.getPage(pageNum);
                 const viewport = page.getViewport({
                   scale: ocrState.renderDpi / 72,
@@ -308,6 +333,7 @@
                     pageNum,
                     numPages,
                   );
+                  throwIfAborted();
                   textPages.push(`--- Page ${pageNum} ---\n${text}`);
 
                   if (builder) {
@@ -339,6 +365,7 @@
 
             const workerWarn = !image ? getPdfWorkerFallbackWarning() : null;
             if (workerWarn) entryWarnings.push(workerWarn);
+            throwIfAborted();
 
             const text = textPages.join("\n\n").trim();
             const base = entry.name.replace(/\.[^/.]+$/, "");
@@ -386,7 +413,12 @@
             if (pdfDoc) await pdfDoc.destroy().catch(() => {});
           }
         },
+        { signal: activeSignal },
       );
+
+      if (activeSignal.aborted) {
+        throw new DOMException("OCR cancelled by user", "AbortError");
+      }
 
       patchEntry(entry.id, {
         status: "done",
@@ -413,6 +445,11 @@
       }
       return true;
     } catch (err) {
+      if ((err as Error)?.name === "AbortError") {
+        patchEntry(entry.id, { status: "idle", progress: 0, error: undefined });
+        if (notify) toast(`Cancelled OCR for ${entry.name}`, "info");
+        return false;
+      }
       console.error("[ocrProcess] error:", err);
       const failure = entryError(err, "OCR recognition failed");
       patchEntry(entry.id, {
@@ -427,25 +464,34 @@
         });
       }
       return false;
+    } finally {
+      await releaseWake();
+      if (!signal) {
+        ocrAbort = null;
+        isBusy = false;
+      }
     }
   }
 
   async function handleProcessAll() {
     isBusy = true;
+    ocrAbort = new AbortController();
     let ok = 0;
     let fail = 0;
     const gapNotes: string[] = [];
     const processedIds = new Set<string>();
+    const releaseWake = await acquireWakeLock();
     try {
       const idleEntries = ocrStore
         .get()
         .files.filter((f) => f.status === "idle" || f.status === "error");
       // Sequential by design: one OCR worker and one page raster in memory.
       for (const entry of idleEntries) {
-        if (await processOcrSingle(entry, false, gapNotes)) {
+        if (ocrAbort.signal.aborted) break;
+        if (await processOcrSingle(entry, false, gapNotes, ocrAbort.signal)) {
           ok++;
           processedIds.add(entry.id);
-        } else {
+        } else if (!ocrAbort.signal.aborted) {
           fail++;
         }
       }
@@ -471,7 +517,9 @@
         toast(`OCR failed for ${fail} ${fail === 1 ? "file" : "files"}`, "error");
       }
     } finally {
+      ocrAbort = null;
       isBusy = false;
+      await releaseWake();
     }
   }
 
@@ -632,6 +680,15 @@
   />
 
   <WarningBanner warnings={queueWarnings} />
+
+  {#if isBusy}
+    <div class="cz-ocr-cancel-bar">
+      <span>OCR engine running locally in worker threads…</span>
+      <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" onclick={handleCancelOcr}>
+        Cancel OCR
+      </button>
+    </div>
+  {/if}
 
   {#if ocrState.files.length > 0}
     <FileQueue
@@ -799,6 +856,18 @@
     align-items: center;
     gap: 0.4rem;
     flex: 0 0 auto;
+  }
+  .cz-ocr-cancel-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.65rem 1rem;
+    border-radius: var(--r);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    font-size: 0.84rem;
+    color: var(--text-2);
   }
   @media (max-width: 640px) {
     .cz-tool-view {

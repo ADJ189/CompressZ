@@ -194,3 +194,18 @@ Deno.test("tool landing: HubHeader re-centers active chip after late font loads 
     "HubHeader ResizeObserver must observe individual chips as well as the scroll container"
   );
 });
+
+Deno.test("tool landing: Archives & Vault tools are exposed in navigation, menus, and AppShell", async () => {
+  const [appShell, nav, megaMenu, toolsDialog] = await Promise.all([
+    Deno.readTextFile(new URL("../src/app/AppShell.svelte", import.meta.url)),
+    Deno.readTextFile(new URL("../src/app/Navigation.svelte", import.meta.url)),
+    Deno.readTextFile(new URL("../src/components/ToolsMegaMenu.svelte", import.meta.url)),
+    Deno.readTextFile(new URL("../src/app/ToolsDialog.svelte", import.meta.url)),
+  ]);
+
+  assert(appShell.includes('activeRoute === "tools/archives"'), "AppShell must route tools/archives");
+  assert(appShell.includes('activeRoute === "tools/vault"'), "AppShell must route tools/vault");
+  assert(nav.includes('route: "tools/archives"'), "Navigation must expose Archives tab");
+  assert(megaMenu.includes("Archives & Vault"), "ToolsMegaMenu must expose Archives & Vault category");
+  assert(toolsDialog.includes("Archives & 7-Zip") && toolsDialog.includes("Encrypted Vault"), "ToolsDialog must expose Archives & 7-Zip and Encrypted Vault");
+});

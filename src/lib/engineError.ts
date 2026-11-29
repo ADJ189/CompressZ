@@ -19,6 +19,7 @@ export type EngineName =
   | "pdflib"
   | "tesseract"
   | "paddle"
+  | "sevenzip"
   | "other";
 
 export interface EngineErrorDetail {
@@ -51,6 +52,7 @@ export const ENGINE_LABELS: Record<EngineName, string> = {
   pdflib: "pdf-lib",
   tesseract: "Tesseract",
   paddle: "PaddleOCR",
+  sevenzip: "7-Zip",
   other: "The engine",
 };
 

@@ -124,7 +124,7 @@ export const videoStore = createStore<VideoState>({
   mode: "crf",
   crfQuality: engineDefaults.video.crfQuality,
   bitrate: 2000,
-  targetSizeMB: 0,
+  targetSizeMB: 10,
   codec: engineDefaults.video.codec,
   preset: engineDefaults.video.preset,
   maxWidth: 0,

@@ -18,6 +18,8 @@ const ROUTES: { path: string; ready: string }[] = [
   { path: "/compress/gif", ready: "#page-view .tool-wrap" },
   { path: "/compress/ocr", ready: "#page-view .tool-wrap" },
   { path: "/convert", ready: "#page-view .tool-wrap" },
+  { path: "/tools/archives", ready: "#page-view .tool-wrap" },
+  { path: "/tools/vault", ready: "#page-view .tool-wrap" },
   { path: "/pdf/split", ready: "#page-view .cz-pdf-suite-page" },
   { path: "/pdf/remove-pages", ready: "#page-view .cz-pdf-suite-page" },
   { path: "/pdf/page-numbers", ready: "#page-view .cz-pdf-suite-page" },

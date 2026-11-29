@@ -32,8 +32,9 @@
     { route: "", label: "Home", icon: "home" },
     { route: "tools", label: "Tools", icon: "tools", isDropdown: true },
     { route: "pdf", label: "PDF Suite", icon: "pdf", badge: "Studio" },
-    { route: "convert", label: "Convert", icon: "convert" },
     { route: "compress/images", label: "Compress", icon: "compress" },
+    { route: "convert", label: "Convert", icon: "convert" },
+    { route: "tools/archives", label: "Archives", icon: "archive", isNew: true },
     { route: "compress/ocr", label: "AI & OCR", icon: "ocr" },
     { route: "docs", label: "Docs", icon: "docs" },
   ];
@@ -43,6 +44,18 @@
     const norm = (current === "" || current === "home") ? "" : current;
     if (tabRoute === "") return norm === "";
     if (norm === tabRoute) return true;
+
+    // Archives & Vault Hub matching
+    if (tabRoute === "tools/archives") {
+      if (
+        norm === "tools/archives" ||
+        norm === "archives" ||
+        norm === "tools/vault" ||
+        norm === "vault"
+      ) {
+        return true;
+      }
+    }
 
     // PDF Suite Hub matching
     if (tabRoute === "pdf") {

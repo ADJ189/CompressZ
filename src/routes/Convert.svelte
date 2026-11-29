@@ -2,7 +2,7 @@
   import FileDropzone from "../components/FileDropzone.svelte";
   import HubHeader, { type HubToolItem } from "../components/HubHeader.svelte";
   import { navigate } from "../router";
-  import { convertVideo, type VideoContainer } from "../lib/convertMedia";
+  import { convertVideo, VIDEO_CODECS_BY_CONTAINER, type VideoContainer } from "../lib/convertMedia";
   import { compressAudio } from "../lib/compressAudio";
   import { compressImage } from "../lib/compressImage";
   import { pdfToImages } from "../lib/convertPdf";
@@ -32,7 +32,7 @@
   import MacIcon from "../components/MacIcon.svelte";
   import ToolGrid, { type ToolItem } from "../components/ToolGrid.svelte";
   import WarningBanner from "../components/WarningBanner.svelte";
-  import type { AudioFormat, EngineWarning, ImageFormat } from "../lib/types";
+  import type { AudioFormat, EngineWarning, ImageFormat, VideoCodec } from "../lib/types";
   import { toast } from "../toast";
   import { getPlatformInfo } from "../lib/platform";
   import { onMount } from "svelte";
@@ -266,6 +266,29 @@
   let selectedEngine = $state<"web-native" | "libreoffice">("web-native");
 
   // macOS Inspector Advanced State
+  let videoCodec = $state<VideoCodec>("h264");
+  const VIDEO_CODEC_LABELS: Record<VideoCodec, string> = {
+    h264: "H.264 (Universal)",
+    av1: "AV1 (AOMedia Next-Gen)",
+    h265: "H.265 / HEVC",
+    vp9: "VP9 (WebM)",
+    vp8: "VP8 (WebM)",
+  };
+  const availableVideoCodecs = $derived(
+    activeCat === "video"
+      ? (VIDEO_CODECS_BY_CONTAINER[targetFormat as VideoContainer] ?? [])
+      : [],
+  );
+
+  $effect(() => {
+    if (
+      activeCat === "video" &&
+      availableVideoCodecs.length > 0 &&
+      !availableVideoCodecs.includes(videoCodec)
+    ) {
+      videoCodec = availableVideoCodecs[0];
+    }
+  });
   let videoCrf = $state<number>(18);
   let videoResolution = $state<"original" | "1080p" | "720p" | "480p">("original");
   let videoFps = $state<number>(0);
@@ -658,6 +681,16 @@
     const cat = activeCat;
     const target = targetFormat;
     const filesToConvert = [...selectedFiles];
+    const videoSettingsSnapshot = {
+      codec: videoCodec,
+      crf: videoCrf,
+      resolution: videoResolution,
+      fps: videoFps,
+      muteAudio,
+      fastStart,
+      stripMetadata,
+      audioBitrate,
+    };
     isConverting = true;
     convertedResults = [];
 
@@ -711,16 +744,7 @@
           if (cat === "video") {
             const res = await runScheduled(
               { kind: "video", label: file.name, bytes: file.size },
-              () =>
-                convertVideo(file, target as VideoContainer, {
-                  crf: videoCrf,
-                  resolution: videoResolution,
-                  fps: videoFps,
-                  muteAudio,
-                  fastStart,
-                  stripMetadata,
-                  audioBitrate,
-                }),
+              () => convertVideo(file, target as VideoContainer, { ...videoSettingsSnapshot }),
             );
             blob = res.blob;
             formatNote = res.format;
@@ -1471,6 +1495,26 @@
 
       {#if activeCat === "video"}
         <div class="cz-mac-inspector-group">
+          <div class="cz-mac-prop-row">
+            <span class="cz-mac-prop-label">
+              <span class="cz-sf-icon"><MacIcon name="video" size={13} /></span> Codec
+            </span>
+            <select
+              class="cz-select-pill"
+              bind:value={videoCodec}
+              aria-label="Video codec"
+              disabled={availableVideoCodecs.length === 0}
+            >
+              {#if availableVideoCodecs.length === 0}
+                <option value={videoCodec}>Not applicable ({targetFormat.toUpperCase()})</option>
+              {:else}
+                {#each availableVideoCodecs as codec (codec)}
+                  <option value={codec}>{VIDEO_CODEC_LABELS[codec]}</option>
+                {/each}
+              {/if}
+            </select>
+          </div>
+
           <div class="cz-mac-prop-row">
             <span class="cz-mac-prop-label">
               <span class="cz-sf-icon"><MacIcon name="sliders" size={13} /></span> Quality (CRF)

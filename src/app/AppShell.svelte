@@ -24,6 +24,8 @@
   import Privacy from "../routes/Privacy.svelte";
   import Settings from "../routes/Settings.svelte";
   import PdfSuite from "../routes/PdfSuite.svelte";
+  import Archives from "../routes/Archives.svelte";
+  import Vault from "../routes/Vault.svelte";
 
   let activeRoute = $state("");
   let toolsOpen = $state(false);
@@ -83,6 +85,10 @@
       <Convert />
     {:else if activeRoute === "convert/pdf-markdown"}
       <PdfMarkdown />
+    {:else if activeRoute === "tools/archives" || activeRoute === "archives"}
+      <Archives />
+    {:else if activeRoute === "tools/vault" || activeRoute === "vault"}
+      <Vault />
     {:else if activeRoute === "about"}
       <About />
     {:else if activeRoute === "docs"}

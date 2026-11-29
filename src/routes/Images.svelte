@@ -3,11 +3,12 @@
   import FileDropzone from "../components/FileDropzone.svelte";
   import FileQueue from "../components/FileQueue.svelte";
   import { imageStore, type ImageState, consumeStagedUniversalFile, currentRoute } from "../store";
+  import { compress } from "../lib/compress";
   import { compressImage } from "../lib/compressImage";
   import { imageOptions } from "../lib/options";
   import { runScheduled } from "../lib/resourceManager";
 import { entryError } from "../lib/engineError";
-  import { uid, type FileEntry, type ImageFormat, formatBytes, outputFilename } from "../lib/types";
+  import { uid, detectFileType, type FileEntry, type ImageFormat, formatBytes, outputFilename } from "../lib/types";
   import { downloadBatch } from "../lib/batchDownload";
   import { toast } from "../toast";
   import {
@@ -26,12 +27,18 @@ import { entryError } from "../lib/engineError";
   import { getSettings, resolvedConcurrency, updateSettings } from "../lib/settings";
   import MacIcon from "../components/MacIcon.svelte";
   import WarningBanner from "../components/WarningBanner.svelte";
+  import CompressHubHeader from "../components/CompressHubHeader.svelte";
   import type { EngineWarning } from "../lib/types";
 
   let imageState = $state<ImageState>(imageStore.get());
   let isBusy = $state(false);
   let isAiSorting = $state(false);
+  let rasterizeSvg = $state(false);
+  let svgMode = $state(false);
   let dismissTrigger = $state(0);
+  const hasSvgFiles = $derived(
+    svgMode || imageState.files.some((f) => f.type === "svg"),
+  );
   let aiWarnings = $state<EngineWarning[]>([]);
   let aiSortRevision = 0;
   const queueWarnings = $derived([
@@ -103,12 +110,15 @@ import { entryError } from "../lib/engineError";
       name: file.name,
       originalSize: file.size,
       status: "idle",
-      type: "image",
+      type: detectFileType(file) === "svg" ? "svg" : "image",
     }));
     updateStore({ files: [...imageState.files, ...newEntries] });
   }
 
   function applyStagedFile() {
+    if (typeof window !== "undefined") {
+      svgMode = new URLSearchParams(window.location.search).get("mode") === "svg";
+    }
     const staged = consumeStagedUniversalFile("compress/images");
     if (staged?.file) {
       handleFilesAdded([staged.file]);
@@ -194,7 +204,10 @@ import { entryError } from "../lib/engineError";
       const options = imageOptions(imageStore.get());
       const res = await runScheduled(
         { kind: "image", label: entry.name, bytes: entry.file.size },
-        () => compressImage(entry.file, options),
+        () =>
+          entry.type === "svg" && !rasterizeSvg
+            ? compress(entry)
+            : compressImage(entry.file, options),
       );
 
       imageStore.update((curr) => ({
@@ -323,9 +336,15 @@ import { entryError } from "../lib/engineError";
 <div class="tool-wrap cz-apple-workbench">
   <!-- Left Main Column: Conversion Workspace -->
   <main class="cz-card-main">
+    <CompressHubHeader
+      activeRoute="compress/images"
+      title="Image Compression & Conversion"
+      description="SSIM-guarded WebP, AVIF, JPEG, PNG encoding plus SVG vector optimization."
+      icon="image"
+    />
     <div class="cz-main-header">
       <div>
-        <h1 class="cz-main-title">Image Compression & Conversion</h1>
+        <h1 class="cz-main-title">Image &amp; SVG Settings</h1>
         <p class="cz-main-sub">SSIM-guarded high-efficiency image encoding</p>
       </div>
 
@@ -410,20 +429,55 @@ import { entryError } from "../lib/engineError";
 
       <div class="cz-opt-divider"></div>
 
-      <!-- Quality Slider -->
+      <!-- Quality or Target Size -->
       <div class="cz-opt-group">
-        <span class="cz-opt-label">Quality</span>
-        <span class="cz-quality-badge">{imageState.quality}%</span>
-        <input
-          id="img-q"
-          type="range"
-          min="20"
-          max="100"
-          value={imageState.quality}
-          class="cz-range-slider"
-          oninput={(e) => updateStore({ quality: Number((e.target as HTMLInputElement).value) })}
-        />
+        <span class="cz-opt-label">Mode</span>
+        <div class="cz-segmented-track">
+          <button
+            type="button"
+            class="cz-segmented-item {imageState.mode === 'quality' ? 'is-active' : ''}"
+            onclick={() => updateStore({ mode: 'quality' })}
+          >
+            Quality
+          </button>
+          <button
+            type="button"
+            class="cz-segmented-item {imageState.mode === 'targetSize' ? 'is-active' : ''}"
+            onclick={() => updateStore({ mode: 'targetSize' })}
+          >
+            Target KB
+          </button>
+        </div>
       </div>
+
+      {#if imageState.mode === "targetSize"}
+        <div class="cz-opt-group">
+          <label class="cz-opt-label" for="img-target-kb">Max KB</label>
+          <input
+            id="img-target-kb"
+            type="number"
+            min="10"
+            step="10"
+            class="cz-select-pill cz-target-kb-input"
+            value={imageState.targetSizeKB}
+            oninput={(e) => updateStore({ targetSizeKB: Math.max(10, Number((e.target as HTMLInputElement).value) || 200) })}
+          />
+        </div>
+      {:else}
+        <div class="cz-opt-group">
+          <span class="cz-opt-label">Quality</span>
+          <span class="cz-quality-badge">{imageState.quality}%</span>
+          <input
+            id="img-q"
+            type="range"
+            min="20"
+            max="100"
+            value={imageState.quality}
+            class="cz-range-slider"
+            oninput={(e) => updateStore({ quality: Number((e.target as HTMLInputElement).value) })}
+          />
+        </div>
+      {/if}
 
       <div class="cz-opt-divider"></div>
 
@@ -443,6 +497,14 @@ import { entryError } from "../lib/engineError";
           <option value="1280">Cap HD (1280px)</option>
         </select>
       </div>
+
+      {#if hasSvgFiles}
+        <div class="cz-opt-divider"></div>
+        <label class="cz-opt-group cz-svg-toggle">
+          <input type="checkbox" bind:checked={rasterizeSvg} />
+          <span class="cz-opt-label">Rasterize SVG to {imageState.format.replace("image/", "").toUpperCase()}</span>
+        </label>
+      {/if}
     </div>
 
     <!-- Contextual Recommendation Banner -->
@@ -477,10 +539,10 @@ import { entryError } from "../lib/engineError";
 
     <!-- Ingestion Dropzone -->
     <FileDropzone
-      accept="image/*,.heic,.heif"
-      icon="🖼️"
-      title="Click or drag image files here"
-      subtitle="Supports PNG, JPG, WebP, HEIC/HEIF, AVIF"
+      accept="image/*,.heic,.heif,.svg,image/svg+xml"
+      icon={svgMode ? "✨" : "🖼️"}
+      title={svgMode ? "Click or drag SVG or image files here" : "Click or drag image files here"}
+      subtitle="Supports PNG, JPG, WebP, HEIC/HEIF, AVIF, SVG (vector optimizer)"
       hasFiles={imageState.files.length > 0}
       onFiles={handleFilesAdded}
     />
@@ -819,6 +881,12 @@ import { entryError } from "../lib/engineError";
     color: var(--accent);
     font-weight: 600;
     box-shadow: var(--shadow-xs);
+  }
+  .cz-target-kb-input {
+    width: 76px;
+  }
+  .cz-svg-toggle {
+    cursor: pointer;
   }
   @media (max-width: 960px) {
     .cz-apple-workbench {

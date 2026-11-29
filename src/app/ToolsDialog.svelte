@@ -48,7 +48,7 @@
         { route: "pdf/forms", name: "Fill Forms", desc: "Fill AcroForm fields and flatten to immutable vectors", icon: "forms" },
         { route: "pdf/redact", name: "Redact Content", desc: "Purge text streams and burn-in permanent redaction blocks", icon: "redact", badge: "Security" },
         { route: "pdf/protect", name: "Password Protect", desc: "AES 128/256-bit encryption with user/owner permissions & decrypt", icon: "security" },
-        { route: "pdf/repair", name: "Repair File", desc: "Rebuild corrupted PDF xref tables and salvage unreadable files", icon: "repair" },
+        { route: "pdf/repair", name: "Repair File (PDF & MP4)", desc: "Rebuild corrupted PDF xref tables and inspect/salvage MP4 headers", icon: "repair" },
       ],
     },
     {
@@ -57,8 +57,9 @@
       icon: "compress",
       items: [
         { route: "compress/images", name: "Compress Images", desc: "Compress WebP, JPEG, PNG, AVIF with SSIM quality guard", icon: "image" },
+        { route: "compress/images?mode=svg", name: "Optimize SVG", desc: "Minify inline SVG vectors, strip scripts, and compact paths", icon: "svg", badge: "Vector" },
         { route: "compress/pdf", name: "Compress PDF", desc: "Reduce document size via downsampling and deduplication", icon: "pdf" },
-        { route: "compress/video", name: "Compress Video", desc: "WebCodecs + Mediabunny fast path and FFmpeg transcoding", icon: "video" },
+        { route: "compress/video", name: "Compress Video", desc: "WebCodecs + Mediabunny fast path, AV1/HEVC/H.264/VP9 & FFmpeg", icon: "video" },
         { route: "compress/audio", name: "Compress Audio", desc: "Optimize MP3, AAC, OGG, Opus, FLAC, and WAV", icon: "audio" },
         { route: "compress/gif", name: "Compress GIF", desc: "FFmpeg two-pass palettegen optimization and GIF-to-WebM export", icon: "gif" },
       ],
@@ -68,13 +69,23 @@
       title: "Format Conversions",
       icon: "convert",
       items: [
-        { route: "convert", name: "Universal Converter", desc: "Cross-format converter for video, audio, images, office, and PDF", icon: "convert" },
+        { route: "convert", name: "Universal Converter", desc: "Video (H.264, H.265, VP9), audio, images, office, and PDF cross-format", icon: "convert" },
         { route: "convert/pdf-markdown", name: "Extract to Markdown", desc: "High-fidelity text, table, and LaTeX math preservation", icon: "markdown", badge: "Advanced" },
         { route: "convert?type=pdf-word", name: "PDF to Word (DOCX)", desc: "Export PDF layout directly into formatted Word document", icon: "word", badge: "Office" },
         { route: "convert?type=pdf-excel", name: "PDF to Excel (XLSX)", desc: "Extract tabular coordinates into editable spreadsheet sheets", icon: "excel", badge: "Office" },
         { route: "convert?type=pdf-ppt", name: "PDF to PowerPoint (PPTX)", desc: "Render slide decks with vector text and visual assets", icon: "ppt", badge: "Office" },
-        { route: "convert?type=office-pdf", name: "Office to PDF", desc: "Render DOCX, PPTX, and XLSX into PDF via native/WASM engines", icon: "pdf", badge: "Office" },
+        { route: "convert?type=office-pdf", name: "Office & Excel to PDF / CSV", desc: "Convert DOCX, PPTX, and XLSX into PDF or clean CSV spreadsheets", icon: "pdf", badge: "Office" },
+        { route: "convert?cat=html", name: "HTML to PDF", desc: "Render clean web markup and styled HTML documents to PDF pages", icon: "docs", badge: "Web" },
         { route: "compress/images-to-pdf", name: "Images to PDF", desc: "Compile image sequence into clean multi-page PDF", icon: "image" },
+      ],
+    },
+    {
+      id: "archives",
+      title: "Archives & Vault",
+      icon: "archive",
+      items: [
+        { route: "tools/archives", name: "Archives & 7-Zip", desc: "Pack & extract ZIP (Zip64), .7z (lazy CDN WASM), TAR, TAR.GZ & GZ", icon: "archive", badge: "New" },
+        { route: "tools/vault", name: "Encrypted Vault", desc: "Zero-knowledge WebCrypto AES-256-GCM encryption & chunked CZ25S streaming", icon: "security", badge: "AES-256" },
       ],
     },
     {
