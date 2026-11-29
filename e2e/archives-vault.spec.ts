@@ -74,9 +74,17 @@ test.describe("Archives, Vault & Navigation discovery", () => {
     });
     await page.getByRole("button", { name: /^Decrypt File$/i }).click();
 
-    await expect(page.getByRole("button", { name: /Download secret\.txt/i })).toBeVisible({
-      timeout: 10_000,
-    });
+    const decryptedDownloadBtn = page.getByRole("button", { name: /^Download secret\.txt$/i });
+    await expect(decryptedDownloadBtn).toBeVisible({ timeout: 10_000 });
+
+    const [decryptedDownload] = await Promise.all([
+      page.waitForEvent("download"),
+      decryptedDownloadBtn.click(),
+    ]);
+    expect(decryptedDownload.suggestedFilename()).toBe("secret.txt");
+    const decryptedPath = await decryptedDownload.path();
+    expect(decryptedPath).toBeTruthy();
+    expect(readFileSync(decryptedPath!, "utf8")).toBe("Top secret local bytes");
   });
 
   test("Convert Video inspector exposes AOMedia AV1 codec option", async ({ page }) => {
