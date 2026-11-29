@@ -128,3 +128,52 @@ Deno.test("sevenZip: password is never leaked when callMain fails", async () => 
   assertEquals(msg.includes("SuperSecretPassword123"), false);
   assertEquals(msg.length > 0, true);
 });
+
+Deno.test("sevenZip: packSevenZip deduplicates colliding filenames instead of overwriting in VFS", async () => {
+  resetSevenZipForTesting();
+  const written = new Map<string, Uint8Array>();
+  const dirs = new Set<string>(["/"]);
+  let capturedArgs: string[] = [];
+
+  setSevenZipModuleForTesting({
+    FS: {
+      mkdir: (p: string) => { dirs.add(p); },
+      writeFile: (p: string, data: Uint8Array) => { written.set(p, new Uint8Array(data)); },
+      readFile: (p: string) => written.get(p) ?? new Uint8Array(0),
+      unlink: (p: string) => { written.delete(p); },
+      rmdir: (p: string) => { dirs.delete(p); },
+      readdir: () => [".", ".."],
+      stat: () => ({ mode: 0o100644 }),
+      isDir: () => false,
+      isFile: () => true,
+    },
+    callMain: (args: string[]) => {
+      capturedArgs = [...args];
+      const outName = args.find((a) => a.endsWith(".7z"))!;
+      const a = written.get("/in/dup.txt") ?? new Uint8Array(0);
+      const b = written.get("/in/dup (2).txt") ?? new Uint8Array(0);
+      const out = new Uint8Array(a.length + b.length);
+      out.set(a, 0);
+      out.set(b, a.length);
+      written.set(outName, out);
+      return 0;
+    },
+  });
+
+  try {
+    const enc = new TextEncoder();
+    const res = await packSevenZip(
+      [
+        { name: "dup.txt", data: enc.encode("FIRST") },
+        { name: "../dup.txt", data: enc.encode("SECOND_LONGER") },
+      ],
+      "dups",
+      { preset: "balanced" },
+    );
+    assertEquals(capturedArgs.includes("/in/dup.txt"), true);
+    assertEquals(capturedArgs.includes("/in/dup (2).txt"), true);
+    assertEquals(new TextDecoder().decode(res.data), "FIRSTSECOND_LONGER");
+  } finally {
+    resetSevenZipForTesting();
+  }
+});

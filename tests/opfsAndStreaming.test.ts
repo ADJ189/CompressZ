@@ -55,6 +55,155 @@ Deno.test("opfsStream: saveStreamOrBlob falls back to blob callback when picker 
   assertEquals(await receivedBlob!.text(), "hello world");
 });
 
+Deno.test("opfsStream: saveStreamOrBlob aborts picker stream instead of committing on producer error", async () => {
+  const events: string[] = [];
+  const g = globalThis as unknown as {
+    window?: { showSaveFilePicker?: unknown };
+  };
+  const prevWindowDesc = Object.getOwnPropertyDescriptor(globalThis, "window");
+  const fakeWindow = {
+    ...(g.window ?? {}),
+    showSaveFilePicker: async () => ({
+      createWritable: async () => ({
+        write: async () => { events.push("write"); },
+        close: async () => { events.push("close"); },
+        abort: async () => { events.push("abort"); },
+      }),
+    }),
+  };
+  Object.defineProperty(globalThis, "window", {
+    value: fakeWindow,
+    configurable: true,
+    writable: true,
+  });
+
+  let caught = false;
+  try {
+    await saveStreamOrBlob("broken.zip", "application/zip", async (writeChunk) => {
+      await writeChunk(new Uint8Array([1, 2, 3]));
+      throw new Error("boom mid-stream");
+    });
+  } catch (err) {
+    caught = (err as Error).message.includes("boom mid-stream");
+  } finally {
+    if (prevWindowDesc) {
+      Object.defineProperty(globalThis, "window", prevWindowDesc);
+    } else {
+      delete (globalThis as Record<string, unknown>).window;
+    }
+  }
+
+  assertEquals(caught, true);
+  assertEquals(events, ["write", "abort"]);
+});
+
+Deno.test("opfsStream: saveStreamOrBlob retains OPFS entry so lazy Blob remains readable for download", async () => {
+  const opfsFiles = new Map<string, Uint8Array>();
+  const prevWindowDesc = Object.getOwnPropertyDescriptor(globalThis, "window");
+  const prevNavDesc = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+
+  // Ensure picker is absent so OPFS fallback path runs
+  Object.defineProperty(globalThis, "window", {
+    value: {},
+    configurable: true,
+    writable: true,
+  });
+
+  const fakeStorage = {
+    getDirectory: async () => ({
+      getDirectoryHandle: async () => ({
+        getDirectoryHandle: async () => { throw new Error("unused"); },
+        getFileHandle: async (name: string) => {
+          const chunks: Uint8Array[] = [];
+          return {
+            createWritable: async () => ({
+              write: async (data: BufferSource) => {
+                const view = data instanceof ArrayBuffer
+                  ? new Uint8Array(data)
+                  : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+                chunks.push(new Uint8Array(view));
+              },
+              close: async () => {
+                const len = chunks.reduce((s, c) => s + c.length, 0);
+                const joined = new Uint8Array(len);
+                let off = 0;
+                for (const c of chunks) {
+                  joined.set(c, off);
+                  off += c.length;
+                }
+                opfsFiles.set(name, joined);
+              },
+              abort: async () => { opfsFiles.delete(name); },
+            }),
+            getFile: async () => {
+              // Lazy File-like backed by opfsFiles: reading fails if removeEntry already ran
+              return {
+                get size() {
+                  return (opfsFiles.get(name) ?? new Uint8Array(0)).byteLength;
+                },
+                type: "",
+                slice: (_start?: number, _end?: number, type?: string) => ({
+                  type: type ?? "",
+                  text: async () => {
+                    const data = opfsFiles.get(name);
+                    if (!data) throw new Error("NotFoundError: OPFS file already removed");
+                    return new TextDecoder().decode(data);
+                  },
+                }),
+                text: async () => {
+                  const data = opfsFiles.get(name);
+                  if (!data) throw new Error("NotFoundError: OPFS file already removed");
+                  return new TextDecoder().decode(data);
+                },
+              } as unknown as File;
+            },
+          };
+        },
+        removeEntry: async (name: string) => {
+          opfsFiles.delete(name);
+        },
+      }),
+    }),
+  };
+
+  Object.defineProperty(globalThis, "navigator", {
+    value: { storage: fakeStorage },
+    configurable: true,
+    writable: true,
+  });
+
+  let receivedBlob: Blob | null = null;
+  try {
+    const enc = new TextEncoder();
+    const res = await saveStreamOrBlob(
+      "streamed.zip",
+      "application/zip",
+      async (writeChunk) => {
+        await writeChunk(enc.encode("opfs "));
+        await writeChunk(enc.encode("payload"));
+      },
+      (blob) => {
+        receivedBlob = blob;
+      },
+    );
+    assertEquals(res.method, "blob");
+    assertEquals(res.bytes, 12);
+    assertEquals(receivedBlob !== null, true);
+    assertEquals(await receivedBlob!.text(), "opfs payload");
+  } finally {
+    if (prevWindowDesc) {
+      Object.defineProperty(globalThis, "window", prevWindowDesc);
+    } else {
+      delete (globalThis as Record<string, unknown>).window;
+    }
+    if (prevNavDesc) {
+      Object.defineProperty(globalThis, "navigator", prevNavDesc);
+    } else {
+      delete (globalThis as Record<string, unknown>).navigator;
+    }
+  }
+});
+
 Deno.test("browserProfile: desktop and mobile profiles define safe 7-Zip dictionary ceilings", () => {
   assertEquals(BROWSER_PROFILES["chromium-desktop"].wasm.maxSevenZipDictMB, 32);
   assertEquals(BROWSER_PROFILES["chromium-mobile"].wasm.maxSevenZipDictMB, 16);
