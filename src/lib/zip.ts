@@ -129,7 +129,7 @@ export function sanitizeZipPath(raw: string): string {
 /**
  * Resolves a collision-free zip entry path given a set of already used entry names.
  */
-function resolveUniqueZipPath(name: string, usedNames: Set<string>): string {
+export function resolveUniqueZipPath(name: string, usedNames: Set<string>): string {
   let safeName = sanitizeZipPath(name);
   if (usedNames.has(safeName)) {
     const slash = safeName.lastIndexOf("/");

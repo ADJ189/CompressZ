@@ -18,6 +18,7 @@ export interface OpfsTempHandle {
 interface WritableLike {
   write: (data: BufferSource) => Promise<void>;
   close: () => Promise<void>;
+  abort?: (reason?: unknown) => Promise<void>;
 }
 
 interface FileHandleLike {
@@ -35,9 +36,30 @@ interface DirectoryHandleLike {
     opts?: { create?: boolean },
   ) => Promise<FileHandleLike>;
   removeEntry: (name: string) => Promise<void>;
+  keys?: () => AsyncIterable<string>;
 }
 
 const TMP_DIR_NAME = "cz-tmp";
+const OPFS_STALE_MS = 10 * 60 * 1000;
+const OPFS_DOWNLOAD_CLEANUP_MS = 60 * 1000;
+const TMP_NAME_TS_RE = /^[^-]+-(\d{13})-[a-z0-9]+\.bin$/i;
+
+async function sweepStaleOpfsFiles(dir: DirectoryHandleLike): Promise<void> {
+  if (typeof dir.keys !== "function") return;
+  const cutoff = Date.now() - OPFS_STALE_MS;
+  try {
+    for await (const name of dir.keys()) {
+      const m = TMP_NAME_TS_RE.exec(name);
+      if (!m) continue;
+      const ts = Number(m[1]);
+      if (Number.isFinite(ts) && ts < cutoff) {
+        await dir.removeEntry(name).catch(() => {});
+      }
+    }
+  } catch {
+    // Ignore stale-sweep failures
+  }
+}
 
 async function getOpfsTmpDir(): Promise<DirectoryHandleLike | null> {
   if (typeof navigator === "undefined") return null;
@@ -47,7 +69,9 @@ async function getOpfsTmpDir(): Promise<DirectoryHandleLike | null> {
   if (!storage || typeof storage.getDirectory !== "function") return null;
   try {
     const root = await storage.getDirectory();
-    return await root.getDirectoryHandle(TMP_DIR_NAME, { create: true });
+    const dir = await root.getDirectoryHandle(TMP_DIR_NAME, { create: true });
+    void sweepStaleOpfsFiles(dir);
+    return dir;
   } catch {
     return null;
   }
@@ -55,14 +79,20 @@ async function getOpfsTmpDir(): Promise<DirectoryHandleLike | null> {
 
 export async function isOpfsSupported(): Promise<boolean> {
   const dir = await getOpfsTmpDir();
-  return dir !== null;
+  if (!dir) return false;
+  if (
+    typeof FileSystemFileHandle !== "undefined" &&
+    typeof FileSystemFileHandle.prototype?.createWritable !== "function"
+  ) {
+    return false;
+  }
+  return true;
 }
 
-export async function withOpfsTempFile<T>(
+async function openOpfsTempFile(
   prefix: string,
-  fn: (handle: OpfsTempHandle) => Promise<T>,
   mimeType = "application/octet-stream",
-): Promise<T> {
+): Promise<OpfsTempHandle> {
   const dir = await getOpfsTmpDir();
   if (!dir) {
     throw new Error("OPFS is not available in this browser context.");
@@ -80,7 +110,7 @@ export async function withOpfsTempFile<T>(
   let closed = false;
   let cleaned = false;
 
-  const handle: OpfsTempHandle = {
+  return {
     name: fileName,
     async write(chunk: Uint8Array) {
       if (chunk.byteLength === 0) return;
@@ -104,12 +134,23 @@ export async function withOpfsTempFile<T>(
       cleaned = true;
       if (!closed) {
         closed = true;
-        await writable.close().catch(() => {});
+        if (typeof writable.abort === "function") {
+          await writable.abort().catch(() => {});
+        } else {
+          await writable.close().catch(() => {});
+        }
       }
       await dir.removeEntry(fileName).catch(() => {});
     },
   };
+}
 
+export async function withOpfsTempFile<T>(
+  prefix: string,
+  fn: (handle: OpfsTempHandle) => Promise<T>,
+  mimeType = "application/octet-stream",
+): Promise<T> {
+  const handle = await openOpfsTempFile(prefix, mimeType);
   try {
     return await fn(handle);
   } finally {
@@ -147,7 +188,7 @@ export async function saveStreamOrBlob(
   filename: string,
   mimeType: string,
   producer: (writeChunk: (chunk: Uint8Array) => Promise<void>) => Promise<void>,
-  fallbackTrigger: (blob: Blob, filename: string) => void = triggerBlobDownload,
+  fallbackTrigger: (blob: Blob, filename: string) => void | Promise<void> = triggerBlobDownload,
 ): Promise<{ method: "picker" | "blob"; bytes: number }> {
   const picker =
     typeof window !== "undefined"
@@ -181,29 +222,49 @@ export async function saveStreamOrBlob(
         await writable.close();
         return { method: "picker", bytes };
       } catch (err) {
-        await writable.close().catch(() => {});
+        if (typeof writable.abort === "function") {
+          await writable.abort(err).catch(() => {});
+        } else {
+          await writable.close().catch(() => {});
+        }
         throw err;
       }
     }
   }
 
-  // Fallback: collect chunks in OPFS (if available) or memory and emit Blob
+  // Fallback: collect chunks in OPFS (if supported) or memory and emit Blob.
+  // Retain the OPFS temp file across `fallbackTrigger` so the returned lazy File/Blob
+  // remains readable while the browser initiates an asynchronous object-URL download.
+  let opfsHandle: OpfsTempHandle | null = null;
   if (await isOpfsSupported()) {
+    try {
+      opfsHandle = await openOpfsTempFile("save", mimeType);
+    } catch {
+      opfsHandle = null;
+    }
+  }
+
+  if (opfsHandle) {
+    const activeOpfsHandle = opfsHandle;
     let bytes = 0;
-    const blob = await withOpfsTempFile(
-      "save",
-      async (handle) => {
-        await producer(async (chunk) => {
-          if (chunk.byteLength === 0) return;
-          bytes += chunk.byteLength;
-          await handle.write(chunk);
-        });
-        return await handle.readBlob();
-      },
-      mimeType,
-    );
-    fallbackTrigger(blob, filename);
-    return { method: "blob", bytes };
+    try {
+      await producer(async (chunk) => {
+        if (chunk.byteLength === 0) return;
+        bytes += chunk.byteLength;
+        await activeOpfsHandle.write(chunk);
+      });
+      const blob = await activeOpfsHandle.readBlob();
+      await Promise.resolve(fallbackTrigger(blob, filename));
+      if (typeof document !== "undefined") {
+        setTimeout(() => {
+          void activeOpfsHandle.cleanup();
+        }, OPFS_DOWNLOAD_CLEANUP_MS);
+      }
+      return { method: "blob", bytes };
+    } catch (err) {
+      await activeOpfsHandle.cleanup().catch(() => {});
+      throw err;
+    }
   }
 
   const chunks: BlobPart[] = [];
@@ -214,6 +275,6 @@ export async function saveStreamOrBlob(
     chunks.push(new Uint8Array(chunk));
   });
   const blob = new Blob(chunks, { type: mimeType });
-  fallbackTrigger(blob, filename);
+  await Promise.resolve(fallbackTrigger(blob, filename));
   return { method: "blob", bytes };
 }

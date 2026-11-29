@@ -8,7 +8,7 @@
 
 import { EngineError, cleanLogLines } from "./engineError";
 import { resolveExecutionProfile } from "./settings";
-import { sanitizeZipPath } from "./zip";
+import { sanitizeZipPath, resolveUniqueZipPath } from "./zip";
 import type { ArchiveFile, ArchiveResult } from "./archives";
 import {
   executeSevenZipRequest,
@@ -222,8 +222,9 @@ export async function packSevenZip(
 
   const cleanEntries: Array<{ name: string; data: ArrayBuffer }> = [];
   const relativeInputs: string[] = [];
+  const usedNames = new Set<string>();
   for (const f of files) {
-    const clean = sanitizeZipPath(f.name);
+    const clean = resolveUniqueZipPath(f.name, usedNames);
     const copy = new Uint8Array(f.data.byteLength);
     copy.set(f.data);
     cleanEntries.push({ name: clean, data: copy.buffer });

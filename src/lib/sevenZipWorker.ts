@@ -140,8 +140,9 @@ function collectFiles(
   relPrefix = "",
   maxEntries = 10_000,
   maxTotalBytes = 256 * 1024 * 1024,
-  state = { count: 0, bytes: 0 },
+  state?: { count: number; bytes: number },
 ): Array<{ name: string; data: Uint8Array }> {
+  const tracker = state ?? { count: 0, bytes: 0 };
   const out: Array<{ name: string; data: Uint8Array }> = [];
   for (const entry of fs.readdir(rootDir)) {
     if (entry === "." || entry === "..") continue;
@@ -149,15 +150,15 @@ function collectFiles(
     const rel = relPrefix ? `${relPrefix}/${entry}` : entry;
     const st = fs.stat(full);
     if (fs.isDir(st.mode)) {
-      out.push(...collectFiles(fs, full, rel, maxEntries, maxTotalBytes, state));
+      out.push(...collectFiles(fs, full, rel, maxEntries, maxTotalBytes, tracker));
     } else if (fs.isFile(st.mode)) {
-      state.count++;
-      if (state.count > maxEntries) {
+      tracker.count++;
+      if (tracker.count > maxEntries) {
         throw new Error(`Archive exceeds maximum entry limit (${maxEntries}).`);
       }
       const raw = fs.readFile(full);
-      state.bytes += raw.byteLength;
-      if (state.bytes > maxTotalBytes) {
+      tracker.bytes += raw.byteLength;
+      if (tracker.bytes > maxTotalBytes) {
         throw new Error(
           `Extracted archive exceeds ${Math.round(maxTotalBytes / (1024 * 1024))} MB browser safety limit.`,
         );
