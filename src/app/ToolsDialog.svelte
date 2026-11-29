@@ -69,7 +69,7 @@
       title: "Format Conversions",
       icon: "convert",
       items: [
-        { route: "convert", name: "Universal Converter", desc: "Video (including AV1), audio, images, office, and PDF cross-format", icon: "convert" },
+        { route: "convert", name: "Universal Converter", desc: "Video (H.264, H.265, VP9), audio, images, office, and PDF cross-format", icon: "convert" },
         { route: "convert/pdf-markdown", name: "Extract to Markdown", desc: "High-fidelity text, table, and LaTeX math preservation", icon: "markdown", badge: "Advanced" },
         { route: "convert?type=pdf-word", name: "PDF to Word (DOCX)", desc: "Export PDF layout directly into formatted Word document", icon: "word", badge: "Office" },
         { route: "convert?type=pdf-excel", name: "PDF to Excel (XLSX)", desc: "Extract tabular coordinates into editable spreadsheet sheets", icon: "excel", badge: "Office" },
