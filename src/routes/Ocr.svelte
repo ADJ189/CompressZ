@@ -406,6 +406,7 @@
             if (pdfDoc) await pdfDoc.destroy().catch(() => {});
           }
         },
+        { signal: activeSignal },
       );
 
       patchEntry(entry.id, {

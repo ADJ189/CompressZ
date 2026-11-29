@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import HubHeader from "../components/HubHeader.svelte";
   import FileDropzone from "../components/FileDropzone.svelte";
   import ProgressStatus from "../components/ProgressStatus.svelte";
@@ -11,7 +11,14 @@
     decryptStreamAesGcm,
     isCz25StreamHeader,
   } from "../lib/fileEncryption";
-  import { saveStreamOrBlob, triggerBlobDownload } from "../lib/opfsStream";
+  import {
+    saveBlobViaPickerOrDownload,
+    stageProducerToTempBlob,
+    triggerBlobDownload,
+    tryOpenSaveFilePicker,
+    writeProducerToPickerHandle,
+    type SavePickerHandle,
+  } from "../lib/opfsStream";
   import { runScheduled } from "../lib/resourceManager";
   import { acquireWakeLock } from "../lib/wakeLock";
   import { entryError } from "../lib/engineError";
@@ -44,12 +51,26 @@
     bytes: number;
     formatNote: string;
     blob: Blob | null;
+    streamed?: boolean;
+    cleanup?: () => Promise<void>;
   } | null>(null);
+
+  function clearResultInfo() {
+    const prevCleanup = resultInfo?.cleanup;
+    resultInfo = null;
+    if (prevCleanup) {
+      void prevCleanup().catch(() => {});
+    }
+  }
+
+  onDestroy(() => {
+    clearResultInfo();
+  });
 
   async function inspectAndSelect(file: File) {
     targetFile = file;
     errorMsg = null;
-    resultInfo = null;
+    clearResultInfo();
     try {
       const head = new Uint8Array(await file.slice(0, 5).arrayBuffer());
       const magic = new TextDecoder().decode(head);
@@ -96,67 +117,102 @@
   }
 
   async function handleRun() {
-    if (!targetFile || isBusy) return;
-    if (!passphrase) {
+    // Capture a complete input snapshot before any await so later UI edits cannot mutate this job.
+    const snapshotFile = targetFile;
+    if (!snapshotFile || isBusy) return;
+    const snapshotMode = mode;
+    const snapshotPassphrase = passphrase;
+    const snapshotConfirm = confirmPassphrase;
+    const snapshotStream = forceStreamToDisk;
+
+    if (!snapshotPassphrase) {
       errorMsg = "Enter a passphrase to continue.";
       return;
     }
-    if (mode === "encrypt" && passphrase !== confirmPassphrase) {
+    if (snapshotMode === "encrypt" && snapshotPassphrase !== snapshotConfirm) {
       errorMsg = "Passphrases do not match.";
       return;
     }
 
     isBusy = true;
     progress = 0.05;
-    statusMessage = mode === "encrypt" ? "Deriving AES-256 key (PBKDF2)..." : "Verifying passphrase...";
+    statusMessage =
+      snapshotMode === "encrypt" ? "Deriving AES-256 key (PBKDF2)..." : "Verifying passphrase...";
     errorMsg = null;
-    resultInfo = null;
+    clearResultInfo();
 
-    const releaseWake = await acquireWakeLock();
+    let releaseWake: () => Promise<void> = async () => {};
     try {
-      const file = targetFile;
-      if (mode === "encrypt") {
-        const outName = `${file.name}.cz25`;
-        const useChunkedStream = forceStreamToDisk || file.size > STREAMING_THRESHOLD;
+      if (snapshotMode === "encrypt") {
+        const outName = `${snapshotFile.name}.cz25`;
+        const useChunkedStream = snapshotStream || snapshotFile.size > STREAMING_THRESHOLD;
 
+        // Open save picker immediately on user click before awaiting wake lock or scheduler admission.
+        let preOpenedPicker: SavePickerHandle | null = null;
         if (useChunkedStream) {
-          let bytesWritten = 0;
-          const saved = await runScheduled(
-            { kind: "vault", label: outName, bytes: file.size },
+          try {
+            preOpenedPicker = await tryOpenSaveFilePicker(outName);
+          } catch (err) {
+            if ((err as { name?: string })?.name === "AbortError") {
+              return;
+            }
+          }
+        }
+
+        releaseWake = await acquireWakeLock();
+        if (useChunkedStream && preOpenedPicker) {
+          const picker = preOpenedPicker;
+          const bytesWritten = await runScheduled(
+            { kind: "vault", label: outName, bytes: snapshotFile.size },
             async () =>
-              await saveStreamOrBlob(
-                outName,
-                "application/octet-stream",
-                async (writeChunk) => {
-                  await encryptStreamAesGcm(file, passphrase, {
-                    onProgress: (r) => {
-                      progress = r;
-                      statusMessage = `Encrypting chunks (${Math.round(r * 100)}%)...`;
-                    },
-                    sink: async (chunk) => {
-                      bytesWritten += chunk.byteLength;
-                      await writeChunk(chunk);
-                    },
-                  });
-                },
-                (blob, name) => triggerBlobDownload(blob, name),
-              ),
+              await writeProducerToPickerHandle(picker, async (writeChunk) => {
+                await encryptStreamAesGcm(snapshotFile, snapshotPassphrase, {
+                  onProgress: (r) => {
+                    progress = r;
+                    statusMessage = `Encrypting chunks (${Math.round(r * 100)}%)...`;
+                  },
+                  sink: writeChunk,
+                });
+              }),
           );
           resultInfo = {
             filename: outName,
-            bytes: saved.bytes || bytesWritten,
+            bytes: bytesWritten,
             formatNote: "CZ25S Stream (4 MiB authenticated GCM chunks)",
             blob: null,
           };
           toast(`Encrypted ${outName}`, "success");
+        } else if (useChunkedStream) {
+          const staged = await runScheduled(
+            { kind: "vault", label: outName, bytes: snapshotFile.size },
+            async () =>
+              await stageProducerToTempBlob(async (writeChunk) => {
+                await encryptStreamAesGcm(snapshotFile, snapshotPassphrase, {
+                  onProgress: (r) => {
+                    progress = r;
+                    statusMessage = `Encrypting chunks (${Math.round(r * 100)}%)...`;
+                  },
+                  sink: writeChunk,
+                });
+              }, "application/octet-stream"),
+          );
+          resultInfo = {
+            filename: outName,
+            bytes: staged.bytes,
+            formatNote: "CZ25S Stream (4 MiB authenticated GCM chunks)",
+            blob: staged.blob,
+            streamed: true,
+            cleanup: staged.cleanup,
+          };
+          toast(`Encrypted ${outName}`, "success");
         } else {
           const outBlob = await runScheduled(
-            { kind: "vault", label: outName, bytes: file.size },
+            { kind: "vault", label: outName, bytes: snapshotFile.size },
             async () => {
-              const raw = new Uint8Array(await file.arrayBuffer());
+              const raw = new Uint8Array(await snapshotFile.arrayBuffer());
               progress = 0.35;
               statusMessage = "Encrypting with AES-256-GCM...";
-              const cipher = await encryptFileAesGcm(raw, passphrase);
+              const cipher = await encryptFileAesGcm(raw, snapshotPassphrase);
               progress = 1;
               return new Blob([cipher as unknown as BlobPart], { type: "application/octet-stream" });
             },
@@ -170,48 +226,46 @@
           toast(`Encrypted ${outName}`, "success");
         }
       } else {
-        const outName = decryptedName(file.name);
-        const headBytes = new Uint8Array(await file.slice(0, Math.min(8, file.size)).arrayBuffer());
-        const isStream = isCz25StreamHeader(headBytes, file.size);
+        const outName = decryptedName(snapshotFile.name);
+        releaseWake = await acquireWakeLock();
+        const headBytes = new Uint8Array(
+          await snapshotFile.slice(0, Math.min(8, snapshotFile.size)).arrayBuffer(),
+        );
+        const isStream = isCz25StreamHeader(headBytes, snapshotFile.size);
 
-        if (isStream || forceStreamToDisk || file.size > STREAMING_THRESHOLD) {
-          let bytesWritten = 0;
-          const saved = await runScheduled(
-            { kind: "vault", label: outName, bytes: file.size },
+        if (isStream || snapshotStream || snapshotFile.size > STREAMING_THRESHOLD) {
+          // Stage decrypted chunks in temporary storage until the full stream (and final frame)
+          // authenticates cleanly; expose user-triggered Save action only after verification.
+          const staged = await runScheduled(
+            { kind: "vault", label: outName, bytes: snapshotFile.size },
             async () =>
-              await saveStreamOrBlob(
-                outName,
-                "application/octet-stream",
-                async (writeChunk) => {
-                  await decryptStreamAesGcm(file, passphrase, {
-                    onProgress: (r) => {
-                      progress = r;
-                      statusMessage = `Decrypting & authenticating (${Math.round(r * 100)}%)...`;
-                    },
-                    sink: async (chunk) => {
-                      bytesWritten += chunk.byteLength;
-                      await writeChunk(chunk);
-                    },
-                  });
-                },
-                (blob, name) => triggerBlobDownload(blob, name),
-              ),
+              await stageProducerToTempBlob(async (writeChunk) => {
+                await decryptStreamAesGcm(snapshotFile, snapshotPassphrase, {
+                  onProgress: (r) => {
+                    progress = r;
+                    statusMessage = `Decrypting & authenticating (${Math.round(r * 100)}%)...`;
+                  },
+                  sink: writeChunk,
+                });
+              }, "application/octet-stream"),
           );
           resultInfo = {
             filename: outName,
-            bytes: saved.bytes || bytesWritten,
+            bytes: staged.bytes,
             formatNote: isStream ? "CZ25S Verified & Unlocked" : "CZ25 Unlocked",
-            blob: null,
+            blob: staged.blob,
+            streamed: true,
+            cleanup: staged.cleanup,
           };
           toast(`Decrypted ${outName}`, "success");
         } else {
           const outBlob = await runScheduled(
-            { kind: "vault", label: outName, bytes: file.size },
+            { kind: "vault", label: outName, bytes: snapshotFile.size },
             async () => {
-              const raw = new Uint8Array(await file.arrayBuffer());
+              const raw = new Uint8Array(await snapshotFile.arrayBuffer());
               progress = 0.4;
               statusMessage = "Authenticating & decrypting...";
-              const plain = await decryptFileAesGcm(raw, passphrase);
+              const plain = await decryptFileAesGcm(raw, snapshotPassphrase);
               progress = 1;
               return new Blob([plain as unknown as BlobPart], { type: "application/octet-stream" });
             },
@@ -232,6 +286,22 @@
     } finally {
       isBusy = false;
       await releaseWake();
+    }
+  }
+
+  async function handleSaveResult() {
+    const info = resultInfo;
+    if (!info?.blob) return;
+    try {
+      const res = await saveBlobViaPickerOrDownload(info.blob, info.filename);
+      if (res.method === "picker") {
+        toast(`Saved ${info.filename}`, "success");
+      }
+    } catch (err) {
+      if ((err as { name?: string })?.name === "AbortError") return;
+      const failure = entryError(err, "Save failed");
+      errorMsg = failure.error;
+      toast(failure.error, "error", undefined, { log: failure.errorLog });
     }
   }
 </script>
@@ -255,7 +325,7 @@
       onclick={() => {
         mode = "encrypt";
         errorMsg = null;
-        resultInfo = null;
+        clearResultInfo();
       }}
     >
       Encrypt (.cz25)
@@ -268,7 +338,7 @@
       onclick={() => {
         mode = "decrypt";
         errorMsg = null;
-        resultInfo = null;
+        clearResultInfo();
       }}
     >
       Decrypt (.cz25)
@@ -343,7 +413,7 @@
             disabled={isBusy}
             onclick={() => {
               targetFile = null;
-              resultInfo = null;
+              clearResultInfo();
               errorMsg = null;
             }}
           >
@@ -386,7 +456,15 @@
           {formatBytes(resultInfo.bytes)} · {resultInfo.formatNote}
         </div>
       </div>
-      {#if resultInfo.blob}
+      {#if resultInfo.blob && resultInfo.streamed}
+        <button
+          type="button"
+          class="cz-btn cz-btn-primary"
+          onclick={handleSaveResult}
+        >
+          <MacIcon name="download" size={14} /> Save {resultInfo.filename}
+        </button>
+      {:else if resultInfo.blob}
         <button
           type="button"
           class="cz-btn cz-btn-primary"

@@ -89,7 +89,8 @@
     isProcessing = true;
     progress = 0;
     statusMessage = "Starting PDF analysis...";
-    abortController = new AbortController();
+    const controller = new AbortController();
+    abortController = controller;
 
     const releaseWake = await acquireWakeLock();
     try {
@@ -116,9 +117,10 @@
               progress = p;
               statusMessage = msg;
             },
-            signal: abortController!.signal,
+            signal: controller.signal,
           });
         },
+        { signal: controller.signal },
       );
 
       bundleResult = res;
@@ -126,6 +128,10 @@
       activePageIndex = 0;
       toast("PDF successfully extracted to Markdown", "success");
     } catch (err) {
+      if ((err as Error)?.name === "AbortError") {
+        statusMessage = "Cancelled by user";
+        return;
+      }
       console.error("[pdfMarkdown] error:", err);
       toast(`Extraction failed: ${(err as Error).message}`, "error");
     } finally {

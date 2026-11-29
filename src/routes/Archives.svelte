@@ -272,18 +272,18 @@
   }
 
   async function handleExtract() {
-    if (!extractFile || isBusy) return;
+    const targetFile = extractFile;
+    if (!targetFile || isBusy) return;
 
     isBusy = true;
     progress = 0.05;
-    statusMessage = `Inspecting ${extractFile.name}...`;
+    statusMessage = `Inspecting ${targetFile.name}...`;
     errorMsg = null;
     warnings = [];
     extractedItems = [];
 
     const releaseWake = await acquireWakeLock();
     try {
-      const targetFile = extractFile;
       const items = await runScheduled(
         { kind: "archive", label: targetFile.name, bytes: targetFile.size },
         async () => {
@@ -299,11 +299,13 @@
           });
         },
       );
+      if (extractFile !== targetFile) return;
       extractedItems = items;
       progress = 1;
       statusMessage = `Extracted ${items.length} file${items.length === 1 ? "" : "s"}.`;
       toast(`Extracted ${items.length} file${items.length === 1 ? "" : "s"}`, "success");
     } catch (err) {
+      if (extractFile !== targetFile) return;
       const failure = entryError(err, "Archive extraction failed");
       errorMsg = failure.error;
       toast(failure.error, "error", undefined, { log: failure.errorLog });
