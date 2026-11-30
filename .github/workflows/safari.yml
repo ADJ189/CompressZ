@@ -1,0 +1,307 @@
+name: Safari (macOS & iOS)
+
+on:
+  workflow_dispatch:
+    inputs:
+      targets:
+        description: "Safari targets to run"
+        required: true
+        default: "all"
+        type: choice
+        options:
+          - all
+          - desktop
+          - mobile
+          - tablet
+      suite:
+        description: "Test suite scope"
+        required: true
+        default: "full"
+        type: choice
+        options:
+          - full
+          - quick
+      include_media:
+        description: "Run heavy 30 MB FFmpeg.wasm audio/GIF media tests"
+        required: true
+        default: false
+        type: boolean
+      macos_runner:
+        description: "macOS runner image"
+        required: true
+        default: "macos-15"
+        type: choice
+        options:
+          - macos-15
+          - macos-14
+          - macos-latest
+  push:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: safari-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Build static dist/ once on cheap Ubuntu (1x cost) instead of running npm ci + Vite on macOS (10x cost).
+  build-dist:
+    name: Build dist bundle
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      contains(github.event.head_commit.message, '[safari') ||
+      contains(github.event.head_commit.message, '[run-safari]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Build
+        run: npm run build
+
+      - name: Upload built dist
+        uses: actions/upload-artifact@v7
+        with:
+          name: safari-dist
+          path: dist/
+          retention-days: 1
+
+  safari-desktop:
+    name: Real Safari (macOS Desktop & Tablet Window)
+    needs: build-dist
+    if: >-
+      (github.event_name == 'workflow_dispatch' && (inputs.targets == 'all' || inputs.targets == 'desktop')) ||
+      (github.event_name == 'push' && (
+        contains(github.event.head_commit.message, '[safari]') ||
+        contains(github.event.head_commit.message, '[run-safari]') ||
+        contains(github.event.head_commit.message, '[safari-desktop]') ||
+        contains(github.event.head_commit.message, '[safari-quick]') ||
+        contains(github.event.head_commit.message, '[safari-media]')
+      ))
+    runs-on: ${{ inputs.macos_runner || 'macos-15' }}
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Download built dist
+        uses: actions/download-artifact@v8
+        with:
+          name: safari-dist
+          path: dist
+
+      - name: Enable & start safaridriver
+        run: |
+          sudo safaridriver --enable
+          safaridriver --version
+          safaridriver --port 4444 > safaridriver.log 2>&1 &
+          echo "SAFARIDRIVER_PID=$!" >> "$GITHUB_ENV"
+
+      - name: Run Desktop Safari tests
+        env:
+          INPUT_SUITE: ${{ inputs.suite || '' }}
+          INPUT_MEDIA: ${{ inputs.include_media || '' }}
+          COMMIT_MSG: ${{ github.event.head_commit.message || '' }}
+        run: |
+          SUITE="full"
+          if [ "$INPUT_SUITE" = "quick" ] || echo "$COMMIT_MSG" | grep -q '\[safari-quick\]'; then
+            SUITE="quick"
+          fi
+          MEDIA="0"
+          if [ "$INPUT_MEDIA" = "true" ] || echo "$COMMIT_MSG" | grep -q '\[safari-media\]'; then
+            MEDIA="1"
+          fi
+          node scripts/safari-e2e.mjs \
+            --target=desktop \
+            --suite="$SUITE" \
+            --media="$MEDIA" \
+            --dist=dist \
+            --webdriver=http://127.0.0.1:4444 \
+            --screenshot-dir=test-results/safari
+
+      - name: Stop safaridriver
+        if: always()
+        run: |
+          if [ -n "${SAFARIDRIVER_PID:-}" ]; then
+            kill "$SAFARIDRIVER_PID" 2>/dev/null || true
+          fi
+
+      - name: Upload Safari Desktop artifacts
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: safari-desktop-results
+          path: |
+            test-results/safari/
+            safaridriver.log
+          retention-days: 7
+
+  safari-simulator:
+    name: Real Mobile & Tablet Safari (iOS/iPadOS Simulators)
+    needs: build-dist
+    if: >-
+      (github.event_name == 'workflow_dispatch' && (inputs.targets == 'all' || inputs.targets == 'mobile' || inputs.targets == 'tablet')) ||
+      (github.event_name == 'push' && (
+        contains(github.event.head_commit.message, '[safari]') ||
+        contains(github.event.head_commit.message, '[run-safari]') ||
+        contains(github.event.head_commit.message, '[safari-mobile]') ||
+        contains(github.event.head_commit.message, '[safari-tablet]') ||
+        contains(github.event.head_commit.message, '[safari-quick]') ||
+        contains(github.event.head_commit.message, '[safari-media]')
+      ))
+    runs-on: ${{ inputs.macos_runner || 'macos-15' }}
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Download built dist
+        uses: actions/download-artifact@v8
+        with:
+          name: safari-dist
+          path: dist
+
+      - name: Detect Xcode version
+        id: xcode
+        run: |
+          VER=$(xcodebuild -version | tr '\n' '-' | sed 's/[^A-Za-z0-9._-]/-/g')
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Appium & XCUITest driver
+        uses: actions/cache@v6
+        id: appium-cache
+        with:
+          path: |
+            ~/.appium-ci
+            ~/.appium
+          key: appium-xcuitest-${{ runner.os }}-${{ steps.xcode.outputs.version }}
+
+      - name: Install Appium & XCUITest (ephemeral)
+        if: steps.appium-cache.outputs.cache-hit != 'true'
+        run: |
+          npm install --prefix "$HOME/.appium-ci" --no-save appium
+          APPIUM_HOME="$HOME/.appium" "$HOME/.appium-ci/node_modules/.bin/appium" driver install xcuitest
+
+      - name: Start Appium server
+        run: |
+          APPIUM_HOME="$HOME/.appium" "$HOME/.appium-ci/node_modules/.bin/appium" \
+            --port 4723 --log-level warn > appium.log 2>&1 &
+          echo "APPIUM_PID=$!" >> "$GITHUB_ENV"
+
+      - name: Run iPhone & iPad Simulator Safari tests
+        env:
+          INPUT_TARGETS: ${{ inputs.targets || '' }}
+          INPUT_SUITE: ${{ inputs.suite || '' }}
+          INPUT_MEDIA: ${{ inputs.include_media || '' }}
+          COMMIT_MSG: ${{ github.event.head_commit.message || '' }}
+        run: |
+          set -euo pipefail
+          mkdir -p test-results/safari
+
+          SUITE="full"
+          if [ "$INPUT_SUITE" = "quick" ] || echo "$COMMIT_MSG" | grep -q '\[safari-quick\]'; then
+            SUITE="quick"
+          fi
+          MEDIA="0"
+          if [ "$INPUT_MEDIA" = "true" ] || echo "$COMMIT_MSG" | grep -q '\[safari-media\]'; then
+            MEDIA="1"
+          fi
+
+          TARGETS="mobile tablet"
+          if [ "$INPUT_TARGETS" = "mobile" ]; then
+            TARGETS="mobile"
+          elif [ "$INPUT_TARGETS" = "tablet" ]; then
+            TARGETS="tablet"
+          elif echo "$COMMIT_MSG" | grep -q '\[safari-mobile\]' && ! echo "$COMMIT_MSG" | grep -q '\[safari-tablet\]'; then
+            TARGETS="mobile"
+          elif echo "$COMMIT_MSG" | grep -q '\[safari-tablet\]' && ! echo "$COMMIT_MSG" | grep -q '\[safari-mobile\]'; then
+            TARGETS="tablet"
+          fi
+
+          find_udid() {
+            local prefix="$1"
+            xcrun simctl list devices available -j | python3 -c "
+          import json, sys
+          data = json.load(sys.stdin)['devices']
+          matches = []
+          for runtime, devs in data.items():
+              if 'iOS' not in runtime:
+                  continue
+              for d in devs:
+                  if d.get('isAvailable') and d.get('name', '').startswith('$prefix'):
+                      matches.append((runtime, d['name'], d['udid']))
+          if not matches:
+              sys.exit(1)
+          matches.sort(reverse=True)
+          print(matches[0][2])
+          "
+          }
+
+          for TARGET in $TARGETS; do
+            if [ "$TARGET" = "mobile" ]; then
+              PREFIX="iPhone"
+            else
+              PREFIX="iPad"
+            fi
+            UDID=$(find_udid "$PREFIX")
+            echo "::group::Simulator $TARGET ($PREFIX -> $UDID)"
+            xcrun simctl boot "$UDID" || true
+            xcrun simctl bootstatus "$UDID" -b
+
+            STATUS=0
+            node scripts/safari-e2e.mjs \
+              --target="$TARGET" \
+              --suite="$SUITE" \
+              --media="$MEDIA" \
+              --dist=dist \
+              --webdriver=http://127.0.0.1:4723 \
+              --udid="$UDID" \
+              --screenshot-dir=test-results/safari || STATUS=$?
+
+            if [ "$STATUS" -ne 0 ]; then
+              xcrun simctl io "$UDID" screenshot "test-results/safari/os-fallback-${TARGET}.png" || true
+            fi
+            xcrun simctl shutdown "$UDID" || true
+            echo "::endgroup::"
+            if [ "$STATUS" -ne 0 ]; then
+              exit "$STATUS"
+            fi
+          done
+
+      - name: Stop Appium server
+        if: always()
+        run: |
+          if [ -n "${APPIUM_PID:-}" ]; then
+            kill "$APPIUM_PID" 2>/dev/null || true
+          fi
+
+      - name: Upload Safari Simulator artifacts
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: safari-simulator-results
+          path: |
+            test-results/safari/
+            appium.log
+          retention-days: 7
