@@ -196,14 +196,24 @@ async function triggerAndReadDownload(wd, clickFn, timeoutMs = 45_000) {
   return wd.readLastDownload(timeoutMs);
 }
 
-async function generateBrowserImageFixtures(wd, fallbackPng) {
-  const jpgBase64 = await wd.execute(() => {
-    try {
-      const c = document.createElement("canvas");
-      c.width = 160;
-      c.height = 120;
-      const ctx = c.getContext("2d");
-      if (!ctx) return null;
+async function generateBrowserImageFixtures(wd, fallbackPng, fallbackJpg, target) {
+  const probe = await wd.executeAsync(async () => {
+    const diag = {
+      ctxOk: false,
+      toBlobType: null,
+      toDataUrlPrefix: null,
+      offscreenBlobType: null,
+      error: null,
+    };
+    const blobToBase64 = async (blob) => {
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      let bin = "";
+      for (let i = 0; i < bytes.length; i += 0x8000) {
+        bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      }
+      return btoa(bin);
+    };
+    const paint = (ctx) => {
       const grad = ctx.createLinearGradient(0, 0, 160, 120);
       grad.addColorStop(0, "#0b6e4f");
       grad.addColorStop(1, "#e0b100");
@@ -212,20 +222,71 @@ async function generateBrowserImageFixtures(wd, fallbackPng) {
       ctx.fillStyle = "#111";
       ctx.font = "bold 20px sans-serif";
       ctx.fillText("CompressZ", 12, 36);
-      const url = c.toDataURL("image/jpeg", 0.9);
-      return url.startsWith("data:image/jpeg;base64,") ? url.slice("data:image/jpeg;base64,".length) : null;
-    } catch {
-      return null;
+    };
+    const c = document.createElement("canvas");
+    c.width = 160;
+    c.height = 120;
+    c.style.cssText = "position:fixed;left:-9999px;top:0;pointer-events:none;";
+    document.body?.appendChild(c);
+    try {
+      const ctx = c.getContext("2d");
+      diag.ctxOk = Boolean(ctx);
+      if (ctx) {
+        paint(ctx);
+        await new Promise((r) => requestAnimationFrame(() => r()));
+        const blob = await new Promise((resolve) => {
+          try {
+            c.toBlob((b) => resolve(b), "image/jpeg", 0.9);
+          } catch {
+            resolve(null);
+          }
+        });
+        if (blob) {
+          diag.toBlobType = blob.type;
+          if (blob.type === "image/jpeg" && blob.size > 0) {
+            return { base64: await blobToBase64(blob), method: "canvas.toBlob", diag };
+          }
+        }
+        const url = c.toDataURL("image/jpeg", 0.9);
+        diag.toDataUrlPrefix = typeof url === "string" ? url.slice(0, 32) : String(url);
+        if (typeof url === "string" && url.startsWith("data:image/jpeg;base64,")) {
+          return { base64: url.slice("data:image/jpeg;base64,".length), method: "canvas.toDataURL", diag };
+        }
+      }
+      if (typeof OffscreenCanvas !== "undefined") {
+        const oc = new OffscreenCanvas(160, 120);
+        const octx = oc.getContext("2d");
+        if (octx) {
+          paint(octx);
+          const ob = await oc.convertToBlob({ type: "image/jpeg", quality: 0.9 });
+          diag.offscreenBlobType = ob?.type ?? null;
+          if (ob && ob.type === "image/jpeg" && ob.size > 0) {
+            return { base64: await blobToBase64(ob), method: "OffscreenCanvas.convertToBlob", diag };
+          }
+        }
+      }
+      return { base64: null, method: null, diag };
+    } catch (err) {
+      diag.error = err && err.message ? err.message : String(err);
+      return { base64: null, method: null, diag };
+    } finally {
+      c.remove();
     }
   });
-  if (!jpgBase64) {
-    throw new Error("Safari failed to export sample JPEG fixture via canvas.toDataURL('image/jpeg')");
+
+  if (probe?.base64) {
+    const jpg = Buffer.from(probe.base64, "base64");
+    if (jpg[0] === 0xff && jpg[1] === 0xd8) {
+      console.log(`[safari:${target}] Browser JPEG fixture exported via ${probe.method} (${jpg.length}B)`);
+      return { png: fallbackPng, jpg };
+    }
   }
-  const jpg = Buffer.from(jpgBase64, "base64");
-  assert(jpg[0] === 0xff && jpg[1] === 0xd8, "Browser JPEG fixture missing SOI header");
+  console.warn(
+    `[safari:${target}] Browser JPEG fixture export failed (${JSON.stringify(probe?.diag ?? probe)}); using pure-Node baseline JPEG (${fallbackJpg.length}B)`,
+  );
   return {
     png: fallbackPng,
-    jpg,
+    jpg: fallbackJpg,
   };
 }
 
@@ -277,7 +338,7 @@ async function runSafariPlatformAudit(ctx) {
   await wd.goto(`${baseUrl}/`);
   await waitForSelector(wd, "#page-view .cz-workbench");
 
-  const caps = await wd.execute(() => {
+  const caps = await wd.executeAsync(async () => {
     const html = document.documentElement;
     let webgl2 = false;
     let renderer = null;
@@ -294,14 +355,41 @@ async function runSafariPlatformAudit(ctx) {
       webgl2 = false;
     }
 
+    let canvas2d = false;
     let webpCanvasEncode = false;
+    let jpegDataUrlPrefix = null;
+    let jpegToBlobOk = false;
+    let offscreenJpegBlobOk = false;
     try {
       const c = document.createElement("canvas");
-      c.width = 1;
-      c.height = 1;
+      c.width = 16;
+      c.height = 16;
+      const ctx = c.getContext("2d");
+      canvas2d = Boolean(ctx);
+      if (ctx) {
+        ctx.fillStyle = "#0b6e4f";
+        ctx.fillRect(0, 0, 16, 16);
+      }
       webpCanvasEncode = c.toDataURL("image/webp").startsWith("data:image/webp");
+      jpegDataUrlPrefix = c.toDataURL("image/jpeg", 0.9).slice(0, 32);
+      const jBlob = await new Promise((r) => c.toBlob((b) => r(b), "image/jpeg", 0.9));
+      jpegToBlobOk = Boolean(jBlob && jBlob.type === "image/jpeg" && jBlob.size > 0);
     } catch {
       webpCanvasEncode = false;
+    }
+    try {
+      if (typeof OffscreenCanvas !== "undefined") {
+        const oc = new OffscreenCanvas(16, 16);
+        const octx = oc.getContext("2d");
+        if (octx) {
+          octx.fillStyle = "#0b6e4f";
+          octx.fillRect(0, 0, 16, 16);
+          const ob = await oc.convertToBlob({ type: "image/jpeg", quality: 0.9 });
+          offscreenJpegBlobOk = Boolean(ob && ob.type === "image/jpeg" && ob.size > 0);
+        }
+      }
+    } catch {
+      offscreenJpegBlobOk = false;
     }
 
     let wasmSimd = false;
@@ -329,6 +417,10 @@ async function runSafariPlatformAudit(ctx) {
       browserEngine: html.dataset.browserEngine,
       deviceForm: html.dataset.deviceForm,
       crossOriginIsolated: Boolean(window.crossOriginIsolated),
+      canvas2d,
+      jpegDataUrlPrefix,
+      jpegToBlobOk,
+      offscreenJpegBlobOk,
       webgl2,
       gpuRenderer: renderer,
       webgpu: "gpu" in navigator,
@@ -345,7 +437,7 @@ async function runSafariPlatformAudit(ctx) {
 
   writeFileSync(join(screenshotDir, `capabilities-${target}.json`), JSON.stringify(caps, null, 2));
   console.log(
-    `[safari:${target}] profile=${caps.browserProfile} engine=${caps.browserEngine} form=${caps.deviceForm} viewport=${caps.innerWidth}x${caps.innerHeight} webp=${caps.webpCanvasEncode} webgl2=${caps.webgl2} webcodecs=${caps.webCodecs} simd=${caps.wasmSimd}`,
+    `[safari:${target}] profile=${caps.browserProfile} engine=${caps.browserEngine} form=${caps.deviceForm} viewport=${caps.innerWidth}x${caps.innerHeight} canvas2d=${caps.canvas2d} jpegBlob=${caps.jpegToBlobOk} offscreenJpeg=${caps.offscreenJpegBlobOk} webp=${caps.webpCanvasEncode} webgl2=${caps.webgl2} webcodecs=${caps.webCodecs} simd=${caps.wasmSimd}`,
   );
 
   const expectedProfile = target === "desktop" ? "webkit-desktop" : "webkit-mobile";
@@ -355,7 +447,7 @@ async function runSafariPlatformAudit(ctx) {
   assert(caps.deviceForm === expectedForm, `expected deviceForm ${expectedForm}, got ${caps.deviceForm}`);
 
   await wd.screenshot(join(screenshotDir, `home-${target}.png`));
-  return 1;
+  return { checks: 1, caps };
 }
 
 async function runSmokeSuite(ctx) {
@@ -471,14 +563,19 @@ async function runCoreToolsSuite(ctx) {
   const { wd, baseUrl, fixtures, suite } = ctx;
   let checks = 0;
 
-  // 1. Images: WebP compression + byte verification
+  // 1. Images: WebP compression (or honest JPEG fallback if runner lacks WebP canvas encode) + byte verification
   const webpDl = await compressAndDownload(wd, baseUrl, "/compress/images", [
     { name: "photo-a.png", type: "image/png", data: fixtures.pngPhoto },
     { name: "photo-b.jpg", type: "image/jpeg", data: fixtures.jpgPhoto },
   ]);
-  assert(webpDl.filename.endsWith("-compressed.webp"), `Unexpected filename: ${webpDl.filename}`);
-  assert(webpDl.bytes.subarray(0, 4).toString("latin1") === "RIFF", "Expected RIFF header");
-  assert(webpDl.bytes.subarray(8, 12).toString("latin1") === "WEBP", "Expected WEBP header");
+  if (ctx.capabilities?.webpCanvasEncode !== false) {
+    assert(webpDl.filename.endsWith("-compressed.webp"), `Unexpected filename: ${webpDl.filename}`);
+    assert(webpDl.bytes.subarray(0, 4).toString("latin1") === "RIFF", "Expected RIFF header");
+    assert(webpDl.bytes.subarray(8, 12).toString("latin1") === "WEBP", "Expected WEBP header");
+  } else {
+    assert(webpDl.filename.endsWith("-compressed.jpg"), `Unexpected fallback filename: ${webpDl.filename}`);
+    assert(webpDl.bytes[0] === 0xff && webpDl.bytes[1] === 0xd8, "Expected JPEG SOI header");
+  }
   checks++;
 
   // 2. Batch ZIP (4 images) + toast throttling
@@ -666,7 +763,8 @@ async function runConversionsAndOcrSuite(ctx) {
   const imgDl = await convertAndDownload(wd, baseUrl, /\bImage\b/, [
     { name: "photo.png", type: "image/png", data: fixtures.pngPhoto },
   ]);
-  assert(imgDl.filename.endsWith(".webp"), `Expected .webp, got ${imgDl.filename}`);
+  const expectedExt = ctx.capabilities?.webpCanvasEncode !== false ? ".webp" : ".jpg";
+  assert(imgDl.filename.endsWith(expectedExt), `Expected ${expectedExt}, got ${imgDl.filename}`);
   checks++;
 
   // Unsupported format warning
@@ -768,23 +866,25 @@ async function runMediaSuite(ctx) {
 }
 
 export async function runAllSafariSuites({ wd, baseUrl, target, suite, includeMedia, fixtures, screenshotDir }) {
-  await wd.goto(`${baseUrl}/`);
-  await waitForSelector(wd, "#page-view .cz-workbench");
-  const browserImgs = await generateBrowserImageFixtures(wd, fixtures.pngPhoto);
-  const mergedFixtures = { ...fixtures, pngPhoto: browserImgs.png, jpgPhoto: browserImgs.jpg };
-
   const ctx = {
     wd,
     baseUrl,
     target,
     suite,
     includeMedia,
-    fixtures: mergedFixtures,
+    fixtures,
     screenshotDir,
+    capabilities: null,
   };
 
   let passed = 0;
-  passed += await runSafariPlatformAudit(ctx);
+  const audit = await runSafariPlatformAudit(ctx);
+  passed += audit.checks;
+  ctx.capabilities = audit.caps;
+
+  const browserImgs = await generateBrowserImageFixtures(wd, fixtures.pngPhoto, fixtures.jpgPhoto, target);
+  ctx.fixtures = { ...fixtures, pngPhoto: browserImgs.png, jpgPhoto: browserImgs.jpg };
+
   passed += await runSmokeSuite(ctx);
   passed += await runCoreToolsSuite(ctx);
   passed += await runPdfSuite(ctx);
