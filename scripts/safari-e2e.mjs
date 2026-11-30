@@ -238,13 +238,90 @@ export async function startDistServer(distDir, port, repoRoot = process.cwd(), {
   };
 }
 
+const FIXED_UPSTREAM_PATHS = new Map(
+  [
+    "/",
+    "/index.html",
+    "/home",
+    "/compress/images",
+    "/compress/pdf",
+    "/compress/video",
+    "/compress/audio",
+    "/compress/gif",
+    "/compress/ocr",
+    "/compress/merge-pdf",
+    "/compress/images-to-pdf",
+    "/convert",
+    "/convert/pdf-markdown",
+    "/tools/archives",
+    "/archives",
+    "/tools/vault",
+    "/vault",
+    "/pdf",
+    "/pdf/split",
+    "/pdf/organize",
+    "/pdf/remove-pages",
+    "/pdf/page-numbers",
+    "/pdf/nup",
+    "/pdf/metadata",
+    "/pdf/watermark",
+    "/pdf/crop",
+    "/pdf/forms",
+    "/pdf/protect",
+    "/pdf/repair",
+    "/pdf/redact",
+    "/pdf/studio",
+    "/pdf-suite",
+    "/about",
+    "/docs",
+    "/privacy",
+    "/settings",
+    "/earlyTheme.js",
+    "/favicon.ico",
+    "/favicon.png",
+    "/favicon.svg",
+    "/manifest.webmanifest",
+    "/robots.txt",
+    "/sitemap.xml",
+  ].map((p) => [p, p]),
+);
+
+const SAFE_ASSET_PATH_RE = /^\/assets\/[A-Za-z0-9._/@-]+$/;
+
+function registerDiscoveredAssets(discoveredAssets, currentPath, bodyText, upstreamOrigin) {
+  const baseUrl = new URL(currentPath, upstreamOrigin);
+  // Capture root-relative /assets/... and relative ./chunk.js or url(...) references from upstream HTML/JS/CSS.
+  const patterns = [
+    /["'`](\/assets\/[A-Za-z0-9._/@-]+)["'`]/g,
+    /["'`](\.\.?\/[A-Za-z0-9._/@-]+)["'`]/g,
+    /url\(([^)]+)\)/g,
+  ];
+  for (const rx of patterns) {
+    for (const match of bodyText.matchAll(rx)) {
+      const rawRef = (match[1] || "").trim().replace(/^["']|["']$/g, "");
+      if (!rawRef || rawRef.startsWith("data:") || rawRef.startsWith("blob:")) continue;
+      try {
+        const resolved = new URL(rawRef, baseUrl);
+        if (resolved.origin !== upstreamOrigin) continue;
+        const p = resolved.pathname;
+        if (SAFE_ASSET_PATH_RE.test(p) && !p.includes("..")) {
+          discoveredAssets.set(p, p);
+        }
+      } catch {
+        // Ignore unparseable asset strings inside bundled code
+      }
+    }
+  }
+}
+
 /** Local pass-through HTTP proxy adding the same pre-startup bootstrap to external --url HTML responses. */
 export async function startExternalBootstrapProxy(upstreamUrlStr, port) {
   const upstream = new URL(upstreamUrlStr);
-  if (upstream.protocol !== "http:" && upstream.protocol !== "https:") {
-    throw new Error(`Unsupported --url protocol "${upstream.protocol}". Expected http: or https:.`);
+  if ((upstream.protocol !== "http:" && upstream.protocol !== "https:") || !upstream.hostname) {
+    throw new Error(`Unsupported --url "${upstreamUrlStr}". Expected http: or https: URL with hostname.`);
   }
   const hooksBody = Buffer.from(getPageHooksSource(), "utf8");
+  const discoveredAssets = new Map();
 
   const server = createServer(async (req, res) => {
     const rawPath = req.url || "/";
@@ -253,7 +330,14 @@ export async function startExternalBootstrapProxy(upstreamUrlStr, port) {
       res.end("Bad Request");
       return;
     }
-    const reqUrl = new URL(rawPath, "http://127.0.0.1");
+    let reqUrl;
+    try {
+      reqUrl = new URL(rawPath, "http://127.0.0.1");
+    } catch {
+      res.writeHead(400);
+      res.end("Bad Request");
+      return;
+    }
     if (reqUrl.pathname === HOOKS_PATH) {
       res.writeHead(200, {
         "Content-Type": "text/javascript; charset=utf-8",
@@ -266,45 +350,17 @@ export async function startExternalBootstrapProxy(upstreamUrlStr, port) {
       return;
     }
 
-    const normalizedPath = reqUrl.pathname;
-    if (!normalizedPath.startsWith("/") || normalizedPath.includes("..")) {
-      res.writeHead(400);
-      res.end("Bad Request");
+    // Lookup exclusively against fixed SPA/public routes or upstream-discovered /assets/ entries.
+    // Never propagate req.url path or query characters into the upstream fetch() URL.
+    const mappedPath =
+      FIXED_UPSTREAM_PATHS.get(reqUrl.pathname) ?? discoveredAssets.get(reqUrl.pathname) ?? null;
+    if (mappedPath === null) {
+      res.writeHead(404);
+      res.end("Not Found");
       return;
     }
 
-    const ALLOWED_PATH_PREFIXES = ["/", "/index.html", "/assets/", "/src/", "/tests/", "/favicon.ico"];
-    const isAllowedPath = ALLOWED_PATH_PREFIXES.some((prefix) =>
-      prefix === "/" ? normalizedPath === "/" : normalizedPath.startsWith(prefix),
-    );
-    if (!isAllowedPath) {
-      res.writeHead(403);
-      res.end("Forbidden");
-      return;
-    }
-
-    let upstreamPath = null;
-    if (normalizedPath === "/") {
-      upstreamPath = "/";
-    } else if (normalizedPath === "/index.html") {
-      upstreamPath = "/index.html";
-    } else if (normalizedPath === "/favicon.ico") {
-      upstreamPath = "/favicon.ico";
-    } else if (normalizedPath.startsWith("/assets/")) {
-      upstreamPath = normalizedPath;
-    } else if (normalizedPath.startsWith("/src/")) {
-      upstreamPath = normalizedPath;
-    } else if (normalizedPath.startsWith("/tests/")) {
-      upstreamPath = normalizedPath;
-    }
-
-    if (upstreamPath === null) {
-      res.writeHead(403);
-      res.end("Forbidden");
-      return;
-    }
-
-    const safeUpstreamUrl = new URL(upstreamPath + reqUrl.search, upstream.origin);
+    const safeUpstreamUrl = new URL(mappedPath, upstream.origin);
     if (safeUpstreamUrl.origin !== upstream.origin) {
       res.writeHead(400);
       res.end("Bad Request");
@@ -346,6 +402,13 @@ export async function startExternalBootstrapProxy(upstreamUrlStr, port) {
         return;
       }
       const rawBuf = Buffer.from(await upRes.arrayBuffer());
+      const isTextAsset =
+        contentType.includes("text/html") ||
+        contentType.includes("javascript") ||
+        contentType.includes("text/css");
+      if (isTextAsset) {
+        registerDiscoveredAssets(discoveredAssets, mappedPath, rawBuf.toString("utf8"), upstream.origin);
+      }
       const body = contentType.includes("text/html")
         ? Buffer.from(injectTestHooksBootstrap(rawBuf.toString("utf8")), "utf8")
         : rawBuf;
