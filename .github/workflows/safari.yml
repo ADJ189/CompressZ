@@ -214,6 +214,7 @@ jobs:
       - name: Enable & start safaridriver
         if: steps.scope.outputs.run_desktop == 'true'
         run: |
+          defaults write com.apple.Safari WebKit2Accelerated2DCanvasEnabled -bool false || true
           sudo safaridriver --enable
           safaridriver --version
           nohup safaridriver --port 4444 > safaridriver.log 2>&1 < /dev/null &
