@@ -63,6 +63,8 @@ jobs:
   # Build static dist/ once on cheap Ubuntu (1x cost) instead of running npm ci + Vite on macOS (10x cost).
   build-dist:
     name: Build dist bundle
+    outputs:
+      macos_runner: ${{ steps.resolve-runner.outputs.runner }}
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'push' && (
@@ -84,6 +86,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: Resolve macOS runner image
+        id: resolve-runner
+        env:
+          INPUT_RUNNER: ${{ github.event.inputs.macos_runner || '' }}
+        run: |
+          case "$INPUT_RUNNER" in
+            macos-15|macos-latest|macos-14) RUNNER="$INPUT_RUNNER" ;;
+            *) RUNNER="macos-15" ;;
+          esac
+          echo "runner=$RUNNER" >> "$GITHUB_OUTPUT"
+
       - name: Checkout
         uses: actions/checkout@v7
 
@@ -123,7 +136,7 @@ jobs:
         contains(toJSON(github.event.commits.*.message), '[safari-quick]') ||
         contains(toJSON(github.event.commits.*.message), '[safari-media]')
       ))
-    runs-on: ${{ inputs.macos_runner || 'macos-15' }}
+    runs-on: ${{ needs.build-dist.outputs.macos_runner || 'macos-15' }}
     timeout-minutes: 20
     steps:
       - name: Checkout
@@ -144,7 +157,7 @@ jobs:
         run: |
           sudo safaridriver --enable
           safaridriver --version
-          safaridriver --port 4444 > safaridriver.log 2>&1 &
+          nohup safaridriver --port 4444 > safaridriver.log 2>&1 < /dev/null &
           echo "SAFARIDRIVER_PID=$!" >> "$GITHUB_ENV"
 
       - name: Run Desktop Safari tests
@@ -225,7 +238,7 @@ jobs:
         contains(toJSON(github.event.commits.*.message), '[safari-quick]') ||
         contains(toJSON(github.event.commits.*.message), '[safari-media]')
       ))
-    runs-on: ${{ inputs.macos_runner || 'macos-15' }}
+    runs-on: ${{ needs.build-dist.outputs.macos_runner || 'macos-15' }}
     timeout-minutes: 30
     steps:
       - name: Checkout
@@ -266,8 +279,9 @@ jobs:
       - name: Clean stale WDA DerivedData & start Appium server
         run: |
           rm -rf "$HOME/Library/Developer/Xcode/DerivedData/WebDriverAgent-"* "$HOME/.cache/compressz-wda-derived-data"
-          APPIUM_HOME="$HOME/.appium" "$HOME/.appium-ci/node_modules/.bin/appium" \
-            --port 4723 --log-level info > appium.log 2>&1 &
+          xcrun simctl list > /dev/null
+          nohup env APPIUM_HOME="$HOME/.appium" "$HOME/.appium-ci/node_modules/.bin/appium" \
+            --port 4723 --log-level info > appium.log 2>&1 < /dev/null &
           echo "APPIUM_PID=$!" >> "$GITHUB_ENV"
 
       - name: Run iPhone & iPad Simulator Safari tests
@@ -358,7 +372,7 @@ jobs:
                   continue
               exact_sdk = 1 if (sdk_ver and ver_tuple[:2] == sdk_ver[:2]) else 0
               for d in devs:
-                  if d.get('isAvailable') and d.get('name', '').startswith('$prefix'):
+                  if d.get('isAvailable') and d.get('name', '').startswith(sys.argv[1]):
                       matches.append((exact_sdk, ver_tuple, d['name'], d['udid'], ios_ver))
           if not matches:
               sys.stderr.write(f'No available {sys.argv[1]} simulator compatible with active Xcode iOS SDK ({sdk_ver})\n')
@@ -377,7 +391,8 @@ jobs:
             else
               PREFIX="iPad"
             fi
-            IFS='|' read -r UDID SIM_NAME SIM_VER <<< "$(find_sim "$PREFIX")"
+            SIM_INFO=$(find_sim "$PREFIX")
+            IFS='|' read -r UDID SIM_NAME SIM_VER <<< "$SIM_INFO"
             echo "Simulator $TARGET: $SIM_NAME (iOS $SIM_VER) -> $UDID"
             xcrun simctl boot "$UDID" || true
             xcrun simctl bootstatus "$UDID" -b
