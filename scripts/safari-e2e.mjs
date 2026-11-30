@@ -416,153 +416,126 @@ export class WebDriverClient {
   }
 }
 
+/** Write sequential [widthBytes, value] little-endian integers into a Buffer. */
+function packLE(size, fields) {
+  const buf = Buffer.alloc(size);
+  for (const [offset, width, val] of fields) {
+    if (width === 2) buf.writeUInt16LE(val, offset);
+    else if (width === 4) buf.writeUInt32LE(val >>> 0, offset);
+  }
+  return buf;
+}
+
 /** Generate synthetic test fixtures in pure Node (no checked-in binary blobs). */
 export function buildNodeFixtures() {
-  const makePdf = (texts, author) => {
-    const count = texts.length;
-    const fontObjNum = 3 + count * 2;
-    const kids = texts.map((_, i) => `${3 + i} 0 R`).join(" ");
-    const pageObjs = texts.map(
-      (_, i) =>
-        `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] ` +
-        `/Resources << /Font << /F1 ${fontObjNum} 0 R >> >> /Contents ${3 + count + i} 0 R >>`,
-    );
-    const contentObjs = texts.map((t) => {
-      const c = `BT /F1 24 Tf 72 720 Td (${t}) Tj ET`;
-      return `<< /Length ${c.length} >>\nstream\n${c}\nendstream`;
-    });
-    const objects = [
+  const buildPdf = (pages, author) => {
+    const fontId = 3 + pages.length * 2;
+    const refs = pages.map((_, i) => `${3 + i} 0 R`).join(" ");
+    const objs = [
       "<< /Type /Catalog /Pages 2 0 R >>",
-      `<< /Type /Pages /Kids [${kids}] /Count ${count} >>`,
-      ...pageObjs,
-      ...contentObjs,
+      `<< /Type /Pages /Kids [${refs}] /Count ${pages.length} >>`,
+      ...pages.map(
+        (_, i) =>
+          `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Resources << /Font << /F1 ${fontId} 0 R >> >> /Contents ${3 + pages.length + i} 0 R >>`,
+      ),
+      ...pages.map((txt) => {
+        const stream = `BT /F1 24 Tf 72 720 Td (${txt}) Tj ET`;
+        return `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`;
+      }),
       "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+      ...(author ? [`<< /Author (${author}) >>`] : []),
     ];
-    let infoRef = "";
-    if (author) {
-      objects.push(`<< /Author (${author}) >>`);
-      infoRef = ` /Info ${objects.length} 0 R`;
+    const info = author ? ` /Info ${objs.length} 0 R` : "";
+    const parts = ["%PDF-1.4\n"];
+    const xref = ["0000000000 65535 f \n"];
+    let pos = parts[0].length;
+    for (let i = 0; i < objs.length; i++) {
+      xref.push(`${String(pos).padStart(10, "0")} 00000 n \n`);
+      const chunk = `${i + 1} 0 obj\n${objs[i]}\nendobj\n`;
+      parts.push(chunk);
+      pos += chunk.length;
     }
-    let out = "%PDF-1.4\n";
-    const offsets = [];
-    objects.forEach((b, i) => {
-      offsets.push(out.length);
-      out += `${i + 1} 0 obj\n${b}\nendobj\n`;
-    });
-    const startxref = out.length;
-    out += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
-    for (const o of offsets) out += `${String(o).padStart(10, "0")} 00000 n \n`;
-    out += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R${infoRef} >>\nstartxref\n${startxref}\n%%EOF\n`;
-    return Buffer.from(out, "latin1");
+    parts.push(`xref\n0 ${objs.length + 1}\n`, ...xref, `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R${info} >>\nstartxref\n${pos}\n%%EOF\n`);
+    return Buffer.from(parts.join(""), "latin1");
   };
 
-  const makeTruncatedPdf = () => {
-    const c = `BT /F1 18 Tf 50 100 Td (Salvaged Object) Tj ET`;
-    return Buffer.from(
-      `%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n` +
-        `2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n` +
-        `3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R >>\nendobj\n` +
-        `4 0 obj\n<< /Length ${c.length} >>\nstream\n${c}\nendstream\nendobj\n`,
-      "latin1",
-    );
-  };
-
-  const makeZip = (files) => {
-    const locals = [];
-    const centrals = [];
+  const buildStoreZip = (entries) => {
+    const chunks = [];
+    const directory = [];
     let offset = 0;
-    for (const [name, text] of Object.entries(files)) {
-      const nameBytes = Buffer.from(name, "utf8");
-      const data = Buffer.from(text, "utf8");
-      const crc = zlibCrc32(data);
-      const local = Buffer.alloc(30 + nameBytes.length);
-      local.writeUInt32LE(0x04034b50, 0);
-      local.writeUInt16LE(20, 4);
-      local.writeUInt32LE(crc, 14);
-      local.writeUInt32LE(data.length, 18);
-      local.writeUInt32LE(data.length, 22);
-      local.writeUInt16LE(nameBytes.length, 26);
-      nameBytes.copy(local, 30);
-
-      const central = Buffer.alloc(46 + nameBytes.length);
-      central.writeUInt32LE(0x02014b50, 0);
-      central.writeUInt16LE(20, 4);
-      central.writeUInt16LE(20, 6);
-      central.writeUInt32LE(crc, 16);
-      central.writeUInt32LE(data.length, 20);
-      central.writeUInt32LE(data.length, 24);
-      central.writeUInt16LE(nameBytes.length, 28);
-      central.writeUInt32LE(offset, 42);
-      nameBytes.copy(central, 46);
-
-      locals.push(local, data);
-      centrals.push(central);
-      offset += local.length + data.length;
+    for (const [name, content] of Object.entries(entries)) {
+      const nameBuf = Buffer.from(name, "utf8");
+      const dataBuf = Buffer.from(content, "utf8");
+      const crc = zlibCrc32(dataBuf);
+      const localHdr = packLE(30, [
+        [0, 4, 0x04034b50], [4, 2, 20], [14, 4, crc],
+        [18, 4, dataBuf.length], [22, 4, dataBuf.length], [26, 2, nameBuf.length],
+      ]);
+      const centralHdr = packLE(46, [
+        [0, 4, 0x02014b50], [4, 2, 20], [6, 2, 20], [16, 4, crc],
+        [20, 4, dataBuf.length], [24, 4, dataBuf.length], [28, 2, nameBuf.length], [42, 4, offset],
+      ]);
+      chunks.push(localHdr, nameBuf, dataBuf);
+      directory.push(centralHdr, nameBuf);
+      offset += 30 + nameBuf.length + dataBuf.length;
     }
-    const centralSize = centrals.reduce((n, b) => n + b.length, 0);
-    const end = Buffer.alloc(22);
-    end.writeUInt32LE(0x06054b50, 0);
-    end.writeUInt16LE(centrals.length, 8);
-    end.writeUInt16LE(centrals.length, 10);
-    end.writeUInt32LE(centralSize, 12);
-    end.writeUInt32LE(offset, 16);
-    return Buffer.concat([...locals, ...centrals, end]);
+    const dirBytes = directory.reduce((sum, b) => sum + b.length, 0);
+    const eocd = packLE(22, [
+      [0, 4, 0x06054b50], [8, 2, Object.keys(entries).length],
+      [10, 2, Object.keys(entries).length], [12, 4, dirBytes], [16, 4, offset],
+    ]);
+    return Buffer.concat([...chunks, ...directory, eocd]);
   };
 
   const xmlHead = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
-  const docx = makeZip({
+  const docx = buildStoreZip({
     "[Content_Types].xml":
-      xmlHead +
-      '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
-      '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
-      '<Default Extension="xml" ContentType="application/xml"/>' +
-      '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>' +
-      "</Types>",
+      `${xmlHead}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` +
+      `<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>` +
+      `<Default Extension="xml" ContentType="application/xml"/>` +
+      `<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`,
     "_rels/.rels":
-      xmlHead +
-      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
-      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>' +
-      "</Relationships>",
+      `${xmlHead}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+      `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`,
     "word/document.xml":
-      xmlHead +
-      '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' +
-      "<w:p><w:r><w:t>CompressZ document text</w:t></w:r></w:p></w:body></w:document>",
+      `${xmlHead}<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>CompressZ document text</w:t></w:r></w:p></w:body></w:document>`,
   });
 
-  const makeWav = (seconds = 1, rate = 44_100) => {
-    const samples = Math.round(seconds * rate);
-    const data = Buffer.alloc(samples * 2);
-    for (let i = 0; i < samples; i++) {
-      data.writeInt16LE(Math.round(Math.sin((2 * Math.PI * 440 * i) / rate) * 12_000), i * 2);
+  const buildToneWav = () => {
+    const rate = 44_100;
+    const pcm = Buffer.alloc(rate * 2);
+    for (let i = 0; i < rate; i++) {
+      pcm.writeInt16LE(Math.round(Math.sin((2 * Math.PI * 440 * i) / rate) * 12_000), i * 2);
     }
-    const header = Buffer.alloc(44);
-    header.write("RIFF", 0, "latin1");
-    header.writeUInt32LE(36 + data.length, 4);
-    header.write("WAVEfmt ", 8, "latin1");
-    header.writeUInt32LE(16, 16);
-    header.writeUInt16LE(1, 20);
-    header.writeUInt16LE(1, 22);
-    header.writeUInt32LE(rate, 24);
-    header.writeUInt32LE(rate * 2, 28);
-    header.writeUInt16LE(2, 32);
-    header.writeUInt16LE(16, 34);
-    header.write("data", 36, "latin1");
-    header.writeUInt32LE(data.length, 40);
-    return Buffer.concat([header, data]);
+    const hdr = packLE(44, [
+      [4, 4, 36 + pcm.length], [16, 4, 16], [20, 2, 1], [22, 2, 1],
+      [24, 4, rate], [28, 4, rate * 2], [32, 2, 2], [34, 2, 16], [40, 4, pcm.length],
+    ]);
+    hdr.write("RIFF", 0, "latin1");
+    hdr.write("WAVEfmt ", 8, "latin1");
+    hdr.write("data", 36, "latin1");
+    return Buffer.concat([hdr, pcm]);
   };
 
-  const pages28 = Array.from({ length: 28 }, (_, i) => `Page ${i + 1} Content`);
+  const truncatedPdf = Buffer.from(
+    `%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n` +
+      `2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n` +
+      `3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R >>\nendobj\n` +
+      `4 0 obj\n<< /Length 44 >>\nstream\nBT /F1 18 Tf 50 100 Td (Salvaged Object) Tj ET\nendstream\nendobj\n`,
+    "latin1",
+  );
+
   return {
-    pdf: makePdf(["CompressZ sample page"]),
-    pdfB: makePdf(["Second sample page"]),
-    pdfWithAuthor: makePdf(["PDF Metadata Test"], "ConfidentialAuthorXYZ"),
-    twoPagePdf: makePdf(["Page One", "Page Two"]),
-    threePagePdf: makePdf(["Keep Alpha Page 1", "Delete Secret Page 2", "Keep Omega Page 3"]),
-    manyPagePdf: makePdf(pages28),
-    truncatedPdf: makeTruncatedPdf(),
-    markdownPdf: makePdf(["CompressZ Markdown Heading"]),
+    pdf: buildPdf(["CompressZ sample page"]),
+    pdfB: buildPdf(["Second sample page"]),
+    pdfWithAuthor: buildPdf(["PDF Metadata Test"], "ConfidentialAuthorXYZ"),
+    twoPagePdf: buildPdf(["Page One", "Page Two"]),
+    threePagePdf: buildPdf(["Keep Alpha Page 1", "Delete Secret Page 2", "Keep Omega Page 3"]),
+    manyPagePdf: buildPdf(Array.from({ length: 28 }, (_, i) => `Page ${i + 1} Content`)),
+    truncatedPdf,
+    markdownPdf: buildPdf(["CompressZ Markdown Heading"]),
     docx,
-    wav: makeWav(),
+    wav: buildToneWav(),
     gif: Buffer.from("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", "base64"),
     png1x1: Buffer.from(
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
