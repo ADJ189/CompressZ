@@ -51,7 +51,9 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' ||
       contains(github.event.head_commit.message, '[safari') ||
-      contains(github.event.head_commit.message, '[run-safari]')
+      contains(github.event.head_commit.message, '[run-safari]') ||
+      contains(toJSON(github.event.commits.*.message), '[safari') ||
+      contains(toJSON(github.event.commits.*.message), '[run-safari]')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -87,7 +89,12 @@ jobs:
         contains(github.event.head_commit.message, '[run-safari]') ||
         contains(github.event.head_commit.message, '[safari-desktop]') ||
         contains(github.event.head_commit.message, '[safari-quick]') ||
-        contains(github.event.head_commit.message, '[safari-media]')
+        contains(github.event.head_commit.message, '[safari-media]') ||
+        contains(toJSON(github.event.commits.*.message), '[safari]') ||
+        contains(toJSON(github.event.commits.*.message), '[run-safari]') ||
+        contains(toJSON(github.event.commits.*.message), '[safari-desktop]') ||
+        contains(toJSON(github.event.commits.*.message), '[safari-quick]') ||
+        contains(toJSON(github.event.commits.*.message), '[safari-media]')
       ))
     runs-on: ${{ inputs.macos_runner || 'macos-15' }}
     timeout-minutes: 20
@@ -163,7 +170,13 @@ jobs:
         contains(github.event.head_commit.message, '[safari-mobile]') ||
         contains(github.event.head_commit.message, '[safari-tablet]') ||
         contains(github.event.head_commit.message, '[safari-quick]') ||
-        contains(github.event.head_commit.message, '[safari-media]')
+        contains(github.event.head_commit.message, '[safari-media]') ||
+        contains(toJSON(github.event.commits.*.message), '[safari]') ||
+        contains(toJSON(github.event.commits.*.message), '[run-safari]') ||
+        contains(toJSON(github.event.commits.*.message), '[safari-mobile]') ||
+        contains(toJSON(github.event.commits.*.message), '[safari-tablet]') ||
+        contains(toJSON(github.event.commits.*.message), '[safari-quick]') ||
+        contains(toJSON(github.event.commits.*.message), '[safari-media]')
       ))
     runs-on: ${{ inputs.macos_runner || 'macos-15' }}
     timeout-minutes: 30
