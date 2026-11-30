@@ -6,6 +6,7 @@
 
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { inflateRawSync, inflateSync } from "node:zlib";
 
 const CDN_TIMEOUT = 120_000;
 const FFMPEG_TIMEOUT = 180_000;
@@ -217,10 +218,64 @@ async function generateBrowserImageFixtures(wd, fallbackPng) {
       return null;
     }
   });
+  if (!jpgBase64) {
+    throw new Error("Safari failed to export sample JPEG fixture via canvas.toDataURL('image/jpeg')");
+  }
+  const jpg = Buffer.from(jpgBase64, "base64");
+  assert(jpg[0] === 0xff && jpg[1] === 0xd8, "Browser JPEG fixture missing SOI header");
   return {
     png: fallbackPng,
-    jpg: jpgBase64 ? Buffer.from(jpgBase64, "base64") : fallbackPng,
+    jpg,
   };
+}
+
+/** Extract uncompressed and Flate-decoded stream text from a PDF Buffer for verification. */
+function extractPdfStreamText(bytes) {
+  const raw = bytes.toString("latin1");
+  const chunks = [raw];
+  const streamToken = Buffer.from("stream", "latin1");
+  const endStreamToken = Buffer.from("endstream", "latin1");
+  let pos = 0;
+  while (pos < bytes.length) {
+    const sIdx = bytes.indexOf(streamToken, pos);
+    if (sIdx < 0) break;
+    let dataStart = sIdx + streamToken.length;
+    if (bytes[dataStart] === 0x0d && bytes[dataStart + 1] === 0x0a) dataStart += 2;
+    else if (bytes[dataStart] === 0x0a || bytes[dataStart] === 0x0d) dataStart += 1;
+    const eIdx = bytes.indexOf(endStreamToken, dataStart);
+    if (eIdx < 0) break;
+    const slice = bytes.subarray(dataStart, eIdx);
+    const trimmed =
+      slice.length > 0 && (slice[slice.length - 1] === 0x0a || slice[slice.length - 1] === 0x0d)
+        ? slice.subarray(0, slice.length - 1)
+        : slice;
+    try {
+      chunks.push(inflateSync(trimmed).toString("latin1"));
+    } catch {
+      try {
+        chunks.push(inflateRawSync(trimmed).toString("latin1"));
+      } catch {
+        // Not deflate-compressed
+      }
+    }
+    pos = eIdx + endStreamToken.length;
+  }
+  const decodedHex = [];
+  for (const chunk of chunks) {
+    for (const match of chunk.matchAll(/<([0-9a-fA-F]{4,})>/g)) {
+      const hex = match[1];
+      if (hex.length % 2 !== 0) continue;
+      const rawBuf = Buffer.from(hex, "hex");
+      if (hex.toUpperCase().startsWith("FEFF") && rawBuf.length >= 4) {
+        const swapped = Buffer.from(rawBuf.subarray(2));
+        swapped.swap16();
+        decodedHex.push(swapped.toString("utf16le"));
+      } else {
+        decodedHex.push(rawBuf.toString("latin1"));
+      }
+    }
+  }
+  return [...chunks, ...decodedHex].join("\n");
 }
 
 function assertZeroErrors(errors, contextLabel) {
@@ -612,6 +667,15 @@ async function runPdfSuite(ctx) {
     CDN_TIMEOUT,
   );
   assert(remDl.bytes.subarray(0, 4).toString("latin1") === "%PDF", "Remove pages PDF invalid");
+  assert(/-pages-removed\.pdf$/.test(remDl.filename), `Unexpected Remove Pages filename: ${remDl.filename}`);
+  const remPdfText = extractPdfStreamText(remDl.bytes);
+  assert(
+    /\/Count\s+2\b/.test(remPdfText) && !/\/Count\s+3\b/.test(remPdfText),
+    "Remove pages PDF must contain exactly 2 pages",
+  );
+  assert(remPdfText.includes("Keep Alpha Page 1"), "Remove pages PDF missing original page 1");
+  assert(remPdfText.includes("Keep Omega Page 3"), "Remove pages PDF missing original page 3");
+  assert(!remPdfText.includes("Delete Secret Page 2"), "Remove pages PDF still contains removed page 2");
   checks++;
 
   // 6. PDF Studio page render + pending text annotation clear
