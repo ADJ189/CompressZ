@@ -1,6 +1,13 @@
-import type { CompressOptions, CompressResult, PdfLevel } from "./types";
-import { PDFLIB_ESM, openPdfDocument } from "./pdfLibs";
+import type { CompressOptions, CompressResult, EngineWarning, PdfLevel } from "./types";
+import {
+  PDFLIB_ESM,
+  getPdfWorkerFallbackWarning,
+  openPdfDocument,
+} from "./pdfLibs";
+import { toErrorMessage } from "./engineError";
 import { get2D } from "./gpu";
+import { resolveExecutionProfile } from "./settings";
+import { clampCanvasDimensions } from "./browserProfile";
 
 interface Preset {
   targetDpi: number;
@@ -61,6 +68,8 @@ export async function compressPdf(
   const arrayBuffer = await file.arrayBuffer();
 
   // Strategy A: structural — only resamples embedded images, text/vectors untouched
+  let structuralFallbackDetail: string | undefined;
+  let structuralLowSavings = false;
   if (!preset.forceCanvas) {
     try {
       const result = await structuralCompress(
@@ -78,14 +87,16 @@ export async function compressPdf(
         decodePDFRawStream,
       );
       if (result.compressedSize < file.size * 0.98) return result;
+      structuralLowSavings = true;
     } catch (e) {
       console.warn("[pdf] structural pass failed, trying canvas render:", e);
+      structuralFallbackDetail = toErrorMessage(e, "structural pass failed");
     }
   }
 
   // Strategy B: canvas re-render (fallback + extreme preset)
   onProgress?.(10);
-  return canvasRender(
+  const res = await canvasRender(
     arrayBuffer,
     file,
     level,
@@ -96,6 +107,28 @@ export async function compressPdf(
     PDFDocument,
     onProgress,
   );
+  const warnings: EngineWarning[] = [];
+  if (structuralFallbackDetail) {
+    warnings.push({
+      code: "pdf-canvas-fallback",
+      engine: "pdf",
+      severity: "warn",
+      message:
+        "Structural PDF compression failed; pages were rasterized to images (text is no longer selectable).",
+      detail: structuralFallbackDetail,
+    });
+  } else if (structuralLowSavings) {
+    warnings.push({
+      code: "pdf-canvas-fallback",
+      engine: "pdf",
+      severity: "warn",
+      message:
+        "Structural PDF compression saved under 2%; pages were rasterized to images (text is no longer selectable).",
+    });
+  }
+  const workerWarn = getPdfWorkerFallbackWarning();
+  if (workerWarn) warnings.push(workerWarn);
+  return warnings.length > 0 ? { ...res, warnings } : res;
 }
 
 // ── Strategy A: structural image resampling ───────────────────
@@ -1094,7 +1127,14 @@ async function canvasRender(
 
   const newPdf = await PDFDocument.create();
   const total = srcDoc.numPages;
-  const hasOSC = typeof OffscreenCanvas !== "undefined";
+  const execProfile = resolveExecutionProfile();
+  const hasOSC =
+    execProfile.browserProfile.canvas.useOffscreenCanvas &&
+    typeof OffscreenCanvas !== "undefined";
+  const effectiveScale = Math.min(
+    renderScale,
+    execProfile.browserProfile.wasm.pdfMaxRenderScale,
+  );
 
   try {
     for (let i = 1; i <= total; i++) {
@@ -1104,29 +1144,48 @@ async function canvasRender(
         const pageW = pointsVp.width;
         const pageH = pointsVp.height;
 
-        const vp = page.getViewport({ scale: renderScale });
-        const w = Math.floor(vp.width);
-        const h = Math.floor(vp.height);
+        let vp = page.getViewport({ scale: effectiveScale });
+        const clamped = clampCanvasDimensions(
+          vp.width,
+          vp.height,
+          execProfile.browserProfile,
+        );
+        if (clamped.clamped) {
+          const adj =
+            effectiveScale *
+            Math.min(
+              clamped.width / Math.max(1, vp.width),
+              clamped.height / Math.max(1, vp.height),
+            );
+          vp = page.getViewport({ scale: adj });
+        }
+        const w = Math.max(1, Math.floor(vp.width));
+        const h = Math.max(1, Math.floor(vp.height));
 
         let jpegBytes: Uint8Array;
 
         if (hasOSC) {
           const osc = new OffscreenCanvas(w, h);
-          const ctx = get2D(osc, "pdf", { alpha: false, colorSpace: "srgb" });
-          ctx.fillStyle = "#ffffff";
-          ctx.fillRect(0, 0, w, h);
-          await page.render({ canvasContext: ctx, viewport: vp, intent: "print" })
-            .promise;
+          try {
+            const ctx = get2D(osc, "pdf", { alpha: false, colorSpace: "srgb" });
+            ctx.fillStyle = "#ffffff";
+            ctx.fillRect(0, 0, w, h);
+            await page.render({ canvasContext: ctx, viewport: vp, intent: "print" })
+              .promise;
 
-          const q =
-            targetSizeKB > 0
-              ? await oscBinarySearch(osc, (targetSizeKB * 1024) / total)
-              : jpegQuality;
-          const outBlob = await osc.convertToBlob({
-            type: "image/jpeg",
-            quality: q,
-          });
-          jpegBytes = new Uint8Array(await outBlob.arrayBuffer());
+            const q =
+              targetSizeKB > 0
+                ? await oscBinarySearch(osc, (targetSizeKB * 1024) / total)
+                : jpegQuality;
+            const outBlob = await osc.convertToBlob({
+              type: "image/jpeg",
+              quality: q,
+            });
+            jpegBytes = new Uint8Array(await outBlob.arrayBuffer());
+          } finally {
+            osc.width = 0;
+            osc.height = 0;
+          }
         } else {
           const canvas = document.createElement("canvas");
           canvas.width = w;

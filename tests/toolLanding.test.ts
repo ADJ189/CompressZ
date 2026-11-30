@@ -28,6 +28,13 @@ Deno.test("tool landing: ToolCard and ToolGrid components exist and comply with 
   assert(cardSvelte.includes('role="button"'), 'ToolCard must have role="button"');
   assert(cardSvelte.includes("tabindex="), "ToolCard must be keyboard focusable");
   assert(gridSvelte.includes('role="list"'), 'ToolGrid must have role="list"');
+
+  // Badge must sit inline beside the title inside the card body, never floating over the icon
+  assert(
+    cardSvelte.includes("cz-tool-card-title-group") &&
+      !cardSvelte.includes("top: -6px"),
+    "ToolCard badge must be placed inline beside the title, not floating above the icon"
+  );
 });
 
 Deno.test("tool landing: PdfSuite and Convert implement tool-first interactive landings", async () => {
@@ -170,4 +177,35 @@ Deno.test("tool landing: bare OCR route restores printed profile and PDF output 
     ocrSvelte.includes('current.profile !== "printed"') && ocrSvelte.includes('outputKind: "pdf"'),
     "Ocr.svelte must reset profile to printed and restore outputKind to pdf on bare route"
   );
+});
+
+Deno.test("tool landing: HubHeader re-centers active chip after late font loads and chip resizes", async () => {
+  const hubHeader = await Deno.readTextFile(
+    new URL("../src/components/HubHeader.svelte", import.meta.url)
+  );
+
+  assert(
+    hubHeader.includes('addEventListener?.("loadingdone"'),
+    "HubHeader must listen for document.fonts loadingdone so async webfonts re-center the active chip"
+  );
+  assert(
+    hubHeader.includes('querySelectorAll<HTMLElement>(".cz-hub-tool-chip")') &&
+      hubHeader.includes("ro.observe(chip)"),
+    "HubHeader ResizeObserver must observe individual chips as well as the scroll container"
+  );
+});
+
+Deno.test("tool landing: Archives & Vault tools are exposed in navigation, menus, and AppShell", async () => {
+  const [appShell, nav, megaMenu, toolsDialog] = await Promise.all([
+    Deno.readTextFile(new URL("../src/app/AppShell.svelte", import.meta.url)),
+    Deno.readTextFile(new URL("../src/app/Navigation.svelte", import.meta.url)),
+    Deno.readTextFile(new URL("../src/components/ToolsMegaMenu.svelte", import.meta.url)),
+    Deno.readTextFile(new URL("../src/app/ToolsDialog.svelte", import.meta.url)),
+  ]);
+
+  assert(appShell.includes('activeRoute === "tools/archives"'), "AppShell must route tools/archives");
+  assert(appShell.includes('activeRoute === "tools/vault"'), "AppShell must route tools/vault");
+  assert(nav.includes('route: "tools/archives"'), "Navigation must expose Archives tab");
+  assert(megaMenu.includes("Archives & Vault"), "ToolsMegaMenu must expose Archives & Vault category");
+  assert(toolsDialog.includes("Archives & 7-Zip") && toolsDialog.includes("Encrypted Vault"), "ToolsDialog must expose Archives & 7-Zip and Encrypted Vault");
 });

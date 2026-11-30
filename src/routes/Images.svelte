@@ -3,11 +3,12 @@
   import FileDropzone from "../components/FileDropzone.svelte";
   import FileQueue from "../components/FileQueue.svelte";
   import { imageStore, type ImageState, consumeStagedUniversalFile, currentRoute } from "../store";
+  import { compress } from "../lib/compress";
   import { compressImage } from "../lib/compressImage";
   import { imageOptions } from "../lib/options";
   import { runScheduled } from "../lib/resourceManager";
 import { entryError } from "../lib/engineError";
-  import { uid, type FileEntry, type ImageFormat, formatBytes, outputFilename } from "../lib/types";
+  import { uid, detectFileType, type FileEntry, type ImageFormat, formatBytes, outputFilename } from "../lib/types";
   import { downloadBatch } from "../lib/batchDownload";
   import { toast } from "../toast";
   import {
@@ -16,15 +17,34 @@ import { entryError } from "../lib/engineError";
     naturalOrder,
     type Recommendation,
   } from "../lib/recommendations";
-  import { smartAnalyze, sortByPredictedLabel, type AiModelTier } from "../lib/aiEngine";
+  import {
+    smartAnalyze,
+    sortByPredictedLabel,
+    getAiRuntimeInfo,
+    type AiModelTier,
+  } from "../lib/aiEngine";
   import { getPlatformInfo } from "../lib/platform";
   import { getSettings, resolvedConcurrency, updateSettings } from "../lib/settings";
   import MacIcon from "../components/MacIcon.svelte";
+  import WarningBanner from "../components/WarningBanner.svelte";
+  import CompressHubHeader from "../components/CompressHubHeader.svelte";
+  import type { EngineWarning } from "../lib/types";
 
   let imageState = $state<ImageState>(imageStore.get());
   let isBusy = $state(false);
   let isAiSorting = $state(false);
+  let rasterizeSvg = $state(false);
+  let svgMode = $state(false);
   let dismissTrigger = $state(0);
+  const hasSvgFiles = $derived(
+    svgMode || imageState.files.some((f) => f.type === "svg"),
+  );
+  let aiWarnings = $state<EngineWarning[]>([]);
+  let aiSortRevision = 0;
+  const queueWarnings = $derived([
+    ...aiWarnings,
+    ...imageState.files.flatMap((f) => f.warnings ?? []),
+  ]);
 
   const platform = $derived(getPlatformInfo());
   let settings = $state(getSettings());
@@ -90,12 +110,15 @@ import { entryError } from "../lib/engineError";
       name: file.name,
       originalSize: file.size,
       status: "idle",
-      type: "image",
+      type: detectFileType(file) === "svg" ? "svg" : "image",
     }));
     updateStore({ files: [...imageState.files, ...newEntries] });
   }
 
   function applyStagedFile() {
+    if (typeof window !== "undefined") {
+      svgMode = new URLSearchParams(window.location.search).get("mode") === "svg";
+    }
     const staged = consumeStagedUniversalFile("compress/images");
     if (staged?.file) {
       handleFilesAdded([staged.file]);
@@ -130,16 +153,25 @@ import { entryError } from "../lib/engineError";
   async function handleAiSmartSort() {
     if (imageState.files.length < 2) return;
     isAiSorting = true;
+    const startSortRevision = aiSortRevision;
     toast("Organizing files with on-device AI...");
     try {
       const rawFiles = imageState.files.map((f) => f.file);
       const tier: AiModelTier = (settings.ai?.modelTier as AiModelTier) ?? "efficient";
       const analyses = await smartAnalyze(rawFiles, tier);
+      if (aiSortRevision !== startSortRevision || imageState.files.length === 0) return;
+      const aiWarn = getAiRuntimeInfo()?.lastFallbackWarning;
+      aiWarnings = aiWarn ? [aiWarn] : [];
       const sortedFiles = sortByPredictedLabel(rawFiles, analyses);
       const fileMap = new Map(imageState.files.map((f) => [f.file, f]));
       const sortedEntries = sortedFiles.map((f) => fileMap.get(f)!).filter(Boolean);
       updateStore({ files: sortedEntries });
-      toast("Organized files by predicted content label", "success");
+      toast(
+        aiWarn
+          ? "Organized files using CPU/WASM fallback (WebGPU unavailable)"
+          : "Organized files by predicted content label",
+        aiWarn ? "warn" : "success",
+      );
     } catch (err) {
       console.warn("[aiSmartSort] fallback:", err);
       handleNaturalSort();
@@ -156,13 +188,15 @@ import { entryError } from "../lib/engineError";
     toast(`AI model set to ${tier}`, "success");
   }
 
-  async function compressSingle(entry: FileEntry) {
-    if (entry.status === "compressing") return;
+  async function compressSingle(entry: FileEntry, notify = true): Promise<boolean> {
+    if (entry.status === "compressing") return false;
 
     imageStore.update((curr) => ({
       ...curr,
       files: curr.files.map((f) =>
-        f.id === entry.id ? { ...f, status: "compressing", error: undefined } : f,
+        f.id === entry.id
+          ? { ...f, status: "compressing", error: undefined, warnings: undefined }
+          : f,
       ),
     }));
 
@@ -170,7 +204,10 @@ import { entryError } from "../lib/engineError";
       const options = imageOptions(imageStore.get());
       const res = await runScheduled(
         { kind: "image", label: entry.name, bytes: entry.file.size },
-        () => compressImage(entry.file, options),
+        () =>
+          entry.type === "svg" && !rasterizeSvg
+            ? compress(entry)
+            : compressImage(entry.file, options),
       );
 
       imageStore.update((curr) => ({
@@ -183,11 +220,19 @@ import { entryError } from "../lib/engineError";
                 compressedBlob: res.blob,
                 compressedSize: res.blob.size,
                 result: res,
+                warnings: res.warnings,
               }
             : f,
         ),
       }));
-      toast(`Compressed ${entry.name}`, "success");
+      if (notify) {
+        if (res.warnings && res.warnings.length > 0) {
+          toast(`Compressed ${entry.name} with fallback/quality notices`, "warn");
+        } else {
+          toast(`Compressed ${entry.name}`, "success");
+        }
+      }
+      return true;
     } catch (err) {
       console.error("[imageCompress] error:", err);
       const failure = entryError(err, "Compression failed");
@@ -204,20 +249,48 @@ import { entryError } from "../lib/engineError";
             : f,
         ),
       }));
-      toast(`${entry.name}: ${failure.error}`, "error", undefined, {
-        log: failure.errorLog,
-      });
+      if (notify) {
+        toast(`${entry.name}: ${failure.error}`, "error", undefined, {
+          log: failure.errorLog,
+        });
+      }
+      return false;
     }
   }
 
   async function handleCompressAll() {
     isBusy = true;
+    let ok = 0;
+    let fail = 0;
+    const processedIds = new Set<string>();
     try {
       const idleEntries = imageStore
         .get()
         .files.filter((f) => f.status === "idle" || f.status === "error");
       for (const entry of idleEntries) {
-        await compressSingle(entry);
+        if (await compressSingle(entry, false)) {
+          ok++;
+          processedIds.add(entry.id);
+        } else {
+          fail++;
+        }
+      }
+      const hasWarnings = imageStore
+        .get()
+        .files.some(
+          (f) => processedIds.has(f.id) && f.status === "done" && f.warnings && f.warnings.length > 0,
+        );
+      if (ok > 0 && fail === 0) {
+        toast(
+          hasWarnings
+            ? `Compressed ${ok} ${ok === 1 ? "image" : "images"} with fallback/quality notices`
+            : `Compressed ${ok} ${ok === 1 ? "image" : "images"}`,
+          hasWarnings ? "warn" : "success",
+        );
+      } else if (ok > 0 && fail > 0) {
+        toast(`Compressed ${ok} ${ok === 1 ? "image" : "images"} (${fail} failed)`, "warn");
+      } else if (fail > 0) {
+        toast(`${fail} ${fail === 1 ? "image" : "images"} failed to compress`, "error");
       }
     } finally {
       isBusy = false;
@@ -254,6 +327,8 @@ import { entryError } from "../lib/engineError";
   }
 
   function handleClear() {
+    aiSortRevision++;
+    aiWarnings = [];
     updateStore({ files: [] });
   }
 </script>
@@ -261,9 +336,15 @@ import { entryError } from "../lib/engineError";
 <div class="tool-wrap cz-apple-workbench">
   <!-- Left Main Column: Conversion Workspace -->
   <main class="cz-card-main">
+    <CompressHubHeader
+      activeRoute="compress/images"
+      title="Image Compression & Conversion"
+      description="SSIM-guarded WebP, AVIF, JPEG, PNG encoding plus SVG vector optimization."
+      icon="image"
+    />
     <div class="cz-main-header">
       <div>
-        <h1 class="cz-main-title">Image Compression & Conversion</h1>
+        <h1 class="cz-main-title">Image &amp; SVG Settings</h1>
         <p class="cz-main-sub">SSIM-guarded high-efficiency image encoding</p>
       </div>
 
@@ -348,20 +429,55 @@ import { entryError } from "../lib/engineError";
 
       <div class="cz-opt-divider"></div>
 
-      <!-- Quality Slider -->
+      <!-- Quality or Target Size -->
       <div class="cz-opt-group">
-        <span class="cz-opt-label">Quality</span>
-        <span class="cz-quality-badge">{imageState.quality}%</span>
-        <input
-          id="img-q"
-          type="range"
-          min="20"
-          max="100"
-          value={imageState.quality}
-          class="cz-range-slider"
-          oninput={(e) => updateStore({ quality: Number((e.target as HTMLInputElement).value) })}
-        />
+        <span class="cz-opt-label">Mode</span>
+        <div class="cz-segmented-track">
+          <button
+            type="button"
+            class="cz-segmented-item {imageState.mode === 'quality' ? 'is-active' : ''}"
+            onclick={() => updateStore({ mode: 'quality' })}
+          >
+            Quality
+          </button>
+          <button
+            type="button"
+            class="cz-segmented-item {imageState.mode === 'targetSize' ? 'is-active' : ''}"
+            onclick={() => updateStore({ mode: 'targetSize' })}
+          >
+            Target KB
+          </button>
+        </div>
       </div>
+
+      {#if imageState.mode === "targetSize"}
+        <div class="cz-opt-group">
+          <label class="cz-opt-label" for="img-target-kb">Max KB</label>
+          <input
+            id="img-target-kb"
+            type="number"
+            min="10"
+            step="10"
+            class="cz-select-pill cz-target-kb-input"
+            value={imageState.targetSizeKB}
+            oninput={(e) => updateStore({ targetSizeKB: Math.max(10, Number((e.target as HTMLInputElement).value) || 200) })}
+          />
+        </div>
+      {:else}
+        <div class="cz-opt-group">
+          <span class="cz-opt-label">Quality</span>
+          <span class="cz-quality-badge">{imageState.quality}%</span>
+          <input
+            id="img-q"
+            type="range"
+            min="20"
+            max="100"
+            value={imageState.quality}
+            class="cz-range-slider"
+            oninput={(e) => updateStore({ quality: Number((e.target as HTMLInputElement).value) })}
+          />
+        </div>
+      {/if}
 
       <div class="cz-opt-divider"></div>
 
@@ -381,6 +497,14 @@ import { entryError } from "../lib/engineError";
           <option value="1280">Cap HD (1280px)</option>
         </select>
       </div>
+
+      {#if hasSvgFiles}
+        <div class="cz-opt-divider"></div>
+        <label class="cz-opt-group cz-svg-toggle">
+          <input type="checkbox" bind:checked={rasterizeSvg} />
+          <span class="cz-opt-label">Rasterize SVG to {imageState.format.replace("image/", "").toUpperCase()}</span>
+        </label>
+      {/if}
     </div>
 
     <!-- Contextual Recommendation Banner -->
@@ -415,13 +539,15 @@ import { entryError } from "../lib/engineError";
 
     <!-- Ingestion Dropzone -->
     <FileDropzone
-      accept="image/*,.heic,.heif"
-      icon="🖼️"
-      title="Click or drag image files here"
-      subtitle="Supports PNG, JPG, WebP, HEIC/HEIF, AVIF"
+      accept="image/*,.heic,.heif,.svg,image/svg+xml"
+      icon={svgMode ? "✨" : "🖼️"}
+      title={svgMode ? "Click or drag SVG or image files here" : "Click or drag image files here"}
+      subtitle="Supports PNG, JPG, WebP, HEIC/HEIF, AVIF, SVG (vector optimizer)"
       hasFiles={imageState.files.length > 0}
       onFiles={handleFilesAdded}
     />
+
+    <WarningBanner warnings={queueWarnings} />
 
     <!-- Inset File Queue Table -->
     {#if imageState.files.length > 0}
@@ -756,18 +882,27 @@ import { entryError } from "../lib/engineError";
     font-weight: 600;
     box-shadow: var(--shadow-xs);
   }
+  .cz-target-kb-input {
+    width: 76px;
+  }
+  .cz-svg-toggle {
+    cursor: pointer;
+  }
   @media (max-width: 960px) {
     .cz-apple-workbench {
       grid-template-columns: 1fr;
-      padding: 1.25rem 1rem 3.5rem;
+      padding: 1rem 0.85rem 2.5rem;
     }
   }
 
   @media (max-width: 640px) {
+    .cz-main-title {
+      font-size: 1.2rem;
+    }
     .cz-options-pill-bar {
       flex-direction: column;
       align-items: stretch;
-      gap: 0.85rem;
+      gap: 0.75rem;
       padding: 0.75rem;
     }
     .cz-opt-group {
@@ -780,11 +915,25 @@ import { entryError } from "../lib/engineError";
     .cz-segmented-track {
       width: 100%;
       display: flex;
+      flex-wrap: wrap;
+      border-radius: var(--r-sm);
     }
     .cz-segmented-item {
-      flex: 1;
+      flex: 1 1 60px;
+      min-height: 36px;
       justify-content: center;
       text-align: center;
+      padding: 0.32rem 0.45rem;
+    }
+    .cz-range-slider {
+      flex: 1;
+      min-width: 0;
+    }
+    .cz-select-pill {
+      flex: 1;
+      min-width: 0;
+      min-height: 36px;
+      font-size: 0.85rem;
     }
   }
 </style>

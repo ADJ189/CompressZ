@@ -15,10 +15,13 @@
     type PageDelimiter,
   } from "../lib/pdfToMarkdown";
   import type { OcrLanguage } from "../lib/ocrEngines";
+  import { runScheduled } from "../lib/resourceManager";
+  import { acquireWakeLock } from "../lib/wakeLock";
   import { toast } from "../toast";
   import { formatBytes } from "../lib/types";
 
   let selectedFile = $state<File | null>(null);
+  let selectedBytesPromise: Promise<Uint8Array> | null = null;
   let profile = $state<PdfMarkdownProfile>("auto");
   let language = $state<OcrLanguage>("eng");
   let exportMode = $state<ExportMode>("standalone-md"); // Default: standalone .md!
@@ -44,7 +47,15 @@
 
   function handleFileSelected(files: File[]) {
     if (files.length > 0) {
-      selectedFile = files[0];
+      const file = files[0];
+      selectedFile = file;
+      const preload = file.arrayBuffer().then((buf) => new Uint8Array(buf));
+      preload.catch(() => {
+        if (selectedFile === file && selectedBytesPromise === preload) {
+          selectedBytesPromise = null;
+        }
+      });
+      selectedBytesPromise = preload;
       bundleResult = null;
       editableMarkdown = "";
       activePageIndex = 0;
@@ -73,6 +84,7 @@
 
   function handleClear() {
     selectedFile = null;
+    selectedBytesPromise = null;
     bundleResult = null;
     editableMarkdown = "";
     activePageIndex = 0;
@@ -84,38 +96,55 @@
     isProcessing = true;
     progress = 0;
     statusMessage = "Starting PDF analysis...";
-    abortController = new AbortController();
+    const controller = new AbortController();
+    abortController = controller;
 
+    const releaseWake = await acquireWakeLock();
     try {
-      const bytes = new Uint8Array(await selectedFile.arrayBuffer());
-      const res = await convertPdfToMarkdown(bytes, selectedFile.name, {
-        profile,
-        language,
-        exportMode,
-        formulaFormat,
-        tableFormat,
-        stripHeadersFooters,
-        pageDelimiters,
-        includeFrontmatter,
-        includeVisuals: exportMode === "bundle-zip" ? includeVisuals : false,
-        includeOriginalPdf: exportMode === "bundle-zip" ? includeOriginalPdf : false,
-        onProgress: (p, msg) => {
-          progress = p;
-          statusMessage = msg;
+      const targetFile = selectedFile;
+      const preloadedPromise = selectedBytesPromise;
+      const res = await runScheduled(
+        { kind: "ocr", label: targetFile.name, bytes: targetFile.size },
+        async () => {
+          const bytes = preloadedPromise
+            ? await preloadedPromise
+            : new Uint8Array(await targetFile.arrayBuffer());
+          return await convertPdfToMarkdown(bytes, targetFile.name, {
+            profile,
+            language,
+            exportMode,
+            formulaFormat,
+            tableFormat,
+            stripHeadersFooters,
+            pageDelimiters,
+            includeFrontmatter,
+            includeVisuals: exportMode === "bundle-zip" ? includeVisuals : false,
+            includeOriginalPdf: exportMode === "bundle-zip" ? includeOriginalPdf : false,
+            onProgress: (p, msg) => {
+              progress = p;
+              statusMessage = msg;
+            },
+            signal: controller.signal,
+          });
         },
-        signal: abortController.signal,
-      });
+        { signal: controller.signal },
+      );
 
       bundleResult = res;
       editableMarkdown = res.markdown;
       activePageIndex = 0;
       toast("PDF successfully extracted to Markdown", "success");
     } catch (err) {
+      if (controller.signal.aborted || (err as Error)?.name === "AbortError") {
+        statusMessage = "Cancelled by user";
+        return;
+      }
       console.error("[pdfMarkdown] error:", err);
       toast(`Extraction failed: ${(err as Error).message}`, "error");
     } finally {
       isProcessing = false;
       abortController = null;
+      await releaseWake();
     }
   }
 
@@ -633,7 +662,7 @@
   }
   .cz-mode-selector-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
     gap: 0.85rem;
   }
   .cz-mode-card {
@@ -684,7 +713,7 @@
 
   .cz-options-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
     gap: 1.25rem;
   }
   .cz-option-field {
@@ -1017,6 +1046,34 @@
       flex-direction: row;
       max-height: auto;
       overflow-x: auto;
+    }
+  }
+  @media (max-width: 640px) {
+    .cz-tool-view {
+      padding: 1rem 0.85rem 2.5rem;
+      gap: 1.1rem;
+    }
+    .cz-tool-title {
+      font-size: 1.45rem;
+    }
+    .cz-tool-desc {
+      font-size: 0.86rem;
+    }
+    .cz-config-card {
+      padding: 0.95rem;
+      gap: 1.1rem;
+    }
+    .cz-file-selected-row {
+      flex-wrap: wrap;
+      gap: 0.65rem;
+    }
+    .cz-select {
+      font-size: 16px;
+      width: 100%;
+    }
+    .cz-action-footer :global(.cz-btn) {
+      width: 100%;
+      min-height: 44px;
     }
   }
 </style>

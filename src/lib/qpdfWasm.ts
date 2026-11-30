@@ -132,8 +132,69 @@ export function qpdfJob<T>(job: () => Promise<T>): Promise<T> {
   return run;
 }
 
+let _qpdfWorker: Worker | null = null;
+let _qpdfWorkerJobId = 1;
+const _qpdfPending = new Map<
+  number,
+  {
+    resolve: (res: {
+      outputFiles: { name: string; data: Uint8Array }[];
+      stdout: string;
+      exitCode: number;
+    }) => void;
+    reject: (err: Error) => void;
+  }
+>();
+
+function getOrCreateQpdfWorker(): Worker {
+  if (_qpdfWorker) return _qpdfWorker;
+  const worker = new Worker(new URL("./qpdfWorker.ts", import.meta.url), {
+    type: "module",
+  });
+  worker.onmessage = (
+    ev: MessageEvent<
+      | {
+          id: number;
+          ok: true;
+          outputFiles: Array<{ name: string; data: ArrayBuffer }>;
+          stdout: string;
+          exitCode: number;
+        }
+      | { id: number; ok: false; error: string }
+    >,
+  ) => {
+    const job = _qpdfPending.get(ev.data.id);
+    if (!job) return;
+    _qpdfPending.delete(ev.data.id);
+    if (ev.data.ok) {
+      job.resolve({
+        outputFiles: ev.data.outputFiles.map((f) => ({
+          name: f.name,
+          data: new Uint8Array(f.data),
+        })),
+        stdout: ev.data.stdout,
+        exitCode: ev.data.exitCode,
+      });
+    } else {
+      job.reject(new EngineError(ev.data.error || "QPDF worker failed", "qpdf"));
+    }
+  };
+  worker.onerror = (ev) => {
+    const err = new EngineError(ev.message || "QPDF worker crashed", "qpdf");
+    if (_qpdfWorker) {
+      try { _qpdfWorker.terminate(); } catch { /* ignore */ }
+      _qpdfWorker = null;
+    }
+    for (const job of _qpdfPending.values()) job.reject(err);
+    _qpdfPending.clear();
+  };
+  _qpdfWorker = worker;
+  return worker;
+}
+
 /**
- * Run QPDF command inside WASM virtual filesystem.
+ * Run QPDF command inside an off-thread Web Worker when available (falling
+ * back to in-process WASM when injected for tests or when Worker is absent).
  */
 export async function runQpdfCommand(
   args: string[],
@@ -144,6 +205,29 @@ export async function runQpdfCommand(
   exitCode: number;
 }> {
   return qpdfJob(async () => {
+    const hasPreloaded =
+      Boolean(_qpdfModule) ||
+      (typeof window !== "undefined" && Boolean((window as any).qpdfModule));
+
+    if (!hasPreloaded && typeof Worker !== "undefined") {
+      try {
+        const worker = getOrCreateQpdfWorker();
+        const id = _qpdfWorkerJobId++;
+        const cloned = inputFiles.map((f) => {
+          const copy = new Uint8Array(f.data.byteLength);
+          copy.set(f.data);
+          return { name: f.name, data: copy.buffer };
+        });
+        const transfers = cloned.map((f) => f.data);
+        return await new Promise((resolve, reject) => {
+          _qpdfPending.set(id, { resolve, reject });
+          worker.postMessage({ id, args, inputFiles: cloned }, transfers);
+        });
+      } catch (workerErr) {
+        console.warn("[qpdf] Worker execution failed, falling back to main thread:", workerErr);
+      }
+    }
+
     const qpdf = await getQpdf();
 
     // Write input files to WASM memory virtual FS

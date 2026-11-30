@@ -33,10 +33,18 @@ export function getRouteFromPath(path: string): string {
   return stripped.replace(/\/$/, "");
 }
 
+function getRouteWithQueryFromPath(path: string): string {
+  const route = getRouteFromPath(path);
+  const hashless = path.split("#")[0];
+  const qIdx = hashless.indexOf("?");
+  if (qIdx < 0) return route;
+  return route ? `${route}${hashless.slice(qIdx)}` : "";
+}
+
 export function dispatch(path: string) {
   const route = getRouteFromPath(path);
   currentRoute.set(route);
-  trackRecent(route);
+  trackRecent(getRouteWithQueryFromPath(path));
 
   // Validate route pattern and safely invoke registered handler (allow empty route for home)
   if ((route === "" || /^[a-zA-Z0-9_\-/]+$/.test(route)) && handlers.has(route)) {

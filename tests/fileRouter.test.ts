@@ -155,4 +155,36 @@ Deno.test("fileRouter: JPEG conversion routes map to valid target values", () =>
   assertEquals(imgJpegTarget?.route, "convert?cat=image&to=jpeg");
 });
 
+Deno.test("fileRouter: encrypt-vault routes explicitly to ?mode=encrypt and signature-detected archives expose extract-archive", () => {
+  const genericFile = new File(["arbitrary bytes"], "notes.bin", {
+    type: "application/octet-stream",
+  });
+  const generic = detectFileTypeAndActions(genericFile);
+  const genericEncryptAction = generic.actions.find((a) => a.id === "encrypt-vault");
+  const genericEncryptTarget = generic.conversionGroups
+    ?.flatMap((g) => g.targets)
+    .find((t) => t.id === "encrypt-vault");
+  assertEquals(genericEncryptAction?.route, "tools/vault?mode=encrypt");
+  assertEquals(genericEncryptTarget?.route, "tools/vault?mode=encrypt");
+
+  // Signature-detected ZIP with non-archive extension must still route to archive extraction
+  const renamedZip = new File(["zip bytes"], "backup.dat", {
+    type: "application/octet-stream",
+  });
+  const zipHeader = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00]);
+  const archive = detectFileTypeAndActions(renamedZip, zipHeader);
+  assertEquals(archive.category, "archive");
+  assertEquals(archive.actions.some((a) => a.id === "extract-archive"), true);
+  assertEquals(
+    archive.actions.find((a) => a.id === "encrypt-vault")?.route,
+    "tools/vault?mode=encrypt",
+  );
+  assertEquals(
+    archive.conversionGroups
+      ?.flatMap((g) => g.targets)
+      .find((t) => t.id === "encrypt-vault")?.route,
+    "tools/vault?mode=encrypt",
+  );
+});
+
 

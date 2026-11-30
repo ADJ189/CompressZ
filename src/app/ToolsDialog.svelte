@@ -48,7 +48,7 @@
         { route: "pdf/forms", name: "Fill Forms", desc: "Fill AcroForm fields and flatten to immutable vectors", icon: "forms" },
         { route: "pdf/redact", name: "Redact Content", desc: "Purge text streams and burn-in permanent redaction blocks", icon: "redact", badge: "Security" },
         { route: "pdf/protect", name: "Password Protect", desc: "AES 128/256-bit encryption with user/owner permissions & decrypt", icon: "security" },
-        { route: "pdf/repair", name: "Repair File", desc: "Rebuild corrupted PDF xref tables and salvage unreadable files", icon: "repair" },
+        { route: "pdf/repair", name: "Repair File (PDF & MP4)", desc: "Rebuild corrupted PDF xref tables and inspect/salvage MP4 headers", icon: "repair" },
       ],
     },
     {
@@ -57,8 +57,9 @@
       icon: "compress",
       items: [
         { route: "compress/images", name: "Compress Images", desc: "Compress WebP, JPEG, PNG, AVIF with SSIM quality guard", icon: "image" },
+        { route: "compress/images?mode=svg", name: "Optimize SVG", desc: "Minify inline SVG vectors, strip scripts, and compact paths", icon: "svg", badge: "Vector" },
         { route: "compress/pdf", name: "Compress PDF", desc: "Reduce document size via downsampling and deduplication", icon: "pdf" },
-        { route: "compress/video", name: "Compress Video", desc: "WebCodecs + Mediabunny fast path and FFmpeg transcoding", icon: "video" },
+        { route: "compress/video", name: "Compress Video", desc: "WebCodecs + Mediabunny fast path, AV1/HEVC/H.264/VP9 & FFmpeg", icon: "video" },
         { route: "compress/audio", name: "Compress Audio", desc: "Optimize MP3, AAC, OGG, Opus, FLAC, and WAV", icon: "audio" },
         { route: "compress/gif", name: "Compress GIF", desc: "FFmpeg two-pass palettegen optimization and GIF-to-WebM export", icon: "gif" },
       ],
@@ -68,13 +69,23 @@
       title: "Format Conversions",
       icon: "convert",
       items: [
-        { route: "convert", name: "Universal Converter", desc: "Cross-format converter for video, audio, images, office, and PDF", icon: "convert" },
+        { route: "convert", name: "Universal Converter", desc: "Video (H.264, H.265, VP9), audio, images, office, and PDF cross-format", icon: "convert" },
         { route: "convert/pdf-markdown", name: "Extract to Markdown", desc: "High-fidelity text, table, and LaTeX math preservation", icon: "markdown", badge: "Advanced" },
         { route: "convert?type=pdf-word", name: "PDF to Word (DOCX)", desc: "Export PDF layout directly into formatted Word document", icon: "word", badge: "Office" },
         { route: "convert?type=pdf-excel", name: "PDF to Excel (XLSX)", desc: "Extract tabular coordinates into editable spreadsheet sheets", icon: "excel", badge: "Office" },
         { route: "convert?type=pdf-ppt", name: "PDF to PowerPoint (PPTX)", desc: "Render slide decks with vector text and visual assets", icon: "ppt", badge: "Office" },
-        { route: "convert?type=office-pdf", name: "Office to PDF", desc: "Render DOCX, PPTX, and XLSX into PDF via native/WASM engines", icon: "pdf", badge: "Office" },
+        { route: "convert?type=office-pdf", name: "Office & Excel to PDF / CSV", desc: "Convert DOCX, PPTX, and XLSX into PDF or clean CSV spreadsheets", icon: "pdf", badge: "Office" },
+        { route: "convert?cat=html", name: "HTML to PDF", desc: "Render clean web markup and styled HTML documents to PDF pages", icon: "docs", badge: "Web" },
         { route: "compress/images-to-pdf", name: "Images to PDF", desc: "Compile image sequence into clean multi-page PDF", icon: "image" },
+      ],
+    },
+    {
+      id: "archives",
+      title: "Archives & Vault",
+      icon: "archive",
+      items: [
+        { route: "tools/archives", name: "Archives & 7-Zip", desc: "Pack & extract ZIP (Zip64), .7z (lazy CDN WASM), TAR, TAR.GZ & GZ", icon: "archive", badge: "New" },
+        { route: "tools/vault", name: "Encrypted Vault", desc: "Zero-knowledge WebCrypto AES-256-GCM encryption & chunked CZ25S streaming", icon: "security", badge: "AES-256" },
       ],
     },
     {
@@ -314,10 +325,12 @@
     width: 92%;
     max-width: 760px;
     max-height: 86vh;
-    background: var(--surface);
+    background: var(--material-elevated, var(--surface));
+    backdrop-filter: blur(24px) saturate(180%);
+    -webkit-backdrop-filter: blur(24px) saturate(180%);
     border: 1px solid var(--border);
     border-radius: var(--r-xl, 20px);
-    box-shadow: 0 24px 64px -12px rgba(0, 0, 0, 0.28), 0 0 0 1px rgba(255, 255, 255, 0.08);
+    box-shadow: var(--hairline, inset 0 1px 0 rgba(255, 255, 255, 0.08)), 0 24px 64px -12px rgba(0, 0, 0, 0.28), 0 0 0 1px rgba(255, 255, 255, 0.08);
     z-index: 1001;
     display: flex;
     flex-direction: column;
@@ -741,43 +754,53 @@
     cursor: pointer;
   }
 
-  /* Narrow-screen mobile responsiveness */
-  @media (max-width: 520px) {
+  /* Mobile sheet responsiveness */
+  @media (max-width: 680px) {
     .cz-dialog {
-      width: calc(100vw - 16px);
-      max-width: calc(100vw - 16px);
-      max-height: calc(100vh - 24px);
+      top: auto;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      transform: none;
+      width: 100%;
+      max-width: 100%;
+      height: 92dvh;
       max-height: 92dvh;
-      border-radius: var(--r, 16px);
+      border-radius: 20px 20px 0 0;
+      border-bottom: none;
       margin: 0;
     }
+    .cz-mac-traffic-lights {
+      display: none;
+    }
+    .cz-dialog-header {
+      padding: 0.85rem 1rem;
+    }
+    .cz-mac-close-btn {
+      width: 36px;
+      height: 36px;
+      min-width: 36px;
+      min-height: 36px;
+    }
+    .cz-dialog-universal-upload :global(.cz-universal-pill-shortcut) {
+      display: none;
+    }
+    .cz-dialog-universal-upload :global(.cz-universal-hint) {
+      white-space: normal;
+      line-height: 1.3;
+    }
+  }
+
+  @media (max-width: 520px) {
     .cz-dialog-header {
       padding: 0.75rem 0.85rem;
     }
-    .cz-mac-traffic-lights {
-      width: auto;
-      gap: 5px;
-    }
-    .cz-mac-dot-min,
-    .cz-mac-dot-zoom {
-      display: none;
-    }
-    .cz-mac-dot-close {
-      width: 14px;
-      height: 14px;
-    }
     .cz-dialog-title {
-      font-size: 0.95rem;
+      font-size: 0.98rem;
     }
     .cz-dialog-count {
       font-size: 0.68rem;
       padding: 0.1rem 0.35rem;
-    }
-    .cz-mac-close-btn {
-      width: 32px;
-      height: 32px;
-      min-width: 32px;
-      min-height: 32px;
     }
     .cz-dialog-universal-upload {
       padding: 0.55rem 0.85rem 0.35rem;
@@ -798,7 +821,7 @@
     }
     .cz-mac-seg-btn {
       flex: 0 0 auto;
-      min-height: 34px;
+      min-height: 36px;
       padding: 0.35rem 0.65rem;
       font-size: 0.78rem;
     }
@@ -821,8 +844,8 @@
       width: 100%;
     }
     .cz-tool-card {
-      padding: 0.7rem 0.85rem;
-      min-height: 48px;
+      padding: 0.75rem 0.85rem;
+      min-height: 52px;
     }
     .cz-tool-name {
       font-size: 0.88rem;

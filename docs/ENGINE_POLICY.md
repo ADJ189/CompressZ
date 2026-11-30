@@ -8,13 +8,14 @@ This document specifies the technical architecture, operational boundaries, and 
 
 | Engine | Primary Duties | Technologies / Libraries | Isolation Mode | Maximum Memory Cap |
 | :--- | :--- | :--- | :--- | :--- |
-| **Image Engine** | Compression, format conversion (WebP, AVIF, JPEG, PNG, SVG) | Canvas 2D, OffscreenCanvas, WebAssembly codecs | Dedicated Web Worker / Main thread | Resource Guard concurrency & admission |
-| **Video Engine** | Transcoding, bitrate budgeting, downscaling | WebCodecs API (browser HW/SW), Mediabunny, FFmpeg WASM | Dedicated Web Worker | 1.5 GiB per task |
-| **Audio Engine** | Transcoding (MP3, WAV, OGG, AAC), sample rate conversion | Web Audio API (`AudioContext`), LAME WASM | Dedicated Web Worker | 256 MiB per task |
-| **PDF Suite & Studio** | Splitting, merging, watermarking, redaction, AcroForms, repair | QPDF WASM, pdf-lib, PDF.js | Web Worker / Virtual FS | 1.0 GiB per task |
+| **Image Engine** | Compression, format conversion (WebP, AVIF, JPEG, PNG, SVG) | Canvas 2D, OffscreenCanvas, WebGL2 resize, `@jsquash/avif` ST WASM | Same-origin `'self'` module worker (`avifWorker.ts`) / Main thread | Resource Guard concurrency & admission |
+| **Video Engine** | Transcoding, bitrate budgeting, downscaling | WebCodecs API (browser HW/SW), Mediabunny, FFmpeg WASM | Dedicated `blob:` Web Worker | 1.5 GiB per task |
+| **Audio Engine** | Transcoding (MP3, WAV, OGG, Opus, AAC, FLAC), sample rate conversion, passthrough remux | FFmpeg WASM (`compressAudio.ts`) | Dedicated `blob:` Web Worker | 256 MiB per task |
+| **PDF Suite & Studio** | Splitting, merging, watermarking, redaction, AcroForms, repair | QPDF WASM, pdf-lib, PDF.js (same-origin `blob:` worker) | Same-origin `blob:` Worker / Virtual FS | 1.0 GiB per task |
 | **Office Conversion** | Two-way conversions (PDF ↔ Word, Excel, PPTX) | Native OOXML streaming, LibreOffice WASM | Web Worker / Isolated WASM | 1.0 GiB per task |
 | **OCR Engine** | Printed text extraction, CJK character recognition, handwriting | Tesseract.js, PaddleOCR ONNX, Transformers.js | Web Worker / WebGPU | 1.0 GiB per task |
-| **Archive Engine** | Multi-file packaging, ZIP and TAR creation/extraction | Native `CompressionStream`, `DecompressionStream`, pure TS | In-memory stream | 4 GiB hard boundary (32-bit ZIP) |
+| **Archive Engine** | Multi-file packaging, ZIP (Zip64), `.7z`, TAR & GZIP extraction | Native `CompressionStream`/`DecompressionStream`, `zip.ts` (Zip64), `tar.ts`, lazy CDN `7z-wasm` | Worker (`sevenZipWorker.ts`) / OPFS stream | Zip64 >4 GiB (`streamZip`); `.7z` 128–256 MB capped |
+| **Vault Engine** | Zero-knowledge file encryption/decryption (`CZ25` / chunked `CZ25S`) | WebCrypto AES-256-GCM + PBKDF2-SHA256 | Main thread async WebCrypto | 4 MiB chunks via `showSaveFilePicker` |
 
 ---
 
@@ -31,8 +32,8 @@ This document specifies the technical architecture, operational boundaries, and 
 - **Bitrate Budgeting**: In target-size mode, video bitrates are calculated dynamically by reserving audio bitrate and container overhead from the target byte allocation, never budgeting below a safe visual floor.
 
 ### 2.3 Audio Processing Engine
-- **Decoding**: Handled via standard `AudioContext.decodeAudioData` in memory.
-- **Channel & Rate Conversion**: Normalizes sample rates (e.g. 44.1 kHz / 48 kHz) and bitrates with linear interpolation. Memory is freed immediately upon stream finalization.
+- **Transcoding (`compressAudio.ts`)**: Processes all audio conversions (MP3 via `libmp3lame`, AAC, OGG via `libvorbis`, Opus via `libopus`, FLAC, and PCM WAV) through FFmpeg.wasm inside an isolated `blob:` Web Worker, supporting optional sample-rate conversion (`-ar`) and metadata stripping (`-map_metadata -1`).
+- **Passthrough & Cleanup**: Passthrough mode (`audioPassthrough`) remuxes the audio track directly (`-map 0:a -c:a copy`) without re-encoding, keeping compatible source containers or falling back to `.mka`; temporary virtual FS input/output files are deleted immediately after output is read.
 
 ### 2.4 PDF Suite & Studio Engine
 - **QPDF WASM**: Provides AES-256 password protection, linearized web optimization, and object recovery for corrupt documents inside an emulated memory virtual file system.

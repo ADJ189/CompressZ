@@ -26,27 +26,38 @@
       <li>We do not collect, view, or retain your files, text, images, or document metadata.</li>
       <li>We do not collect names, email addresses, user accounts, or persistent identifiers.</li>
       <li>We do not run tracking scripts, third-party analytics, user profiling, or ad pixels.</li>
-      <li>All compression, conversion, and OCR execute in temporary browser memory on your device.</li>
+      <li>All compression, conversion, and OCR execute locally on your device in temporary browser memory (and, for large streaming jobs, temporary Origin Private File System scratch files).</li>
       <li>Anonymous error diagnostics are enabled by default to detect software crashes and engine bugs; event payloads strictly scrub all filenames, file paths, and URLs, exclude user IDs and IPs, and can be disabled anytime in Settings.</li>
     </ul>
   </section>
 
   <section class="cz-content-section">
-    <h2 class="cz-content-heading">2. Local-First Processing Architecture</h2>
+    <h2 class="cz-content-heading">2. Local-First Processing Architecture &amp; OPFS Scratch Storage</h2>
     <p>
       File compression, format conversions, OCR, and PDF to Markdown generation run via WebAssembly
-      and browser platform APIs (WebCodecs, OffscreenCanvas, WebGPU). At no point are your file
-      bytes transmitted over any network connection. You can verify this by checking your browser's
-      developer Network tab.
+      and browser platform APIs (WebCodecs, OffscreenCanvas, WebGPU). For large streaming operations
+      (such as chunked Vault jobs and streaming archive downloads when <code>showSaveFilePicker</code>
+      is unavailable), CompressZ stores temporary output bytes as scratch data in the browser's Origin
+      Private File System (OPFS under <code>cz-tmp</code>) instead of holding duplicate multi-GB buffers
+      in RAM. Staged scratch files are removed when cleared, replaced, or unmounted, and fallback Blob
+      downloads schedule cleanup after 60 seconds; closing the tab early may prevent that timed cleanup,
+      leaving the scratch file until unlocked entries older than 10 minutes are swept on a subsequent
+      OPFS run or until you clear site data / storage for this site in your browser settings. At no
+      point are your file bytes transmitted over any network connection. You can verify this by
+      checking your browser's developer Network tab.
     </p>
   </section>
 
   <section class="cz-content-section">
     <h2 class="cz-content-heading">3. Runtime Asset Disclosures</h2>
     <p>
-      Public runtimes and model weights (e.g. Tesseract language data, TrOCR model weights, FFmpeg WASM)
+      Public runtimes and model weights (e.g. Tesseract language data, TrOCR model weights, FFmpeg WASM,
+      QPDF WASM, and optional 7-Zip WASM)
       are downloaded on first use from public CDNs (jsdelivr.net, huggingface.co, esm.sh) and cached
-      locally. Your document content is never included in these download requests.
+      locally. In particular, 7-Zip WASM and QPDF WASM binaries are cached in browser
+      <code>CacheStorage</code> under <code>compressz-engines-v1</code>; you can remove cached
+      engine binaries and model weights anytime by clearing site data / storage for this site in your
+      browser settings. Your document content is never included in these download requests.
     </p>
   </section>
 

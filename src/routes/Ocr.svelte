@@ -13,20 +13,24 @@
   } from "../lib/ocrEngines";
   import { runHandwritingOcr } from "../lib/ocrHandwriting";
   import { decodeImageBitmap } from "../lib/imageDecode";
-  import { openPdfDocument } from "../lib/pdfLibs";
+  import { openPdfDocument, getPdfWorkerFallbackWarning } from "../lib/pdfLibs";
   import { getSettings } from "../lib/settings";
   import {
     createSearchablePdfBuilder,
     describeTextLayerGap,
   } from "../lib/searchablePdf";
   import { runScheduled } from "../lib/resourceManager";
-import { entryError } from "../lib/engineError";
-  import { uid, type FileEntry } from "../lib/types";
+  import { acquireWakeLock } from "../lib/wakeLock";
+  import { entryError } from "../lib/engineError";
+  import { uid, type EngineWarning, type FileEntry } from "../lib/types";
   import { downloadBatch } from "../lib/batchDownload";
   import { toast } from "../toast";
+  import WarningBanner from "../components/WarningBanner.svelte";
 
   let ocrState = $state<OcrState>(ocrStore.get());
   let isBusy = $state(false);
+  let ocrAbort: AbortController | null = null;
+  const queueWarnings = $derived(ocrState.files.flatMap((f) => f.warnings ?? []));
 
   $effect(() => {
     const unsub = ocrStore.subscribe((val) => {
@@ -185,15 +189,39 @@ import { entryError } from "../lib/engineError";
     return canvas;
   }
 
-  async function processOcrSingle(entry: FileEntry) {
-    if (entry.status === "compressing") return;
+  function handleCancelOcr() {
+    if (ocrAbort) {
+      ocrAbort.abort();
+      toast("Cancelling OCR after the current step...", "info");
+    }
+  }
 
-    patchEntry(entry.id, { status: "compressing", progress: 0, error: undefined });
+  async function processOcrSingle(
+    entry: FileEntry,
+    notify = true,
+    gapNotes?: string[],
+    signal?: AbortSignal,
+  ): Promise<boolean> {
+    if (entry.status === "compressing") return false;
+    const ownController = signal ? null : new AbortController();
+    const activeSignal = signal ?? ownController!.signal;
+    if (!signal) {
+      ocrAbort = ownController;
+      isBusy = true;
+    }
 
+    patchEntry(entry.id, {
+      status: "compressing",
+      progress: 0,
+      error: undefined,
+      warnings: undefined,
+    });
+
+    const releaseWake = await acquireWakeLock();
     try {
       const handwriting = ocrState.profile === "handwriting";
       const wantsPdf = ocrState.outputKind !== "txt" && !handwriting;
-      if (handwriting && ocrState.outputKind !== "txt") {
+      if (notify && handwriting && ocrState.outputKind !== "txt") {
         toast(
           "Handwriting recognition produces plain text only — the searchable PDF text layer needs printed-text OCR.",
           "info",
@@ -209,6 +237,7 @@ import { entryError } from "../lib/engineError";
           let skipped = 0;
           const unsupported = new Set<number>();
           const textPages: string[] = [];
+          const entryWarnings: EngineWarning[] = [];
 
           let pdfDoc: any = null;
           try {
@@ -226,6 +255,7 @@ import { entryError } from "../lib/engineError";
               const res = await runPrintedOcr(canvas, {
                 language: ocrState.language,
                 symbolMode: ocrState.symbolMode,
+                preferredEngine: ocrState.engine,
                 onProgress: (pct, status) => {
                   patchEntry(entry.id, {
                     progress: Math.min(90, Math.round((pageNumber - 1) / pageCount * 90 + (pct / 100) * (90 / pageCount))),
@@ -233,15 +263,25 @@ import { entryError } from "../lib/engineError";
                   void status;
                 },
               });
+              if (res.engineWarnings) {
+                entryWarnings.push(...res.engineWarnings);
+              }
               const words: OcrWordBox[] = [];
               for (const line of res.lines) words.push(...line.words);
               return { text: res.text, words };
+            };
+
+            const throwIfAborted = () => {
+              if (activeSignal.aborted) {
+                throw new DOMException("OCR cancelled by user", "AbortError");
+              }
             };
 
             if (image) {
               const canvas = await rasteriseImage(entry.file);
               try {
                 const { text, words } = await runRecognition(canvas, 1, 1);
+                throwIfAborted();
                 textPages.push(`--- Page 1 ---\n${text}`);
                 if (builder) {
                   // PNG keeps a screenshot/photograph crisp; it is already on disk,
@@ -272,6 +312,7 @@ import { entryError } from "../lib/engineError";
               const numPages: number = pdfDoc.numPages;
 
               for (let pageNum = 1; pageNum <= numPages; pageNum++) {
+                throwIfAborted();
                 const page = await pdfDoc.getPage(pageNum);
                 const viewport = page.getViewport({
                   scale: ocrState.renderDpi / 72,
@@ -292,6 +333,7 @@ import { entryError } from "../lib/engineError";
                     pageNum,
                     numPages,
                   );
+                  throwIfAborted();
                   textPages.push(`--- Page ${pageNum} ---\n${text}`);
 
                   if (builder) {
@@ -321,6 +363,10 @@ import { entryError } from "../lib/engineError";
               }
             }
 
+            const workerWarn = !image ? getPdfWorkerFallbackWarning() : null;
+            if (workerWarn) entryWarnings.push(workerWarn);
+            throwIfAborted();
+
             const text = textPages.join("\n\n").trim();
             const base = entry.name.replace(/\.[^/.]+$/, "");
 
@@ -333,13 +379,23 @@ import { entryError } from "../lib/engineError";
                 ocrState.outputKind === "both"
                   ? new Blob([text], { type: "text/plain;charset=utf-8" })
                   : undefined;
+              const gapNote = describeTextLayerGap([...unsupported]) ?? undefined;
+              if (gapNote) {
+                entryWarnings.push({
+                  code: "ocr-text-layer-gap",
+                  engine: "ocr",
+                  severity: "info",
+                  message: gapNote,
+                });
+              }
               return {
                 blob: pdfBlob,
                 name: `${base}-searchable.pdf`,
                 extraBlob: txtBlob,
                 extraName: txtBlob ? `${base}-ocr.txt` : undefined,
-                note: describeTextLayerGap([...unsupported]) ?? undefined,
+                note: gapNote,
                 skipped,
+                warnings: entryWarnings,
               };
             }
 
@@ -350,13 +406,19 @@ import { entryError } from "../lib/engineError";
               extraName: undefined,
               note: undefined,
               skipped: 0,
+              warnings: entryWarnings,
             };
           } finally {
             // A thrown page must not leak the pdf.js document.
             if (pdfDoc) await pdfDoc.destroy().catch(() => {});
           }
         },
+        { signal: activeSignal },
       );
+
+      if (activeSignal.aborted) {
+        throw new DOMException("OCR cancelled by user", "AbortError");
+      }
 
       patchEntry(entry.id, {
         status: "done",
@@ -366,11 +428,28 @@ import { entryError } from "../lib/engineError";
         extraBlob: result.extraBlob,
         extraName: result.extraName,
         error: undefined,
+        warnings: result.warnings.length > 0 ? result.warnings : undefined,
       });
 
-      if (result.note) toast(result.note, "info");
-      toast(`OCR completed for ${entry.name}`, "success");
+      const hasWarn = result.warnings.some((w) => w.severity !== "info");
+      if (notify) {
+        if (result.note) toast(result.note, "info");
+        toast(
+          hasWarn
+            ? `OCR completed for ${entry.name} with fallback/confidence notices`
+            : `OCR completed for ${entry.name}`,
+          hasWarn ? "warn" : "success",
+        );
+      } else if (result.note && gapNotes) {
+        gapNotes.push(result.note);
+      }
+      return true;
     } catch (err) {
+      if ((err as Error)?.name === "AbortError") {
+        patchEntry(entry.id, { status: "idle", progress: 0, error: undefined });
+        if (notify) toast(`Cancelled OCR for ${entry.name}`, "info");
+        return false;
+      }
       console.error("[ocrProcess] error:", err);
       const failure = entryError(err, "OCR recognition failed");
       patchEntry(entry.id, {
@@ -379,24 +458,68 @@ import { entryError } from "../lib/engineError";
         error: failure.error,
         errorLog: failure.errorLog,
       });
-      toast(`${entry.name}: ${failure.error}`, "error", undefined, {
-        log: failure.errorLog,
-      });
+      if (notify) {
+        toast(`${entry.name}: ${failure.error}`, "error", undefined, {
+          log: failure.errorLog,
+        });
+      }
+      return false;
+    } finally {
+      await releaseWake();
+      if (!signal) {
+        ocrAbort = null;
+        isBusy = false;
+      }
     }
   }
 
   async function handleProcessAll() {
     isBusy = true;
+    ocrAbort = new AbortController();
+    let ok = 0;
+    let fail = 0;
+    const gapNotes: string[] = [];
+    const processedIds = new Set<string>();
+    const releaseWake = await acquireWakeLock();
     try {
       const idleEntries = ocrStore
         .get()
         .files.filter((f) => f.status === "idle" || f.status === "error");
       // Sequential by design: one OCR worker and one page raster in memory.
       for (const entry of idleEntries) {
-        await processOcrSingle(entry);
+        if (ocrAbort.signal.aborted) break;
+        if (await processOcrSingle(entry, false, gapNotes, ocrAbort.signal)) {
+          ok++;
+          processedIds.add(entry.id);
+        } else if (!ocrAbort.signal.aborted) {
+          fail++;
+        }
+      }
+      const uniqueGaps = [...new Set(gapNotes)];
+      const gapSuffix = uniqueGaps.length > 0 ? ` — ${uniqueGaps.join(" ")}` : "";
+      const hasWarnings = ocrStore
+        .get()
+        .files.some(
+          (f) =>
+            processedIds.has(f.id) &&
+            f.status === "done" &&
+            f.warnings &&
+            f.warnings.some((w) => w.severity !== "info"),
+        );
+      if (ok > 0 && fail === 0) {
+        toast(
+          `OCR completed for ${ok} ${ok === 1 ? "file" : "files"}${gapSuffix}`,
+          hasWarnings ? "warn" : uniqueGaps.length > 0 ? "info" : "success",
+        );
+      } else if (ok > 0 && fail > 0) {
+        toast(`OCR completed for ${ok} ${ok === 1 ? "file" : "files"} (${fail} failed)${gapSuffix}`, "warn");
+      } else if (fail > 0) {
+        toast(`OCR failed for ${fail} ${fail === 1 ? "file" : "files"}`, "error");
       }
     } finally {
+      ocrAbort = null;
       isBusy = false;
+      await releaseWake();
     }
   }
 
@@ -555,6 +678,17 @@ import { entryError } from "../lib/engineError";
     hasFiles={ocrState.files.length > 0}
     onFiles={handleFilesAdded}
   />
+
+  <WarningBanner warnings={queueWarnings} />
+
+  {#if isBusy}
+    <div class="cz-ocr-cancel-bar">
+      <span>OCR engine running locally in worker threads…</span>
+      <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" onclick={handleCancelOcr}>
+        Cancel OCR
+      </button>
+    </div>
+  {/if}
 
   {#if ocrState.files.length > 0}
     <FileQueue
@@ -723,7 +857,48 @@ import { entryError } from "../lib/engineError";
     gap: 0.4rem;
     flex: 0 0 auto;
   }
+  .cz-ocr-cancel-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.65rem 1rem;
+    border-radius: var(--r);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    font-size: 0.84rem;
+    color: var(--text-2);
+  }
   @media (max-width: 640px) {
+    .cz-tool-view {
+      padding: 1rem 0.85rem 2.5rem;
+      gap: 1.1rem;
+    }
+    .cz-tool-title {
+      font-size: 1.45rem;
+    }
+    .cz-tool-desc {
+      font-size: 0.86rem;
+    }
+    .cz-tool-settings-bar {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 0.85rem;
+      padding: 0.85rem;
+    }
+    .cz-setting-item {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 0.35rem;
+      width: 100%;
+    }
+    .cz-setting-item .cz-select {
+      width: 100%;
+      max-width: 100%;
+      min-width: 0;
+      min-height: 40px;
+      font-size: 16px;
+    }
     .cz-ocr-output-row {
       flex-wrap: wrap;
     }

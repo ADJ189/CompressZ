@@ -18,6 +18,7 @@ import {
   outputFilename,
 } from "../src/lib/types.ts";
 import { resolvedAiModelTier, defaultSettings } from "../src/lib/settings.ts";
+import { convertVideo } from "../src/lib/convertMedia.ts";
 
 Deno.test("options: quality percentages map to the engines' 0–1 range", () => {
   assertEquals(qualityToUnit(82), 0.82);
@@ -266,5 +267,16 @@ Deno.test("options: imagesToPdf queue reconciliation preserves added files and r
   assertEquals(reconciled[1], fileA);
   assertEquals(reconciled[2], fileD);
   assert(!reconciled.includes(fileB));
+});
+
+Deno.test("convertMedia: convertVideo rejects unsupported container and codec pairs", async () => {
+  const fakeVideo = new File([new Uint8Array([0, 0, 0, 1])], "clip.mp4", { type: "video/mp4" });
+  let errMsg = "";
+  try {
+    await convertVideo(fakeVideo, "mp4", { codec: "vp9" });
+  } catch (err) {
+    errMsg = String((err as Error).message);
+  }
+  assert(/not supported/i.test(errMsg), `Expected unsupported pair error, got: ${errMsg}`);
 });
 
