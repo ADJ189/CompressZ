@@ -217,7 +217,7 @@ Deno.test("ci standards: GitHub Actions workflows are resource-efficient and non
   const safariDownloads = allSafariSteps.filter((s) => s.uses?.startsWith("actions/download-artifact@"));
   assert(safariCaches.length > 0, "safari.yml must cache Appium dependencies with actions/cache@v6");
   assert(safariUploads.length >= 2, "safari.yml must upload dist and test artifacts via actions/upload-artifact@v7");
-  assert(safariDownloads.length >= 2, "safari.yml must download dist in both desktop and simulator jobs");
+  assert(safariDownloads.length >= 1, "safari.yml must download dist in the macOS job");
   for (const s of safariCaches) {
     assert(s.uses === "actions/cache@v6", `safari.yml cache step must use actions/cache@v6 (got ${s.uses})`);
   }
@@ -236,7 +236,7 @@ Deno.test("ci standards: GitHub Actions workflows are resource-efficient and non
 
   // Pure Safari workflow must stay on-demand and never duplicate Playwright WebKit runs on macOS
   assert(safariYml.includes("workflow_dispatch:"), "safari.yml must support manual workflow_dispatch");
-  const desktopSteps = safariJobs.get("safari-desktop") ?? [];
+  const desktopSteps = safariJobs.get("safari-macos") ?? [];
   const stripShellComments = (script: string) =>
     script
       .split(/\r?\n/)
@@ -246,7 +246,7 @@ Deno.test("ci standards: GitHub Actions workflows are resource-efficient and non
     desktopSteps.some((s) =>
       s.run ? stripShellComments(s.run).some((line) => /\bsafaridriver\b/.test(line) && /--port\b/.test(line)) : false,
     ),
-    "safari.yml safari-desktop job must execute a run step starting safaridriver",
+    "safari.yml safari-macos job must execute a run step starting safaridriver",
   );
   for (const [jobId, steps] of safariJobs) {
     for (const s of steps) {
