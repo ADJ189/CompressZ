@@ -274,4 +274,34 @@ Deno.test("ci standards: GitHub Actions workflows are resource-efficient and non
     e2eYml.includes("playwright-cache"),
     "e2e.yml must cache Playwright browsers across runs"
   );
+
+  // Safari macOS runners: Apple Silicon only, ordered macos-latest -> lower versions, no Intel runners
+  assert(
+    !/macos-[^"'\s]*-intel/i.test(safariYml),
+    "safari.yml must not use Intel macOS runners",
+  );
+  assert(
+    safariYml.includes('default: "macos-latest"') &&
+      safariYml.includes("inputs.runner || 'macos-latest'"),
+    "safari.yml must default primary safari-macos job to macos-latest",
+  );
+  const latestIdx = safariYml.indexOf("- macos-latest");
+  const m26Idx = safariYml.indexOf("- macos-26");
+  const m15Idx = safariYml.indexOf("- macos-15");
+  assert(
+    latestIdx >= 0 && m26Idx > latestIdx && m15Idx > m26Idx,
+    "safari.yml runner options must be ordered macos-latest -> macos-26 -> macos-15",
+  );
+  assert(
+    safariJobs.has("safari-macos-fallback"),
+    "safari.yml must define safari-macos-fallback for lower macOS version fallback",
+  );
+  assert(
+    safariYml.includes("needs.safari-macos.outputs.started != 'true'"),
+    "safari.yml fallback job must only trigger when primary safari-macos failed before starting",
+  );
+  assert(
+    safariYml.includes("appium-xcuitest-${{ runner.os }}-${{ runner.arch }}-"),
+    "safari.yml Appium cache key must include runner.arch",
+  );
 });
