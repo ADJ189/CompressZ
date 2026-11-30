@@ -266,15 +266,32 @@ export async function startExternalBootstrapProxy(upstreamUrlStr, port) {
       return;
     }
 
-    const targetUrl = new URL(rawPath, upstream.origin);
-    if (targetUrl.origin !== upstream.origin) {
+    const normalizedPath = reqUrl.pathname;
+    if (!normalizedPath.startsWith("/") || normalizedPath.includes("..")) {
+      res.writeHead(400);
+      res.end("Bad Request");
+      return;
+    }
+
+    const ALLOWED_PATH_PREFIXES = ["/", "/index.html", "/assets/", "/src/", "/tests/", "/favicon.ico"];
+    const isAllowedPath = ALLOWED_PATH_PREFIXES.some((prefix) =>
+      prefix === "/" ? normalizedPath === "/" : normalizedPath.startsWith(prefix),
+    );
+    if (!isAllowedPath) {
+      res.writeHead(403);
+      res.end("Forbidden");
+      return;
+    }
+
+    const safeUpstreamUrl = new URL(normalizedPath + reqUrl.search, upstream.origin);
+    if (safeUpstreamUrl.origin !== upstream.origin) {
       res.writeHead(400);
       res.end("Bad Request");
       return;
     }
     try {
       const method = req.method === "HEAD" ? "HEAD" : "GET";
-      const upRes = await fetch(targetUrl, {
+      const upRes = await fetch(safeUpstreamUrl, {
         method,
         headers: {
           accept: typeof req.headers.accept === "string" ? req.headers.accept : "*/*",
