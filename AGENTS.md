@@ -87,7 +87,9 @@ To run real Apple Safari verification on macOS (`Safari.app` via `safaridriver`
 plus iPhone/iPad Simulators via `xcrun simctl` + Appium XCUITest), trigger
 `.github/workflows/safari.yml` manually via **Actions → Safari (macOS & iOS)**
 or include `[safari]` in a commit message (`[safari-desktop]`, `[safari-mobile]`,
-`[safari-tablet]`, `[safari-quick]`, `[safari-media]`). Only the hosted CI
+`[safari-tablet]`, `[safari-quick]`, `[safari-media]`). Hosted CI builds `dist/`
+once on `ubuntu-latest` and runs all requested Safari targets sequentially on a
+single pinned `macos-15` runner to avoid macOS queue contention. Only the hosted CI
 workflow starts `safaridriver` automatically; for local Mac desktop runs, enable
 Safari WebDriver once with `safaridriver --enable`, start
 `safaridriver --port 4444` in a separate terminal, and then run
