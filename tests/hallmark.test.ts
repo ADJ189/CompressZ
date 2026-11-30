@@ -87,19 +87,34 @@ Deno.test("ci standards: GitHub Actions workflows are resource-efficient and non
   const ciYml = await Deno.readTextFile(new URL("../.github/workflows/ci.yml", import.meta.url));
   const e2eYml = await Deno.readTextFile(new URL("../.github/workflows/e2e.yml", import.meta.url));
   const lhYml = await Deno.readTextFile(new URL("../.github/workflows/lighthouse.yml", import.meta.url));
+  const safariYml = await Deno.readTextFile(new URL("../.github/workflows/safari.yml", import.meta.url));
 
   // Concurrency cancel-in-progress to avoid burning runner minutes on outdated pushes
   assert(ciYml.includes("cancel-in-progress: true"), "ci.yml must cancel in-progress runs");
   assert(e2eYml.includes("cancel-in-progress: true"), "e2e.yml must cancel in-progress runs");
   assert(lhYml.includes("cancel-in-progress: true"), "lighthouse.yml must cancel in-progress runs");
+  assert(safariYml.includes("cancel-in-progress: true"), "safari.yml must cancel in-progress runs");
 
   // Valid official Node 24-compatible action pins
-  for (const [name, yml] of [["ci.yml", ciYml], ["e2e.yml", e2eYml], ["lighthouse.yml", lhYml]]) {
+  for (const [name, yml] of [
+    ["ci.yml", ciYml],
+    ["e2e.yml", e2eYml],
+    ["lighthouse.yml", lhYml],
+    ["safari.yml", safariYml],
+  ]) {
     assert(yml.includes("actions/checkout@v7"), `${name} must use actions/checkout@v7`);
     assert(yml.includes("actions/setup-node@v7"), `${name} must use actions/setup-node@v7`);
   }
   assert(e2eYml.includes("actions/cache@v6"), "e2e.yml must use actions/cache@v6");
   assert(e2eYml.includes("actions/upload-artifact@v7"), "e2e.yml must use actions/upload-artifact@v7");
+  assert(safariYml.includes("actions/cache@v6"), "safari.yml must use actions/cache@v6");
+  assert(safariYml.includes("actions/upload-artifact@v7"), "safari.yml must use actions/upload-artifact@v7");
+  assert(safariYml.includes("actions/download-artifact@v8"), "safari.yml must use actions/download-artifact@v8");
+
+  // Pure Safari workflow must stay on-demand and never duplicate Playwright WebKit runs on macOS
+  assert(safariYml.includes("workflow_dispatch:"), "safari.yml must support manual workflow_dispatch");
+  assert(safariYml.includes("safaridriver"), "safari.yml must exercise real macOS safaridriver");
+  assert(!safariYml.includes("playwright"), "safari.yml must not duplicate Playwright runs on macOS");
 
   // Playwright matrix efficiency: scoped browser downloads rather than installing all 3 per job
   assert(
