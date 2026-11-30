@@ -13,6 +13,7 @@
  */
 import { PDFLIB_ESM } from "./pdfLibs";
 import { makeCanvas, get2D, resizeViaWebGL } from "./gpu";
+import { encodeCanvasBlob } from "./canvasEncode";
 import { decodeImageBitmap } from "./imageDecode";
 import { resolveExecutionProfile } from "./settings";
 import { clampCanvasDimensions } from "./browserProfile";
@@ -142,21 +143,10 @@ export async function imagesToPdf(
   return new Blob([unshared], { type: "application/pdf" });
 }
 
-function encodeJpeg(
+async function encodeJpeg(
   c: HTMLCanvasElement | OffscreenCanvas,
   quality: number,
 ): Promise<ArrayBuffer> {
-  if (typeof OffscreenCanvas !== "undefined" && c instanceof OffscreenCanvas) {
-    return c
-      .convertToBlob({ type: "image/jpeg", quality })
-      .then((b) => b.arrayBuffer());
-  }
-  return new Promise((res, rej) =>
-    (c as HTMLCanvasElement).toBlob(
-      (b) =>
-        b ? b.arrayBuffer().then(res) : rej(new Error("toBlob returned null")),
-      "image/jpeg",
-      quality,
-    ),
-  );
+  const { blob } = await encodeCanvasBlob(c, "image/jpeg", quality);
+  return blob.arrayBuffer();
 }
