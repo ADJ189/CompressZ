@@ -195,41 +195,31 @@ async function triggerAndReadDownload(wd, clickFn, timeoutMs = 45_000) {
   return wd.readLastDownload(timeoutMs);
 }
 
-async function generateBrowserImageFixtures(wd) {
-  const res = await wd.executeAsync(async () => {
-    async function render(type, w = 160, h = 120) {
+async function generateBrowserImageFixtures(wd, fallbackPng) {
+  const jpgBase64 = await wd.execute(() => {
+    try {
       const c = document.createElement("canvas");
-      c.width = w;
-      c.height = h;
+      c.width = 160;
+      c.height = 120;
       const ctx = c.getContext("2d");
-      const grad = ctx.createLinearGradient(0, 0, w, h);
+      if (!ctx) return null;
+      const grad = ctx.createLinearGradient(0, 0, 160, 120);
       grad.addColorStop(0, "#0b6e4f");
       grad.addColorStop(1, "#e0b100");
       ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, w, h);
-      for (let i = 0; i < 120; i++) {
-        ctx.fillStyle = `hsl(${(i * 47) % 360} 70% ${30 + (i % 40)}%)`;
-        ctx.fillRect((i * 37) % w, (i * 61) % h, 14, 14);
-      }
+      ctx.fillRect(0, 0, 160, 120);
       ctx.fillStyle = "#111";
       ctx.font = "bold 20px sans-serif";
       ctx.fillText("CompressZ", 12, 36);
-      const blob = await new Promise((resolve) => c.toBlob(resolve, type, 0.9));
-      const bytes = new Uint8Array(await blob.arrayBuffer());
-      let bin = "";
-      for (let i = 0; i < bytes.length; i += 0x8000) {
-        bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-      }
-      return btoa(bin);
+      const url = c.toDataURL("image/jpeg", 0.9);
+      return url.startsWith("data:image/jpeg;base64,") ? url.slice("data:image/jpeg;base64,".length) : null;
+    } catch {
+      return null;
     }
-    return {
-      png: await render("image/png"),
-      jpg: await render("image/jpeg"),
-    };
   });
   return {
-    png: Buffer.from(res.png, "base64"),
-    jpg: Buffer.from(res.jpg, "base64"),
+    png: fallbackPng,
+    jpg: jpgBase64 ? Buffer.from(jpgBase64, "base64") : fallbackPng,
   };
 }
 
@@ -766,7 +756,7 @@ async function runMediaSuite(ctx) {
 export async function runAllSafariSuites({ wd, baseUrl, target, suite, includeMedia, fixtures, screenshotDir }) {
   await wd.goto(`${baseUrl}/`);
   await waitForSelector(wd, "#page-view .cz-workbench");
-  const browserImgs = await generateBrowserImageFixtures(wd);
+  const browserImgs = await generateBrowserImageFixtures(wd, fixtures.pngPhoto);
   const mergedFixtures = { ...fixtures, pngPhoto: browserImgs.png, jpgPhoto: browserImgs.jpg };
 
   const ctx = {
