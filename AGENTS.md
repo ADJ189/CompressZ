@@ -34,6 +34,7 @@ npm run preview              # serve dist/
 npm run typecheck            # tsc --noEmit + svelte-check (covers .svelte)
 npm run lint                 # ESLint (0 errors expected; warnings tolerated)
 npm run test:e2e             # Playwright, Chromium + WebKit + Firefox, desktop + mobile
+npm run test:safari          # Real Safari W3C WebDriver suite (macOS safaridriver / iOS Simulator)
 npm run test:webcodecs       # opt-in real Mediabunny encode (needs esm.sh + WebCodecs)
 npm run bench                # opt-in image benchmark → bench-results/ (not CI)
 npm run lighthouse           # optional Lighthouse CI
@@ -81,6 +82,13 @@ and CDN access vary by machine. Run it when changing `webcodecsVideo.ts`.
 
 If a change affects only docs, 1–2 are still required; run e2e when routed UI,
 settings, routing, or privacy copy changes.
+
+To run real Apple Safari verification on macOS (`Safari.app` via `safaridriver`
+plus iPhone/iPad Simulators via `xcrun simctl` + Appium XCUITest), trigger
+`.github/workflows/safari.yml` manually via **Actions → Safari (macOS & iOS)**
+or include `[safari]` in a commit message (`[safari-desktop]`, `[safari-mobile]`,
+`[safari-tablet]`, `[safari-quick]`, `[safari-media]`). Local Mac runs use
+`npm run build && npm run test:safari`.
 
 ### Benchmarks (opt-in, never CI)
 
