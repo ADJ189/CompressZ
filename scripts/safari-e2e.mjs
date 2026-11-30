@@ -283,7 +283,28 @@ export async function startExternalBootstrapProxy(upstreamUrlStr, port) {
       return;
     }
 
-    const safeUpstreamUrl = new URL(normalizedPath + reqUrl.search, upstream.origin);
+    let upstreamPath = null;
+    if (normalizedPath === "/") {
+      upstreamPath = "/";
+    } else if (normalizedPath === "/index.html") {
+      upstreamPath = "/index.html";
+    } else if (normalizedPath === "/favicon.ico") {
+      upstreamPath = "/favicon.ico";
+    } else if (normalizedPath.startsWith("/assets/")) {
+      upstreamPath = normalizedPath;
+    } else if (normalizedPath.startsWith("/src/")) {
+      upstreamPath = normalizedPath;
+    } else if (normalizedPath.startsWith("/tests/")) {
+      upstreamPath = normalizedPath;
+    }
+
+    if (upstreamPath === null) {
+      res.writeHead(403);
+      res.end("Forbidden");
+      return;
+    }
+
+    const safeUpstreamUrl = new URL(upstreamPath + reqUrl.search, upstream.origin);
     if (safeUpstreamUrl.origin !== upstream.origin) {
       res.writeHead(400);
       res.end("Bad Request");
