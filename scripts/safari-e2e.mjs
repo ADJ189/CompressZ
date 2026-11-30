@@ -15,7 +15,7 @@
 import { createServer } from "node:http";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { extname, join, resolve } from "node:path";
-import { crc32 as zlibCrc32 } from "node:zlib";
+import { crc32 as zlibCrc32, deflateSync } from "node:zlib";
 import { runAllSafariSuites } from "./safari/suites.mjs";
 
 const MIME_TYPES = {
@@ -46,6 +46,8 @@ function parseArgs(argv) {
     port: Number(process.env.SAFARI_PORT || 4173),
     webdriver: process.env.WEBDRIVER_URL || "",
     udid: process.env.SIM_UDID || "",
+    deviceName: process.env.SIM_DEVICE_NAME || "",
+    platformVersion: process.env.SIM_PLATFORM_VERSION || "",
     screenshotDir: process.env.SAFARI_SCREENSHOT_DIR || "test-results/safari",
   };
   for (const arg of argv) {
@@ -58,6 +60,8 @@ function parseArgs(argv) {
     else if (arg.startsWith("--port=")) opts.port = Number(arg.slice(7));
     else if (arg.startsWith("--webdriver=")) opts.webdriver = arg.slice(12);
     else if (arg.startsWith("--udid=")) opts.udid = arg.slice(7);
+    else if (arg.startsWith("--device-name=")) opts.deviceName = arg.slice(14);
+    else if (arg.startsWith("--platform-version=")) opts.platformVersion = arg.slice(19);
     else if (arg.startsWith("--screenshot-dir=")) opts.screenshotDir = arg.slice(17);
   }
   if (!opts.webdriver) {
@@ -215,7 +219,8 @@ export class WebDriverClient {
     throw new Error(`WebDriver endpoint ${this.baseUrl} not ready within ${timeoutMs}ms`);
   }
 
-  async createSession(udid) {
+  async createSession({ udid, deviceName, platformVersion, initialUrl } = {}) {
+    const defaultDevice = this.target === "tablet" ? "iPad" : "iPhone";
     const alwaysMatch =
       this.target === "desktop"
         ? {
@@ -226,12 +231,21 @@ export class WebDriverClient {
             platformName: "iOS",
             browserName: "Safari",
             "appium:automationName": "XCUITest",
-            "appium:deviceName": this.target === "tablet" ? "iPad" : "iPhone",
+            "appium:deviceName": deviceName || defaultDevice,
+            ...(platformVersion ? { "appium:platformVersion": platformVersion } : {}),
             ...(udid ? { "appium:udid": udid } : {}),
+            ...(initialUrl ? { "appium:safariInitialUrl": initialUrl } : {}),
             "appium:noReset": true,
             "appium:autoAcceptAlerts": true,
             "appium:safariAllowPopups": true,
-            "appium:webviewConnectTimeout": 30_000,
+            "appium:newCommandTimeout": 300,
+            "appium:wdaLaunchTimeout": 240_000,
+            "appium:wdaConnectionTimeout": 240_000,
+            "appium:wdaStartupRetries": 3,
+            "appium:wdaStartupRetryInterval": 10_000,
+            "appium:derivedDataPath": "/tmp/wda_derived_data",
+            "appium:showXcodeLog": true,
+            "appium:webviewConnectTimeout": 60_000,
           };
 
     const val = await this.req("POST", "/session", {
@@ -525,6 +539,41 @@ export function buildNodeFixtures() {
     "latin1",
   );
 
+  const buildSamplePng = (width = 160, height = 120) => {
+    const stride = 1 + width * 3;
+    const raw = Buffer.alloc(stride * height);
+    for (let y = 0; y < height; y++) {
+      const rowOff = y * stride;
+      raw[rowOff] = 0; // filter None
+      for (let x = 0; x < width; x++) {
+        const px = rowOff + 1 + x * 3;
+        const block = ((x >> 4) + (y >> 4)) % 3;
+        raw[px] = block === 0 ? Math.round((x / width) * 240) : 28;
+        raw[px + 1] = block === 1 ? Math.round((y / height) * 220) : 135;
+        raw[px + 2] = block === 2 ? 210 : 85;
+      }
+    }
+    const pngChunk = (type, data) => {
+      const len = Buffer.alloc(4);
+      len.writeUInt32BE(data.length, 0);
+      const body = Buffer.concat([Buffer.from(type, "latin1"), data]);
+      const crc = Buffer.alloc(4);
+      crc.writeUInt32BE(zlibCrc32(body) >>> 0, 0);
+      return Buffer.concat([len, body, crc]);
+    };
+    const ihdr = Buffer.alloc(13);
+    ihdr.writeUInt32BE(width, 0);
+    ihdr.writeUInt32BE(height, 4);
+    ihdr[8] = 8; // bit depth
+    ihdr[9] = 2; // RGB
+    return Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      pngChunk("IHDR", ihdr),
+      pngChunk("IDAT", deflateSync(raw)),
+      pngChunk("IEND", Buffer.alloc(0)),
+    ]);
+  };
+
   return {
     pdf: buildPdf(["CompressZ sample page"]),
     pdfB: buildPdf(["Second sample page"]),
@@ -537,6 +586,7 @@ export function buildNodeFixtures() {
     docx,
     wav: buildToneWav(),
     gif: Buffer.from("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", "base64"),
+    pngPhoto: buildSamplePng(160, 120),
     png1x1: Buffer.from(
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
       "base64",
@@ -579,7 +629,12 @@ async function main() {
 
   try {
     await wd.waitUntilReady(45_000);
-    await wd.createSession(opts.udid);
+    await wd.createSession({
+      udid: opts.udid,
+      deviceName: opts.deviceName,
+      platformVersion: opts.platformVersion,
+      initialUrl: baseUrl,
+    });
     console.log(`[safari-e2e] Started ${opts.target} session (${wd.sessionId}) at ${opts.webdriver}`);
 
     const fixtures = buildNodeFixtures();
