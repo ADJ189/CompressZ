@@ -14,6 +14,7 @@
 
 import { createServer } from "node:http";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { extname, join, resolve } from "node:path";
 import { crc32 as zlibCrc32, deflateSync } from "node:zlib";
 import { runAllSafariSuites } from "./safari/suites.mjs";
@@ -221,6 +222,12 @@ export class WebDriverClient {
 
   async createSession({ udid, deviceName, platformVersion, initialUrl } = {}) {
     const defaultDevice = this.target === "tablet" ? "iPad" : "iPhone";
+    let derivedDataPath = null;
+    if (this.target !== "desktop") {
+      derivedDataPath =
+        process.env.WDA_DERIVED_DATA_PATH || join(homedir(), ".cache", "compressz-wda-derived-data");
+      mkdirSync(derivedDataPath, { recursive: true, mode: 0o700 });
+    }
     const alwaysMatch =
       this.target === "desktop"
         ? {
@@ -243,7 +250,7 @@ export class WebDriverClient {
             "appium:wdaConnectionTimeout": 240_000,
             "appium:wdaStartupRetries": 3,
             "appium:wdaStartupRetryInterval": 10_000,
-            "appium:derivedDataPath": "/tmp/wda_derived_data",
+            "appium:derivedDataPath": derivedDataPath,
             "appium:showXcodeLog": true,
             "appium:webviewConnectTimeout": 60_000,
           };
