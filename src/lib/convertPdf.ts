@@ -7,8 +7,11 @@
  * in compressPdf.ts and pages/ocr.ts, so there's nothing new to audit.
  */
 import { zipToBlob, zipSupported } from "./zip";
-import { openPdfDocument } from "./pdfLibs";
+import { getPdfWorkerFallbackWarning, openPdfDocument } from "./pdfLibs";
+import type { EngineWarning } from "./types";
 import { get2D } from "./gpu";
+import { resolveExecutionProfile } from "./settings";
+import { clampCanvasDimensions } from "./browserProfile";
 
 export { imagesToPdf } from "./imagesToPdf";
 
@@ -16,6 +19,7 @@ export interface PdfToImagesResult {
   blob: Blob; // single image, or a .zip if multiple pages
   isZip: boolean;
   pageCount: number;
+  warnings?: EngineWarning[];
 }
 
 export async function pdfToImages(
@@ -27,7 +31,9 @@ export async function pdfToImages(
   const bytes = new Uint8Array(await file.arrayBuffer());
   const doc = await openPdfDocument(bytes);
 
-  const scale = dpi / 72;
+  const execProfile = resolveExecutionProfile();
+  const maxScale = execProfile.browserProfile.wasm.pdfMaxRenderScale;
+  const scale = Math.min(dpi / 72, maxScale);
   const total = doc.numPages;
   const pages: { name: string; data: Uint8Array; mime: string }[] = [];
   const mime =
@@ -41,9 +47,14 @@ export async function pdfToImages(
   try {
     for (let i = 1; i <= total; i++) {
       const page = await doc.getPage(i);
-      const vp = page.getViewport({ scale });
-      const w = Math.floor(vp.width),
-        h = Math.floor(vp.height);
+      let vp = page.getViewport({ scale });
+      const clamped = clampCanvasDimensions(vp.width, vp.height, execProfile.browserProfile);
+      if (clamped.clamped) {
+        const adjustedScale = scale * Math.min(clamped.width / Math.max(1, vp.width), clamped.height / Math.max(1, vp.height));
+        vp = page.getViewport({ scale: adjustedScale });
+      }
+      const w = Math.max(1, Math.floor(vp.width)),
+        h = Math.max(1, Math.floor(vp.height));
 
       const c = document.createElement("canvas");
       c.width = w;
@@ -86,6 +97,9 @@ export async function pdfToImages(
   }
   onProgress?.(100);
 
+  const workerWarn = getPdfWorkerFallbackWarning();
+  const warnings = workerWarn ? [workerWarn] : undefined;
+
   if (pages.length === 1) {
     // Re-wrap in a fresh Uint8Array so TS sees a concrete ArrayBuffer (not
     // ArrayBufferLike/SharedArrayBuffer) backing — Blob's type requires
@@ -95,6 +109,7 @@ export async function pdfToImages(
       blob: new Blob([new Uint8Array(pages[0].data)], { type: pages[0].mime }),
       isZip: false,
       pageCount: 1,
+      ...(warnings ? { warnings } : {}),
     };
   }
   if (!zipSupported()) {
@@ -102,5 +117,10 @@ export async function pdfToImages(
       "Multi-page PDF → image needs one file per page, which requires ZIP support (CompressionStream) — please use a current version of Chrome, Firefox, Safari, or Edge.",
     );
   }
-  return { blob: await zipToBlob(pages), isZip: true, pageCount: pages.length };
+  return {
+    blob: await zipToBlob(pages),
+    isZip: true,
+    pageCount: pages.length,
+    ...(warnings ? { warnings } : {}),
+  };
 }

@@ -1,5 +1,5 @@
 import { assert, assertEquals } from "./assert.ts";
-import { writeZip, readZip, sanitizeZipPath, estimateZipArchiveSize } from "../src/lib/zip.ts";
+import { writeZip, writeZip64, streamZip, readZip, sanitizeZipPath, estimateZipArchiveSize } from "../src/lib/zip.ts";
 
 Deno.test("zip: sanitizeZipPath strips directory traversal and leading slashes", () => {
   assertEquals(sanitizeZipPath("../secret.txt"), "secret.txt");
@@ -114,5 +114,262 @@ Deno.test("zip: writeZip rejects archive with 65535 or more entries to prevent 1
     message = String((err as Error)?.message || err);
   }
   assert(/65534 entries/i.test(message) || /65535 entries/i.test(message), `Expected 16-bit limit error, got: "${message}"`);
+});
+
+Deno.test("zip: writeZip64 and readZip round-trip Zip64 archives cleanly", async () => {
+  const payloadA = new TextEncoder().encode("Zip64 payload alpha");
+  const payloadB = new Uint8Array([10, 20, 30, 40, 50]);
+
+  const zip64Bytes = await writeZip64(
+    [
+      { name: "alpha.txt", data: payloadA },
+      { name: "dir/beta.bin", data: payloadB },
+    ],
+    { forceZip64: true },
+  );
+
+  // Verify Zip64 EOCD signature (0x06064b50) is present
+  const textLatin1 = new TextDecoder("latin1").decode(zip64Bytes);
+  assert(textLatin1.includes("PK\x06\x06"), "Missing Zip64 EOCD record");
+  assert(textLatin1.includes("PK\x06\x07"), "Missing Zip64 EOCD locator");
+
+  const parsed = await readZip(zip64Bytes.buffer as ArrayBuffer);
+  assertEquals(parsed.size, 2);
+  assertEquals(new TextDecoder().decode(parsed.get("alpha.txt")!), "Zip64 payload alpha");
+  assertEquals(Array.from(parsed.get("dir/beta.bin")!), [10, 20, 30, 40, 50]);
+});
+
+Deno.test("zip: streamZip emits valid ZIP readable by readZip", async () => {
+  const chunks: Uint8Array[] = [];
+  const res = await streamZip(
+    [
+      { name: "one.txt", file: new Blob(["Streamed One"]) },
+      { name: "sub/two.txt", file: new Blob(["Streamed Two"]) },
+    ],
+    async (c) => {
+      chunks.push(new Uint8Array(c));
+    },
+    { forceZip64: true },
+  );
+
+  assertEquals(res.entryCount, 2);
+  assertEquals(res.isZip64, true);
+
+  const combined = new Uint8Array(chunks.reduce((s, c) => s + c.length, 0));
+  let off = 0;
+  for (const c of chunks) {
+    combined.set(c, off);
+    off += c.length;
+  }
+
+  const parsed = await readZip(combined.buffer as ArrayBuffer);
+  assertEquals(new TextDecoder().decode(parsed.get("one.txt")!), "Streamed One");
+  assertEquals(new TextDecoder().decode(parsed.get("sub/two.txt")!), "Streamed Two");
+});
+
+Deno.test("zip: streamZip writes consistent Zip64 local headers and 24B data descriptors without relying on central directory", async () => {
+  const chunks: Uint8Array[] = [];
+  const sampleA = new TextEncoder().encode("Small Zip64 streaming payload A");
+  const sampleB = new Uint8Array([9, 8, 7, 6, 5, 4, 3, 2, 1]);
+
+  await streamZip(
+    [
+      { name: "alpha.txt", file: new Blob([sampleA]) },
+      { name: "nested/beta.bin", file: new Blob([sampleB]) },
+    ],
+    async (c) => {
+      chunks.push(new Uint8Array(c));
+    },
+    { forceZip64: true },
+  );
+
+  const bytes = new Uint8Array(chunks.reduce((s, c) => s + c.length, 0));
+  let pos = 0;
+  for (const c of chunks) {
+    bytes.set(c, pos);
+    pos += c.length;
+  }
+
+  // Independent sequential streaming parser reading ONLY local headers + inline data descriptors
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let cursor = 0;
+  const decoded = new Map<string, Uint8Array>();
+
+  while (cursor + 4 <= bytes.length && dv.getUint32(cursor, true) === 0x04034b50) {
+    const versionNeeded = dv.getUint16(cursor + 4, true);
+    const flags = dv.getUint16(cursor + 6, true);
+    const compSize32 = dv.getUint32(cursor + 18, true);
+    const uncompSize32 = dv.getUint32(cursor + 22, true);
+    const nameLen = dv.getUint16(cursor + 26, true);
+    const extraLen = dv.getUint16(cursor + 28, true);
+
+    assertEquals(versionNeeded, 45);
+    assertEquals((flags & 0x0008) !== 0, true);
+    assertEquals(compSize32, 0xffffffff);
+    assertEquals(uncompSize32, 0xffffffff);
+    assertEquals(extraLen >= 20, true);
+
+    const name = new TextDecoder().decode(bytes.subarray(cursor + 30, cursor + 30 + nameLen));
+    const extraOffset = cursor + 30 + nameLen;
+    let foundZip64Extra = false;
+    let exPos = 0;
+    while (exPos + 4 <= extraLen) {
+      const tag = dv.getUint16(extraOffset + exPos, true);
+      const sz = dv.getUint16(extraOffset + exPos + 2, true);
+      if (tag === 0x0001 && sz >= 16 && exPos + 4 + sz <= extraLen) foundZip64Extra = true;
+      exPos += 4 + sz;
+    }
+    assertEquals(foundZip64Extra, true, `Expected Zip64 extra field in local header for ${name}`);
+
+    const dataStart = extraOffset + extraLen;
+    // Locate the 24-byte Zip64 Data Descriptor following the deflate stream
+    let ddOffset = -1;
+    for (let scan = dataStart; scan + 24 <= bytes.length; scan++) {
+      if (dv.getUint32(scan, true) === 0x08074b50) {
+        const ddComp = Number(dv.getBigUint64(scan + 8, true));
+        if (scan - dataStart === ddComp) {
+          ddOffset = scan;
+          break;
+        }
+      }
+    }
+    assert(ddOffset >= dataStart, `Missing aligned 24-byte Zip64 Data Descriptor for ${name}`);
+
+    const ddCompSize = Number(dv.getBigUint64(ddOffset + 8, true));
+    const ddUncompSize = Number(dv.getBigUint64(ddOffset + 16, true));
+    const compressedSlice = bytes.subarray(dataStart, ddOffset);
+
+    const ds = new DecompressionStream("deflate-raw");
+    const writer = ds.writable.getWriter();
+    void writer.write(compressedSlice as unknown as BufferSource).then(() => writer.close());
+    const reader = ds.readable.getReader();
+    const outChunks: Uint8Array[] = [];
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) outChunks.push(value);
+    }
+    const plain = new Uint8Array(outChunks.reduce((s, c) => s + c.length, 0));
+    let pOff = 0;
+    for (const c of outChunks) {
+      plain.set(c, pOff);
+      pOff += c.length;
+    }
+    assertEquals(ddCompSize, compressedSlice.byteLength);
+    assertEquals(ddUncompSize, plain.byteLength);
+
+    decoded.set(name, plain);
+    cursor = ddOffset + 24;
+  }
+
+  assertEquals(decoded.size, 2);
+  assertEquals(new TextDecoder().decode(decoded.get("alpha.txt")!), "Small Zip64 streaming payload A");
+  assertEquals(Array.from(decoded.get("nested/beta.bin")!), [9, 8, 7, 6, 5, 4, 3, 2, 1]);
+  assertEquals(dv.getUint32(cursor, true), 0x02014b50);
+});
+
+Deno.test("zip: rejects UTF-8 filenames exceeding 65,535 bytes across all writers", async () => {
+  const longName = "a".repeat(65536);
+  const payload = new Uint8Array([1, 2, 3]);
+  for (const [label, run] of [
+    ["writeZip", () => writeZip([{ name: longName, data: payload }])],
+    ["writeZip64", () => writeZip64([{ name: longName, data: payload }], { forceZip64: true })],
+    ["streamZip", () => streamZip([{ name: longName, file: new Blob([payload]) }], async () => {})],
+  ] as const) {
+    let errMsg = "";
+    try {
+      await run();
+    } catch (err) {
+      errMsg = String((err as Error).message);
+    }
+    assert(/65,535/.test(errMsg), `${label} should reject >65535 byte filename, got: ${errMsg}`);
+  }
+});
+
+Deno.test("zip: streamZip cancels reader and awaits writePromise before rethrowing sink error", async () => {
+  const bigChunk = new Uint8Array(2 * 1024 * 1024);
+  let sinkCalls = 0;
+  let caughtErr: unknown = null;
+  try {
+    await streamZip(
+      [{ name: "big.bin", file: new Blob([bigChunk]) }],
+      async () => {
+        sinkCalls++;
+        if (sinkCalls >= 4) {
+          throw new Error("Simulated disk write failure");
+        }
+      },
+    );
+  } catch (err) {
+    caughtErr = err;
+  }
+  assertEquals((caughtErr as Error)?.message, "Simulated disk write failure");
+});
+
+Deno.test("zip: readZip rejects multi-disk Zip64 locator/EOCD64 and handles extra-field presence flags", async () => {
+  const zip64 = await writeZip64([{ name: "ok.txt", data: new TextEncoder().encode("hi") }], {
+    forceZip64: true,
+  });
+
+  // Patch Zip64 locator total disks (last 20+22 bytes: eocdOffset = len - 22, locOffset = len - 42)
+  const multiDiskLoc = new Uint8Array(zip64);
+  const dvLoc = new DataView(multiDiskLoc.buffer, multiDiskLoc.byteOffset, multiDiskLoc.byteLength);
+  const locOffset = multiDiskLoc.length - 22 - 20;
+  dvLoc.setUint32(locOffset + 16, 2, true); // total disks = 2
+  let locErr = "";
+  try {
+    await readZip(multiDiskLoc.buffer as ArrayBuffer);
+  } catch (err) {
+    locErr = String((err as Error).message);
+  }
+  assert(/Multi-disk/i.test(locErr), `Expected multi-disk locator error, got: ${locErr}`);
+
+  // Patch Zip64 EOCD disk index (eocd64Offset = len - 22 - 20 - 56)
+  const multiDiskEocd64 = new Uint8Array(zip64);
+  const dv64 = new DataView(
+    multiDiskEocd64.buffer,
+    multiDiskEocd64.byteOffset,
+    multiDiskEocd64.byteLength,
+  );
+  const eocd64Offset = multiDiskEocd64.length - 22 - 20 - 56;
+  dv64.setUint32(eocd64Offset + 16, 1, true);
+  let eocd64Err = "";
+  try {
+    await readZip(multiDiskEocd64.buffer as ArrayBuffer);
+  } catch (err) {
+    eocd64Err = String((err as Error).message);
+  }
+  assert(/Multi-disk/i.test(eocd64Err), `Expected multi-disk EOCD64 error, got: ${eocd64Err}`);
+
+  // Missing Zip64 extra field data when legacy header has 0xffffffff must still be rejected
+  const truncatedExtra = new Uint8Array(zip64);
+  const dvEx = new DataView(truncatedExtra.buffer, truncatedExtra.byteOffset, truncatedExtra.byteLength);
+  // Central directory starts right before eocd64Offset; find 0x02014b50
+  const cdPos = new TextDecoder("latin1").decode(truncatedExtra).indexOf("PK\x01\x02");
+  assert(cdPos >= 0);
+  // Shrink Zip64 extra tag length in central directory to 16 bytes (omits localOffset)
+  const nameLen = dvEx.getUint16(cdPos + 28, true);
+  const extraStart = cdPos + 46 + nameLen;
+  dvEx.setUint16(extraStart + 2, 16, true);
+  let missingErr = "";
+  try {
+    await readZip(truncatedExtra.buffer as ArrayBuffer);
+  } catch (err) {
+    missingErr = String((err as Error).message);
+  }
+  assert(/incomplete Zip64 metadata/i.test(missingErr), `Expected incomplete metadata error, got: ${missingErr}`);
+
+  // Classic EOCD holding 0xffff disk-number sentinels resolves from Zip64 EOCD
+  const sentinelDiskZip64 = new Uint8Array(zip64);
+  const dvSentinel = new DataView(
+    sentinelDiskZip64.buffer,
+    sentinelDiskZip64.byteOffset,
+    sentinelDiskZip64.byteLength,
+  );
+  const sentinelEocdOffset = sentinelDiskZip64.length - 22;
+  dvSentinel.setUint16(sentinelEocdOffset + 4, 0xffff, true);
+  dvSentinel.setUint16(sentinelEocdOffset + 6, 0xffff, true);
+  const resolvedZip = await readZip(sentinelDiskZip64.buffer as ArrayBuffer);
+  assertEquals(new TextDecoder().decode(resolvedZip.get("ok.txt")!), "hi");
 });
 

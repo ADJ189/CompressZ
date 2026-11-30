@@ -93,12 +93,13 @@ Deno.test("ci standards: GitHub Actions workflows are resource-efficient and non
   assert(e2eYml.includes("cancel-in-progress: true"), "e2e.yml must cancel in-progress runs");
   assert(lhYml.includes("cancel-in-progress: true"), "lighthouse.yml must cancel in-progress runs");
 
-  // Valid official action pins
+  // Valid official Node 24-compatible action pins
   for (const [name, yml] of [["ci.yml", ciYml], ["e2e.yml", e2eYml], ["lighthouse.yml", lhYml]]) {
-    assert(yml.includes("actions/checkout@v4"), `${name} must use actions/checkout@v4`);
-    assert(yml.includes("actions/setup-node@v4"), `${name} must use actions/setup-node@v4`);
-    assert(!yml.includes("@v7"), `${name} must not reference nonexistent @v7 actions`);
+    assert(yml.includes("actions/checkout@v7"), `${name} must use actions/checkout@v7`);
+    assert(yml.includes("actions/setup-node@v7"), `${name} must use actions/setup-node@v7`);
   }
+  assert(e2eYml.includes("actions/cache@v6"), "e2e.yml must use actions/cache@v6");
+  assert(e2eYml.includes("actions/upload-artifact@v7"), "e2e.yml must use actions/upload-artifact@v7");
 
   // Playwright matrix efficiency: scoped browser downloads rather than installing all 3 per job
   assert(

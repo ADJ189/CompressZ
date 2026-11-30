@@ -5,7 +5,7 @@
   import { imagesToPdf } from "../lib/imagesToPdf";
   import { imagesToPdfOptions } from "../lib/options";
   import { runScheduled } from "../lib/resourceManager";
-  import { formatBytes } from "../lib/types";
+  import { formatBytes, type EngineWarning } from "../lib/types";
   import { toast } from "../toast";
   import { flip } from "svelte/animate";
   import { onDestroy } from "svelte";
@@ -15,17 +15,20 @@
     naturalCompare,
     type Recommendation,
   } from "../lib/recommendations";
-  import { smartAnalyze, sortByPredictedLabel } from "../lib/aiEngine";
+  import { smartAnalyze, sortByPredictedLabel, getAiRuntimeInfo } from "../lib/aiEngine";
   import { getSettings, resolvedAiModelTier } from "../lib/settings";
+  import WarningBanner from "../components/WarningBanner.svelte";
 
   let imagesToPdfState = $state<ImagesToPdfState>(imagesToPdfStore.get());
   let isConverting = $state(false);
   let isAiSorting = $state(false);
   let aiEnabled = $state(getSettings().ai?.enabled ?? true);
+  let aiWarnings = $state<EngineWarning[]>([]);
   let convertedBlob = $state<Blob | null>(null);
   let dismissTrigger = $state(0);
   let draggedIndex = $state<number | null>(null);
   let inputRevision = 0;
+  let aiSortRevision = 0;
 
   // Thumbnail cache for files
   const thumbnailUrls = new Map<File, string>();
@@ -191,13 +194,17 @@
     const settings = getSettings();
     if (!settings.ai?.enabled) return;
     isAiSorting = true;
+    const startSortRevision = aiSortRevision;
     toast("Organizing images with on-device AI…");
     try {
       const rawFiles = imagesToPdfState.files;
       const tier = resolvedAiModelTier(settings);
       const analyses = await smartAnalyze(rawFiles, tier);
+      if (aiSortRevision !== startSortRevision) return;
       const currentFiles = imagesToPdfState.files;
       if (currentFiles.length === 0) return;
+      const aiWarn = getAiRuntimeInfo()?.lastFallbackWarning;
+      aiWarnings = aiWarn ? [aiWarn] : [];
 
       const hasPredictions = analyses.some((a) => Boolean(a.tag?.label));
       if (!hasPredictions) {
@@ -213,7 +220,12 @@
       const remainingSorted = sortedFiles.filter((f) => currentSet.has(f));
       const newlyAdded = currentFiles.filter((f) => !rawFiles.includes(f));
       updateStore({ files: [...remainingSorted, ...newlyAdded] });
-      toast("Organized images by predicted content class", "success");
+      toast(
+        aiWarn
+          ? "Organized images using CPU/WASM fallback (WebGPU unavailable)"
+          : "Organized images by predicted content class",
+        aiWarn ? "warn" : "success",
+      );
     } catch (err) {
       console.warn("[imagesToPdf:aiSmartSort] fallback:", err);
       sortNatural();
@@ -304,6 +316,8 @@
       URL.revokeObjectURL(url);
     }
     thumbnailUrls.clear();
+    aiSortRevision++;
+    aiWarnings = [];
     updateStore({ files: [] });
     convertedBlob = null;
   }
@@ -402,6 +416,8 @@
     hasFiles={imagesToPdfState.files.length > 0}
     onFiles={handleFilesAdded}
   />
+
+  <WarningBanner warnings={aiWarnings} onDismiss={() => (aiWarnings = [])} />
 
   {#if imagesToPdfState.files.length > 0}
     <div class="cz-merge-queue">
@@ -627,7 +643,7 @@
   }
   .cz-merge-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
     gap: 0.85rem;
   }
   .cz-reorder-card {
@@ -803,5 +819,37 @@
   .cz-recommendation__actions {
     display: flex;
     gap: 0.5rem;
+  }
+  @media (max-width: 640px) {
+    .cz-tool-view {
+      padding: 1rem 0.85rem 2.5rem;
+      gap: 1.1rem;
+    }
+    .cz-tool-title {
+      font-size: 1.45rem;
+    }
+    .cz-tool-desc {
+      font-size: 0.86rem;
+    }
+    .cz-tool-settings-bar {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 0.85rem;
+      padding: 0.85rem;
+    }
+    .cz-setting-item {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 0.35rem;
+      width: 100%;
+    }
+    .cz-btn-group {
+      width: 100%;
+      flex-wrap: wrap;
+    }
+    .cz-btn-group .cz-btn {
+      flex: 1 1 80px;
+      min-height: 36px;
+    }
   }
 </style>

@@ -2,16 +2,21 @@ import {
   randomToken,
   type CompressOptions,
   type CompressResult,
+  type EngineWarning,
 } from "./types";
+import { toErrorMessage } from "./engineError";
+import { mergeWarnings } from "./warnings";
 import {
   getFFmpeg,
   ffExec,
-  ffFetch,
+  ffMountInput,
   ffHasMT,
   ffJob,
   setProgressHandler,
 } from "./ffmpeg";
+import { acquireWakeLock } from "./wakeLock";
 import { get2D } from "./gpu";
+import { resolveExecutionProfile } from "./settings";
 import { buildFfmpegScaleFilter, getVideoMeta, planVideoSize } from "./videoMeta";
 import { videoViaWebCodecs } from "./webcodecsVideo";
 
@@ -20,32 +25,60 @@ export async function compressVideo(
   options: CompressOptions,
   onProgress?: (pct: number) => void,
 ): Promise<CompressResult> {
-  // Fast path: browser-native WebCodecs encode/decode muxed by Mediabunny.
-  // It only runs for simple, verified codec configurations; every other
-  // request — and every failed probe — falls through to FFmpeg.wasm below.
+  const warnings: EngineWarning[] = [];
+  const releaseWake = await acquireWakeLock();
   try {
-    const native = await videoViaWebCodecs(file, options, onProgress);
-    if (native) return native;
-  } catch (e) {
-    console.warn(
-      "[video] WebCodecs/Mediabunny route failed, falling back to FFmpeg:",
-      e,
-    );
-  }
+    // Fast path: browser-native WebCodecs encode/decode muxed by Mediabunny.
+    // It only runs for simple, verified codec configurations; every other
+    // request — and every failed probe — falls through to FFmpeg.wasm below.
+    try {
+      const native = await videoViaWebCodecs(file, options, onProgress);
+      if (native) return native;
+    } catch (e) {
+      console.warn(
+        "[video] WebCodecs/Mediabunny route failed, falling back to FFmpeg:",
+        e,
+      );
+      warnings.push({
+        code: "webcodecs-fallback",
+        engine: "video",
+        severity: "info",
+        message: "WebCodecs encoding failed; fell back to FFmpeg.wasm.",
+        detail: toErrorMessage(e, "WebCodecs error"),
+      });
+    }
 
-  // Compatibility path: FFmpeg.wasm — filters, 10-bit, multi-track audio,
-  // subtitle passthrough, two-pass and every codec the browser can't encode.
-  try {
-    return await ffJob(() => videoViaFFmpeg(file, options, onProgress));
-  } catch (e) {
-    console.warn("[video] FFmpeg failed, falling back to MediaRecorder:", e);
+    // Compatibility path: FFmpeg.wasm — filters, 10-bit, multi-track audio,
+    // subtitle passthrough, two-pass and every codec the browser can't encode.
+    try {
+      const ffRes = await ffJob(() => videoViaFFmpeg(file, options, onProgress));
+      const merged = mergeWarnings(ffRes.warnings, warnings);
+      return merged ? { ...ffRes, warnings: merged } : ffRes;
+    } catch (e) {
+      console.warn("[video] FFmpeg failed, falling back to MediaRecorder:", e);
+      const ffDetail = toErrorMessage(e, "FFmpeg error");
+      const mrRes = await videoViaMediaRecorder(file, options, onProgress);
+      const requestedCodec = (options.videoCodec ?? "h264").toUpperCase();
+      const requestedContainer =
+        options.subtitleMode === "all" || options.audioTrackMode === "all"
+          ? "mkv"
+          : options.videoCodec === "vp8" || options.videoCodec === "vp9"
+            ? "webm"
+            : "mp4";
+      const actualMime = mrRes.blob.type || "video/webm";
+      warnings.push({
+        code: "ffmpeg-mediarecorder-fallback",
+        engine: "video",
+        severity: "warn",
+        message: `FFmpeg failed; recorded via MediaRecorder as ${actualMime} instead of requested ${requestedCodec} (.${requestedContainer}).`,
+        detail: ffDetail,
+      });
+      const merged = mergeWarnings(mrRes.warnings, warnings);
+      return merged ? { ...mrRes, warnings: merged } : mrRes;
+    }
+  } finally {
+    await releaseWake();
   }
-
-  // Last resort: MediaRecorder — browser-native recording of a canvas + the
-  // source video's audio track. Produces a valid container on every browser
-  // that still supports MediaRecorder, but cannot honour codec/container
-  // choices beyond what the recorder supports.
-  return videoViaMediaRecorder(file, options, onProgress);
 }
 
 // Counts audio streams in a file already written into ffmpeg's virtual FS,
@@ -86,10 +119,9 @@ async function videoViaFFmpeg(
     onProgress?.(4 + Math.round(progress * 88)),
   );
 
-  const ext = file.name.match(/\.[^.]+$/)?.[0] ?? ".mp4";
-  const inN = `vin${ext}`;
-
-  await ff.writeFile(inN, await ffFetch(file));
+  const mounted = await ffMountInput(ff, file, "vin");
+  const inN = mounted.inputPath;
+  try {
 
   const codec = opts.videoCodec ?? "h264";
   const audioTrackMode = opts.audioTrackMode ?? "first";
@@ -274,7 +306,6 @@ async function videoViaFFmpeg(
   await ffExec(ff, finalArgs, "compress the video");
 
   const data = await ff.readFile(outN);
-  await ff.deleteFile(inN).catch(() => {});
   await ff.deleteFile(outN).catch(() => {});
   if (twoPass) {
     await ff.deleteFile(`${passPrefix}-0.log`).catch(() => {});
@@ -301,6 +332,9 @@ async function videoViaFFmpeg(
     height: planned.height,
     duration: meta.duration,
   };
+  } finally {
+    await mounted.cleanup();
+  }
 }
 
 // ── MediaRecorder ─────────────────────────────────────────────
@@ -332,21 +366,14 @@ async function videoViaMediaRecorder(
   const w = size.width;
   const h = size.height;
 
-  const ua = navigator.userAgent;
-  const isSafari = /^((?!chrome|android).)*safari/i.test(ua);
-  const isFirefox = ua.includes("Firefox/");
-  const types = isSafari
-    ? ["video/mp4", "video/webm;codecs=vp9", "video/webm"]
-    : isFirefox
-      ? ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"]
-      : [
-          "video/webm;codecs=vp9",
-          "video/webm;codecs=vp8",
-          "video/webm",
-          "video/mp4",
-        ];
+  if (typeof MediaRecorder === "undefined") {
+    throw new Error("MediaRecorder is not supported in this browser");
+  }
+  const profile = resolveExecutionProfile().browserProfile;
   const mimeType =
-    types.find((t) => MediaRecorder.isTypeSupported(t)) ?? "video/webm";
+    profile.media.mediaRecorderMimeOrder.find((t) =>
+      MediaRecorder.isTypeSupported(t),
+    ) ?? "video/webm";
 
   const url = URL.createObjectURL(file);
   let urlRevoked = false;
@@ -411,10 +438,17 @@ async function videoViaMediaRecorder(
   try {
     videoStream = canvas.captureStream(opts.fps ?? 30);
 
-    // Try to get audio tracks from the hidden video element
+    // Try to get audio tracks from the hidden video element (including Firefox mozCaptureStream)
     combinedStream = videoStream;
     try {
-      const vidStream = (vid as any).captureStream?.() ?? null;
+      const streamable = vid as HTMLVideoElement & {
+        captureStream?: () => MediaStream;
+        mozCaptureStream?: () => MediaStream;
+      };
+      const vidStream =
+        streamable.captureStream?.() ??
+        streamable.mozCaptureStream?.() ??
+        null;
       const audioTracks = vidStream?.getAudioTracks() ?? [];
       if (audioTracks.length > 0) {
         combinedStream = new MediaStream([

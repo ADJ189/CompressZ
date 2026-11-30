@@ -2,7 +2,7 @@
   import FileDropzone from "../components/FileDropzone.svelte";
   import HubHeader, { type HubToolItem } from "../components/HubHeader.svelte";
   import { navigate } from "../router";
-  import { convertVideo, type VideoContainer } from "../lib/convertMedia";
+  import { convertVideo, VIDEO_CODECS_BY_CONTAINER, type VideoContainer } from "../lib/convertMedia";
   import { compressAudio } from "../lib/compressAudio";
   import { compressImage } from "../lib/compressImage";
   import { pdfToImages } from "../lib/convertPdf";
@@ -31,7 +31,8 @@
   import { formatBytes, outputFilename } from "../lib/types";
   import MacIcon from "../components/MacIcon.svelte";
   import ToolGrid, { type ToolItem } from "../components/ToolGrid.svelte";
-  import type { AudioFormat, ImageFormat } from "../lib/types";
+  import WarningBanner from "../components/WarningBanner.svelte";
+  import type { AudioFormat, EngineWarning, ImageFormat, VideoCodec } from "../lib/types";
   import { toast } from "../toast";
   import { getPlatformInfo } from "../lib/platform";
   import { onMount } from "svelte";
@@ -252,10 +253,42 @@
   let selectedFiles = $state<File[]>([]);
   let targetFormat = $state<string>("mp4");
   let isConverting = $state(false);
-  let convertedResults = $state<Array<{ fileId: string; name: string; blob: Blob }>>([]);
+  let convertedResults = $state<
+    Array<{
+      fileId: string;
+      name: string;
+      blob: Blob;
+      format?: string;
+      warnings?: EngineWarning[];
+    }>
+  >([]);
+  const batchWarnings = $derived(convertedResults.flatMap((r) => r.warnings ?? []));
   let selectedEngine = $state<"web-native" | "libreoffice">("web-native");
 
   // macOS Inspector Advanced State
+  let videoCodec = $state<VideoCodec>("h264");
+  const VIDEO_CODEC_LABELS: Record<VideoCodec, string> = {
+    h264: "H.264 (Universal)",
+    av1: "AV1 (AOMedia Next-Gen)",
+    h265: "H.265 / HEVC",
+    vp9: "VP9 (WebM)",
+    vp8: "VP8 (WebM)",
+  };
+  const availableVideoCodecs = $derived(
+    activeCat === "video"
+      ? (VIDEO_CODECS_BY_CONTAINER[targetFormat as VideoContainer] ?? [])
+      : [],
+  );
+
+  $effect(() => {
+    if (
+      activeCat === "video" &&
+      availableVideoCodecs.length > 0 &&
+      !availableVideoCodecs.includes(videoCodec)
+    ) {
+      videoCodec = availableVideoCodecs[0];
+    }
+  });
   let videoCrf = $state<number>(18);
   let videoResolution = $state<"original" | "1080p" | "720p" | "480p">("original");
   let videoFps = $state<number>(0);
@@ -648,6 +681,16 @@
     const cat = activeCat;
     const target = targetFormat;
     const filesToConvert = [...selectedFiles];
+    const videoSettingsSnapshot = {
+      codec: videoCodec,
+      crf: videoCrf,
+      resolution: videoResolution,
+      fps: videoFps,
+      muteAudio,
+      fastStart,
+      stripMetadata,
+      audioBitrate,
+    };
     isConverting = true;
     convertedResults = [];
 
@@ -695,22 +738,16 @@
         try {
           let blob: Blob | null = null;
           let suffix = "";
+          let formatNote: string | undefined;
+          let itemWarnings: EngineWarning[] | undefined;
 
           if (cat === "video") {
             const res = await runScheduled(
               { kind: "video", label: file.name, bytes: file.size },
-              () =>
-                convertVideo(file, target as VideoContainer, {
-                  crf: videoCrf,
-                  resolution: videoResolution,
-                  fps: videoFps,
-                  muteAudio,
-                  fastStart,
-                  stripMetadata,
-                  audioBitrate,
-                }),
+              () => convertVideo(file, target as VideoContainer, { ...videoSettingsSnapshot }),
             );
             blob = res.blob;
+            formatNote = res.format;
           } else if (cat === "audio") {
             const kbps = Number(audioBitrate.replace(/k$/i, ""));
             const res = await runScheduled(
@@ -725,6 +762,8 @@
                 ),
             );
             blob = res.blob;
+            formatNote = res.format;
+            itemWarnings = res.warnings;
           } else if (cat === "image") {
             const mime: ImageFormat =
               target === "jpeg"
@@ -740,6 +779,8 @@
                 compressImage(file, imageOptions({ quality: convertQuality, format: mime })),
             );
             blob = res.blob;
+            formatNote = res.format;
+            itemWarnings = res.warnings;
           } else if (cat === "pdf2office") {
             if (selectedEngine === "libreoffice" && isLibreOfficeAvailable()) {
               const bytes = new Uint8Array(await file.arrayBuffer());
@@ -788,6 +829,7 @@
             );
             blob = res.blob;
             suffix = "-images";
+            itemWarnings = res.warnings;
           } else if (cat === "docx") {
             if (target === "pdf") {
               if (selectedEngine === "libreoffice" && isLibreOfficeAvailable()) {
@@ -885,6 +927,8 @@
                   fallbackExt: target === "jpeg" ? "jpg" : target,
                 }),
                 blob,
+                ...(formatNote ? { format: formatNote } : {}),
+                ...(itemWarnings && itemWarnings.length > 0 ? { warnings: itemWarnings } : {}),
               },
             ];
           }
@@ -899,7 +943,14 @@
       }
 
       if (currentGen === conversionGeneration && convertedResults.length > 0) {
-        toast("Conversion completed", "success");
+        const hasFallbackWarnings = convertedResults.some(
+          (r) => r.warnings && r.warnings.length > 0,
+        );
+        if (hasFallbackWarnings) {
+          toast("Completed with codec/engine fallbacks — check warnings", "warn");
+        } else {
+          toast("Conversion completed", "success");
+        }
       }
     } finally {
       if (currentGen === conversionGeneration) {
@@ -1310,6 +1361,23 @@
             >
               {isConverting ? "Converting…" : "Convert All"}
             </button>
+            {#if convertedResults.length > 0 && !isConverting}
+              <button
+                type="button"
+                class="cz-btn-download-all cz-btn-sm"
+                onclick={() =>
+                  downloadBatch(
+                    convertedResults.map((r) => ({ name: r.name, blob: r.blob })),
+                    "converted-files.zip",
+                  )
+                }
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>
+                </svg>
+                <span>{convertedResults.length >= 2 ? "Download All (.zip)" : "Download"}</span>
+              </button>
+            {/if}
             <button
               type="button"
               class="cz-btn cz-btn-ghost cz-btn-sm"
@@ -1321,6 +1389,8 @@
           </div>
         </div>
 
+        <WarningBanner warnings={batchWarnings} title="Conversion notices & fallbacks" />
+
         <div id="file-list" class="cz-inset-table">
           {#each selectedFiles as file, idx}
             {@const fileId = getFileId(file)}
@@ -1331,6 +1401,24 @@
                 <div class="cz-card-meta">
                   <span class="cz-inset-row-name" title={file.name}>{file.name}</span>
                   <span class="cz-inset-row-meta">{formatBytes(file.size)}</span>
+                  {#if res?.format}
+                    <span class="cz-card-format-note">{res.format}</span>
+                  {/if}
+                  {#if res?.warnings && res.warnings.length > 0}
+                    <div class="cz-card-warn-box" role="status">
+                      {#each res.warnings as w, wi (`${w.code}:${wi}`)}
+                        <div>
+                          <span>{w.message}</span>
+                          {#if w.detail}
+                            <details class="cz-card-warn-details">
+                              <summary>Details</summary>
+                              <pre>{w.detail}</pre>
+                            </details>
+                          {/if}
+                        </div>
+                      {/each}
+                    </div>
+                  {/if}
                 </div>
               </div>
 
@@ -1338,10 +1426,18 @@
                 {#if isConverting}
                   <div class="cz-status-pill is-busy">Converting...</div>
                 {:else if res}
-                  <div class="cz-status-pill is-done">
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
-                      <polyline points="20 6 9 17 4 12"/>
-                    </svg>
+                  <div class="cz-status-pill {res.warnings && res.warnings.length > 0 ? 'is-warn' : 'is-done'}">
+                    {#if res.warnings && res.warnings.length > 0}
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+                        <line x1="12" y1="9" x2="12" y2="13" />
+                        <line x1="12" y1="17" x2="12.01" y2="17" />
+                      </svg>
+                    {:else}
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <polyline points="20 6 9 17 4 12"/>
+                      </svg>
+                    {/if}
                     <span>{formatBytes(res.blob.size)}</span>
                   </div>
                   <button
@@ -1376,7 +1472,7 @@
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>
               </svg>
-              <span>Download All</span>
+              <span>{convertedResults.length >= 2 ? "Download All (.zip)" : "Download"}</span>
             </button>
           </div>
         {/if}
@@ -1399,6 +1495,26 @@
 
       {#if activeCat === "video"}
         <div class="cz-mac-inspector-group">
+          <div class="cz-mac-prop-row">
+            <span class="cz-mac-prop-label">
+              <span class="cz-sf-icon"><MacIcon name="video" size={13} /></span> Codec
+            </span>
+            <select
+              class="cz-select-pill"
+              bind:value={videoCodec}
+              aria-label="Video codec"
+              disabled={availableVideoCodecs.length === 0}
+            >
+              {#if availableVideoCodecs.length === 0}
+                <option value={videoCodec}>Not applicable ({targetFormat.toUpperCase()})</option>
+              {:else}
+                {#each availableVideoCodecs as codec (codec)}
+                  <option value={codec}>{VIDEO_CODEC_LABELS[codec]}</option>
+                {/each}
+              {/if}
+            </select>
+          </div>
+
           <div class="cz-mac-prop-row">
             <span class="cz-mac-prop-label">
               <span class="cz-sf-icon"><MacIcon name="sliders" size={13} /></span> Quality (CRF)
@@ -1793,13 +1909,13 @@
   }
 
   .cz-active-target-badge {
-    padding: 0.15rem 0.5rem;
-    font-size: 0.72rem;
-    font-weight: 700;
-    border-radius: 100px;
+    padding: 0.16rem 0.52rem;
+    font-size: 0.7rem;
+    font-weight: 600;
+    border-radius: 6px;
     background: var(--accent-soft, rgba(16, 185, 129, 0.1));
-    color: var(--accent);
-    border: 1px solid var(--green-border, rgba(16, 185, 129, 0.24));
+    color: var(--accent-ink, var(--accent));
+    border: 1px solid color-mix(in oklab, var(--accent) 24%, transparent);
   }
   .cz-card-side {
     display: flex;
@@ -2261,7 +2377,7 @@
   }
   .cz-drawer-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
     gap: 1.25rem;
     align-items: center;
   }
@@ -2385,23 +2501,78 @@
   @media (max-width: 960px) {
     .cz-apple-workbench {
       grid-template-columns: minmax(0, 1fr);
-      padding: 1.25rem 1rem 3.5rem;
+      padding: 1rem 0.85rem 2.5rem;
     }
   }
 
   @media (max-width: 768px) {
+    .cz-convert-landing {
+      gap: 1.25rem;
+    }
+    .cz-convert-landing-title {
+      font-size: 1.4rem;
+    }
+    .cz-cat-segmented {
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+      scrollbar-width: none;
+      width: 100%;
+    }
+    .cz-cat-segmented::-webkit-scrollbar {
+      display: none;
+    }
+    .cz-cat-segmented .cz-segmented-item {
+      flex: 0 0 auto;
+      min-height: 36px;
+    }
+    .cz-convert-active-box {
+      padding: 0.85rem;
+      border-radius: var(--r-lg, 18px);
+    }
     .cz-convert-active-header {
       flex-direction: column;
       align-items: stretch;
       gap: 0.75rem;
+      padding: 0.75rem;
+    }
+    .cz-suite-target-desc {
+      white-space: normal;
+      line-height: 1.35;
     }
     .cz-options-pill-bar {
       width: 100%;
       box-sizing: border-box;
-      padding: 0.5rem 0.75rem;
+      padding: 0.55rem 0.7rem;
     }
     .cz-opt-group {
       width: 100%;
+      flex-direction: column;
+      align-items: stretch;
+    }
+    .cz-options-pill-bar .cz-segmented-track {
+      width: 100%;
+      display: flex;
+      flex-wrap: wrap;
+      border-radius: var(--r-sm);
+    }
+    .cz-options-pill-bar .cz-segmented-item {
+      flex: 1 1 110px;
+      min-height: 36px;
+      justify-content: center;
+      text-align: center;
+      white-space: normal;
+      line-height: 1.2;
+    }
+    .cz-advanced-drawer-toggle {
+      flex-wrap: wrap;
+      gap: 0.35rem;
+      padding: 0.7rem 0.85rem;
+    }
+    .cz-drawer-summary {
+      order: 3;
+      flex-basis: 100%;
+      font-size: 0.72rem;
     }
   }
 </style>

@@ -9,6 +9,7 @@
 import { entryError } from "../lib/engineError";
   import { uid, type FileEntry, outputFilename } from "../lib/types";
   import { downloadBatch } from "../lib/batchDownload";
+  import CompressHubHeader from "../components/CompressHubHeader.svelte";
   import { toast } from "../toast";
 
   let gifState = $state<GifState>(gifStore.get());
@@ -57,8 +58,8 @@ import { entryError } from "../lib/engineError";
     return unsub;
   });
 
-  async function compressSingle(entry: FileEntry) {
-    if (entry.status === "compressing") return;
+  async function compressSingle(entry: FileEntry, notify = true): Promise<boolean> {
+    if (entry.status === "compressing") return false;
 
     gifStore.update((curr) => ({
       ...curr,
@@ -88,7 +89,8 @@ import { entryError } from "../lib/engineError";
             : f,
         ),
       }));
-      toast(`Compressed ${entry.name}`, "success");
+      if (notify) toast(`Compressed ${entry.name}`, "success");
+      return true;
     } catch (err) {
       console.error("[gifCompress] error:", err);
       const failure = entryError(err, "GIF compression failed");
@@ -105,20 +107,33 @@ import { entryError } from "../lib/engineError";
             : f,
         ),
       }));
-      toast(`${entry.name}: ${failure.error}`, "error", undefined, {
-        log: failure.errorLog,
-      });
+      if (notify) {
+        toast(`${entry.name}: ${failure.error}`, "error", undefined, {
+          log: failure.errorLog,
+        });
+      }
+      return false;
     }
   }
 
   async function handleCompressAll() {
     isBusy = true;
+    let ok = 0;
+    let fail = 0;
     try {
       const idleEntries = gifStore
         .get()
         .files.filter((f) => f.status === "idle" || f.status === "error");
       for (const entry of idleEntries) {
-        await compressSingle(entry);
+        if (await compressSingle(entry, false)) ok++;
+        else fail++;
+      }
+      if (ok > 0 && fail === 0) {
+        toast(`Compressed ${ok} ${ok === 1 ? "GIF" : "GIFs"}`, "success");
+      } else if (ok > 0 && fail > 0) {
+        toast(`Compressed ${ok} ${ok === 1 ? "GIF" : "GIFs"} (${fail} failed)`, "warn");
+      } else if (fail > 0) {
+        toast(`${fail} ${fail === 1 ? "GIF" : "GIFs"} failed to compress`, "error");
       }
     } finally {
       isBusy = false;
@@ -160,12 +175,12 @@ import { entryError } from "../lib/engineError";
 </script>
 
 <div class="tool-wrap cz-tool-view">
-  <div class="cz-tool-header">
-    <h1 class="cz-tool-title">GIF Optimizer</h1>
-    <p class="cz-tool-desc">
-      Compress animated GIFs using FFmpeg two-pass palettegen/paletteuse optimization or convert to WebM video.
-    </p>
-  </div>
+  <CompressHubHeader
+    activeRoute="compress/gif"
+    title="GIF Optimizer"
+    description="Compress animated GIFs using FFmpeg two-pass palettegen/paletteuse optimization or convert to WebM video."
+    icon="gif"
+  />
 
   <div class="cz-tool-settings-bar">
     <div class="cz-setting-item">
@@ -252,22 +267,6 @@ import { entryError } from "../lib/engineError";
     flex-direction: column;
     gap: 1.5rem;
   }
-  .cz-tool-header {
-    display: flex;
-    flex-direction: column;
-    gap: 0.35rem;
-  }
-  .cz-tool-title {
-    font-family: var(--display);
-    font-size: 1.85rem;
-    font-weight: 800;
-    color: var(--text);
-  }
-  .cz-tool-desc {
-    font-size: 0.95rem;
-    color: var(--text-3);
-    max-width: 65ch;
-  }
   .cz-tool-settings-bar {
     display: flex;
     flex-wrap: wrap;
@@ -290,5 +289,52 @@ import { entryError } from "../lib/engineError";
   }
   .cz-range {
     width: 110px;
+  }
+  .cz-select {
+    padding: 0.42rem 0.75rem;
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    background: var(--surface2);
+    color: var(--text);
+    font-size: 0.84rem;
+    max-width: 100%;
+  }
+  @media (max-width: 640px) {
+    .cz-tool-view {
+      padding: 1rem 0.85rem 2.5rem;
+      gap: 1.1rem;
+    }
+    .cz-tool-settings-bar {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 0.85rem;
+      padding: 0.85rem;
+    }
+    .cz-setting-item {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 0.35rem;
+      width: 100%;
+    }
+    .cz-range,
+    .cz-select {
+      width: 100%;
+      max-width: 100%;
+      min-width: 0;
+    }
+    .cz-select {
+      min-height: 40px;
+      font-size: 16px;
+    }
+    .seg {
+      width: 100%;
+      display: flex;
+      flex-wrap: wrap;
+      border-radius: var(--r-sm);
+    }
+    .seg button {
+      flex: 1 1 110px;
+      min-height: 36px;
+    }
   }
 </style>
