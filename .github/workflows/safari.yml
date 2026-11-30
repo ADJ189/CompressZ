@@ -142,6 +142,14 @@ jobs:
             --webdriver=http://127.0.0.1:4444 \
             --screenshot-dir=test-results/safari
 
+      - name: Print safaridriver log on failure
+        if: failure()
+        run: |
+          if [ -f safaridriver.log ]; then
+            echo "=== safaridriver.log (tail) ==="
+            tail -n 80 safaridriver.log || true
+          fi
+
       - name: Stop safaridriver
         if: always()
         run: |
@@ -216,10 +224,11 @@ jobs:
           npm install --prefix "$HOME/.appium-ci" --no-save appium
           APPIUM_HOME="$HOME/.appium" "$HOME/.appium-ci/node_modules/.bin/appium" driver install xcuitest
 
-      - name: Start Appium server
+      - name: Clean stale WDA DerivedData & start Appium server
         run: |
+          rm -rf "$HOME/Library/Developer/Xcode/DerivedData/WebDriverAgent-"* /tmp/wda_derived_data
           APPIUM_HOME="$HOME/.appium" "$HOME/.appium-ci/node_modules/.bin/appium" \
-            --port 4723 --log-level warn > appium.log 2>&1 &
+            --port 4723 --log-level info > appium.log 2>&1 &
           echo "APPIUM_PID=$!" >> "$GITHUB_ENV"
 
       - name: Run iPhone & iPad Simulator Safari tests
@@ -252,22 +261,26 @@ jobs:
             TARGETS="tablet"
           fi
 
-          find_udid() {
+          find_sim() {
             local prefix="$1"
             xcrun simctl list devices available -j | python3 -c "
-          import json, sys
+          import json, re, sys
           data = json.load(sys.stdin)['devices']
           matches = []
           for runtime, devs in data.items():
-              if 'iOS' not in runtime:
+              m = re.search(r'iOS-(\d+(?:-\d+)*)', runtime)
+              if not m:
                   continue
+              ios_ver = m.group(1).replace('-', '.')
+              ver_tuple = tuple(int(x) for x in ios_ver.split('.'))
               for d in devs:
                   if d.get('isAvailable') and d.get('name', '').startswith('$prefix'):
-                      matches.append((runtime, d['name'], d['udid']))
+                      matches.append((ver_tuple, d['name'], d['udid'], ios_ver))
           if not matches:
               sys.exit(1)
           matches.sort(reverse=True)
-          print(matches[0][2])
+          _, name, udid, ios_ver = matches[0]
+          print(f'{udid}|{name}|{ios_ver}')
           "
           }
 
@@ -277,8 +290,8 @@ jobs:
             else
               PREFIX="iPad"
             fi
-            UDID=$(find_udid "$PREFIX")
-            echo "::group::Simulator $TARGET ($PREFIX -> $UDID)"
+            IFS='|' read -r UDID SIM_NAME SIM_VER <<< "$(find_sim "$PREFIX")"
+            echo "Simulator $TARGET: $SIM_NAME (iOS $SIM_VER) -> $UDID"
             xcrun simctl boot "$UDID" || true
             xcrun simctl bootstatus "$UDID" -b
 
@@ -290,14 +303,17 @@ jobs:
               --dist=dist \
               --webdriver=http://127.0.0.1:4723 \
               --udid="$UDID" \
+              --device-name="$SIM_NAME" \
+              --platform-version="$SIM_VER" \
               --screenshot-dir=test-results/safari || STATUS=$?
 
             if [ "$STATUS" -ne 0 ]; then
               xcrun simctl io "$UDID" screenshot "test-results/safari/os-fallback-${TARGET}.png" || true
             fi
             xcrun simctl shutdown "$UDID" || true
-            echo "::endgroup::"
             if [ "$STATUS" -ne 0 ]; then
+              echo "=== appium.log (tail 120) ==="
+              tail -n 120 appium.log || true
               exit "$STATUS"
             fi
           done
