@@ -356,6 +356,8 @@ async function runSafariPlatformAudit(ctx) {
     }
 
     let canvas2d = false;
+    let getImageDataOk = false;
+    let pngDataUrlOk = false;
     let webpCanvasEncode = false;
     let jpegDataUrlPrefix = null;
     let jpegToBlobOk = false;
@@ -369,7 +371,14 @@ async function runSafariPlatformAudit(ctx) {
       if (ctx) {
         ctx.fillStyle = "#0b6e4f";
         ctx.fillRect(0, 0, 16, 16);
+        try {
+          const px = ctx.getImageData(0, 0, 4, 4).data;
+          getImageDataOk = px[1] > 50 && px[3] === 255;
+        } catch {
+          getImageDataOk = false;
+        }
       }
+      pngDataUrlOk = c.toDataURL("image/png").startsWith("data:image/png");
       webpCanvasEncode = c.toDataURL("image/webp").startsWith("data:image/webp");
       jpegDataUrlPrefix = c.toDataURL("image/jpeg", 0.9).slice(0, 32);
       const jBlob = await new Promise((r) => c.toBlob((b) => r(b), "image/jpeg", 0.9));
@@ -418,6 +427,8 @@ async function runSafariPlatformAudit(ctx) {
       deviceForm: html.dataset.deviceForm,
       crossOriginIsolated: Boolean(window.crossOriginIsolated),
       canvas2d,
+      getImageDataOk,
+      pngDataUrlOk,
       jpegDataUrlPrefix,
       jpegToBlobOk,
       offscreenJpegBlobOk,
@@ -437,7 +448,7 @@ async function runSafariPlatformAudit(ctx) {
 
   writeFileSync(join(screenshotDir, `capabilities-${target}.json`), JSON.stringify(caps, null, 2));
   console.log(
-    `[safari:${target}] profile=${caps.browserProfile} engine=${caps.browserEngine} form=${caps.deviceForm} viewport=${caps.innerWidth}x${caps.innerHeight} canvas2d=${caps.canvas2d} jpegBlob=${caps.jpegToBlobOk} offscreenJpeg=${caps.offscreenJpegBlobOk} webp=${caps.webpCanvasEncode} webgl2=${caps.webgl2} webcodecs=${caps.webCodecs} simd=${caps.wasmSimd}`,
+    `[safari:${target}] profile=${caps.browserProfile} engine=${caps.browserEngine} form=${caps.deviceForm} viewport=${caps.innerWidth}x${caps.innerHeight} canvas2d=${caps.canvas2d} imgData=${caps.getImageDataOk} png=${caps.pngDataUrlOk} jpegBlob=${caps.jpegToBlobOk} offscreenJpeg=${caps.offscreenJpegBlobOk} webp=${caps.webpCanvasEncode} webgl2=${caps.webgl2} gpu=${caps.gpuRenderer} webcodecs=${caps.webCodecs} simd=${caps.wasmSimd}`,
   );
 
   const expectedProfile = target === "desktop" ? "webkit-desktop" : "webkit-mobile";
