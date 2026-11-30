@@ -88,8 +88,15 @@ plus iPhone/iPad Simulators via `xcrun simctl` + Appium XCUITest), trigger
 `.github/workflows/safari.yml` manually via **Actions → Safari (macOS & iOS)**
 or include `[safari]` in a commit message (`[safari-desktop]`, `[safari-mobile]`,
 `[safari-tablet]`, `[safari-quick]`, `[safari-media]`). Hosted CI builds `dist/`
+<<<<<<< Updated upstream
 once on `ubuntu-latest` and runs all requested Safari targets sequentially on a
 single pinned `macos-15` runner to avoid macOS queue contention. Only the hosted CI
+=======
+once on `ubuntu-latest` and runs all requested Safari targets sequentially on
+Apple Silicon runners in descending order (`macos-latest` → `macos-26` →
+`macos-15`, no Intel runners), automatically falling back to `macos-15` if the
+primary runner fails acquisition before starting. Only the hosted CI
+>>>>>>> Stashed changes
 workflow starts `safaridriver` automatically; for local Mac desktop runs, enable
 Safari WebDriver once with `safaridriver --enable`, start
 `safaridriver --port 4444` in a separate terminal, and then run
