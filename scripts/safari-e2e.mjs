@@ -13,9 +13,10 @@
  */
 
 import { createServer } from "node:http";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { extname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { crc32 as zlibCrc32, deflateSync } from "node:zlib";
 import { runAllSafariSuites } from "./safari/suites.mjs";
 
@@ -128,7 +129,54 @@ function buildStaticRouteMap(rootDir) {
   return routes;
 }
 
-export async function startDistServer(distDir, port, repoRoot = process.cwd()) {
+const HOOKS_PATH = "/__cz_test_hooks.js";
+
+/** Shared early-bootstrap hook script injected pre-startup and idempotently via WebDriver. */
+function getPageHooksSource() {
+  return `(function(){
+if(window.__czHooksInstalled)return;
+window.__czHooksInstalled=true;
+window.__czErrors=window.__czErrors||[];
+window.addEventListener("error",function(e){window.__czErrors.push("error: "+(e.message||e.type));});
+window.addEventListener("unhandledrejection",function(e){var m=e.reason&&e.reason.message?e.reason.message:String(e.reason);window.__czErrors.push("unhandledrejection: "+m);});
+var blobMap=new Map();
+var origCreate=URL.createObjectURL.bind(URL);
+URL.createObjectURL=function(obj){var u=origCreate(obj);if(obj instanceof Blob)blobMap.set(u,obj);return u;};
+var origClick=HTMLAnchorElement.prototype.click;
+window.__czDownloads=window.__czDownloads||[];
+window.__czSuppressDownloadNav=true;
+HTMLAnchorElement.prototype.click=function(){
+if(this.hasAttribute("download")||this.download){
+var b=blobMap.get(this.href)||null;
+window.__czDownloads.push({filename:this.download||"",href:this.href,blob:b,size:b?b.size:0,type:b?b.type:""});
+if(window.__czSuppressDownloadNav)return;
+}
+return origClick.apply(this,arguments);
+};
+})();`;
+}
+
+function injectTestHooksBootstrap(html) {
+  if (html.includes(HOOKS_PATH)) return html;
+  const tag = `<script src="${HOOKS_PATH}"></script>`;
+  const scriptIdx = html.search(/<script\b/i);
+  if (scriptIdx >= 0) {
+    return `${html.slice(0, scriptIdx)}${tag}\n${html.slice(scriptIdx)}`;
+  }
+  const headCloseIdx = html.search(/<\/head>/i);
+  if (headCloseIdx >= 0) {
+    return `${html.slice(0, headCloseIdx)}${tag}\n${html.slice(headCloseIdx)}`;
+  }
+  return `${tag}\n${html}`;
+}
+
+function stripTrailingSlashes(val) {
+  let out = val;
+  while (out.endsWith("/")) out = out.slice(0, -1);
+  return out;
+}
+
+export async function startDistServer(distDir, port, repoRoot = process.cwd(), { injectHooks = true } = {}) {
   const root = resolve(distDir);
   const indexPath = join(root, "index.html");
   if (!existsSync(indexPath)) {
@@ -136,6 +184,7 @@ export async function startDistServer(distDir, port, repoRoot = process.cwd()) {
   }
   const routeMap = buildStaticRouteMap(root);
   const securityHeaders = loadSecurityHeaders(repoRoot);
+  const hooksBody = Buffer.from(getPageHooksSource(), "utf8");
 
   const server = createServer((req, res) => {
     const reqUrl = new URL(req.url || "/", `http://127.0.0.1:${port}`);
@@ -149,11 +198,25 @@ export async function startDistServer(distDir, port, repoRoot = process.cwd()) {
       return;
     }
 
+    if (injectHooks && reqPath === HOOKS_PATH) {
+      res.writeHead(200, {
+        ...securityHeaders,
+        "Content-Type": "text/javascript; charset=utf-8",
+        "Content-Length": String(hooksBody.length),
+        "Cache-Control": "no-store",
+      });
+      res.end(hooksBody);
+      return;
+    }
+
     // Lookup only against pre-indexed files under dist/ (prevents path traversal & fs oracle)
     const filePath = routeMap.get(reqPath) ?? indexPath;
     const ext = extname(filePath).toLowerCase();
     const mime = MIME_TYPES[ext] || "application/octet-stream";
-    const body = readFileSync(filePath);
+    const body =
+      injectHooks && ext === ".html"
+        ? Buffer.from(injectTestHooksBootstrap(readFileSync(filePath, "utf8")), "utf8")
+        : readFileSync(filePath);
     res.writeHead(200, {
       ...securityHeaders,
       "Content-Type": mime,
@@ -175,21 +238,117 @@ export async function startDistServer(distDir, port, repoRoot = process.cwd()) {
   };
 }
 
+/** Local pass-through HTTP proxy adding the same pre-startup bootstrap to external --url HTML responses. */
+export async function startExternalBootstrapProxy(upstreamUrlStr, port) {
+  const upstream = new URL(upstreamUrlStr);
+  if (upstream.protocol !== "http:" && upstream.protocol !== "https:") {
+    throw new Error(`Unsupported --url protocol "${upstream.protocol}". Expected http: or https:.`);
+  }
+  const hooksBody = Buffer.from(getPageHooksSource(), "utf8");
+
+  const server = createServer(async (req, res) => {
+    const rawPath = req.url || "/";
+    if (!rawPath.startsWith("/") || rawPath.startsWith("//")) {
+      res.writeHead(400);
+      res.end("Bad Request");
+      return;
+    }
+    const reqUrl = new URL(rawPath, "http://127.0.0.1");
+    if (reqUrl.pathname === HOOKS_PATH) {
+      res.writeHead(200, {
+        "Content-Type": "text/javascript; charset=utf-8",
+        "Cross-Origin-Resource-Policy": "same-origin",
+        "X-Content-Type-Options": "nosniff",
+        "Cache-Control": "no-store",
+        "Content-Length": String(hooksBody.length),
+      });
+      res.end(hooksBody);
+      return;
+    }
+
+    const targetUrl = new URL(rawPath, upstream.origin);
+    if (targetUrl.origin !== upstream.origin) {
+      res.writeHead(400);
+      res.end("Bad Request");
+      return;
+    }
+    try {
+      const method = req.method === "HEAD" ? "HEAD" : "GET";
+      const upRes = await fetch(targetUrl, {
+        method,
+        headers: {
+          accept: typeof req.headers.accept === "string" ? req.headers.accept : "*/*",
+          "accept-encoding": "identity",
+        },
+        redirect: "manual",
+        signal: AbortSignal.timeout(30_000),
+      });
+
+      const outHeaders = {};
+      const addrInfo = server.address();
+      const proxyPort = typeof addrInfo === "object" && addrInfo ? addrInfo.port : port;
+      const proxyOrigin = `http://127.0.0.1:${proxyPort}`;
+      for (const [k, v] of upRes.headers.entries()) {
+        const lower = k.toLowerCase();
+        if (
+          lower === "content-encoding" ||
+          lower === "content-length" ||
+          lower === "transfer-encoding" ||
+          lower === "strict-transport-security"
+        ) {
+          continue;
+        }
+        outHeaders[k] = lower === "location" && v.startsWith(upstream.origin) ? proxyOrigin + v.slice(upstream.origin.length) : v;
+      }
+
+      const contentType = (upRes.headers.get("content-type") || "").toLowerCase();
+      if (method === "HEAD") {
+        res.writeHead(upRes.status, outHeaders);
+        res.end();
+        return;
+      }
+      const rawBuf = Buffer.from(await upRes.arrayBuffer());
+      const body = contentType.includes("text/html")
+        ? Buffer.from(injectTestHooksBootstrap(rawBuf.toString("utf8")), "utf8")
+        : rawBuf;
+      outHeaders["content-length"] = String(body.length);
+      res.writeHead(upRes.status, outHeaders);
+      res.end(body);
+    } catch (err) {
+      res.writeHead(502);
+      res.end(`Upstream proxy error: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  });
+
+  await new Promise((resolveReady, rejectReady) => {
+    server.once("error", rejectReady);
+    server.listen(port, "127.0.0.1", () => resolveReady());
+  });
+  const addr = server.address();
+  const actualPort = typeof addr === "object" && addr ? addr.port : port;
+  const basePath = upstream.pathname === "/" ? "" : stripTrailingSlashes(upstream.pathname);
+  return {
+    url: `http://127.0.0.1:${actualPort}${basePath}`,
+    close: () => new Promise((res) => server.close(() => res())),
+  };
+}
+
 /** Minimal W3C WebDriver HTTP JSON client compatible with safaridriver & Appium. */
 export class WebDriverClient {
   constructor(baseUrl, target) {
-    let trimmed = baseUrl;
-    while (trimmed.endsWith("/")) trimmed = trimmed.slice(0, -1);
-    this.baseUrl = trimmed;
+    this.baseUrl = stripTrailingSlashes(baseUrl);
     this.target = target;
     this.sessionId = null;
+    this.capturedErrors = [];
+    this.hasLoadedPage = false;
   }
 
-  async req(method, path, body) {
+  async req(method, path, body, timeoutMs = 150_000) {
     const res = await fetch(`${this.baseUrl}${path}`, {
       method,
       headers: { "Content-Type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     const text = await res.text();
     let json = null;
@@ -209,13 +368,18 @@ export class WebDriverClient {
   async waitUntilReady(timeoutMs = 30_000) {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) break;
       try {
-        const res = await fetch(`${this.baseUrl}/status`);
+        const res = await fetch(`${this.baseUrl}/status`, {
+          signal: AbortSignal.timeout(Math.max(1, Math.min(2_500, remaining))),
+        });
         if (res.ok) return;
       } catch {
         // Retry until daemon is listening
       }
-      await new Promise((r) => setTimeout(r, 400));
+      const sleepMs = Math.min(400, Math.max(0, deadline - Date.now()));
+      if (sleepMs > 0) await new Promise((r) => setTimeout(r, sleepMs));
     }
     throw new Error(`WebDriver endpoint ${this.baseUrl} not ready within ${timeoutMs}ms`);
   }
@@ -255,9 +419,15 @@ export class WebDriverClient {
             "appium:webviewConnectTimeout": 60_000,
           };
 
-    const val = await this.req("POST", "/session", {
-      capabilities: { alwaysMatch },
-    });
+    const sessionTimeoutMs = this.target === "desktop" ? 60_000 : 300_000;
+    const val = await this.req(
+      "POST",
+      "/session",
+      {
+        capabilities: { alwaysMatch },
+      },
+      sessionTimeoutMs,
+    );
     this.sessionId = val.sessionId;
     if (!this.sessionId) {
       throw new Error(`WebDriver session creation returned no sessionId: ${JSON.stringify(val)}`);
@@ -276,7 +446,7 @@ export class WebDriverClient {
     if (!this.sessionId) return;
     const sid = this.sessionId;
     this.sessionId = null;
-    await this.req("DELETE", `/session/${sid}`).catch(() => {});
+    await this.req("DELETE", `/session/${sid}`, undefined, 10_000).catch(() => {});
   }
 
   async setWindowRect(width, height) {
@@ -292,18 +462,51 @@ export class WebDriverClient {
     return this.req("GET", `/session/${this.sessionId}/window/rect`);
   }
 
+  async harvestPageErrors(drain = true) {
+    if (!this.sessionId || !this.hasLoadedPage) return [...this.capturedErrors];
+    try {
+      const harvested = await this.execute((shouldDrain) => {
+        const route = `${location.pathname}${location.search}` || "/";
+        const raw = Array.isArray(window.__czErrors) ? window.__czErrors : [];
+        const tagged = raw.map((msg) => `[${route}] ${msg}`);
+        if (shouldDrain && Array.isArray(window.__czErrors)) {
+          window.__czErrors.length = 0;
+        }
+        return tagged;
+      }, drain);
+      if (Array.isArray(harvested) && harvested.length > 0) {
+        this.capturedErrors.push(...harvested);
+      }
+    } catch {
+      // Ignore if current page context is unavailable during transition
+    }
+    return [...this.capturedErrors];
+  }
+
   async goto(url) {
+    if (this.hasLoadedPage) {
+      await this.harvestPageErrors(true);
+    }
     await this.req("POST", `/session/${this.sessionId}/url`, { url });
+    this.hasLoadedPage = true;
     await this.installPageHooks();
   }
 
   async reload() {
+    if (this.hasLoadedPage) {
+      await this.harvestPageErrors(true);
+    }
     await this.req("POST", `/session/${this.sessionId}/refresh`, {});
+    this.hasLoadedPage = true;
     await this.installPageHooks();
   }
 
   async back() {
+    if (this.hasLoadedPage) {
+      await this.harvestPageErrors(true);
+    }
     await this.req("POST", `/session/${this.sessionId}/back`, {});
+    this.hasLoadedPage = true;
     await this.installPageHooks();
   }
 
@@ -343,50 +546,11 @@ export class WebDriverClient {
   }
 
   async installPageHooks() {
-    await this.execute(() => {
-      if (window.__czHooksInstalled) return;
-      window.__czHooksInstalled = true;
-      window.__czErrors = [];
-      window.addEventListener("error", (e) => {
-        window.__czErrors.push(`error: ${e.message || e.type}`);
-      });
-      window.addEventListener("unhandledrejection", (e) => {
-        const msg = e.reason && e.reason.message ? e.reason.message : String(e.reason);
-        window.__czErrors.push(`unhandledrejection: ${msg}`);
-      });
-
-      const blobMap = new Map();
-      const origCreateObjectURL = URL.createObjectURL.bind(URL);
-      URL.createObjectURL = (obj) => {
-        const url = origCreateObjectURL(obj);
-        if (obj instanceof Blob) blobMap.set(url, obj);
-        return url;
-      };
-
-      const origClick = HTMLAnchorElement.prototype.click;
-      window.__czDownloads = [];
-      window.__czSuppressDownloadNav = true;
-      HTMLAnchorElement.prototype.click = function (...args) {
-        if (this.hasAttribute("download") || this.download) {
-          const blob = blobMap.get(this.href) || null;
-          window.__czDownloads.push({
-            filename: this.download || "",
-            href: this.href,
-            blob,
-            size: blob ? blob.size : 0,
-            type: blob ? blob.type : "",
-          });
-          if (window.__czSuppressDownloadNav) {
-            return;
-          }
-        }
-        return origClick.apply(this, args);
-      };
-    });
+    await this.execute(getPageHooksSource());
   }
 
   async collectPageErrors() {
-    return (await this.execute(() => window.__czErrors || [])) || [];
+    return this.harvestPageErrors(true);
   }
 
   async clearDownloads() {
@@ -605,10 +769,16 @@ async function main() {
   const opts = parseArgs(process.argv.slice(2));
   const screenshotDir = resolve(opts.screenshotDir);
   mkdirSync(screenshotDir, { recursive: true });
+  const reportPath = join(screenshotDir, `report-${opts.target}.json`);
+  const failureShotPath = join(screenshotDir, `failure-${opts.target}.png`);
+  const finalShotPath = join(screenshotDir, `final-${opts.target}.png`);
+  rmSync(reportPath, { force: true });
+  rmSync(failureShotPath, { force: true });
+  rmSync(finalShotPath, { force: true });
 
   // Allow CI / local quick check of static server only via --serve-check
   if (process.argv.includes("--serve-check")) {
-    const srv = await startDistServer(opts.dist, opts.port);
+    const srv = await startDistServer(opts.dist, opts.port, process.cwd(), { injectHooks: false });
     try {
       const r = await fetch(`${srv.url}/`);
       const coop = r.headers.get("cross-origin-opener-policy");
@@ -624,9 +794,13 @@ async function main() {
   }
 
   let serverHandle = null;
-  let baseUrl = opts.url;
-  if (!baseUrl) {
-    serverHandle = await startDistServer(opts.dist, opts.port);
+  let baseUrl = "";
+  if (opts.url) {
+    serverHandle = await startExternalBootstrapProxy(opts.url, opts.port);
+    baseUrl = serverHandle.url;
+    console.log(`[safari-e2e] Proxying ${opts.url} with test bootstrap at ${baseUrl}`);
+  } else {
+    serverHandle = await startDistServer(opts.dist, opts.port, process.cwd(), { injectHooks: true });
     baseUrl = serverHandle.url;
     console.log(`[safari-e2e] Serving ${opts.dist} at ${baseUrl}`);
   }
@@ -655,7 +829,6 @@ async function main() {
       screenshotDir,
     });
 
-    const reportPath = join(screenshotDir, `report-${opts.target}.json`);
     writeFileSync(
       reportPath,
       JSON.stringify(
@@ -674,7 +847,7 @@ async function main() {
       `[safari-e2e] PASS (${summary.passed} checks in ${((Date.now() - startedAt) / 1000).toFixed(1)}s) -> ${reportPath}`,
     );
   } catch (err) {
-    await wd.screenshot(join(screenshotDir, `failure-${opts.target}.png`)).catch(() => {});
+    await wd.screenshot(failureShotPath).catch(() => {});
     throw err;
   } finally {
     await wd.deleteSession();
@@ -682,8 +855,9 @@ async function main() {
   }
 }
 
-const isEntrypoint =
-  process.argv[1] && resolve(process.argv[1]) === resolve(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"));
+const isEntrypoint = Boolean(
+  process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url)),
+);
 
 if (isEntrypoint) {
   main().catch((err) => {
