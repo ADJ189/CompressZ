@@ -56,7 +56,7 @@
         { id: "pdf-forms", route: "pdf/forms", name: "Fill Forms", desc: "Fill AcroForm fields and flatten to vectors", icon: "forms" },
         { id: "pdf-redact", route: "pdf/redact", name: "Redact Content", desc: "Purge text streams and burn-in permanent redaction", icon: "redact", badge: "Security" },
         { id: "pdf-security", route: "pdf/protect", name: "Password Protect", desc: "AES 128/256-bit encryption with user permissions", icon: "security" },
-        { id: "pdf-repair", route: "pdf/repair", name: "Repair File", desc: "Rebuild corrupted xref tables and salvage files", icon: "repair" },
+        { id: "pdf-repair", route: "pdf/repair", name: "Repair File", desc: "Rebuild corrupted PDF xref tables and inspect/salvage MP4 headers", icon: "repair" },
         { id: "pdf-markdown", route: "convert/pdf-markdown", name: "Extract to Markdown", desc: "Extract structured text, tables, and math equations", icon: "markdown", badge: "Advanced" },
       ],
     },
@@ -65,8 +65,9 @@
       icon: "compress",
       items: [
         { id: "cmp-images", route: "compress/images", name: "Compress Images", desc: "WebP, JPEG, PNG, AVIF with SSIM quality guard", icon: "image" },
+        { id: "cmp-svg", route: "compress/images?mode=svg", name: "Optimize SVG", desc: "Strip scripts, comments, editor metadata & compact paths", icon: "svg", badge: "Vector" },
         { id: "cmp-pdf", route: "compress/pdf", name: "Compress PDF", desc: "Downsample embedded images to target size", icon: "pdf" },
-        { id: "cmp-video", route: "compress/video", name: "Compress Video", desc: "WebCodecs + Mediabunny fast path & FFmpeg transcode", icon: "video" },
+        { id: "cmp-video", route: "compress/video", name: "Compress Video", desc: "WebCodecs + Mediabunny fast path, AV1 & FFmpeg transcode", icon: "video" },
         { id: "cmp-audio", route: "compress/audio", name: "Compress Audio", desc: "Optimize MP3, AAC, OGG, Opus, FLAC, and WAV", icon: "audio" },
         { id: "cmp-gif", route: "compress/gif", name: "Compress GIF", desc: "Two-pass palettegen Bayer dithering & WebM export", icon: "gif" },
       ],
@@ -75,14 +76,23 @@
       title: "Format Conversions",
       icon: "convert",
       items: [
-        { id: "conv-hub", route: "convert", name: "Universal Converter", desc: "Video, audio, images, office, and PDF cross-format", icon: "convert" },
+        { id: "conv-hub", route: "convert", name: "Universal Converter", desc: "Video (H.264, H.265, VP9), audio, images, office, and PDF cross-format", icon: "convert" },
         { id: "conv-md", route: "convert/pdf-markdown", name: "PDF to Markdown", desc: "Extract structured markdown with equations & tables", icon: "markdown", badge: "New" },
         { id: "conv-merge", route: "compress/merge-pdf", name: "Merge PDF", desc: "Combine multiple PDF documents into one sequence", icon: "merge" },
         { id: "conv-word", route: "convert?type=pdf-word", name: "PDF to Word (DOCX)", desc: "Export formatted Word document from PDF layout", icon: "word", badge: "Office" },
         { id: "conv-excel", route: "convert?type=pdf-excel", name: "PDF to Excel (XLSX)", desc: "Extract tabular coordinates into editable spreadsheet", icon: "excel", badge: "Office" },
         { id: "conv-ppt", route: "convert?type=pdf-ppt", name: "PDF to PowerPoint (PPTX)", desc: "Vector slides and layout deck generation", icon: "ppt", badge: "Office" },
-        { id: "conv-office-pdf", route: "convert?type=office-pdf", name: "Office to PDF", desc: "Convert DOCX, XLSX, and PPTX to PDF via WASM", icon: "pdf" },
+        { id: "conv-office-pdf", route: "convert?type=office-pdf", name: "Office to PDF & CSV", desc: "Convert DOCX, XLSX, and PPTX to PDF or Excel CSV", icon: "pdf" },
+        { id: "conv-html-pdf", route: "convert?cat=html", name: "HTML to PDF", desc: "Render HTML documents cleanly to paginated PDF", icon: "docs" },
         { id: "conv-img-pdf", route: "compress/images-to-pdf", name: "Images to PDF", desc: "Compile image sequence into clean multi-page PDF", icon: "image" },
+      ],
+    },
+    {
+      title: "Archives & Vault",
+      icon: "archive",
+      items: [
+        { id: "arch-pack", route: "tools/archives", name: "Archives & 7-Zip", desc: "Pack & extract ZIP, .7z, TAR, TAR.GZ & GZIP locally", icon: "archive", badge: "New" },
+        { id: "arch-vault", route: "tools/vault", name: "Encrypted Vault", desc: "AES-256-GCM encryption & streaming CZ25S decryption", icon: "security", badge: "AES-256" },
       ],
     },
     {
@@ -257,14 +267,16 @@
     width: min(1080px, calc(100vw - 24px));
     max-height: calc(100vh - var(--header-h) - var(--tabbar-h) - 28px);
     z-index: 190;
-    background: var(--surface);
+    background: var(--material-elevated, var(--surface));
+    backdrop-filter: blur(24px) saturate(180%);
+    -webkit-backdrop-filter: blur(24px) saturate(180%);
     border: 1px solid var(--border-mid);
     border-radius: 20px;
-    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.28), 0 4px 16px rgba(0, 0, 0, 0.12), inset 0 1px 1px rgba(255, 255, 255, 0.15);
+    box-shadow: var(--hairline, inset 0 1px 0 rgba(255, 255, 255, 0.15)), 0 24px 64px rgba(0, 0, 0, 0.24), 0 4px 16px rgba(0, 0, 0, 0.1);
     display: flex;
     flex-direction: column;
     overflow: hidden;
-    animation: czTraySlide 0.24s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    animation: czTraySlide 0.24s cubic-bezier(0.22, 1, 0.36, 1) forwards;
   }
 
   @keyframes czTraySlide {
@@ -396,15 +408,20 @@
     cursor: pointer;
   }
 
-  .cz-tool-box:hover {
-    transform: translateY(-2px) scale(1.012);
-    background: var(--surface);
-    border-color: var(--accent);
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.10), 0 2px 6px rgba(0, 0, 0, 0.06);
+  @media (hover: hover) and (pointer: fine) {
+    .cz-tool-box:hover {
+      transform: translateY(-2px);
+      background: var(--surface);
+      border-color: var(--border-strong, var(--accent));
+      box-shadow: var(--hairline, inset 0 1px 0 rgba(255, 255, 255, 0.4)), 0 8px 24px rgba(0, 0, 0, 0.08), 0 2px 6px rgba(0, 0, 0, 0.04);
+    }
+    .cz-tool-box:hover .cz-tool-box-icon :global(.cz-squircle) {
+      transform: translateY(-1px) scale(1.03);
+    }
   }
 
   .cz-tool-box:active {
-    transform: translateY(0) scale(0.99);
+    transform: translateY(0) scale(0.985);
   }
 
   .cz-tool-box-icon {
@@ -434,14 +451,14 @@
   }
 
   .cz-tool-box-badge {
-    font-size: 0.65rem;
-    font-weight: 700;
-    padding: 0.1rem 0.35rem;
-    border-radius: 4px;
+    font-size: 0.67rem;
+    font-weight: 600;
+    padding: 0.1rem 0.42rem;
+    border-radius: 6px;
     background: var(--accent-soft);
-    color: var(--accent);
-    border: 1px solid var(--accent-glow);
-    text-transform: uppercase;
+    color: var(--accent-ink, var(--accent));
+    border: 1px solid color-mix(in oklab, var(--accent) 22%, transparent);
+    flex-shrink: 0;
   }
 
   .cz-tool-box-desc {
@@ -462,18 +479,81 @@
     font-size: 0.95rem;
   }
 
-  @media (max-width: 640px) {
+  @media (max-width: 680px) {
+    .cz-mega-backdrop {
+      z-index: 1049;
+    }
     .cz-mega-tray {
       top: 0;
       left: 0;
+      right: 0;
+      bottom: 0;
       transform: none;
-      width: 100vw;
+      width: 100%;
+      max-width: 100%;
       height: 100vh;
-      max-height: 100vh;
+      height: 100dvh;
+      max-height: 100dvh;
       border-radius: 0;
+      border: none;
+      z-index: 1050;
+      animation: czTraySlideMobile 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+    .cz-mega-header {
+      padding: 0.75rem 0.9rem;
+      gap: 0.5rem;
+    }
+    .cz-mega-search-wrap {
+      padding: 0.45rem 0.75rem;
+      min-width: 0;
+    }
+    .cz-mega-search {
+      font-size: 16px;
+      min-width: 0;
+    }
+    .cz-mega-close {
+      width: 40px;
+      height: 40px;
+      flex-shrink: 0;
+    }
+    .cz-mega-scroll {
+      padding: 0.9rem 0.9rem calc(1.5rem + env(safe-area-inset-bottom, 0px));
+      gap: 1.15rem;
     }
     .cz-mega-cards-grid {
       grid-template-columns: 1fr;
+      gap: 0.55rem;
+    }
+    .cz-tool-box {
+      min-height: 48px;
+      padding: 0.75rem 0.85rem;
+    }
+  }
+
+  @keyframes czTraySlideMobile {
+    from {
+      opacity: 0;
+      transform: translateY(12px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .cz-mega-tray,
+    .cz-tool-box,
+    .cz-mega-close,
+    .cz-mega-clear-btn {
+      animation: none;
+      transition: none;
+    }
+    .cz-tool-box:hover,
+    .cz-tool-box:active,
+    .cz-tool-box:hover .cz-tool-box-icon :global(.cz-squircle),
+    .cz-mega-close:hover {
+      transform: none;
     }
   }
 </style>

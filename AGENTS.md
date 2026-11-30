@@ -119,6 +119,8 @@ src/routes/                route components (Svelte 5)
   ImagesToPdf.svelte      images to PDF with optional local AI sort
   Convert.svelte          multi-format converter (video, audio, office, images)
   PdfMarkdown.svelte      PDF → Markdown extraction & ZIP export
+  Archives.svelte         ZIP (Zip64), 7-Zip (lazy CDN), TAR, TAR.GZ & GZIP workbench
+  Vault.svelte            AES-256-GCM & chunked CZ25S file encryption vault
   About.svelte, Docs.svelte, Privacy.svelte, Settings.svelte
 src/components/            reusable UI atoms (Svelte 5)
   FileDropzone.svelte     drag & drop file ingestion area
@@ -126,10 +128,12 @@ src/components/            reusable UI atoms (Svelte 5)
   FileQueue.svelte        ordered list of jobs with batch actions
   ProgressStatus.svelte   real-time progress bar and status line
   HubHeader.svelte        unified wrapped hub tool strip with zero sideways scrolling
+  CompressHubHeader.svelte compression hub quick switcher (Images/PDF/Video/Audio/GIF)
   MacIcon.svelte          macOS-style vector icon glyphs & squircles
   ToolCard.svelte         rectangular interactive tool card with squircle icon
   ToolGrid.svelte         responsive CSS grid container for tool discovery
   ActionPalette.svelte    CloudConvert-style universal upload modal with device acceleration & format matrix
+  WarningBanner.svelte    accessible deduplicated EngineWarning banner with expandable details
 src/router.ts              History API router, dispatches to store
 src/store.ts               pure TypeScript reactive store (Svelte 5 contract)
 src/toast.ts               toast notifications
@@ -138,12 +142,15 @@ src/styles/workbench.css   scoped utility styles (`.cz-*`)
 src/lib/                   pure framework-independent TypeScript engines
   pdfTools/                modular PDF suite utilities (split, organize, crop, watermark, forms, redact, security, repair)
   conversions/             multi-format conversions (pdfToWord, pdfToExcel, pdfToPpt, excelToPdf, libreOfficeWasm, common)
-  archives.ts              multi-file archive packing & unpacking (.tar.gz, .tgz, .tar, .zip)
+  archives.ts              multi-file archive packing & unpacking (.tar.gz, .tgz, .tar, .zip, .7z)
+  sevenZip.ts / sevenZipWorker.ts  lazy CDN 7z-wasm bridge & worker execution
+  opfsStream.ts / wakeLock.ts      OPFS/picker disk streaming & Screen Wake Lock guard
   tar.ts                   bounded streaming UStar TAR writer & reader with traversal guards
   fileRouter.ts            binary magic signature detection & routing
-  fileEncryption.ts        hardware-accelerated WebCrypto AES-256-GCM vault encryption
-  qpdfWasm.ts              isolated QPDF WebAssembly execution bridge
+  fileEncryption.ts        hardware-accelerated WebCrypto AES-256-GCM vault encryption (CZ25/CZ25S)
+  qpdfWasm.ts / qpdfWorker.ts      isolated QPDF WebAssembly execution bridge & worker
   engineError.ts           typed EngineError diagnostic reports & bounded logging
+  warnings.ts              EngineWarning deduplication & merge helpers
   pdfToMarkdown.ts         column-aware PDF to Markdown + ZIP bundle
   markdownPreview.ts       safe Markdown & math preview renderer with XSS sanitization
   ocrEngines.ts            unified OCR engines (Tesseract.js 5 + PaddleOCR)
@@ -152,6 +159,7 @@ src/lib/                   pure framework-independent TypeScript engines
   motion.ts                native Web Animations API (zero dependencies)
   zip.ts                   secure ZIP read/write with path sanitization
   settings.ts              cz-settings-v2 + resolveExecutionProfile()
+  browserProfile.ts        Chromium/WebKit/Gecko (Desktop & Mobile) optimization profiles
   resourceManager.ts       Adaptive Resource Guard (admission, queue, snapshot)
   recommendations.ts       deterministic contextual suggestions + dismissals
   recents.ts               cz-recent-tools / cz-favourite-tools helpers
@@ -164,7 +172,8 @@ src/lib/                   pure framework-independent TypeScript engines
   batch.ts                 concurrency-limited batch runner
   thumb.ts                 cached preview thumbnails
   ffmpeg.ts                FFmpeg.wasm singleton + single progress handler
-  pdfLibs.ts               cached pdf.js / pdf-lib loaders
+  pdfLibs.ts               cached pdf.js (same-origin blob: worker) / pdf-lib loaders
+  avifEncode.ts / avifWorker.ts  single-threaded @jsquash/avif in 'self' module worker
   compressImage.ts / compressPdf.ts / compressVideo.ts / compressAudio.ts
   webcodecsVideo.ts        capability-gated WebCodecs + Mediabunny route
   videoMeta.ts             shared video metadata + no-upscale size planner
@@ -243,7 +252,20 @@ match. Several were previously wrong; don't regress them.
   guard retries **once at a higher quality** — never lower — unless a byte
   target is active (then it warns) or the user explicitly requested quality
   <0.70 (an intentional soft look). It never rescales to chase a score, and a
-  remaining warning is shown on the file card via the result `format` note.
+  remaining warning is shown on the file card via the result `format` note and
+  unified `EngineWarning` / `WarningBanner` UI.
+- AVIF fallback (`avifEncode.ts` + `avifWorker.ts`) uses single-threaded
+  `@jsquash/avif` (`codec/enc/avif_enc.js`) inside a same-origin `'self'` module
+  worker (never cross-origin `avif_enc_mt` pthreads under COOP/COEP).
+- `pdfLibs.ts` fetches `pdf.worker.mjs` into a same-origin `blob:` URL so
+  Safari/WebKit does not silently degrade to main-thread PDF parsing.
+- Any codec/engine fallback (AVIF → WebP/JPEG, WebP → JPEG, WebCodecs → FFmpeg
+  → MediaRecorder, structural PDF → canvas raster, QPDF → JS salvage, `paddle`
+  OCR → Tesseract, WebGPU AI → WASM) surfaces an `EngineWarning` via
+  `WarningBanner.svelte` / `FileCard.svelte` and uses `"warn"` toasts instead
+  of plain `"success"` toasts.
+- Consolidated policies, implemented plan contracts, and audit notes live in
+  [docs/TECHNICAL_REFERENCE.md](docs/TECHNICAL_REFERENCE.md).
 
 ### PDF & PDF → Markdown
 - Structural strategy (Low/Recommended): walk XObjects, downscale embedded

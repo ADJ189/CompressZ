@@ -36,6 +36,8 @@ export type JobKind =
   | 'gif'
   | 'convert'
   | 'document'
+  | 'archive'
+  | 'vault'
   | 'thumbnail';
 
 export interface JobDescriptor {
@@ -105,6 +107,7 @@ export function getResourcePolicy(): ResourcePolicy {
   const s = getSettings();
   const key = [
     s.resourceMode,
+    s.browserProfile,
     s.resourceLimits.concurrency,
     s.resourceLimits.maxImageDim,
   ].join('|');
@@ -132,17 +135,19 @@ export function getResourcePolicy(): ResourcePolicy {
       lightBase = Math.max(2, Math.min(4, Math.floor(cores / 2)));
       break;
     case 'balanced':
-      lightBase = 2;
+      lightBase = Math.min(2, profile.browserProfile.wasm.maxBatchConcurrency);
       break;
     default:
-      lightBase =
-        profile.mode === 'efficient' ? 1 : profile.mode === 'powerful' ? 3 : 2;
+      lightBase = Math.min(
+        profile.mode === 'efficient' ? 1 : profile.mode === 'powerful' ? 3 : 2,
+        profile.browserProfile.wasm.maxBatchConcurrency,
+      );
   }
 
   const lightCapacity = Math.max(1, Math.min(lightBase, userCeiling));
   const heavyLimit =
     s.resourceMode === 'maximum' && profile.mode === 'powerful' && cores >= 8
-      ? 2
+      ? Math.min(2, profile.browserProfile.wasm.maxHeavyJobs)
       : 1;
 
   const policy: ResourcePolicy = {
@@ -230,6 +235,16 @@ export function estimateJob(job: JobDescriptor): JobEstimate {
       return estimate('medium', 'Conversion job.');
     case 'document':
       return estimate('medium', 'Document conversion.');
+    case 'archive':
+      if (bytes >= 25 * 1024 * 1024) {
+        return estimate('heavy', 'Large archive pack or extraction.');
+      }
+      return estimate('medium', 'Archive compression or extraction.');
+    case 'vault':
+      if (bytes >= 64 * 1024 * 1024) {
+        return estimate('heavy', 'Large streaming AES-GCM vault job.');
+      }
+      return estimate('medium', 'Client-side AES-256-GCM vault cipher.');
     case 'thumbnail':
       return estimate('light', 'Preview thumbnail.');
     default:
