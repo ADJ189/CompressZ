@@ -33,7 +33,6 @@ on:
         type: choice
         options:
           - macos-15
-          - macos-14
           - macos-latest
   push:
 
@@ -41,7 +40,23 @@ permissions:
   contents: read
 
 concurrency:
-  group: safari-${{ github.ref }}
+  group: >-
+    ${{ (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (
+      contains(github.event.head_commit.message, '[safari]') ||
+      contains(github.event.head_commit.message, '[run-safari]') ||
+      contains(github.event.head_commit.message, '[safari-desktop]') ||
+      contains(github.event.head_commit.message, '[safari-mobile]') ||
+      contains(github.event.head_commit.message, '[safari-tablet]') ||
+      contains(github.event.head_commit.message, '[safari-quick]') ||
+      contains(github.event.head_commit.message, '[safari-media]') ||
+      contains(toJSON(github.event.commits.*.message), '[safari]') ||
+      contains(toJSON(github.event.commits.*.message), '[run-safari]') ||
+      contains(toJSON(github.event.commits.*.message), '[safari-desktop]') ||
+      contains(toJSON(github.event.commits.*.message), '[safari-mobile]') ||
+      contains(toJSON(github.event.commits.*.message), '[safari-tablet]') ||
+      contains(toJSON(github.event.commits.*.message), '[safari-quick]') ||
+      contains(toJSON(github.event.commits.*.message), '[safari-media]')
+    ))) && format('safari-{0}', github.ref) || format('safari-{0}-skip-{1}', github.ref, github.run_id) }}
   cancel-in-progress: true
 
 jobs:
@@ -50,10 +65,22 @@ jobs:
     name: Build dist bundle
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      contains(github.event.head_commit.message, '[safari') ||
-      contains(github.event.head_commit.message, '[run-safari]') ||
-      contains(toJSON(github.event.commits.*.message), '[safari') ||
-      contains(toJSON(github.event.commits.*.message), '[run-safari]')
+      (github.event_name == 'push' && (
+        contains(github.event.head_commit.message, '[safari]') ||
+        contains(github.event.head_commit.message, '[run-safari]') ||
+        contains(github.event.head_commit.message, '[safari-desktop]') ||
+        contains(github.event.head_commit.message, '[safari-mobile]') ||
+        contains(github.event.head_commit.message, '[safari-tablet]') ||
+        contains(github.event.head_commit.message, '[safari-quick]') ||
+        contains(github.event.head_commit.message, '[safari-media]') ||
+        contains(toJSON(github.event.commits.*.message), '[safari]') ||
+        contains(toJSON(github.event.commits.*.message), '[run-safari]') ||
+        contains(toJSON(github.event.commits.*.message), '[safari-desktop]') ||
+        contains(toJSON(github.event.commits.*.message), '[safari-mobile]') ||
+        contains(toJSON(github.event.commits.*.message), '[safari-tablet]') ||
+        contains(toJSON(github.event.commits.*.message), '[safari-quick]') ||
+        contains(toJSON(github.event.commits.*.message), '[safari-media]')
+      ))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -122,17 +149,29 @@ jobs:
 
       - name: Run Desktop Safari tests
         env:
+          EVENT_NAME: ${{ github.event_name }}
           INPUT_SUITE: ${{ inputs.suite || '' }}
           INPUT_MEDIA: ${{ inputs.include_media || '' }}
-          COMMIT_MSG: ${{ github.event.head_commit.message || '' }}
+          HEAD_MSG: ${{ github.event.head_commit.message || '' }}
+          COMMITS_JSON: ${{ toJSON(github.event.commits.*.message) }}
         run: |
           SUITE="full"
-          if [ "$INPUT_SUITE" = "quick" ] || echo "$COMMIT_MSG" | grep -q '\[safari-quick\]'; then
-            SUITE="quick"
-          fi
           MEDIA="0"
-          if [ "$INPUT_MEDIA" = "true" ] || echo "$COMMIT_MSG" | grep -q '\[safari-media\]'; then
-            MEDIA="1"
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            if [ "$INPUT_SUITE" = "quick" ]; then
+              SUITE="quick"
+            fi
+            if [ "$INPUT_MEDIA" = "true" ]; then
+              MEDIA="1"
+            fi
+          elif [ "$EVENT_NAME" = "push" ]; then
+            ALL_MSGS=$(printf '%s\n%s' "$HEAD_MSG" "$COMMITS_JSON" | tr '[:upper:]' '[:lower:]')
+            if echo "$ALL_MSGS" | grep -qF '[safari-quick]'; then
+              SUITE="quick"
+            fi
+            if echo "$ALL_MSGS" | grep -qF '[safari-media]'; then
+              MEDIA="1"
+            fi
           fi
           node scripts/safari-e2e.mjs \
             --target=desktop \
@@ -233,57 +272,105 @@ jobs:
 
       - name: Run iPhone & iPad Simulator Safari tests
         env:
+          EVENT_NAME: ${{ github.event_name }}
           INPUT_TARGETS: ${{ inputs.targets || '' }}
           INPUT_SUITE: ${{ inputs.suite || '' }}
           INPUT_MEDIA: ${{ inputs.include_media || '' }}
-          COMMIT_MSG: ${{ github.event.head_commit.message || '' }}
+          HEAD_MSG: ${{ github.event.head_commit.message || '' }}
+          COMMITS_JSON: ${{ toJSON(github.event.commits.*.message) }}
         run: |
           set -euo pipefail
           mkdir -p test-results/safari
 
           SUITE="full"
-          if [ "$INPUT_SUITE" = "quick" ] || echo "$COMMIT_MSG" | grep -q '\[safari-quick\]'; then
-            SUITE="quick"
-          fi
           MEDIA="0"
-          if [ "$INPUT_MEDIA" = "true" ] || echo "$COMMIT_MSG" | grep -q '\[safari-media\]'; then
-            MEDIA="1"
-          fi
-
           TARGETS="mobile tablet"
-          if [ "$INPUT_TARGETS" = "mobile" ]; then
-            TARGETS="mobile"
-          elif [ "$INPUT_TARGETS" = "tablet" ]; then
-            TARGETS="tablet"
-          elif echo "$COMMIT_MSG" | grep -q '\[safari-mobile\]' && ! echo "$COMMIT_MSG" | grep -q '\[safari-tablet\]'; then
-            TARGETS="mobile"
-          elif echo "$COMMIT_MSG" | grep -q '\[safari-tablet\]' && ! echo "$COMMIT_MSG" | grep -q '\[safari-mobile\]'; then
-            TARGETS="tablet"
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            if [ "$INPUT_SUITE" = "quick" ]; then
+              SUITE="quick"
+            fi
+            if [ "$INPUT_MEDIA" = "true" ]; then
+              MEDIA="1"
+            fi
+            if [ "$INPUT_TARGETS" = "mobile" ]; then
+              TARGETS="mobile"
+            elif [ "$INPUT_TARGETS" = "tablet" ]; then
+              TARGETS="tablet"
+            fi
+          elif [ "$EVENT_NAME" = "push" ]; then
+            ALL_MSGS=$(printf '%s\n%s' "$HEAD_MSG" "$COMMITS_JSON" | tr '[:upper:]' '[:lower:]')
+            if echo "$ALL_MSGS" | grep -qF '[safari-quick]'; then
+              SUITE="quick"
+            fi
+            if echo "$ALL_MSGS" | grep -qF '[safari-media]'; then
+              MEDIA="1"
+            fi
+            if ! echo "$ALL_MSGS" | grep -qF '[safari]' && ! echo "$ALL_MSGS" | grep -qF '[run-safari]'; then
+              if echo "$ALL_MSGS" | grep -qF '[safari-mobile]' && ! echo "$ALL_MSGS" | grep -qF '[safari-tablet]'; then
+                TARGETS="mobile"
+              elif echo "$ALL_MSGS" | grep -qF '[safari-tablet]' && ! echo "$ALL_MSGS" | grep -qF '[safari-mobile]'; then
+                TARGETS="tablet"
+              fi
+            fi
           fi
 
           find_sim() {
             local prefix="$1"
-            xcrun simctl list devices available -j | python3 -c "
-          import json, re, sys
-          data = json.load(sys.stdin)['devices']
+            python3 -c "
+          import json, re, subprocess, sys
+
+          def parse_ver(v):
+              return tuple(int(x) for x in re.findall(r'\d+', v))
+
+          sdk_ver = None
+          try:
+              sdks = json.loads(subprocess.check_output(['xcodebuild', '-showsdks', '-json'], text=True))
+              sim_vers = [parse_ver(s['platformVersion']) for s in sdks if s.get('platform') == 'iphonesimulator' and s.get('platformVersion')]
+              if sim_vers:
+                  sdk_ver = max(sim_vers)
+          except Exception:
+              sdk_ver = None
+
+          runtimes = json.loads(subprocess.check_output(['xcrun', 'simctl', 'list', 'runtimes', 'available', '-j'], text=True)).get('runtimes', [])
+          avail_runtimes = set()
+          for r in runtimes:
+              if not r.get('isAvailable'):
+                  continue
+              ident = r.get('identifier', '')
+              if r.get('platform') != 'iOS' and 'SimRuntime.iOS-' not in ident:
+                  continue
+              rver = parse_ver(r.get('version', ''))
+              if sdk_ver and rver and rver[:2] > sdk_ver[:2]:
+                  continue
+              avail_runtimes.add(ident)
+
+          data = json.loads(subprocess.check_output(['xcrun', 'simctl', 'list', 'devices', 'available', '-j'], text=True)).get('devices', {})
           matches = []
           for runtime, devs in data.items():
+              if avail_runtimes and runtime not in avail_runtimes:
+                  continue
               m = re.search(r'iOS-(\d+(?:-\d+)*)', runtime)
               if not m:
                   continue
               ios_ver = m.group(1).replace('-', '.')
-              ver_tuple = tuple(int(x) for x in ios_ver.split('.'))
+              ver_tuple = parse_ver(ios_ver)
+              if sdk_ver and ver_tuple[:2] > sdk_ver[:2]:
+                  continue
+              exact_sdk = 1 if (sdk_ver and ver_tuple[:2] == sdk_ver[:2]) else 0
               for d in devs:
                   if d.get('isAvailable') and d.get('name', '').startswith('$prefix'):
-                      matches.append((ver_tuple, d['name'], d['udid'], ios_ver))
+                      matches.append((exact_sdk, ver_tuple, d['name'], d['udid'], ios_ver))
           if not matches:
+              sys.stderr.write(f'No available {sys.argv[1]} simulator compatible with active Xcode iOS SDK ({sdk_ver})\n')
               sys.exit(1)
           matches.sort(reverse=True)
-          _, name, udid, ios_ver = matches[0]
+          _, _, name, udid, ios_ver = matches[0]
           print(f'{udid}|{name}|{ios_ver}')
-          "
+          " "$prefix"
           }
 
+          FAILED=0
+          FAILED_TARGETS=""
           for TARGET in $TARGETS; do
             if [ "$TARGET" = "mobile" ]; then
               PREFIX="iPhone"
@@ -308,15 +395,19 @@ jobs:
               --screenshot-dir=test-results/safari || STATUS=$?
 
             if [ "$STATUS" -ne 0 ]; then
+              FAILED="$STATUS"
+              FAILED_TARGETS="$FAILED_TARGETS $TARGET"
               xcrun simctl io "$UDID" screenshot "test-results/safari/os-fallback-${TARGET}.png" || true
             fi
             xcrun simctl shutdown "$UDID" || true
-            if [ "$STATUS" -ne 0 ]; then
-              echo "=== appium.log (tail 120) ==="
-              tail -n 120 appium.log || true
-              exit "$STATUS"
-            fi
           done
+
+          if [ "$FAILED" -ne 0 ]; then
+            echo "Failed simulator target(s):$FAILED_TARGETS"
+            echo "=== appium.log (tail 120) ==="
+            tail -n 120 appium.log || true
+            exit "$FAILED"
+          fi
 
       - name: Stop Appium server
         if: always()
