@@ -6,7 +6,7 @@
 
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { inflateRawSync, inflateSync } from "node:zlib";
+import { extractPdfStreamText } from "./pdf-inspect.mjs";
 
 const CDN_TIMEOUT = 120_000;
 const FFMPEG_TIMEOUT = 180_000;
@@ -229,59 +229,47 @@ async function generateBrowserImageFixtures(wd, fallbackPng) {
   };
 }
 
-/** Extract uncompressed and Flate-decoded stream text from a PDF Buffer for verification. */
-function extractPdfStreamText(bytes) {
-  const raw = bytes.toString("latin1");
-  const chunks = [raw];
-  const streamToken = Buffer.from("stream", "latin1");
-  const endStreamToken = Buffer.from("endstream", "latin1");
-  let pos = 0;
-  while (pos < bytes.length) {
-    const sIdx = bytes.indexOf(streamToken, pos);
-    if (sIdx < 0) break;
-    let dataStart = sIdx + streamToken.length;
-    if (bytes[dataStart] === 0x0d && bytes[dataStart + 1] === 0x0a) dataStart += 2;
-    else if (bytes[dataStart] === 0x0a || bytes[dataStart] === 0x0d) dataStart += 1;
-    const eIdx = bytes.indexOf(endStreamToken, dataStart);
-    if (eIdx < 0) break;
-    const slice = bytes.subarray(dataStart, eIdx);
-    const trimmed =
-      slice.length > 0 && (slice[slice.length - 1] === 0x0a || slice[slice.length - 1] === 0x0d)
-        ? slice.subarray(0, slice.length - 1)
-        : slice;
-    try {
-      chunks.push(inflateSync(trimmed).toString("latin1"));
-    } catch {
-      try {
-        chunks.push(inflateRawSync(trimmed).toString("latin1"));
-      } catch {
-        // Not deflate-compressed
-      }
-    }
-    pos = eIdx + endStreamToken.length;
-  }
-  const decodedHex = [];
-  for (const chunk of chunks) {
-    for (const match of chunk.matchAll(/<([0-9a-fA-F]{4,})>/g)) {
-      const hex = match[1];
-      if (hex.length % 2 !== 0) continue;
-      const rawBuf = Buffer.from(hex, "hex");
-      if (hex.toUpperCase().startsWith("FEFF") && rawBuf.length >= 4) {
-        const swapped = Buffer.from(rawBuf.subarray(2));
-        swapped.swap16();
-        decodedHex.push(swapped.toString("utf16le"));
-      } else {
-        decodedHex.push(rawBuf.toString("latin1"));
-      }
-    }
-  }
-  return [...chunks, ...decodedHex].join("\n");
-}
-
 function assertZeroErrors(errors, contextLabel) {
   if (errors.length > 0) {
     throw new Error(`Uncaught page errors during ${contextLabel}: ${errors.join(" | ")}`);
   }
+}
+
+async function assertNoHorizontalOverflow(wd, baseUrl, path, readySel, label) {
+  await wd.goto(`${baseUrl}${path}`);
+  await waitForSelector(wd, readySel, 15_000);
+  const overflow = await wd.execute(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
+  assert(overflow <= 1, `${label} overflow on ${path}: ${overflow}px`);
+}
+
+async function compressAndDownload(
+  wd,
+  baseUrl,
+  route,
+  files,
+  { beforeStage = null, timeoutMs = CDN_TIMEOUT, downloadSelector = 'button[aria-label="Download"]' } = {},
+) {
+  await wd.goto(`${baseUrl}${route}`);
+  if (beforeStage) await beforeStage();
+  await stageFiles(wd, "#dz-mount input[type='file']", files);
+  await clickButton(wd, "Compress all", { exact: true });
+  await waitForCardsDone(wd, files.length, timeoutMs);
+  return triggerAndReadDownload(wd, () => clickSelector(wd, downloadSelector));
+}
+
+async function convertAndDownload(wd, baseUrl, categoryPattern, files, { subFormatLabel = null } = {}) {
+  await wd.goto(`${baseUrl}/convert`);
+  await clickButton(wd, categoryPattern, { rootSelector: ".cz-cat-segmented" });
+  if (subFormatLabel) await clickButton(wd, subFormatLabel);
+  await stageFiles(wd, "#dz-mount input[type='file']", files);
+  await clickButton(wd, "Convert All", { exact: true });
+  return triggerAndReadDownload(
+    wd,
+    () => clickSelector(wd, 'button[title="Download converted file"]', CDN_TIMEOUT),
+    CDN_TIMEOUT,
+  );
 }
 
 async function runSafariPlatformAudit(ctx) {
@@ -411,12 +399,7 @@ async function runSmokeSuite(ctx) {
 
   const routesToVisit = suite === "full" && target === "desktop" ? desktopRoutes : compactRoutes;
   for (const [path, readySel] of routesToVisit) {
-    await wd.goto(`${baseUrl}${path}`);
-    await waitForSelector(wd, readySel, 15_000);
-    const overflow = await wd.execute(
-      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-    );
-    assert(overflow <= 1, `Horizontal overflow on ${path} (${target}): ${overflow}px`);
+    await assertNoHorizontalOverflow(wd, baseUrl, path, readySel, `Horizontal (${target})`);
     assertZeroErrors(await wd.collectPageErrors(), `route ${path}`);
     checks++;
   }
@@ -462,12 +445,7 @@ async function runSmokeSuite(ctx) {
   if (target === "desktop") {
     await wd.setWindowRect(834, 1194);
     for (const path of ["/", "/compress/images", "/compress/pdf", "/pdf/studio", "/convert"]) {
-      await wd.goto(`${baseUrl}${path}`);
-      await waitForSelector(wd, "#page-view > *");
-      const overflow = await wd.execute(
-        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-      );
-      assert(overflow <= 1, `Tablet-resized Safari overflow on ${path}: ${overflow}px`);
+      await assertNoHorizontalOverflow(wd, baseUrl, path, "#page-view > *", "Tablet-resized Safari");
     }
     await wd.screenshot(join(screenshotDir, "tablet-window-safari.png"));
     await wd.setWindowRect(1280, 820);
@@ -494,14 +472,10 @@ async function runCoreToolsSuite(ctx) {
   let checks = 0;
 
   // 1. Images: WebP compression + byte verification
-  await wd.goto(`${baseUrl}/compress/images`);
-  await stageFiles(wd, "#dz-mount input[type='file']", [
+  const webpDl = await compressAndDownload(wd, baseUrl, "/compress/images", [
     { name: "photo-a.png", type: "image/png", data: fixtures.pngPhoto },
     { name: "photo-b.jpg", type: "image/jpeg", data: fixtures.jpgPhoto },
   ]);
-  await clickButton(wd, "Compress all", { exact: true });
-  await waitForCardsDone(wd, 2, CDN_TIMEOUT);
-  const webpDl = await triggerAndReadDownload(wd, () => clickSelector(wd, 'button[aria-label="Download"]'));
   assert(webpDl.filename.endsWith("-compressed.webp"), `Unexpected filename: ${webpDl.filename}`);
   assert(webpDl.bytes.subarray(0, 4).toString("latin1") === "RIFF", "Expected RIFF header");
   assert(webpDl.bytes.subarray(8, 12).toString("latin1") === "WEBP", "Expected WEBP header");
@@ -558,14 +532,13 @@ async function runCoreToolsSuite(ctx) {
 
   // 5. Images: real AVIF WASM encode (full suite)
   if (suite === "full") {
-    await wd.goto(`${baseUrl}/compress/images`);
-    await fillInput(wd, "#fmt-sel", "image/avif", { dispatchChange: true });
-    await stageFiles(wd, "#dz-mount input[type='file']", [
-      { name: "avif-test.png", type: "image/png", data: fixtures.pngPhoto },
-    ]);
-    await clickButton(wd, "Compress all", { exact: true });
-    await waitForCardsDone(wd, 1, CDN_TIMEOUT);
-    const avifDl = await triggerAndReadDownload(wd, () => clickSelector(wd, 'button[aria-label="Download"]'));
+    const avifDl = await compressAndDownload(
+      wd,
+      baseUrl,
+      "/compress/images",
+      [{ name: "avif-test.png", type: "image/png", data: fixtures.pngPhoto }],
+      { beforeStage: () => fillInput(wd, "#fmt-sel", "image/avif", { dispatchChange: true }) },
+    );
     assert(avifDl.filename.endsWith("-compressed.avif"), `Expected AVIF filename, got ${avifDl.filename}`);
     assert(avifDl.bytes.subarray(4, 12).toString("latin1") === "ftypavif", "Expected ftypavif signature");
     checks++;
@@ -579,13 +552,9 @@ async function runPdfSuite(ctx) {
   let checks = 0;
 
   // 1. Compress PDF
-  await wd.goto(`${baseUrl}/compress/pdf`);
-  await stageFiles(wd, "#dz-mount input[type='file']", [
+  const pdfDl = await compressAndDownload(wd, baseUrl, "/compress/pdf", [
     { name: "sample.pdf", type: "application/pdf", data: fixtures.pdf },
   ]);
-  await clickButton(wd, "Compress all", { exact: true });
-  await waitForCardsDone(wd, 1, CDN_TIMEOUT);
-  const pdfDl = await triggerAndReadDownload(wd, () => clickSelector(wd, 'button[aria-label="Download"]'));
   assert(pdfDl.bytes.subarray(0, 4).toString("latin1") === "%PDF", "Compressed PDF missing %PDF header");
   checks++;
 
@@ -694,17 +663,9 @@ async function runConversionsAndOcrSuite(ctx) {
   let checks = 0;
 
   // 1. Convert: Image -> WebP + unsupported file guard + profile reload
-  await wd.goto(`${baseUrl}/convert`);
-  await clickButton(wd, /\bImage\b/, { rootSelector: ".cz-cat-segmented" });
-  await stageFiles(wd, "#dz-mount input[type='file']", [
+  const imgDl = await convertAndDownload(wd, baseUrl, /\bImage\b/, [
     { name: "photo.png", type: "image/png", data: fixtures.pngPhoto },
   ]);
-  await clickButton(wd, "Convert All", { exact: true });
-  const imgDl = await triggerAndReadDownload(
-    wd,
-    () => clickSelector(wd, 'button[title="Download converted file"]', CDN_TIMEOUT),
-    CDN_TIMEOUT,
-  );
   assert(imgDl.filename.endsWith(".webp"), `Expected .webp, got ${imgDl.filename}`);
   checks++;
 
@@ -718,38 +679,27 @@ async function runConversionsAndOcrSuite(ctx) {
 
   if (suite === "full") {
     // DOCX -> TXT
-    await wd.goto(`${baseUrl}/convert`);
-    await clickButton(wd, /\bDOCX\b/, { rootSelector: ".cz-cat-segmented" });
-    await clickButton(wd, "Plain Text");
-    await stageFiles(wd, "#dz-mount input[type='file']", [
-      {
-        name: "sample.docx",
-        type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        data: fixtures.docx,
-      },
-    ]);
-    await clickButton(wd, "Convert All", { exact: true });
-    const docxDl = await triggerAndReadDownload(
+    const docxDl = await convertAndDownload(
       wd,
-      () => clickSelector(wd, 'button[title="Download converted file"]', CDN_TIMEOUT),
-      CDN_TIMEOUT,
+      baseUrl,
+      /\bDOCX\b/,
+      [
+        {
+          name: "sample.docx",
+          type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+          data: fixtures.docx,
+        },
+      ],
+      { subFormatLabel: "Plain Text" },
     );
     assert(docxDl.bytes.toString("utf8").includes("CompressZ document text"), "DOCX->TXT missing body text");
     checks++;
 
     // PDF -> PNG (desktop + tablet)
     if (target !== "mobile") {
-      await wd.goto(`${baseUrl}/convert`);
-      await clickButton(wd, /\bPDF to Images\b/, { rootSelector: ".cz-cat-segmented" });
-      await stageFiles(wd, "#dz-mount input[type='file']", [
+      const pngDl = await convertAndDownload(wd, baseUrl, /\bPDF to Images\b/, [
         { name: "sample.pdf", type: "application/pdf", data: fixtures.pdf },
       ]);
-      await clickButton(wd, "Convert All", { exact: true });
-      const pngDl = await triggerAndReadDownload(
-        wd,
-        () => clickSelector(wd, 'button[title="Download converted file"]', CDN_TIMEOUT),
-        CDN_TIMEOUT,
-      );
       assert(pngDl.bytes.subarray(0, 8).toString("hex") === "89504e470d0a1a0a", "PDF->PNG invalid PNG header");
       checks++;
     }
@@ -793,24 +743,24 @@ async function runMediaSuite(ctx) {
   let checks = 0;
 
   // Audio WAV -> MP3 via FFmpeg.wasm
-  await wd.goto(`${baseUrl}/compress/audio`);
-  await stageFiles(wd, "#dz-mount input[type='file']", [
-    { name: "tone.wav", type: "audio/wav", data: fixtures.wav },
-  ]);
-  await clickButton(wd, "Compress all", { exact: true });
-  await waitForCardsDone(wd, 1, FFMPEG_TIMEOUT);
-  const mp3Dl = await triggerAndReadDownload(wd, () => clickSelector(wd, 'button[aria-label="Download"]'));
+  const mp3Dl = await compressAndDownload(
+    wd,
+    baseUrl,
+    "/compress/audio",
+    [{ name: "tone.wav", type: "audio/wav", data: fixtures.wav }],
+    { timeoutMs: FFMPEG_TIMEOUT },
+  );
   assert(mp3Dl.filename.endsWith("-compressed.mp3"), `Expected MP3 filename, got ${mp3Dl.filename}`);
   checks++;
 
   // GIF re-optimize
-  await wd.goto(`${baseUrl}/compress/gif`);
-  await stageFiles(wd, "#dz-mount input[type='file']", [
-    { name: "pixel.gif", type: "image/gif", data: fixtures.gif },
-  ]);
-  await clickButton(wd, "Compress all", { exact: true });
-  await waitForCardsDone(wd, 1, FFMPEG_TIMEOUT);
-  const gifDl = await triggerAndReadDownload(wd, () => clickSelector(wd, 'button[aria-label="Download"]'));
+  const gifDl = await compressAndDownload(
+    wd,
+    baseUrl,
+    "/compress/gif",
+    [{ name: "pixel.gif", type: "image/gif", data: fixtures.gif }],
+    { timeoutMs: FFMPEG_TIMEOUT },
+  );
   assert(gifDl.bytes.subarray(0, 4).toString("latin1") === "GIF8", "Expected GIF8 header");
   checks++;
 
