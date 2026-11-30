@@ -226,7 +226,7 @@ jobs:
 
       - name: Clean stale WDA DerivedData & start Appium server
         run: |
-          rm -rf "$HOME/Library/Developer/Xcode/DerivedData/WebDriverAgent-"* /tmp/wda_derived_data
+          rm -rf "$HOME/Library/Developer/Xcode/DerivedData/WebDriverAgent-"* "$HOME/.cache/compressz-wda-derived-data"
           APPIUM_HOME="$HOME/.appium" "$HOME/.appium-ci/node_modules/.bin/appium" \
             --port 4723 --log-level info > appium.log 2>&1 &
           echo "APPIUM_PID=$!" >> "$GITHUB_ENV"
