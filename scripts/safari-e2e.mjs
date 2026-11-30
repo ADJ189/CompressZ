@@ -13,8 +13,8 @@
  */
 
 import { createServer } from "node:http";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { extname, join, normalize, resolve } from "node:path";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { extname, join, resolve } from "node:path";
 import { crc32 as zlibCrc32 } from "node:zlib";
 import { runAllSafariSuites } from "./safari/suites.mjs";
 
@@ -106,31 +106,46 @@ function loadSecurityHeaders(repoRoot) {
   return result;
 }
 
+function buildStaticRouteMap(rootDir) {
+  const routes = new Map();
+  const walk = (dir, prefix) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const fullPath = join(dir, entry.name);
+      const urlPath = `${prefix}/${entry.name}`;
+      if (entry.isDirectory()) {
+        walk(fullPath, urlPath);
+      } else if (entry.isFile()) {
+        routes.set(urlPath, fullPath);
+      }
+    }
+  };
+  walk(rootDir, "");
+  return routes;
+}
+
 export async function startDistServer(distDir, port, repoRoot = process.cwd()) {
   const root = resolve(distDir);
   const indexPath = join(root, "index.html");
   if (!existsSync(indexPath)) {
     throw new Error(`Built dist/index.html not found at ${indexPath}. Run "npm run build" first.`);
   }
+  const routeMap = buildStaticRouteMap(root);
   const securityHeaders = loadSecurityHeaders(repoRoot);
 
   const server = createServer((req, res) => {
     const reqUrl = new URL(req.url || "/", `http://127.0.0.1:${port}`);
-    let relPath = decodeURIComponent(reqUrl.pathname);
-    if (relPath === "/") relPath = "/index.html";
-
-    let filePath = resolve(join(root, normalize(relPath)));
-    if (!filePath.startsWith(root)) {
-      res.writeHead(403);
-      res.end("Forbidden");
+    let reqPath = "/index.html";
+    try {
+      const decoded = decodeURIComponent(reqUrl.pathname);
+      reqPath = decoded === "/" ? "/index.html" : decoded;
+    } catch {
+      res.writeHead(400);
+      res.end("Bad Request");
       return;
     }
 
-    if (!existsSync(filePath) || statSync(filePath).isDirectory()) {
-      // SPA History API fallback for routes like /compress/images, /pdf/split, etc.
-      filePath = indexPath;
-    }
-
+    // Lookup only against pre-indexed files under dist/ (prevents path traversal & fs oracle)
+    const filePath = routeMap.get(reqPath) ?? indexPath;
     const ext = extname(filePath).toLowerCase();
     const mime = MIME_TYPES[ext] || "application/octet-stream";
     const body = readFileSync(filePath);
@@ -158,7 +173,9 @@ export async function startDistServer(distDir, port, repoRoot = process.cwd()) {
 /** Minimal W3C WebDriver HTTP JSON client compatible with safaridriver & Appium. */
 export class WebDriverClient {
   constructor(baseUrl, target) {
-    this.baseUrl = baseUrl.replace(/\/+$/, "");
+    let trimmed = baseUrl;
+    while (trimmed.endsWith("/")) trimmed = trimmed.slice(0, -1);
+    this.baseUrl = trimmed;
     this.target = target;
     this.sessionId = null;
   }
