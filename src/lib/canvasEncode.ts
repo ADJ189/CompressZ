@@ -9,9 +9,16 @@
  *   1. HTMLCanvasElement.toBlob() when OffscreenCanvas.convertToBlob() fails
  *   2. Pure-TS PNG (via CompressionStream deflate) or lazy single-threaded
  *      @jsquash/jpeg / @jsquash/webp WASM encoders from esm.sh using ImageData.
+ *
+ * Scope limit: step 2 needs readable pixels, so this cannot rescue a session
+ * whose `getImageData()` throws (a hosted macOS VM's Safari does — see the
+ * `capabilities-*.json` preflight in scripts/safari/suites.mjs). It helps when
+ * only the *encoder* is unavailable, not when the canvas backing store itself
+ * cannot be read back. Callers must still handle a thrown `EncodingError`.
  */
 
 import { get2D, makeCanvas } from "./gpu";
+import { crc32Finish, crc32Step } from "./wasmMath";
 
 const JSQUASH_JPEG_URL = "https://esm.sh/@jsquash/jpeg@1.6.0";
 const JSQUASH_WEBP_URL = "https://esm.sh/@jsquash/webp@1.5.0";
@@ -103,24 +110,14 @@ async function tryHtmlCanvasToBlob(
   }
 }
 
-function crc32Bytes(buf: Uint8Array): number {
-  let crc = 0xffffffff;
-  for (let i = 0; i < buf.length; i++) {
-    crc ^= buf[i];
-    for (let k = 0; k < 8; k++) {
-      crc = crc & 1 ? (crc >>> 1) ^ 0xedb88320 : crc >>> 1;
-    }
-  }
-  return (crc ^ 0xffffffff) >>> 0;
-}
-
 function makePngChunk(type: string, data: Uint8Array): Uint8Array {
   const out = new Uint8Array(12 + data.length);
   const view = new DataView(out.buffer);
   view.setUint32(0, data.length, false);
   for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i);
   out.set(data, 8);
-  view.setUint32(8 + data.length, crc32Bytes(out.subarray(4, 8 + data.length)), false);
+  const crc = crc32Finish(crc32Step(0xffffffff, out.subarray(4, 8 + data.length)));
+  view.setUint32(8 + data.length, crc, false);
   return out;
 }
 

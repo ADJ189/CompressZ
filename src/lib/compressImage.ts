@@ -13,6 +13,7 @@ import {
   supportsWebpCanvasEncode,
 } from "./browserProfile";
 import { encodeAvifWasm } from "./avifEncode";
+import { canvasToImageData } from "./canvasEncode";
 import {
   computeSsim,
   decideQualityGuard,
@@ -570,26 +571,6 @@ async function binarySearch(
     webpFellBack: webpFellBack || chosen.webpFellBack,
     avifErrorDetail: avifErrorDetail ?? chosen.avifErrorDetail,
   };
-}
-
-function canvasToImageData(canvas: HTMLCanvasElement | OffscreenCanvas): ImageData {
-  // A canvas produced by resizeViaWebGL has a WebGL2 context, so getContext("2d") returns null.
-  const existing2d = (canvas as HTMLCanvasElement).getContext?.("2d") as
-    | CanvasRenderingContext2D
-    | OffscreenCanvasRenderingContext2D
-    | null;
-  if (existing2d) {
-    return existing2d.getImageData(0, 0, canvas.width, canvas.height);
-  }
-  const copy = makeCanvas(canvas.width, canvas.height);
-  try {
-    const ctx = get2D(copy, "images");
-    ctx.drawImage(canvas, 0, 0);
-    return ctx.getImageData(0, 0, canvas.width, canvas.height);
-  } finally {
-    copy.width = 0;
-    copy.height = 0;
-  }
 }
 
 async function encodeJpegWithWhiteBg(
