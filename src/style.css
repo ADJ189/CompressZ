@@ -1082,7 +1082,11 @@ input.ti:focus { outline: none; border-color: var(--accent); }
 input[type="range"].slider {
   -webkit-appearance: none; appearance: none;
   width: 100%; height: 4px; background: var(--border-mid); border-radius: 2px;
-  outline: none; cursor: pointer; accent-color: var(--accent);
+  cursor: pointer; accent-color: var(--accent);
+}
+input[type="range"].slider:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
 }
 input[type="range"].slider::-webkit-slider-thumb {
   -webkit-appearance: none; width: 18px; height: 18px; border-radius: 50%;
