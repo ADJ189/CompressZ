@@ -37,8 +37,6 @@ on:
           - macos-26
           - macos-15-intel
   push:
-  pull_request:
-    types: [opened, synchronize, reopened, labeled]
 
 permissions:
   contents: read
@@ -65,13 +63,8 @@ concurrency:
         contains(toJSON(github.event.commits.*.message), '[safari-media]') ||
         contains(toJSON(github.event.commits.*.message), '[safari-latest]') ||
         contains(toJSON(github.event.commits.*.message), '[safari-intel]')
-      )) ||
-      (github.event_name == 'pull_request' && (
-        contains(join(github.event.pull_request.labels.*.name, ','), 'safari') ||
-        contains(github.event.pull_request.title, '[safari') ||
-        contains(github.event.pull_request.title, '[run-safari]')
       ))
-    ) && format('safari-{0}', github.head_ref || github.ref) || format('safari-{0}-skip-{1}', github.head_ref || github.ref, github.run_id) }}
+    ) && format('safari-{0}', github.ref) || format('safari-{0}-skip-{1}', github.ref, github.run_id) }}
   cancel-in-progress: true
 
 jobs:
@@ -99,11 +92,6 @@ jobs:
         contains(toJSON(github.event.commits.*.message), '[safari-media]') ||
         contains(toJSON(github.event.commits.*.message), '[safari-latest]') ||
         contains(toJSON(github.event.commits.*.message), '[safari-intel]')
-      )) ||
-      (github.event_name == 'pull_request' && (
-        contains(join(github.event.pull_request.labels.*.name, ','), 'safari') ||
-        contains(github.event.pull_request.title, '[safari') ||
-        contains(github.event.pull_request.title, '[run-safari]')
       ))
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -120,14 +108,12 @@ jobs:
           INPUT_RUNNER: ${{ inputs.runner || '' }}
           HEAD_MSG: ${{ github.event.head_commit.message || '' }}
           COMMITS_JSON: ${{ toJSON(github.event.commits.*.message) }}
-          PR_TITLE: ${{ github.event.pull_request.title || '' }}
-          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
         run: |
           RUNNER="macos-15"
           if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_RUNNER" ]; then
             RUNNER="$INPUT_RUNNER"
           else
-            ALL_MSGS=$(printf '%s\n%s\n%s\n%s' "$HEAD_MSG" "$COMMITS_JSON" "$PR_TITLE" "$PR_LABELS" | tr '[:upper:]' '[:lower:]')
+            ALL_MSGS=$(printf '%s\n%s' "$HEAD_MSG" "$COMMITS_JSON" | tr '[:upper:]' '[:lower:]')
             if echo "$ALL_MSGS" | grep -qF '[safari-intel]'; then
               RUNNER="macos-15-intel"
             elif echo "$ALL_MSGS" | grep -qF '[safari-latest]'; then
@@ -189,8 +175,6 @@ jobs:
           INPUT_MEDIA: ${{ inputs.include_media || '' }}
           HEAD_MSG: ${{ github.event.head_commit.message || '' }}
           COMMITS_JSON: ${{ toJSON(github.event.commits.*.message) }}
-          PR_TITLE: ${{ github.event.pull_request.title || '' }}
-          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
         run: bash scripts/ci-safari.sh scope
 
       - name: Enable & start safaridriver
