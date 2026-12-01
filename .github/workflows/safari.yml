@@ -214,7 +214,17 @@ jobs:
       - name: Enable & start safaridriver
         if: steps.scope.outputs.run_desktop == 'true'
         run: |
-          defaults write com.apple.Safari WebKit2Accelerated2DCanvasEnabled -bool false || true
+          # Safari on a hosted macOS VM can allocate a 2D-canvas ImageBuffer that
+          # cannot be read back or encoded: getImageData throws InvalidStateError,
+          # toDataURL returns "data:,", toBlob yields null. That breaks every
+          # canvas export in the app. There is no "accelerated 2D canvas"
+          # preference in WebKit any more — WebKit2Accelerated2DCanvasEnabled
+          # never existed in Safari (it is the GTK WebKit2.Settings name,
+          # deprecated in 2.32), so the previous `defaults write` here was a
+          # silent no-op. The real switch is the GPU-process canvas path.
+          # The suite's capability preflight reports whether this helped.
+          defaults write com.apple.Safari WebKitUseGPUProcessForCanvasRenderingEnabled -bool false || true
+          killall Safari 2>/dev/null || true
           sudo safaridriver --enable
           safaridriver --version
           nohup safaridriver --port 4444 > safaridriver.log 2>&1 < /dev/null &
