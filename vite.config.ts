@@ -54,7 +54,7 @@ const CSP = [
   "frame-ancestors 'none'",
 ].join("; ");
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   root: ".",
   publicDir: "public",
   plugins: [svelte()],
@@ -65,7 +65,7 @@ export default defineConfig({
   build: {
     outDir: "dist",
     target: "esnext",
-    sourcemap: true,
+    sourcemap: mode === "production" ? false : true,
     rollupOptions: {
       input: {
         main: "index.html",
@@ -89,4 +89,4 @@ export default defineConfig({
   optimizeDeps: {
     exclude: ["pdfjs-dist"],
   },
-});
+}));
