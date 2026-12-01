@@ -457,7 +457,27 @@ async function runSafariPlatformAudit(ctx) {
   assert(caps.browserEngine === "webkit", `expected engine webkit, got ${caps.browserEngine}`);
   assert(caps.deviceForm === expectedForm, `expected deviceForm ${expectedForm}, got ${caps.deviceForm}`);
 
+  // Capture the failure artifact before the preflight can abort the run.
   await wd.screenshot(join(screenshotDir, `home-${target}.png`));
+
+  // Canvas preflight. Every canvas-based tool in the app needs 2D pixel
+  // readback (the SSIM guard's getImageData) and canvas encode (toBlob /
+  // toDataURL / convertToBlob). A session that can create a 2D context but
+  // cannot read or encode its pixels — a hosted macOS VM's Safari can — would
+  // otherwise fail every queue 120s later with a card error that looks like an
+  // app bug. Fail here in milliseconds, naming the capability matrix.
+  if (!caps.canvas2d || !caps.getImageDataOk || !caps.pngDataUrlOk || !caps.jpegToBlobOk) {
+    throw new Error(
+      `Environment cannot read or encode 2D canvas pixels: ` +
+        `canvas2d=${caps.canvas2d} getImageData=${caps.getImageDataOk} ` +
+        `pngToDataURL=${caps.pngDataUrlOk} jpegToBlob=${caps.jpegToBlobOk} ` +
+        `offscreenJpeg=${caps.offscreenJpegBlobOk}. ` +
+        `A plain detached 16x16 canvas cannot yield pixels in this browser session, so every ` +
+        `canvas export would be empty; this is a runtime/browser defect, not a CompressZ regression. ` +
+        `Full dump: capabilities-${target}.json`,
+    );
+  }
+
   return { checks: 1, caps };
 }
 
@@ -575,6 +595,12 @@ async function runCoreToolsSuite(ctx) {
   let checks = 0;
 
   // 1. Images: WebP compression (or honest JPEG fallback if runner lacks WebP canvas encode) + byte verification
+  // The audit preflight already rejects a canvas-dead session; re-assert here so
+  // a run that skips the audit still fails with the capability, not a timeout.
+  assert(
+    ctx.capabilities?.jpegToBlobOk !== false,
+    "Safari cannot encode 2D canvas pixels (jpegToBlob=false); image compression cannot produce a file in this session",
+  );
   const webpDl = await compressAndDownload(wd, baseUrl, "/compress/images", [
     { name: "photo-a.png", type: "image/png", data: fixtures.pngPhoto },
     { name: "photo-b.jpg", type: "image/jpeg", data: fixtures.jpgPhoto },
