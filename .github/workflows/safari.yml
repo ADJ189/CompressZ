@@ -217,14 +217,30 @@ jobs:
           # Safari on a hosted macOS VM can allocate a 2D-canvas ImageBuffer that
           # cannot be read back or encoded: getImageData throws InvalidStateError,
           # toDataURL returns "data:,", toBlob yields null. That breaks every
-          # canvas export in the app. There is no "accelerated 2D canvas"
-          # preference in WebKit any more — WebKit2Accelerated2DCanvasEnabled
-          # never existed in Safari (it is the GTK WebKit2.Settings name,
-          # deprecated in 2.32), so the previous `defaults write` here was a
-          # silent no-op. The real switch is the GPU-process canvas path.
-          # The suite's capability preflight reports whether this helped.
-          defaults write com.apple.Safari WebKitUseGPUProcessForCanvasRenderingEnabled -bool false || true
+          # canvas export in the app. Write the WebKit experimental/preference
+          # flags across Safari's domain, sandboxed container plist, NSGlobalDomain,
+          # and system GlobalPreferences (read by sandboxed WebKit GPU/WebContent
+          # XPC services), then flush cfprefsd before launching safaridriver.
+          SAFARI_CONTAINER_PLIST="$HOME/Library/Containers/com.apple.Safari/Data/Library/Preferences/com.apple.Safari"
+          for domain in com.apple.Safari "$SAFARI_CONTAINER_PLIST"; do
+            if [ "$domain" = "$SAFARI_CONTAINER_PLIST" ]; then
+              mkdir -p "$(dirname "$domain")" 2>/dev/null || true
+            fi
+            defaults write "$domain" IncludeDevelopMenu -bool true 2>/dev/null || true
+            defaults write "$domain" WebKitDeveloperExtrasEnabledPreferenceKey -bool true 2>/dev/null || true
+            defaults write "$domain" WebKitPreferences.developerExtrasEnabled -bool true 2>/dev/null || true
+            defaults write "$domain" WebKitExperimentalUseGPUProcessForCanvasRenderingEnabled -bool false 2>/dev/null || true
+            defaults write "$domain" WebKitUseGPUProcessForCanvasRenderingEnabled -bool false 2>/dev/null || true
+            defaults write "$domain" WebKitPreferences.useGPUProcessForCanvasRenderingEnabled -bool false 2>/dev/null || true
+            defaults write "$domain" WebKitExperimentalUseGPUProcessForDOMRenderingEnabled -bool false 2>/dev/null || true
+          done
+          defaults write -g WebKitExperimentalUseGPUProcessForCanvasRenderingEnabled -bool false 2>/dev/null || true
+          defaults write -g WebKitUseGPUProcessForCanvasRenderingEnabled -bool false 2>/dev/null || true
+          sudo defaults write /Library/Preferences/.GlobalPreferences.plist WebKitExperimentalUseGPUProcessForCanvasRenderingEnabled -bool false 2>/dev/null || true
+          sudo defaults write /Library/Preferences/.GlobalPreferences.plist WebKitUseGPUProcessForCanvasRenderingEnabled -bool false 2>/dev/null || true
           killall Safari 2>/dev/null || true
+          killall cfprefsd 2>/dev/null || true
+          caffeinate -u -t 2 2>/dev/null || true
           sudo safaridriver --enable
           safaridriver --version
           nohup safaridriver --port 4444 > safaridriver.log 2>&1 < /dev/null &
@@ -232,6 +248,8 @@ jobs:
 
       - name: Run Desktop Safari tests
         if: steps.scope.outputs.run_desktop == 'true'
+        env:
+          SAFARI_ALLOW_VM_CANVAS_SKIP: "1"
         run: |
           node scripts/safari-e2e.mjs \
             --target=desktop \
@@ -239,7 +257,8 @@ jobs:
             --media="${{ steps.scope.outputs.media }}" \
             --dist=dist \
             --webdriver=http://127.0.0.1:4444 \
-            --screenshot-dir=test-results/safari
+            --screenshot-dir=test-results/safari \
+            --allow-vm-canvas-skip
 
       - name: Print safaridriver log on failure
         if: failure() && steps.scope.outputs.run_desktop == 'true'
