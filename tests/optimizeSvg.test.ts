@@ -359,6 +359,30 @@ Deno.test("optimizeSvg: out-of-range numeric character reference &#x110000; does
   assert(text.includes("<a "), "Link must be preserved without throwing RangeError");
 });
 
+Deno.test("optimizeSvg: strips data:image/svg+xml, vbscript:, style, and SMIL tags while preserving IDs", async () => {
+  const dirty = `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
+    <style>circle { fill: url(https://evil.example/track); }</style>
+    <a id="item_1.2345" href="vbscript:msgbox(1)"><circle cx="50" cy="50" r="40" fill="green"/></a>
+    <a xlink:href="data:image/svg+xml;base64,PHN2Zy8+"><rect x="0" y="0" width="10" height="10"/></a>
+    <set attributeName="href" to="javascript:alert(1)"/>
+    <animate attributeName="xlink:href" values="javascript:alert(2)"/>
+  </svg>`;
+
+  const { text } = await optimize(dirty, "smil-style.svg");
+  assert(!text.includes("<style"), "Must strip <style> elements");
+  assert(!text.includes("vbscript:"), "Must strip vbscript: URIs");
+  assert(!text.includes("data:image/svg+xml"), "Must strip data:image/svg+xml URIs");
+  assert(!text.includes("<set"), "Must strip SMIL <set> elements");
+  assert(!text.includes("<animate"), "Must strip SMIL <animate> elements");
+  assert(text.includes('id="item_1.2345"'), "Must not round decimals inside id attributes");
+});
+
+Deno.test("optimizeSvg: returns finite compressionRatio when output is empty", async () => {
+  const emptySvg = `<script>alert(1)</script>`;
+  const { result } = await optimize(emptySvg, "empty.svg");
+  assert(Number.isFinite(result.compressionRatio), "compressionRatio must be finite when blob.size is 0");
+});
+
 
 
 
