@@ -12,14 +12,21 @@
 
   interface Props {
     pdfBytes: Uint8Array;
+    initialTool?: Tool;
+    onRedactionAdded?: (region: RedactionRegion) => void;
     onExport: (modifiedBytes: Uint8Array) => void;
   }
 
-  let { pdfBytes, onExport }: Props = $props();
+  let { pdfBytes, initialTool = "select", onRedactionAdded, onExport }: Props = $props();
 
   type Tool = "select" | "text" | "ink" | "highlighter" | "stamp" | "redact";
 
   let activeTool = $state<Tool>("select");
+  $effect(() => {
+    activeTool = initialTool;
+  });
+  let isExporting = $state<boolean>(false);
+  let editorError = $state<string | null>(null);
   let currentPage = $state<number>(1);
   let totalPages = $state<number>(1);
   let zoomLevel = $state<number>(1.0);
@@ -210,12 +217,39 @@
       const ann: Annotation = {
         id: `ann-${Date.now()}`,
         type: "redact",
-        x: x - 60,
-        y: y - 12,
+        x: Math.max(0, x - 60),
+        y: Math.max(0, y - 12),
         width: 120,
         height: 24,
       };
       addAnnotation(ann);
+      if (onRedactionAdded && pdfDocInstance) {
+        void (async () => {
+          try {
+            const pg = await pdfDocInstance.getPage(currentPage);
+            const vp = pg.getViewport({ scale: 1 });
+            const bbox = transformVisualRectToPdf(
+              ann.x,
+              ann.y,
+              ann.width,
+              ann.height,
+              vp.width,
+              vp.height,
+              pg.rotate || 0,
+            );
+            onRedactionAdded({
+              pageIndex: currentPage - 1,
+              x: bbox.x,
+              y: bbox.y,
+              width: bbox.width,
+              height: bbox.height,
+              reason: "[REDACTED]",
+            });
+          } catch {
+            // Keep local annotation even if live page metadata lookup fails
+          }
+        })();
+      }
     }
   }
 
@@ -318,8 +352,12 @@
   }
 
   async function handleExportPdf() {
-    const { PDFDocument, rgb, degrees, StandardFonts } = await getPdfLib();
-    const pdfDoc = await PDFDocument.load(pdfBytes, { ignoreEncryption: true });
+    if (isExporting) return;
+    isExporting = true;
+    editorError = null;
+    try {
+      const { PDFDocument, rgb, degrees, StandardFonts } = await getPdfLib();
+      const pdfDoc = await PDFDocument.load(pdfBytes, { ignoreEncryption: true });
 
     let font: any = null;
     let coverageFont: any = null;
@@ -424,14 +462,19 @@
 
     let modified = await pdfDoc.save();
 
-    // If true redactions exist, apply irreversible raster burn-in to sanitize document
-    if (trueRedactionRegions.length > 0) {
-      modified = await applyTrueRedaction(modified, {
-        regions: trueRedactionRegions,
-      });
-    }
+      // If true redactions exist, apply irreversible raster burn-in to sanitize document
+      if (trueRedactionRegions.length > 0) {
+        modified = await applyTrueRedaction(modified, {
+          regions: trueRedactionRegions,
+        });
+      }
 
-    onExport(modified);
+      onExport(modified);
+    } catch (err) {
+      editorError = err instanceof Error ? err.message : "Failed to export annotated PDF";
+    } finally {
+      isExporting = false;
+    }
   }
 
   let activeDocSeq = 0;
@@ -466,18 +509,27 @@
       for (let i = 1; i <= Math.min(totalPages, 20); i++) {
         if (mySeq !== activeDocSeq) break;
         const p = await doc.getPage(i);
-        if (mySeq !== activeDocSeq) break;
-        const vp = p.getViewport({ scale: 0.2 });
-        const thumbCanvas = document.createElement("canvas");
-        thumbCanvas.width = Math.round(vp.width);
-        thumbCanvas.height = Math.round(vp.height);
-        const tctx = thumbCanvas.getContext("2d")!;
-        await p.render({ canvasContext: tctx, viewport: vp }).promise;
-        if (mySeq !== activeDocSeq) break;
-        pageThumbnails[i] = thumbCanvas.toDataURL("image/jpeg", 0.65);
+        try {
+          if (mySeq !== activeDocSeq) break;
+          const vp = p.getViewport({ scale: 0.2 });
+          const thumbCanvas = document.createElement("canvas");
+          thumbCanvas.width = Math.round(vp.width);
+          thumbCanvas.height = Math.round(vp.height);
+          try {
+            const tctx = thumbCanvas.getContext("2d")!;
+            await p.render({ canvasContext: tctx, viewport: vp }).promise;
+            if (mySeq !== activeDocSeq) break;
+            pageThumbnails[i] = thumbCanvas.toDataURL("image/jpeg", 0.65);
+          } finally {
+            thumbCanvas.width = 0;
+            thumbCanvas.height = 0;
+          }
+        } finally {
+          p.cleanup?.();
+        }
       }
     } catch (err) {
-      console.error("Studio document load error:", err);
+      editorError = err instanceof Error ? err.message : "Failed to load PDF in Studio";
     }
   }
 
@@ -578,6 +630,7 @@
       <button
         type="button"
         class="cz-zoom-btn"
+        aria-label="Zoom out"
         disabled={zoomLevel <= 0.6}
         onclick={() => (zoomLevel = Math.max(0.5, zoomLevel - 0.2))}
       >
@@ -587,6 +640,7 @@
       <button
         type="button"
         class="cz-zoom-btn"
+        aria-label="Zoom in"
         disabled={zoomLevel >= 2.0}
         onclick={() => (zoomLevel = Math.min(2.0, zoomLevel + 0.2))}
       >
@@ -597,11 +651,15 @@
     <button
       type="button"
       class="cz-btn cz-btn-primary cz-btn-sm"
+      disabled={isExporting}
       onclick={handleExportPdf}
     >
-      💾 Save & Export PDF
+      {isExporting ? "Exporting..." : "💾 Save & Export PDF"}
     </button>
   </div>
+  {#if editorError}
+    <div class="cz-studio-error" role="alert">{editorError}</div>
+  {/if}
 
   <div class="cz-studio-workspace">
     <!-- Left Zen Vertical Thumbnail Bar -->
