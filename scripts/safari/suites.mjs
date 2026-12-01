@@ -748,7 +748,7 @@ async function runCoreToolsSuite(ctx) {
   const encDl = await triggerAndReadDownload(wd, () => clickButton(wd, /Download secret\.txt\.cz25/i));
   assert(encDl.bytes.length > 32, "Encrypted vault payload too small");
 
-  await clickButton(wd, "Decrypt", { rootSelector: '[role="tablist"]' });
+  await clickButton(wd, "Decrypt", { rootSelector: ".cz-vault-mode-bar" });
   await fillInput(wd, "#vault-pw", "correct-horse-battery-staple");
   await stageFiles(wd, "#dz-mount input[type='file']", [
     { name: encDl.filename || "secret.txt.cz25", type: "application/octet-stream", data: encDl.bytes },
