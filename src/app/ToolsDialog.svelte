@@ -226,7 +226,8 @@
         <!-- svelte-ignore a11y_autofocus -->
         <input
           type="search"
-          placeholder="Search tools... (⌘K)"
+          aria-label="Search tools"
+          placeholder="Search tools..."
           bind:value={searchQuery}
           class="cz-dialog-input"
           autofocus
@@ -245,7 +246,7 @@
     </div>
 
     <!-- Tool Cards Body -->
-    <div class="cz-dialog-body" role="list">
+    <div class="cz-dialog-body">
       {#if filteredCategories.length === 0}
         <div class="cz-empty-state">
           <span class="cz-empty-icon">

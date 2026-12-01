@@ -185,6 +185,7 @@
             data-tab
             data-nav={tab.route}
             aria-label={tab.label}
+            aria-current={active ? "page" : undefined}
             onclick={(e) => handleTabClick(tab, e)}
           >
             <span class="cz-tab-icon"><MacIcon name={tab.icon} size={15} /></span>

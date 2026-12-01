@@ -6,26 +6,25 @@
   import MacIcon from "../components/MacIcon.svelte";
   import { currentRoute } from "../store";
   import { navigate } from "../router";
-
-  // Route components
   import Home from "../routes/Home.svelte";
-  import Images from "../routes/Images.svelte";
-  import Pdf from "../routes/Pdf.svelte";
-  import Video from "../routes/Video.svelte";
-  import Audio from "../routes/Audio.svelte";
-  import Gif from "../routes/Gif.svelte";
-  import Ocr from "../routes/Ocr.svelte";
-  import MergePdf from "../routes/MergePdf.svelte";
-  import ImagesToPdf from "../routes/ImagesToPdf.svelte";
-  import Convert from "../routes/Convert.svelte";
-  import PdfMarkdown from "../routes/PdfMarkdown.svelte";
-  import About from "../routes/About.svelte";
-  import Docs from "../routes/Docs.svelte";
-  import Privacy from "../routes/Privacy.svelte";
-  import Settings from "../routes/Settings.svelte";
-  import PdfSuite from "../routes/PdfSuite.svelte";
-  import Archives from "../routes/Archives.svelte";
-  import Vault from "../routes/Vault.svelte";
+
+  const lazyImages = () => import("../routes/Images.svelte");
+  const lazyPdf = () => import("../routes/Pdf.svelte");
+  const lazyVideo = () => import("../routes/Video.svelte");
+  const lazyAudio = () => import("../routes/Audio.svelte");
+  const lazyGif = () => import("../routes/Gif.svelte");
+  const lazyOcr = () => import("../routes/Ocr.svelte");
+  const lazyMergePdf = () => import("../routes/MergePdf.svelte");
+  const lazyImagesToPdf = () => import("../routes/ImagesToPdf.svelte");
+  const lazyConvert = () => import("../routes/Convert.svelte");
+  const lazyPdfMarkdown = () => import("../routes/PdfMarkdown.svelte");
+  const lazyAbout = () => import("../routes/About.svelte");
+  const lazyDocs = () => import("../routes/Docs.svelte");
+  const lazyPrivacy = () => import("../routes/Privacy.svelte");
+  const lazySettings = () => import("../routes/Settings.svelte");
+  const lazyPdfSuite = () => import("../routes/PdfSuite.svelte");
+  const lazyArchives = () => import("../routes/Archives.svelte");
+  const lazyVault = () => import("../routes/Vault.svelte");
 
   let activeRoute = $state("");
   let toolsOpen = $state(false);
@@ -43,7 +42,7 @@
     const unsub = currentRoute.subscribe((r) => {
       if (r === "settings") {
         openSettings();
-        history.replaceState({}, "", "/");
+        history.replaceState({}, "", import.meta.env.BASE_URL || "/");
         activeRoute = "";
         return;
       }
@@ -55,6 +54,7 @@
 </script>
 
 <div class="cz-shell">
+  <a class="cz-skip-link" href="#page-view">Skip to content</a>
   <Header
     onOpenTools={() => (toolsOpen = true)}
     onOpenSettings={openSettings}
@@ -66,39 +66,39 @@
     {#if activeRoute === "" || activeRoute === "home"}
       <Home />
     {:else if activeRoute === "compress/images"}
-      <Images />
+      {#await lazyImages() then mod}<mod.default />{/await}
     {:else if activeRoute === "compress/pdf"}
-      <Pdf />
+      {#await lazyPdf() then mod}<mod.default />{/await}
     {:else if activeRoute === "compress/video"}
-      <Video />
+      {#await lazyVideo() then mod}<mod.default />{/await}
     {:else if activeRoute === "compress/audio"}
-      <Audio />
+      {#await lazyAudio() then mod}<mod.default />{/await}
     {:else if activeRoute === "compress/gif"}
-      <Gif />
+      {#await lazyGif() then mod}<mod.default />{/await}
     {:else if activeRoute === "compress/ocr"}
-      <Ocr />
+      {#await lazyOcr() then mod}<mod.default />{/await}
     {:else if activeRoute === "compress/merge-pdf"}
-      <MergePdf />
+      {#await lazyMergePdf() then mod}<mod.default />{/await}
     {:else if activeRoute === "compress/images-to-pdf"}
-      <ImagesToPdf />
+      {#await lazyImagesToPdf() then mod}<mod.default />{/await}
     {:else if activeRoute === "convert"}
-      <Convert />
+      {#await lazyConvert() then mod}<mod.default />{/await}
     {:else if activeRoute === "convert/pdf-markdown"}
-      <PdfMarkdown />
+      {#await lazyPdfMarkdown() then mod}<mod.default />{/await}
     {:else if activeRoute === "tools/archives" || activeRoute === "archives"}
-      <Archives />
+      {#await lazyArchives() then mod}<mod.default />{/await}
     {:else if activeRoute === "tools/vault" || activeRoute === "vault"}
-      <Vault />
+      {#await lazyVault() then mod}<mod.default />{/await}
     {:else if activeRoute === "about"}
-      <About />
+      {#await lazyAbout() then mod}<mod.default />{/await}
     {:else if activeRoute === "docs"}
-      <Docs />
+      {#await lazyDocs() then mod}<mod.default />{/await}
     {:else if activeRoute === "privacy"}
-      <Privacy />
+      {#await lazyPrivacy() then mod}<mod.default />{/await}
     {:else if activeRoute === "settings"}
-      <Settings />
+      {#await lazySettings() then mod}<mod.default />{/await}
     {:else if activeRoute === "pdf" || activeRoute.startsWith("pdf/") || activeRoute.startsWith("pdf-suite/") || activeRoute === "pdf-suite"}
-      <PdfSuite />
+      {#await lazyPdfSuite() then mod}<mod.default />{/await}
     {:else}
       <Home />
     {/if}
@@ -114,7 +114,7 @@
         <a href="/about" data-nav="about" onclick={(e) => { e.preventDefault(); navigate("about"); }}>About</a>
         <a href="/docs" data-nav="docs" onclick={(e) => { e.preventDefault(); navigate("docs"); }}>Docs</a>
         <a href="/privacy" data-nav="privacy" onclick={(e) => { e.preventDefault(); navigate("privacy"); }}>Privacy</a>
-        <a href="https://github.com/ADJ189/compressz" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://github.com/ADJ189/compressz" target="_blank" rel="noopener noreferrer">GitHub</a>
       </div>
     </div>
   </footer>
@@ -186,6 +186,22 @@
     flex-direction: column;
     background: var(--bg);
     color: var(--text);
+  }
+  .cz-skip-link {
+    position: absolute;
+    left: -9999px;
+    top: 0;
+    z-index: 9999;
+    padding: 0.5rem 0.9rem;
+    background: var(--accent);
+    color: #fff;
+    border-radius: 0.5rem;
+    font-weight: 600;
+    text-decoration: none;
+  }
+  .cz-skip-link:focus {
+    left: 0.75rem;
+    top: 0.75rem;
   }
   .cz-main-outlet {
     flex: 1;

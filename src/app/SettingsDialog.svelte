@@ -211,6 +211,7 @@
           pdf: { ...s.engines.pdf, ...(patch.engines.pdf ?? {}) },
           video: { ...s.engines.video, ...(patch.engines.video ?? {}) },
           audio: { ...s.engines.audio, ...(patch.engines.audio ?? {}) },
+          ocr: { ...s.engines.ocr, ...(patch.engines.ocr ?? {}) },
         };
         syncEngineSettingsToStores();
       }
