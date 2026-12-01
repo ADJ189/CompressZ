@@ -65,6 +65,7 @@ FFmpeg's own are triggered by using it as a dynamically-loaded library.
 |---|---|---|---|
 | **heic2any** | Lazy-loaded WASM fallback for decoding HEIC/HEIF photos in browsers without native support | MIT | https://github.com/alexcorvi/heic2any |
 | **@jsquash/avif** | Lazy-loaded WebAssembly AVIF encoder fallback for browsers without native Canvas AVIF encoding | Apache 2.0 | https://github.com/jamsinclair/jSquash |
+| **@jsquash/jpeg** and **@jsquash/webp** | Lazy-loaded WebAssembly JPEG/WebP encoders used only when a browser's own canvas encoder cannot return bytes (MozJPEG and libwebp builds) | Apache 2.0 | https://github.com/jamsinclair/jSquash |
 
 ## Frontend Framework & UI
 
