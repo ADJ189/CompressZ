@@ -11,9 +11,9 @@ case "$cmd" in
     RUN_SIMULATOR="false"
     SIM_TARGETS=""
 
-    if [ "${EVENT_NAME:-}" = "workflow_dispatch" ]; then
-      [ "${INPUT_SUITE:-}" = "quick" ] && SUITE="quick"
-      [ "${INPUT_MEDIA:-}" = "true" ] && MEDIA="1"
+    if [[ "${EVENT_NAME:-}" = "workflow_dispatch" ]]; then
+      [[ "${INPUT_SUITE:-}" = "quick" ]] && SUITE="quick"
+      [[ "${INPUT_MEDIA:-}" = "true" ]] && MEDIA="1"
       case "${INPUT_TARGETS:-all}" in
         desktop)
           RUN_DESKTOP="true"
@@ -32,7 +32,7 @@ case "$cmd" in
           SIM_TARGETS="mobile tablet"
           ;;
       esac
-    elif [ "${EVENT_NAME:-}" = "push" ]; then
+    elif [[ "${EVENT_NAME:-}" = "push" ]]; then
       ALL_MSGS=$(printf '%s\n%s' "${HEAD_MSG:-}" "${COMMITS_JSON:-}" | tr '[:upper:]' '[:lower:]')
       echo "$ALL_MSGS" | grep -qF '[safari-quick]' && SUITE="quick"
       echo "$ALL_MSGS" | grep -qF '[safari-media]' && MEDIA="1"
@@ -42,7 +42,7 @@ case "$cmd" in
         HAS_EXPLICIT_TARGET="true"
       fi
 
-      if echo "$ALL_MSGS" | grep -qE '\[safari\]|\[run-safari\]' || [ "$HAS_EXPLICIT_TARGET" = "false" ]; then
+      if echo "$ALL_MSGS" | grep -qE '\[safari\]|\[run-safari\]' || [[ "$HAS_EXPLICIT_TARGET" = "false" ]]; then
         RUN_DESKTOP="true"
         RUN_SIMULATOR="true"
         SIM_TARGETS="mobile tablet"
@@ -73,8 +73,8 @@ case "$cmd" in
 
   xcode)
     DEV_DIR=$(xcode-select -p 2>/dev/null || true)
-    if [ ! -d "$DEV_DIR" ] || echo "$DEV_DIR" | grep -q "CommandLineTools"; then
-      if [ -d "/Applications/Xcode.app/Contents/Developer" ]; then
+    if [[ ! -d "$DEV_DIR" ]] || echo "$DEV_DIR" | grep -q "CommandLineTools"; then
+      if [[ -d "/Applications/Xcode.app/Contents/Developer" ]]; then
         sudo xcode-select -s "/Applications/Xcode.app/Contents/Developer"
       fi
     fi
@@ -155,7 +155,7 @@ except subprocess.TimeoutExpired:
     FAILED=0
     FAILED_TARGETS=""
     for TARGET in ${TARGETS:-}; do
-      if [ "$TARGET" = "mobile" ]; then
+      if [[ "$TARGET" = "mobile" ]]; then
         PREFIX="iPhone"
       else
         PREFIX="iPad"
@@ -180,7 +180,7 @@ except subprocess.TimeoutExpired:
         STATUS=1
       fi
 
-      if [ "$STATUS" -ne 0 ]; then
+      if [[ "$STATUS" -ne 0 ]]; then
         FAILED="$STATUS"
         FAILED_TARGETS="$FAILED_TARGETS $TARGET"
         xcrun simctl io "$UDID" screenshot "test-results/safari/os-fallback-${TARGET}.png" || true
@@ -188,7 +188,7 @@ except subprocess.TimeoutExpired:
       xcrun simctl shutdown "$UDID" || true
     done
 
-    if [ "$FAILED" -ne 0 ]; then
+    if [[ "$FAILED" -ne 0 ]]; then
       echo "Failed simulator target(s):$FAILED_TARGETS"
       echo "=== appium.log (tail 120) ==="
       tail -n 120 appium.log || true
