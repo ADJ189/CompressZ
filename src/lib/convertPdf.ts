@@ -10,7 +10,6 @@ import { zipToBlob, zipSupported } from "./zip";
 import { getPdfWorkerFallbackWarning, openPdfDocument } from "./pdfLibs";
 import type { EngineWarning } from "./types";
 import { get2D } from "./gpu";
-import { encodeCanvasBlob } from "./canvasEncode";
 import { resolveExecutionProfile } from "./settings";
 import { clampCanvasDimensions } from "./browserProfile";
 
@@ -69,10 +68,12 @@ export async function pdfToImages(
         await page.render({ canvasContext: ctx, viewport: vp, intent: "print" })
           .promise;
 
-        const { blob } = await encodeCanvasBlob(
-          c,
-          mime,
-          format === "jpeg" ? 0.92 : undefined,
+        const blob = await new Promise<Blob>((res, rej) =>
+          c.toBlob(
+            (b) => (b ? res(b) : rej(new Error("toBlob returned null"))),
+            mime,
+            format === "jpeg" ? 0.92 : undefined,
+          ),
         );
         const extensions = new Map([
           ["image/png", "png"], ["image/jpeg", "jpg"], ["image/webp", "webp"],

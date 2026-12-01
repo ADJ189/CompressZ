@@ -4,9 +4,8 @@ import type {
   EngineWarning,
   ImageFormat,
 } from "./types";
-import { toErrorMessage } from "./engineError";
+import { EngineError, toErrorMessage } from "./engineError";
 import { makeCanvas, get2D, resizeViaWebGL } from "./gpu";
-import { canvasToImageData, encodeCanvasBlob } from "./canvasEncode";
 import { decodeImageBitmap } from "./imageDecode";
 import { resolveExecutionProfile } from "./settings";
 import {
@@ -116,7 +115,6 @@ export async function compressImage(
   let blob!: Blob;
   let avifFellBack!: boolean;
   let webpFellBack!: boolean;
-  let usedWasmFallback!: boolean;
   let avifErrorDetail: string | undefined;
   let guardCode: string | null = null;
   let guardNote!: string;
@@ -137,7 +135,6 @@ export async function compressImage(
       format = searched.actualFormat;
       avifFellBack = searched.fellBack;
       webpFellBack = searched.webpFellBack;
-      usedWasmFallback = Boolean(searched.usedWasmFallback);
       avifErrorDetail = searched.avifErrorDetail;
     } else {
       const encoded = await encodeWithFallback(canvas, format, requestedQ);
@@ -145,7 +142,6 @@ export async function compressImage(
       format = encoded.actualFormat;
       avifFellBack = encoded.fellBack;
       webpFellBack = encoded.webpFellBack;
-      usedWasmFallback = Boolean(encoded.usedWasmFallback);
       avifErrorDetail = encoded.avifErrorDetail;
       onProgress?.(95);
     }
@@ -181,7 +177,6 @@ export async function compressImage(
             format = retryRes.actualFormat;
             avifFellBack = avifFellBack || retryRes.fellBack;
             webpFellBack = webpFellBack || retryRes.webpFellBack;
-            usedWasmFallback = usedWasmFallback || Boolean(retryRes.usedWasmFallback);
             avifErrorDetail = avifErrorDetail ?? retryRes.avifErrorDetail;
             measured = retriedMeasure;
             if (second.action === "warn") {
@@ -243,7 +238,6 @@ export async function compressImage(
   const warnings = buildImageWarnings({
     avifFellBack,
     webpFellBack,
-    usedWasmFallback,
     avifErrorDetail,
     guardCode,
     actualFormat: outFormat,
@@ -440,7 +434,6 @@ async function sampleCanvasLuma(
 function buildImageWarnings(params: {
   avifFellBack: boolean;
   webpFellBack: boolean;
-  usedWasmFallback?: boolean;
   avifErrorDetail?: string;
   guardCode: string | null;
   actualFormat: ImageFormat;
@@ -465,14 +458,6 @@ function buildImageWarnings(params: {
       engine: "image",
       severity: "warn",
       message: "Browser lacks native WebP canvas encoding; saved as JPEG instead.",
-    });
-  }
-  if (params.usedWasmFallback) {
-    warnings.push({
-      code: "canvas-wasm-fallback",
-      engine: "image",
-      severity: "info",
-      message: "Native canvas image encoder was unavailable; encoded via WebAssembly fallback.",
     });
   }
   if (params.guardCode) {
@@ -540,7 +525,6 @@ interface EncodeAttemptResult {
   actualFormat: ImageFormat;
   fellBack: boolean;
   webpFellBack: boolean;
-  usedWasmFallback?: boolean;
   avifErrorDetail?: string;
 }
 
@@ -560,7 +544,6 @@ async function binarySearch(
   let activeFormat: ImageFormat = format;
   let fellBack = false;
   let webpFellBack = false;
-  let usedWasmFallback = false;
   let avifErrorDetail: string | undefined;
   for (let i = 0; i < 10; i++) {
     const mid = (lo + hi) / 2;
@@ -568,7 +551,6 @@ async function binarySearch(
     activeFormat = res.actualFormat;
     fellBack = fellBack || res.fellBack;
     webpFellBack = webpFellBack || res.webpFellBack;
-    usedWasmFallback = usedWasmFallback || Boolean(res.usedWasmFallback);
     avifErrorDetail = avifErrorDetail ?? res.avifErrorDetail;
     onProgress?.(32 + Math.round((i / 14) * 60));
     if (res.blob.size <= targetBytes) {
@@ -586,22 +568,41 @@ async function binarySearch(
         ? false
         : fellBack || chosen.fellBack,
     webpFellBack: webpFellBack || chosen.webpFellBack,
-    usedWasmFallback: usedWasmFallback || Boolean(chosen.usedWasmFallback),
     avifErrorDetail: avifErrorDetail ?? chosen.avifErrorDetail,
   };
+}
+
+function canvasToImageData(canvas: HTMLCanvasElement | OffscreenCanvas): ImageData {
+  // A canvas produced by resizeViaWebGL has a WebGL2 context, so getContext("2d") returns null.
+  const existing2d = (canvas as HTMLCanvasElement).getContext?.("2d") as
+    | CanvasRenderingContext2D
+    | OffscreenCanvasRenderingContext2D
+    | null;
+  if (existing2d) {
+    return existing2d.getImageData(0, 0, canvas.width, canvas.height);
+  }
+  const copy = makeCanvas(canvas.width, canvas.height);
+  try {
+    const ctx = get2D(copy, "images");
+    ctx.drawImage(canvas, 0, 0);
+    return ctx.getImageData(0, 0, canvas.width, canvas.height);
+  } finally {
+    copy.width = 0;
+    copy.height = 0;
+  }
 }
 
 async function encodeJpegWithWhiteBg(
   c: HTMLCanvasElement | OffscreenCanvas,
   q: number,
-): Promise<{ blob: Blob; usedWasmFallback: boolean }> {
+): Promise<Blob> {
   const copy = makeCanvas(c.width, c.height);
   try {
     const ctx = get2D(copy, "images");
     ctx.fillStyle = "#ffffff";
     ctx.fillRect(0, 0, copy.width, copy.height);
     ctx.drawImage(c, 0, 0);
-    return await encodeCanvasBlob(copy, "image/jpeg", q);
+    return await encode(copy, "image/jpeg", q);
   } finally {
     copy.width = 0;
     copy.height = 0;
@@ -626,17 +627,16 @@ async function encodeWithFallback(
     }
     const avifErrorDetail = avifError ? toErrorMessage(avifError, "AVIF WASM failed") : undefined;
     if (supportsWebpCanvasEncode()) {
-      const webpRes = await encodeCanvasBlob(c, "image/webp", q);
-      if (webpRes.blob.type === "image/webp") {
+      const webpBlob = await encode(c, "image/webp", q);
+      if (webpBlob.type === "image/webp") {
         if (avifError) {
           console.warn("[compressImage] AVIF WASM unavailable, falling back to WebP:", avifError);
         }
         return {
-          blob: webpRes.blob,
+          blob: webpBlob,
           actualFormat: "image/webp",
           fellBack: true,
           webpFellBack: false,
-          usedWasmFallback: webpRes.usedWasmFallback,
           avifErrorDetail,
         };
       }
@@ -644,43 +644,65 @@ async function encodeWithFallback(
     if (avifError) {
       console.warn("[compressImage] AVIF WASM unavailable, falling back to JPEG:", avifError);
     }
-    const jpegRes = await encodeJpegWithWhiteBg(c, q);
+    const jpegBlob = await encodeJpegWithWhiteBg(c, q);
     return {
-      blob: jpegRes.blob,
+      blob: jpegBlob,
       actualFormat: "image/jpeg",
       fellBack: true,
       webpFellBack: true,
-      usedWasmFallback: jpegRes.usedWasmFallback,
       avifErrorDetail,
     };
   }
   if (fmt === "image/webp" && !supportsWebpCanvasEncode()) {
-    const jpegRes = await encodeJpegWithWhiteBg(c, q);
-    return {
-      blob: jpegRes.blob,
-      actualFormat: "image/jpeg",
-      fellBack: false,
-      webpFellBack: true,
-      usedWasmFallback: jpegRes.usedWasmFallback,
-    };
+    const jpegBlob = await encodeJpegWithWhiteBg(c, q);
+    return { blob: jpegBlob, actualFormat: "image/jpeg", fellBack: false, webpFellBack: true };
   }
-  const encoded = await encodeCanvasBlob(c, fmt, q);
-  if (fmt === "image/webp" && encoded.blob.type !== "image/webp") {
+  const blob = await encode(c, fmt, q);
+  if (fmt === "image/webp" && blob.type !== "image/webp") {
     // Older Safari/WebKit silently downgrades unsupported WebP to PNG.
-    const jpegRes = await encodeJpegWithWhiteBg(c, q);
-    return {
-      blob: jpegRes.blob,
-      actualFormat: "image/jpeg",
-      fellBack: false,
-      webpFellBack: true,
-      usedWasmFallback: jpegRes.usedWasmFallback,
-    };
+    const jpegBlob = await encodeJpegWithWhiteBg(c, q);
+    return { blob: jpegBlob, actualFormat: "image/jpeg", fellBack: false, webpFellBack: true };
   }
-  return {
-    blob: encoded.blob,
-    actualFormat: fmt,
-    fellBack: false,
-    webpFellBack: false,
-    usedWasmFallback: encoded.usedWasmFallback,
-  };
+  return { blob, actualFormat: fmt, fellBack: false, webpFellBack: false };
+}
+
+/**
+ * Browsers can create a 2D context and record draws while being unable to
+ * produce pixels from it. WebKit on a hosted/GPU-less macOS VM does exactly
+ * that: `toBlob` hands back null, `toDataURL` returns `data:,`, and
+ * `OffscreenCanvas.convertToBlob` rejects with `EncodingError`. None of those
+ * messages say what happened, so a canvas that cannot encode surfaced as an
+ * opaque "The object is in an invalid state." on the file card. Name the real
+ * failure instead, and point at the one thing the person can change.
+ */
+function canvasEncodeFailure(fmt: string, cause: unknown): EngineError {
+  const detail = toErrorMessage(cause, "the browser returned no encoded bytes");
+  return new EngineError(
+    `This browser could not encode the canvas as ${fmt} (${detail}). ` +
+      `It can draw to a canvas but cannot read the pixels back, so no output file can be produced. ` +
+      `Try a different browser, or disable accelerated/GPU-process 2D canvas rendering in this browser's settings.`,
+    "other",
+    { log: [detail] },
+  );
+}
+
+function encode(
+  c: HTMLCanvasElement | OffscreenCanvas,
+  fmt: string,
+  q: number,
+): Promise<Blob> {
+  if (typeof OffscreenCanvas !== "undefined" && c instanceof OffscreenCanvas)
+    return c.convertToBlob({ type: fmt, quality: q }).catch((err: unknown) => {
+      throw canvasEncodeFailure(fmt, err);
+    });
+  return new Promise((res, rej) =>
+    (c as HTMLCanvasElement).toBlob(
+      (b) =>
+        b
+          ? res(b)
+          : rej(canvasEncodeFailure(fmt, new Error("toBlob returned null"))),
+      fmt,
+      q,
+    ),
+  );
 }

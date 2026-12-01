@@ -6,7 +6,6 @@ import {
 } from "./pdfLibs";
 import { toErrorMessage } from "./engineError";
 import { get2D } from "./gpu";
-import { encodeCanvasBlob } from "./canvasEncode";
 import { resolveExecutionProfile } from "./settings";
 import { clampCanvasDimensions } from "./browserProfile";
 
@@ -1089,7 +1088,7 @@ async function decodeXObjectToBlob(
     }
   }
   ctx.putImageData(imgData, 0, 0);
-  return (await encodeCanvasBlob(osc, "image/png")).blob;
+  return osc.convertToBlob({ type: "image/png" });
 }
 
 // ── Re-encode blob → JPEG at target dimensions ────────────────
@@ -1106,7 +1105,7 @@ async function reencodeToJpeg(
   ctx.fillRect(0, 0, w, h);
   ctx.drawImage(bitmap, 0, 0, w, h);
   bitmap.close();
-  const { blob: out } = await encodeCanvasBlob(osc, "image/jpeg", quality);
+  const out = await osc.convertToBlob({ type: "image/jpeg", quality });
   return new Uint8Array(await out.arrayBuffer());
 }
 
@@ -1176,9 +1175,12 @@ async function canvasRender(
 
             const q =
               targetSizeKB > 0
-                ? await binarySearchJpegQuality(osc, (targetSizeKB * 1024) / total)
+                ? await oscBinarySearch(osc, (targetSizeKB * 1024) / total)
                 : jpegQuality;
-            const { blob: outBlob } = await encodeCanvasBlob(osc, "image/jpeg", q);
+            const outBlob = await osc.convertToBlob({
+              type: "image/jpeg",
+              quality: q,
+            });
             jpegBytes = new Uint8Array(await outBlob.arrayBuffer());
           } finally {
             osc.width = 0;
@@ -1197,10 +1199,10 @@ async function canvasRender(
 
             const q =
               targetSizeKB > 0
-                ? await binarySearchJpegQuality(canvas, (targetSizeKB * 1024) / total)
+                ? await canvasBinarySearch(canvas, (targetSizeKB * 1024) / total)
                 : jpegQuality;
-            const { blob: outBlob } = await encodeCanvasBlob(canvas, "image/jpeg", q);
-            jpegBytes = new Uint8Array(await outBlob.arrayBuffer());
+            const d = canvas.toDataURL("image/jpeg", q);
+            jpegBytes = base64ToBytes(d.replace(/^data:image\/jpeg;base64,/, ""));
           } finally {
             canvas.width = 0;
             canvas.height = 0;
@@ -1242,9 +1244,9 @@ async function canvasRender(
   };
 }
 
-// ── Binary search helper ─────────────────────────────────────
-async function binarySearchJpegQuality(
-  canvas: HTMLCanvasElement | OffscreenCanvas,
+// ── Binary search helpers ─────────────────────────────────────
+async function oscBinarySearch(
+  osc: OffscreenCanvas,
   targetBytes: number,
 ): Promise<number> {
   let lo = 0.2,
@@ -1252,14 +1254,43 @@ async function binarySearchJpegQuality(
     best = 0.6;
   for (let i = 0; i < 10; i++) {
     const mid = (lo + hi) / 2;
-    const { blob } = await encodeCanvasBlob(canvas, "image/jpeg", mid);
-    if (blob.size <= targetBytes) {
+    const b = await osc.convertToBlob({ type: "image/jpeg", quality: mid });
+    if (b.size <= targetBytes) {
       best = mid;
       lo = mid;
     } else hi = mid;
     if (hi - lo < 0.01) break;
   }
   return best;
+}
+
+async function canvasBinarySearch(
+  canvas: HTMLCanvasElement,
+  targetBytes: number,
+): Promise<number> {
+  let lo = 0.2,
+    hi = 0.92,
+    best = 0.6;
+  for (let i = 0; i < 10; i++) {
+    const mid = (lo + hi) / 2;
+    const d = canvas.toDataURL("image/jpeg", mid);
+    const sz = Math.round(
+      ((d.length - "data:image/jpeg;base64,".length) * 3) / 4,
+    );
+    if (sz <= targetBytes) {
+      best = mid;
+      lo = mid;
+    } else hi = mid;
+    if (hi - lo < 0.01) break;
+  }
+  return best;
+}
+
+function base64ToBytes(b64: string): Uint8Array {
+  const bin = atob(b64);
+  const arr = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+  return arr;
 }
 
 function stripMetadata(doc: any) {
