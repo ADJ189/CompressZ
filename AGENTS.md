@@ -34,7 +34,6 @@ npm run preview              # serve dist/
 npm run typecheck            # tsc --noEmit + svelte-check (covers .svelte)
 npm run lint                 # ESLint (0 errors expected; warnings tolerated)
 npm run test:e2e             # Playwright, Chromium + WebKit + Firefox, desktop + mobile
-npm run test:safari          # Real Safari W3C WebDriver suite (macOS safaridriver / iOS Simulator)
 npm run test:webcodecs       # opt-in real Mediabunny encode (needs esm.sh + WebCodecs)
 npm run bench                # opt-in image benchmark → bench-results/ (not CI)
 npm run lighthouse           # optional Lighthouse CI
@@ -82,25 +81,6 @@ and CDN access vary by machine. Run it when changing `webcodecsVideo.ts`.
 
 If a change affects only docs, 1–2 are still required; run e2e when routed UI,
 settings, routing, or privacy copy changes.
-
-To run real Apple Safari verification on macOS (`Safari.app` via `safaridriver`
-plus iPhone/iPad Simulators via `xcrun simctl` + Appium XCUITest), trigger
-`.github/workflows/safari.yml` manually via **Actions → Safari (macOS & iOS)**
-or include `[safari]` in a commit message (`[safari-desktop]`, `[safari-mobile]`,
-`[safari-tablet]`, `[safari-quick]`, `[safari-media]`). Hosted CI builds `dist/`
-<<<<<<< Updated upstream
-once on `ubuntu-latest` and runs all requested Safari targets sequentially on a
-single pinned `macos-15` runner to avoid macOS queue contention. Only the hosted CI
-=======
-once on `ubuntu-latest` and runs all requested Safari targets sequentially on
-Apple Silicon runners in descending order (`macos-latest` → `macos-26` →
-`macos-15`, no Intel runners), automatically falling back to `macos-15` if the
-primary runner fails acquisition before starting. Only the hosted CI
->>>>>>> Stashed changes
-workflow starts `safaridriver` automatically; for local Mac desktop runs, enable
-Safari WebDriver once with `safaridriver --enable`, start
-`safaridriver --port 4444` in a separate terminal, and then run
-`npm run build && npm run test:safari`.
 
 ### Benchmarks (opt-in, never CI)
 
@@ -277,6 +257,12 @@ match. Several were previously wrong; don't regress them.
 - AVIF fallback (`avifEncode.ts` + `avifWorker.ts`) uses single-threaded
   `@jsquash/avif` (`codec/enc/avif_enc.js`) inside a same-origin `'self'` module
   worker (never cross-origin `avif_enc_mt` pthreads under COOP/COEP).
+- A browser that can draw to a canvas but cannot read it back (`toBlob` →
+  `null`, `OffscreenCanvas.convertToBlob` → `EncodingError`, `getImageData` →
+  `InvalidStateError`) throws a typed `canvasEncodeFailure` `EngineError` naming
+  the cause, never a raw DOMException. The Safari e2e harness preflights the
+  same capability (`getImageData`/`toDataURL`/`toBlob` on a plain 16×16 canvas)
+  before running any canvas suite, and fails in seconds with the matrix.
 - `pdfLibs.ts` fetches `pdf.worker.mjs` into a same-origin `blob:` URL so
   Safari/WebKit does not silently degrade to main-thread PDF parsing.
 - Any codec/engine fallback (AVIF → WebP/JPEG, WebP → JPEG, WebCodecs → FFmpeg

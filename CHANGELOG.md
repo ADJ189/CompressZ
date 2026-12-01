@@ -8,6 +8,13 @@ close to ready) with a trailing counter, e.g. `1.12.0-b1`, `1.12.0-b2`.
 The suffix is dropped on the release that ships it (`1.12.0`).
 
 
+## [Unreleased]
+
+### Fixed
+
+- **Canvas encode failures now name the cause (`compressImage.ts`)**: When a browser can create a 2D context but cannot read or encode its pixels (`toBlob` → `null`, `OffscreenCanvas.convertToBlob` → `EncodingError`, `getImageData` → `InvalidStateError`), image compression now throws a typed `EngineError` that says so, instead of surfacing a bare "The object is in an invalid state." on the file card.
+- **Safari E2E canvas preflight (`scripts/safari/suites.mjs`, `.github/workflows/safari.yml`)**: The platform audit now fails immediately, with the full capability matrix, when the Safari session cannot read or encode 2D canvas pixels, instead of timing out 120s later on a queue of broken cards. Replaced the no-op `WebKit2Accelerated2DCanvasEnabled` preference (which has never existed in Safari) with the real `WebKitUseGPUProcessForCanvasRenderingEnabled` switch.
+
 ## [1.15.7] - 2026-11-28
 
 ### Added
