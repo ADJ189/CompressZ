@@ -32,8 +32,8 @@ case "$cmd" in
           SIM_TARGETS="mobile tablet"
           ;;
       esac
-    elif [[ "${EVENT_NAME:-}" = "push" ]]; then
-      ALL_MSGS=$(printf '%s\n%s' "${HEAD_MSG:-}" "${COMMITS_JSON:-}" | tr '[:upper:]' '[:lower:]')
+    elif [[ "${EVENT_NAME:-}" = "push" || "${EVENT_NAME:-}" = "pull_request" ]]; then
+      ALL_MSGS=$(printf '%s\n%s\n%s\n%s' "${HEAD_MSG:-}" "${COMMITS_JSON:-}" "${PR_TITLE:-}" "${PR_LABELS:-}" | tr '[:upper:]' '[:lower:]')
       echo "$ALL_MSGS" | grep -qF '[safari-quick]' && SUITE="quick"
       echo "$ALL_MSGS" | grep -qF '[safari-media]' && MEDIA="1"
 

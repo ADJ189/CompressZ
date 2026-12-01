@@ -34,6 +34,14 @@ async function waitUntil(fn, timeoutMs = 15_000, label = "condition") {
   );
 }
 
+async function waitForAttached(wd, selector, timeoutMs = 15_000) {
+  return waitUntil(
+    () => wd.execute((sel) => Boolean(document.querySelector(sel)), selector),
+    timeoutMs,
+    `attached selector "${selector}"`,
+  );
+}
+
 async function waitForSelector(wd, selector, timeoutMs = 15_000) {
   return waitUntil(
     () =>
@@ -148,10 +156,7 @@ async function fillInput(wd, selector, value, { dispatchChange = false } = {}) {
 }
 
 async function stageFiles(wd, selector, fileSpecs) {
-  await wd.execute((sel) => {
-    const el = document.querySelector(sel);
-    if (!el) throw new Error(`Missing file input: ${sel}`);
-  }, selector);
+  await waitForAttached(wd, selector, 15_000);
 
   const payload = fileSpecs.map((f) => ({
     name: f.name,
@@ -664,6 +669,7 @@ async function runSmokeSuite(ctx) {
     await wd.goto(`${baseUrl}/`);
     await waitForSelector(wd, ".cz-mobile-dock");
     await waitForSelector(wd, "#tabbar");
+    await waitForSelector(wd, "#page-view .cz-wb-quick");
     const cols = await wd.execute(
       () => getComputedStyle(document.querySelector("#page-view .cz-wb-quick")).gridTemplateColumns.split(" ").length,
     );
@@ -799,7 +805,7 @@ async function runPdfSuite(ctx) {
   await clickButton(wd, "Merge documents", { exact: true });
   const mergeDl = await triggerAndReadDownload(
     wd,
-    () => clickButton(wd, "Download merged PDF", { exact: true, timeoutMs: CDN_TIMEOUT }),
+    () => clickButton(wd, "Download Merged PDF", { exact: true, timeoutMs: CDN_TIMEOUT }),
     CDN_TIMEOUT,
   );
   assert(mergeDl.filename === "merged-document.pdf", `Expected merged-document.pdf, got ${mergeDl.filename}`);

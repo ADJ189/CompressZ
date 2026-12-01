@@ -17,7 +17,7 @@
  * cannot be read back. Callers must still handle a thrown `EncodingError`.
  */
 
-import { get2D, makeCanvas } from "./gpu";
+import { get2D, makeCanvas, needsWillReadFrequently2D } from "./gpu";
 import { crc32Finish, crc32Step } from "./wasmMath";
 
 const JSQUASH_JPEG_URL = "https://esm.sh/@jsquash/jpeg@1.6.0";
@@ -96,7 +96,10 @@ async function tryHtmlCanvasToBlob(
   htmlCanvas.width = source.width;
   htmlCanvas.height = source.height;
   try {
-    const ctx = htmlCanvas.getContext("2d");
+    const ctx = htmlCanvas.getContext(
+      "2d",
+      needsWillReadFrequently2D() ? { willReadFrequently: true } : undefined,
+    );
     if (!ctx) return null;
     ctx.drawImage(source, 0, 0);
     return await new Promise<Blob | null>((res) =>
