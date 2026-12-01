@@ -12,6 +12,10 @@ The suffix is dropped on the release that ships it (`1.12.0`).
 
 ### Fixed
 
+- **macOS runner Safari E2E & canvas deflate reliability (`.github/workflows/safari.yml`, `scripts/safari-e2e.mjs`, `scripts/safari/suites.mjs`, `src/lib/canvasEncode.ts`)**:
+  - Updated the macOS Safari runner setup to apply WebKit GPU-process 2D canvas flags (`WebKitExperimentalUseGPUProcessForCanvasRenderingEnabled`, `WebKitUseGPUProcessForCanvasRenderingEnabled`, `WebKitPreferences.useGPUProcessForCanvasRenderingEnabled`) across `com.apple.Safari`, Safari's sandboxed container plist, `NSGlobalDomain`, and `/Library/Preferences/.GlobalPreferences.plist`, flush `cfprefsd`, and wake the GUI session before launching `safaridriver`.
+  - Expanded `runSafariPlatformAudit()` diagnostics (`willReadFrequentlyOk`, `attachedDomOk`, `webgl2ReadPixelsOk`, and error messages) and added `--allow-vm-canvas-skip` (`SAFARI_ALLOW_VM_CANVAS_SKIP=1`) for hosted desktop macOS VMs so a broken VM `ImageBuffer` warns and skips only 2D-canvas-readback checks while still running all non-canvas Desktop Safari suites and iPhone/iPad Simulator tests.
+  - Drained `CompressionStream("deflate")` concurrently with writes in `encodePngFromImageData()` (`src/lib/canvasEncode.ts`) to prevent stream backpressure deadlocks on larger PNGs.
 - **Canvas encode failures now name the cause (`compressImage.ts`)**: When a browser can create a 2D context but cannot read or encode its pixels (`toBlob` → `null`, `OffscreenCanvas.convertToBlob` → `EncodingError`, `getImageData` → `InvalidStateError`), image compression now throws a typed `EngineError` that says so, instead of surfacing a bare "The object is in an invalid state." on the file card.
 - **Safari E2E canvas preflight (`scripts/safari/suites.mjs`, `.github/workflows/safari.yml`)**: The platform audit now fails immediately, with the full capability matrix, when the Safari session cannot read or encode 2D canvas pixels, instead of timing out 120s later on a queue of broken cards. Replaced the no-op `WebKit2Accelerated2DCanvasEnabled` preference (which has never existed in Safari) with the real `WebKitUseGPUProcessForCanvasRenderingEnabled` switch.
 

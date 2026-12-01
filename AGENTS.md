@@ -65,8 +65,8 @@ GitHub re-review and Cloudflare Pages deployment specification, see
    any single file over 25 MiB).
 5. `npm run test:e2e` — the `chromium-desktop`, `chromium-mobile`,
    `webkit-desktop`, `webkit-mobile` and `firefox-desktop` projects must pass.
-   The config caps workers at 2 locally / 4 in CI because 8 Chromium workers
-   caused timeout flakes on constrained machines. It builds and serves `dist/`
+   The config caps workers at 3 by default (overridable via `PW_WORKERS`)
+   because 8 Chromium workers caused timeout flakes on constrained machines. It builds and serves `dist/`
    itself. Benchmarks are excluded unless `BENCH=1`; `npm run bench` also
    switches the server to `vite dev` so they can import engine modules.
 
@@ -262,7 +262,10 @@ match. Several were previously wrong; don't regress them.
   `InvalidStateError`) throws a typed `canvasEncodeFailure` `EngineError` naming
   the cause, never a raw DOMException. The Safari e2e harness preflights the
   same capability (`getImageData`/`toDataURL`/`toBlob` on a plain 16×16 canvas)
-  before running any canvas suite, and fails in seconds with the matrix.
+  before running any canvas suite, and fails in seconds with the matrix (or,
+  when `--allow-vm-canvas-skip` / `SAFARI_ALLOW_VM_CANVAS_SKIP=1` is passed on
+  hosted desktop CI VMs, warns, skips 2D-canvas-readback checks, and continues
+  all non-canvas desktop suites and simulator runs).
 - `pdfLibs.ts` fetches `pdf.worker.mjs` into a same-origin `blob:` URL so
   Safari/WebKit does not silently degrade to main-thread PDF parsing.
 - Any codec/engine fallback (AVIF → WebP/JPEG, WebP → JPEG, WebCodecs → FFmpeg
