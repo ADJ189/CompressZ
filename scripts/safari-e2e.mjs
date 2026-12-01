@@ -51,12 +51,14 @@ function parseArgs(argv) {
     deviceName: process.env.SIM_DEVICE_NAME || "",
     platformVersion: process.env.SIM_PLATFORM_VERSION || "",
     screenshotDir: process.env.SAFARI_SCREENSHOT_DIR || "test-results/safari",
+    allowVmCanvasSkip: process.env.SAFARI_ALLOW_VM_CANVAS_SKIP === "1",
   };
   for (const arg of argv) {
     if (arg.startsWith("--target=")) opts.target = arg.slice(9);
     else if (arg.startsWith("--suite=")) opts.suite = arg.slice(8);
     else if (arg === "--media=1" || arg === "--media") opts.includeMedia = true;
     else if (arg === "--media=0") opts.includeMedia = false;
+    else if (arg === "--allow-vm-canvas-skip") opts.allowVmCanvasSkip = true;
     else if (arg.startsWith("--url=")) opts.url = arg.slice(6);
     else if (arg.startsWith("--dist=")) opts.dist = arg.slice(7);
     else if (arg.startsWith("--port=")) opts.port = Number(arg.slice(7));
@@ -1109,6 +1111,7 @@ async function main() {
       target: opts.target,
       suite: opts.suite,
       includeMedia: opts.includeMedia,
+      allowVmCanvasSkip: opts.allowVmCanvasSkip,
       fixtures,
       screenshotDir,
     });
@@ -1120,6 +1123,7 @@ async function main() {
           target: opts.target,
           suite: opts.suite,
           includeMedia: opts.includeMedia,
+          allowVmCanvasSkip: opts.allowVmCanvasSkip,
           durationMs: Date.now() - startedAt,
           ...summary,
         },

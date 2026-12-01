@@ -341,14 +341,26 @@ async function runSafariPlatformAudit(ctx) {
   const caps = await wd.executeAsync(async () => {
     const html = document.documentElement;
     let webgl2 = false;
+    let webgl2ReadPixelsOk = false;
     let renderer = null;
     try {
       const c = document.createElement("canvas");
+      c.width = 4;
+      c.height = 4;
       const gl = c.getContext("webgl2");
       if (gl) {
         webgl2 = true;
         const ext = gl.getExtension("WEBGL_debug_renderer_info");
         renderer = ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : null;
+        try {
+          gl.clearColor(0.04, 0.43, 0.31, 1.0);
+          gl.clear(gl.COLOR_BUFFER_BIT);
+          const px = new Uint8Array(4);
+          gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+          webgl2ReadPixelsOk = px[1] > 50 && px[3] === 255;
+        } catch {
+          webgl2ReadPixelsOk = false;
+        }
         gl.getExtension("WEBGL_lose_context")?.loseContext();
       }
     } catch {
@@ -357,11 +369,16 @@ async function runSafariPlatformAudit(ctx) {
 
     let canvas2d = false;
     let getImageDataOk = false;
+    let getImageDataError = null;
     let pngDataUrlOk = false;
     let webpCanvasEncode = false;
     let jpegDataUrlPrefix = null;
     let jpegToBlobOk = false;
+    let toBlobError = null;
     let offscreenJpegBlobOk = false;
+    let offscreenError = null;
+    let willReadFrequentlyOk = false;
+    let attachedDomOk = false;
     try {
       const c = document.createElement("canvas");
       c.width = 16;
@@ -374,17 +391,63 @@ async function runSafariPlatformAudit(ctx) {
         try {
           const px = ctx.getImageData(0, 0, 4, 4).data;
           getImageDataOk = px[1] > 50 && px[3] === 255;
-        } catch {
+        } catch (err) {
           getImageDataOk = false;
+          getImageDataError = err && err.message ? err.message : String(err);
         }
       }
       pngDataUrlOk = c.toDataURL("image/png").startsWith("data:image/png");
       webpCanvasEncode = c.toDataURL("image/webp").startsWith("data:image/webp");
       jpegDataUrlPrefix = c.toDataURL("image/jpeg", 0.9).slice(0, 32);
-      const jBlob = await new Promise((r) => c.toBlob((b) => r(b), "image/jpeg", 0.9));
+      const jBlob = await new Promise((r) => {
+        try {
+          c.toBlob((b) => r(b), "image/jpeg", 0.9);
+        } catch (err) {
+          toBlobError = err && err.message ? err.message : String(err);
+          r(null);
+        }
+      });
       jpegToBlobOk = Boolean(jBlob && jBlob.type === "image/jpeg" && jBlob.size > 0);
-    } catch {
+    } catch (err) {
       webpCanvasEncode = false;
+      if (!toBlobError) toBlobError = err && err.message ? err.message : String(err);
+    }
+    try {
+      const wc = document.createElement("canvas");
+      wc.width = 16;
+      wc.height = 16;
+      const wctx = wc.getContext("2d", { willReadFrequently: true });
+      if (wctx) {
+        wctx.fillStyle = "#0b6e4f";
+        wctx.fillRect(0, 0, 16, 16);
+        const wpx = wctx.getImageData(0, 0, 4, 4).data;
+        const wBlob = await new Promise((r) => wc.toBlob((b) => r(b), "image/jpeg", 0.9));
+        willReadFrequentlyOk = wpx[1] > 50 && wpx[3] === 255 && Boolean(wBlob && wBlob.size > 0);
+      }
+    } catch {
+      willReadFrequentlyOk = false;
+    }
+    try {
+      const ac = document.createElement("canvas");
+      ac.width = 16;
+      ac.height = 16;
+      ac.style.cssText = "position:fixed;left:-9999px;top:0;pointer-events:none;";
+      document.body?.appendChild(ac);
+      try {
+        const actx = ac.getContext("2d");
+        if (actx) {
+          actx.fillStyle = "#0b6e4f";
+          actx.fillRect(0, 0, 16, 16);
+          await new Promise((r) => requestAnimationFrame(() => r()));
+          const apx = actx.getImageData(0, 0, 4, 4).data;
+          const aBlob = await new Promise((r) => ac.toBlob((b) => r(b), "image/jpeg", 0.9));
+          attachedDomOk = apx[1] > 50 && apx[3] === 255 && Boolean(aBlob && aBlob.size > 0);
+        }
+      } finally {
+        ac.remove();
+      }
+    } catch {
+      attachedDomOk = false;
     }
     try {
       if (typeof OffscreenCanvas !== "undefined") {
@@ -397,8 +460,9 @@ async function runSafariPlatformAudit(ctx) {
           offscreenJpegBlobOk = Boolean(ob && ob.type === "image/jpeg" && ob.size > 0);
         }
       }
-    } catch {
+    } catch (err) {
       offscreenJpegBlobOk = false;
+      offscreenError = err && err.message ? err.message : String(err);
     }
 
     let wasmSimd = false;
@@ -428,11 +492,17 @@ async function runSafariPlatformAudit(ctx) {
       crossOriginIsolated: Boolean(window.crossOriginIsolated),
       canvas2d,
       getImageDataOk,
+      getImageDataError,
       pngDataUrlOk,
       jpegDataUrlPrefix,
       jpegToBlobOk,
+      toBlobError,
       offscreenJpegBlobOk,
+      offscreenError,
+      willReadFrequentlyOk,
+      attachedDomOk,
       webgl2,
+      webgl2ReadPixelsOk,
       gpuRenderer: renderer,
       webgpu: "gpu" in navigator,
       offscreenCanvas: typeof OffscreenCanvas !== "undefined",
@@ -448,7 +518,7 @@ async function runSafariPlatformAudit(ctx) {
 
   writeFileSync(join(screenshotDir, `capabilities-${target}.json`), JSON.stringify(caps, null, 2));
   console.log(
-    `[safari:${target}] profile=${caps.browserProfile} engine=${caps.browserEngine} form=${caps.deviceForm} viewport=${caps.innerWidth}x${caps.innerHeight} canvas2d=${caps.canvas2d} imgData=${caps.getImageDataOk} png=${caps.pngDataUrlOk} jpegBlob=${caps.jpegToBlobOk} offscreenJpeg=${caps.offscreenJpegBlobOk} webp=${caps.webpCanvasEncode} webgl2=${caps.webgl2} gpu=${caps.gpuRenderer} webcodecs=${caps.webCodecs} simd=${caps.wasmSimd}`,
+    `[safari:${target}] profile=${caps.browserProfile} engine=${caps.browserEngine} form=${caps.deviceForm} viewport=${caps.innerWidth}x${caps.innerHeight} canvas2d=${caps.canvas2d} imgData=${caps.getImageDataOk} png=${caps.pngDataUrlOk} jpegBlob=${caps.jpegToBlobOk} offscreenJpeg=${caps.offscreenJpegBlobOk} willRead=${caps.willReadFrequentlyOk} attached=${caps.attachedDomOk} webp=${caps.webpCanvasEncode} webgl2=${caps.webgl2}(read=${caps.webgl2ReadPixelsOk}) gpu=${caps.gpuRenderer} webcodecs=${caps.webCodecs} simd=${caps.wasmSimd}`,
   );
 
   const expectedProfile = target === "desktop" ? "webkit-desktop" : "webkit-mobile";
@@ -465,20 +535,34 @@ async function runSafariPlatformAudit(ctx) {
   // toDataURL / convertToBlob). A session that can create a 2D context but
   // cannot read or encode its pixels — a hosted macOS VM's Safari can — would
   // otherwise fail every queue 120s later with a card error that looks like an
-  // app bug. Fail here in milliseconds, naming the capability matrix.
+  // app bug. Fail here in milliseconds, naming the capability matrix, unless
+  // --allow-vm-canvas-skip is enabled for desktop CI so non-canvas suites
+  // and downstream simulator targets can still run.
   if (!caps.canvas2d || !caps.getImageDataOk || !caps.pngDataUrlOk || !caps.jpegToBlobOk) {
-    throw new Error(
+    const diagSummary =
       `Environment cannot read or encode 2D canvas pixels: ` +
-        `canvas2d=${caps.canvas2d} getImageData=${caps.getImageDataOk} ` +
-        `pngToDataURL=${caps.pngDataUrlOk} jpegToBlob=${caps.jpegToBlobOk} ` +
-        `offscreenJpeg=${caps.offscreenJpegBlobOk}. ` +
-        `A plain detached 16x16 canvas cannot yield pixels in this browser session, so every ` +
-        `canvas export would be empty; this is a runtime/browser defect, not a CompressZ regression. ` +
-        `Full dump: capabilities-${target}.json`,
+      `canvas2d=${caps.canvas2d} getImageData=${caps.getImageDataOk} ` +
+      `pngToDataURL=${caps.pngDataUrlOk} jpegToBlob=${caps.jpegToBlobOk} ` +
+      `offscreenJpeg=${caps.offscreenJpegBlobOk} willReadFrequently=${caps.willReadFrequentlyOk} ` +
+      `attachedDom=${caps.attachedDomOk} webgl2ReadPixels=${caps.webgl2ReadPixelsOk}. ` +
+      `Full dump: capabilities-${target}.json`;
+    if (ctx.allowVmCanvasSkip && target === "desktop" && caps.canvas2d) {
+      const msg =
+        `${diagSummary} Skipping 2D-canvas-readback checks on hosted desktop VM ` +
+        `and continuing non-canvas desktop suites.`;
+      console.warn(`[safari:${target}] WARNING: ${msg}`);
+      if (process.env.GITHUB_ACTIONS === "true") {
+        console.log(`::warning title=Hosted macOS VM Safari 2D Canvas Defect::${msg}`);
+      }
+      return { checks: 1, caps, canvasReadbackBroken: true };
+    }
+    throw new Error(
+      `${diagSummary} A plain detached 16x16 canvas cannot yield pixels in this browser session, ` +
+        `so every canvas export would be empty; this is a runtime/browser defect, not a CompressZ regression.`,
     );
   }
 
-  return { checks: 1, caps };
+  return { checks: 1, caps, canvasReadbackBroken: false };
 }
 
 async function runSmokeSuite(ctx) {
@@ -590,47 +674,57 @@ async function runSmokeSuite(ctx) {
   return checks;
 }
 
+function skipCanvasCheck(ctx, label) {
+  ctx.skippedCanvasChecks.push(label);
+  console.log(`[safari:${ctx.target}] Skipping "${label}" (2D canvas readback unavailable in VM)`);
+}
+
 async function runCoreToolsSuite(ctx) {
   const { wd, baseUrl, fixtures, suite } = ctx;
   let checks = 0;
 
-  // 1. Images: WebP compression (or honest JPEG fallback if runner lacks WebP canvas encode) + byte verification
-  // The audit preflight already rejects a canvas-dead session; re-assert here so
-  // a run that skips the audit still fails with the capability, not a timeout.
-  assert(
-    ctx.capabilities?.jpegToBlobOk !== false,
-    "Safari cannot encode 2D canvas pixels (jpegToBlob=false); image compression cannot produce a file in this session",
-  );
-  const webpDl = await compressAndDownload(wd, baseUrl, "/compress/images", [
-    { name: "photo-a.png", type: "image/png", data: fixtures.pngPhoto },
-    { name: "photo-b.jpg", type: "image/jpeg", data: fixtures.jpgPhoto },
-  ]);
-  if (ctx.capabilities?.webpCanvasEncode !== false) {
-    assert(webpDl.filename.endsWith("-compressed.webp"), `Unexpected filename: ${webpDl.filename}`);
-    assert(webpDl.bytes.subarray(0, 4).toString("latin1") === "RIFF", "Expected RIFF header");
-    assert(webpDl.bytes.subarray(8, 12).toString("latin1") === "WEBP", "Expected WEBP header");
+  if (ctx.canvasReadbackBroken) {
+    skipCanvasCheck(ctx, "Images WebP/JPEG compression");
+    skipCanvasCheck(ctx, "Images batch ZIP (4 files)");
   } else {
-    assert(webpDl.filename.endsWith("-compressed.jpg"), `Unexpected fallback filename: ${webpDl.filename}`);
-    assert(webpDl.bytes[0] === 0xff && webpDl.bytes[1] === 0xd8, "Expected JPEG SOI header");
-  }
-  checks++;
+    // 1. Images: WebP compression (or honest JPEG fallback if runner lacks WebP canvas encode) + byte verification
+    // The audit preflight already rejects a canvas-dead session; re-assert here so
+    // a run that skips the audit still fails with the capability, not a timeout.
+    assert(
+      ctx.capabilities?.jpegToBlobOk !== false,
+      "Safari cannot encode 2D canvas pixels (jpegToBlob=false); image compression cannot produce a file in this session",
+    );
+    const webpDl = await compressAndDownload(wd, baseUrl, "/compress/images", [
+      { name: "photo-a.png", type: "image/png", data: fixtures.pngPhoto },
+      { name: "photo-b.jpg", type: "image/jpeg", data: fixtures.jpgPhoto },
+    ]);
+    if (ctx.capabilities?.webpCanvasEncode !== false) {
+      assert(webpDl.filename.endsWith("-compressed.webp"), `Unexpected filename: ${webpDl.filename}`);
+      assert(webpDl.bytes.subarray(0, 4).toString("latin1") === "RIFF", "Expected RIFF header");
+      assert(webpDl.bytes.subarray(8, 12).toString("latin1") === "WEBP", "Expected WEBP header");
+    } else {
+      assert(webpDl.filename.endsWith("-compressed.jpg"), `Unexpected fallback filename: ${webpDl.filename}`);
+      assert(webpDl.bytes[0] === 0xff && webpDl.bytes[1] === 0xd8, "Expected JPEG SOI header");
+    }
+    checks++;
 
-  // 2. Batch ZIP (4 images) + toast throttling
-  await wd.goto(`${baseUrl}/compress/images`);
-  await stageFiles(wd, "#dz-mount input[type='file']", [
-    { name: "photo.png", type: "image/png", data: fixtures.pngPhoto },
-    { name: "photo.jpg", type: "image/jpeg", data: fixtures.jpgPhoto },
-    { name: "clip-1.png", type: "image/png", data: fixtures.pngPhoto },
-    { name: "clip-2.jpg", type: "image/jpeg", data: fixtures.jpgPhoto },
-  ]);
-  await clickButton(wd, "Compress all", { exact: true });
-  await waitForText(wd, ".cz-queue-done", "4 ready", CDN_TIMEOUT);
-  const toastCount = await wd.execute(() => document.querySelectorAll("#toast .toast-item").length);
-  assert(toastCount <= 3, `Toast flooded viewport: ${toastCount} toasts`);
-  const zipDl = await triggerAndReadDownload(wd, () => clickSelector(wd, ".cz-queue-toolbar .cz-btn-download-all"));
-  assert(zipDl.filename === "images-compressed.zip", `Expected images-compressed.zip, got ${zipDl.filename}`);
-  assert(zipDl.bytes.subarray(0, 4).toString("latin1") === "PK\x03\x04", "Expected ZIP magic header");
-  checks++;
+    // 2. Batch ZIP (4 images) + toast throttling
+    await wd.goto(`${baseUrl}/compress/images`);
+    await stageFiles(wd, "#dz-mount input[type='file']", [
+      { name: "photo.png", type: "image/png", data: fixtures.pngPhoto },
+      { name: "photo.jpg", type: "image/jpeg", data: fixtures.jpgPhoto },
+      { name: "clip-1.png", type: "image/png", data: fixtures.pngPhoto },
+      { name: "clip-2.jpg", type: "image/jpeg", data: fixtures.jpgPhoto },
+    ]);
+    await clickButton(wd, "Compress all", { exact: true });
+    await waitForText(wd, ".cz-queue-done", "4 ready", CDN_TIMEOUT);
+    const toastCount = await wd.execute(() => document.querySelectorAll("#toast .toast-item").length);
+    assert(toastCount <= 3, `Toast flooded viewport: ${toastCount} toasts`);
+    const zipDl = await triggerAndReadDownload(wd, () => clickSelector(wd, ".cz-queue-toolbar .cz-btn-download-all"));
+    assert(zipDl.filename === "images-compressed.zip", `Expected images-compressed.zip, got ${zipDl.filename}`);
+    assert(zipDl.bytes.subarray(0, 4).toString("latin1") === "PK\x03\x04", "Expected ZIP magic header");
+    checks++;
+  }
 
   // 3. Archives: ZIP creation
   await wd.goto(`${baseUrl}/tools/archives`);
@@ -666,16 +760,20 @@ async function runCoreToolsSuite(ctx) {
 
   // 5. Images: real AVIF WASM encode (full suite)
   if (suite === "full") {
-    const avifDl = await compressAndDownload(
-      wd,
-      baseUrl,
-      "/compress/images",
-      [{ name: "avif-test.png", type: "image/png", data: fixtures.pngPhoto }],
-      { beforeStage: () => fillInput(wd, "#fmt-sel", "image/avif", { dispatchChange: true }) },
-    );
-    assert(avifDl.filename.endsWith("-compressed.avif"), `Expected AVIF filename, got ${avifDl.filename}`);
-    assert(avifDl.bytes.subarray(4, 12).toString("latin1") === "ftypavif", "Expected ftypavif signature");
-    checks++;
+    if (ctx.canvasReadbackBroken) {
+      skipCanvasCheck(ctx, "Images AVIF WASM encode");
+    } else {
+      const avifDl = await compressAndDownload(
+        wd,
+        baseUrl,
+        "/compress/images",
+        [{ name: "avif-test.png", type: "image/png", data: fixtures.pngPhoto }],
+        { beforeStage: () => fillInput(wd, "#fmt-sel", "image/avif", { dispatchChange: true }) },
+      );
+      assert(avifDl.filename.endsWith("-compressed.avif"), `Expected AVIF filename, got ${avifDl.filename}`);
+      assert(avifDl.bytes.subarray(4, 12).toString("latin1") === "ftypavif", "Expected ftypavif signature");
+      checks++;
+    }
   }
 
   return checks;
@@ -709,20 +807,24 @@ async function runPdfSuite(ctx) {
   checks++;
 
   // 3. Images -> PDF
-  await wd.goto(`${baseUrl}/compress/images-to-pdf`);
-  await stageFiles(wd, "#dz-mount input[type='file']", [
-    { name: "p1.png", type: "image/png", data: fixtures.pngPhoto },
-    { name: "p2.jpg", type: "image/jpeg", data: fixtures.jpgPhoto },
-  ]);
-  await clickButton(wd, "Create PDF", { exact: true });
-  const itpDl = await triggerAndReadDownload(
-    wd,
-    () => clickButton(wd, "Download PDF", { exact: true, timeoutMs: CDN_TIMEOUT }),
-    CDN_TIMEOUT,
-  );
-  assert(itpDl.filename === "compiled-document.pdf", `Expected compiled-document.pdf, got ${itpDl.filename}`);
-  assert(itpDl.bytes.subarray(0, 4).toString("latin1") === "%PDF", "Images->PDF output invalid");
-  checks++;
+  if (ctx.canvasReadbackBroken) {
+    skipCanvasCheck(ctx, "Images -> PDF");
+  } else {
+    await wd.goto(`${baseUrl}/compress/images-to-pdf`);
+    await stageFiles(wd, "#dz-mount input[type='file']", [
+      { name: "p1.png", type: "image/png", data: fixtures.pngPhoto },
+      { name: "p2.jpg", type: "image/jpeg", data: fixtures.jpgPhoto },
+    ]);
+    await clickButton(wd, "Create PDF", { exact: true });
+    const itpDl = await triggerAndReadDownload(
+      wd,
+      () => clickButton(wd, "Download PDF", { exact: true, timeoutMs: CDN_TIMEOUT }),
+      CDN_TIMEOUT,
+    );
+    assert(itpDl.filename === "compiled-document.pdf", `Expected compiled-document.pdf, got ${itpDl.filename}`);
+    assert(itpDl.bytes.subarray(0, 4).toString("latin1") === "%PDF", "Images->PDF output invalid");
+    checks++;
+  }
 
   if (suite !== "full") return checks;
 
@@ -797,12 +899,16 @@ async function runConversionsAndOcrSuite(ctx) {
   let checks = 0;
 
   // 1. Convert: Image -> WebP + unsupported file guard + profile reload
-  const imgDl = await convertAndDownload(wd, baseUrl, /\bImage\b/, [
-    { name: "photo.png", type: "image/png", data: fixtures.pngPhoto },
-  ]);
-  const expectedExt = ctx.capabilities?.webpCanvasEncode !== false ? ".webp" : ".jpg";
-  assert(imgDl.filename.endsWith(expectedExt), `Expected ${expectedExt}, got ${imgDl.filename}`);
-  checks++;
+  if (ctx.canvasReadbackBroken) {
+    skipCanvasCheck(ctx, "Convert Image -> WebP/JPEG");
+  } else {
+    const imgDl = await convertAndDownload(wd, baseUrl, /\bImage\b/, [
+      { name: "photo.png", type: "image/png", data: fixtures.pngPhoto },
+    ]);
+    const expectedExt = ctx.capabilities?.webpCanvasEncode !== false ? ".webp" : ".jpg";
+    assert(imgDl.filename.endsWith(expectedExt), `Expected ${expectedExt}, got ${imgDl.filename}`);
+    checks++;
+  }
 
   // Unsupported format warning
   await wd.goto(`${baseUrl}/convert`);
@@ -832,11 +938,15 @@ async function runConversionsAndOcrSuite(ctx) {
 
     // PDF -> PNG (desktop + tablet)
     if (target !== "mobile") {
-      const pngDl = await convertAndDownload(wd, baseUrl, /\bPDF to Images\b/, [
-        { name: "sample.pdf", type: "application/pdf", data: fixtures.pdf },
-      ]);
-      assert(pngDl.bytes.subarray(0, 8).toString("hex") === "89504e470d0a1a0a", "PDF->PNG invalid PNG header");
-      checks++;
+      if (ctx.canvasReadbackBroken) {
+        skipCanvasCheck(ctx, "Convert PDF -> PNG");
+      } else {
+        const pngDl = await convertAndDownload(wd, baseUrl, /\bPDF to Images\b/, [
+          { name: "sample.pdf", type: "application/pdf", data: fixtures.pdf },
+        ]);
+        assert(pngDl.bytes.subarray(0, 8).toString("hex") === "89504e470d0a1a0a", "PDF->PNG invalid PNG header");
+        checks++;
+      }
     }
   }
 
@@ -902,24 +1012,39 @@ async function runMediaSuite(ctx) {
   return checks;
 }
 
-export async function runAllSafariSuites({ wd, baseUrl, target, suite, includeMedia, fixtures, screenshotDir }) {
+export async function runAllSafariSuites({
+  wd,
+  baseUrl,
+  target,
+  suite,
+  includeMedia,
+  allowVmCanvasSkip = false,
+  fixtures,
+  screenshotDir,
+}) {
   const ctx = {
     wd,
     baseUrl,
     target,
     suite,
     includeMedia,
+    allowVmCanvasSkip,
     fixtures,
     screenshotDir,
     capabilities: null,
+    canvasReadbackBroken: false,
+    skippedCanvasChecks: [],
   };
 
   let passed = 0;
   const audit = await runSafariPlatformAudit(ctx);
   passed += audit.checks;
   ctx.capabilities = audit.caps;
+  ctx.canvasReadbackBroken = Boolean(audit.canvasReadbackBroken);
 
-  const browserImgs = await generateBrowserImageFixtures(wd, fixtures.pngPhoto, fixtures.jpgPhoto, target);
+  const browserImgs = ctx.canvasReadbackBroken
+    ? { png: fixtures.pngPhoto, jpg: fixtures.jpgPhoto }
+    : await generateBrowserImageFixtures(wd, fixtures.pngPhoto, fixtures.jpgPhoto, target);
   ctx.fixtures = { ...fixtures, pngPhoto: browserImgs.png, jpgPhoto: browserImgs.jpg };
 
   passed += await runSmokeSuite(ctx);
@@ -932,5 +1057,9 @@ export async function runAllSafariSuites({ wd, baseUrl, target, suite, includeMe
 
   assertZeroErrors(await wd.collectPageErrors(), `final ${target} check`);
   await wd.screenshot(join(screenshotDir, `final-${target}.png`));
-  return { passed };
+  return {
+    passed,
+    canvasReadbackBroken: ctx.canvasReadbackBroken,
+    skippedCanvasChecks: ctx.skippedCanvasChecks,
+  };
 }
