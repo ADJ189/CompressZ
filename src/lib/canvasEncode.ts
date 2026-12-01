@@ -136,9 +136,14 @@ async function encodePngFromImageData(imageData: ImageData): Promise<Blob> {
   if (typeof CompressionStream !== "undefined") {
     const cs = new CompressionStream("deflate");
     const writer = cs.writable.getWriter();
-    await writer.write(raw);
-    await writer.close();
-    const buf = await new Response(cs.readable).arrayBuffer();
+    // Drain cs.readable concurrently so large payloads cannot deadlock on stream backpressure.
+    const [buf] = await Promise.all([
+      new Response(cs.readable).arrayBuffer(),
+      (async () => {
+        await writer.write(raw);
+        await writer.close();
+      })(),
+    ]);
     idatPayload = new Uint8Array(buf);
   } else {
     throw new Error("CompressionStream('deflate') unavailable for PNG fallback");
