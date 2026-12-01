@@ -40,7 +40,7 @@
   import { openPdfDocument, getPdfLib } from "../lib/pdfLibs";
   import { runScheduled } from "../lib/resourceManager";
   import { resolveExecutionProfile } from "../lib/settings";
-  import { consumeStagedUniversalFile, currentRoute } from "../store";
+  import { consumeStagedUniversalFile, currentRoute, stagedUniversalFile } from "../store";
   import { formatBytes, type EngineWarning } from "../lib/types";
   import { entryError } from "../lib/engineError";
   import { toast } from "../toast";
@@ -104,6 +104,7 @@
   let splitMode = $state<"ranges" | "chunk" | "burst">("ranges");
   let splitRanges = $state<string>("1-2, 3");
   let splitChunkSize = $state<number>(2);
+  let studioInitialTool = $state<"select" | "text" | "ink" | "highlighter" | "stamp" | "redact">("select");
 
   // Remove Pages tool state
   let removePagesInput = $state<string>("");
@@ -619,6 +620,14 @@
 
     let pdfJs: PdfJsDocHandle | null = null;
     try {
+      const isLikelyPdf =
+        file.type === "application/pdf" ||
+        /\.pdf$/i.test(file.name) ||
+        activeTool !== "repair";
+      if (!isLikelyPdf) {
+        return;
+      }
+
       const bytes = new Uint8Array(await file.arrayBuffer());
       if (mySeq !== loadSeq) return;
       // Preserve raw bytes immediately so repair & unlock can run even if preview/inspection fails
@@ -1132,14 +1141,23 @@
 
   $effect(() => {
     // Keep mounted page reactive to route navigation & staged files
-    const unsub = currentRoute.subscribe((r) => {
-      const isPdfRoute = r === "pdf" || r?.startsWith("pdf/") || r?.startsWith("pdf-suite/") || r === "pdf-suite";
-      if (isPdfRoute) {
+    const isPdfRoute = (r: string | null | undefined) =>
+      r === "pdf" || r?.startsWith("pdf/") || r?.startsWith("pdf-suite/") || r === "pdf-suite";
+    const unsubRoute = currentRoute.subscribe((r) => {
+      if (isPdfRoute(r)) {
         if (r) applyRouteSubpath(r);
         applyStagedFile();
       }
     });
-    return unsub;
+    const unsubStaged = stagedUniversalFile.subscribe((item) => {
+      if (item && isPdfRoute(currentRoute.get())) {
+        applyStagedFile();
+      }
+    });
+    return () => {
+      unsubRoute();
+      unsubStaged();
+    };
   });
 </script>
 
@@ -1339,6 +1357,10 @@
               {#key selectedFile ? `${selectedFile.name}-${selectedFile.size}-${selectedFile.lastModified}` : "studio-editor"}
                 <PdfCanvasEditor
                   pdfBytes={pdfBytes}
+                  initialTool={studioInitialTool}
+                  onRedactionAdded={(reg) => {
+                    redactionList = [...redactionList, reg];
+                  }}
                   onExport={(mod) => downloadBlob(bytesBlob(mod, "application/pdf"), `${selectedFile?.name.replace(/\.pdf$/i, "")}-annotated.pdf`)}
                 />
               {/key}
@@ -2376,8 +2398,9 @@
               <div class="cz-redact-workspace">
                 <div class="cz-redact-controls">
                   <div class="cz-field-group">
-                    <span class="cz-label">Page Number (1 to {totalPages || 1})</span>
+                    <label class="cz-label" for="redact-page-input">Page Number (1 to {totalPages || 1})</label>
                     <input
+                      id="redact-page-input"
                       type="number"
                       min="1"
                       max={totalPages || 1}
@@ -2387,8 +2410,9 @@
                   </div>
 
                   <div class="cz-field-group">
-                    <span class="cz-label">Redaction Reason / Label</span>
+                    <label class="cz-label" for="redact-reason-input">Redaction Reason / Label</label>
                     <input
+                      id="redact-reason-input"
                       type="text"
                       placeholder="e.g. [REDACTED], PII, CONFIDENTIAL"
                       bind:value={redactReason}
@@ -2398,20 +2422,20 @@
 
                   <div class="cz-form-grid-2">
                     <div class="cz-field-group">
-                      <span class="cz-label">X Offset (pt)</span>
-                      <input type="number" min="0" bind:value={redactX} class="cz-input" />
+                      <label class="cz-label" for="redact-x-input">X Offset (pt)</label>
+                      <input id="redact-x-input" type="number" min="0" bind:value={redactX} class="cz-input" />
                     </div>
                     <div class="cz-field-group">
-                      <span class="cz-label">Y Offset (pt)</span>
-                      <input type="number" min="0" bind:value={redactY} class="cz-input" />
+                      <label class="cz-label" for="redact-y-input">Y Offset (pt)</label>
+                      <input id="redact-y-input" type="number" min="0" bind:value={redactY} class="cz-input" />
                     </div>
                     <div class="cz-field-group">
-                      <span class="cz-label">Width (pt)</span>
-                      <input type="number" min="5" bind:value={redactWidth} class="cz-input" />
+                      <label class="cz-label" for="redact-w-input">Width (pt)</label>
+                      <input id="redact-w-input" type="number" min="5" bind:value={redactWidth} class="cz-input" />
                     </div>
                     <div class="cz-field-group">
-                      <span class="cz-label">Height (pt)</span>
-                      <input type="number" min="5" bind:value={redactHeight} class="cz-input" />
+                      <label class="cz-label" for="redact-h-input">Height (pt)</label>
+                      <input id="redact-h-input" type="number" min="5" bind:value={redactHeight} class="cz-input" />
                     </div>
                   </div>
 
@@ -2426,7 +2450,10 @@
                     <button
                       type="button"
                       class="cz-btn cz-btn-secondary"
-                      onclick={() => (activeTool = "studio")}
+                      onclick={() => {
+                        studioInitialTool = "redact";
+                        activeTool = "studio";
+                      }}
                     >
                       ✏️ Draw in Studio Editor
                     </button>

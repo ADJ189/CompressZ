@@ -3,7 +3,7 @@
   import FileDropzone from "../components/FileDropzone.svelte";
   import ProgressStatus from "../components/ProgressStatus.svelte";
   import MacIcon from "../components/MacIcon.svelte";
-  import { consumeStagedUniversalFile, currentRoute } from "../store";
+  import { consumeStagedUniversalFile, currentRoute, stagedUniversalFile } from "../store";
   import { renderMarkdownToHtml } from "../lib/markdownPreview";
   import {
     convertPdfToMarkdown,
@@ -74,12 +74,20 @@
   });
 
   $effect(() => {
-    const unsub = currentRoute.subscribe((r) => {
+    const unsubRoute = currentRoute.subscribe((r) => {
       if (r === "convert/pdf-markdown") {
         applyStagedFile();
       }
     });
-    return unsub;
+    const unsubStaged = stagedUniversalFile.subscribe((item) => {
+      if (item && currentRoute.get() === "convert/pdf-markdown") {
+        applyStagedFile();
+      }
+    });
+    return () => {
+      unsubRoute();
+      unsubStaged();
+    };
   });
 
   function handleClear() {

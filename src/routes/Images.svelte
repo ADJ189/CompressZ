@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import FileDropzone from "../components/FileDropzone.svelte";
   import FileQueue from "../components/FileQueue.svelte";
-  import { imageStore, type ImageState, consumeStagedUniversalFile, currentRoute } from "../store";
+  import { imageStore, type ImageState, consumeStagedUniversalFile, currentRoute, stagedUniversalFile } from "../store";
   import { compress } from "../lib/compress";
   import { compressImage } from "../lib/compressImage";
   import { imageOptions } from "../lib/options";
@@ -130,12 +130,20 @@ import { entryError } from "../lib/engineError";
   });
 
   $effect(() => {
-    const unsub = currentRoute.subscribe((r) => {
+    const unsubRoute = currentRoute.subscribe((r) => {
       if (r === "compress/images") {
         applyStagedFile();
       }
     });
-    return unsub;
+    const unsubStaged = stagedUniversalFile.subscribe((item) => {
+      if (item && currentRoute.get() === "compress/images") {
+        applyStagedFile();
+      }
+    });
+    return () => {
+      unsubRoute();
+      unsubStaged();
+    };
   });
 
   /** Quick Natural Sort action */

@@ -39,7 +39,7 @@
 
   onMount(() => {
     if (rootEl) {
-      mountWorkbench(rootEl);
+      return mountWorkbench(rootEl);
     }
   });
 

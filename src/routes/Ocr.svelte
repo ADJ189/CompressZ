@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import FileDropzone from "../components/FileDropzone.svelte";
   import FileQueue from "../components/FileQueue.svelte";
-  import { ocrStore, type OcrState, consumeStagedUniversalFile, currentRoute } from "../store";
+  import { ocrStore, type OcrState, consumeStagedUniversalFile, currentRoute, stagedUniversalFile } from "../store";
   import {
     runPrintedOcr,
     TESSERACT_LANGUAGES,
@@ -147,13 +147,21 @@
     applyQueryParams();
     applyStagedFile();
 
-    const unsub = currentRoute.subscribe((r) => {
+    const unsubRoute = currentRoute.subscribe((r) => {
       if (r === "compress/ocr") {
         applyQueryParams(true);
         applyStagedFile();
       }
     });
-    return unsub;
+    const unsubStaged = stagedUniversalFile.subscribe((item) => {
+      if (item && currentRoute.get() === "compress/ocr") {
+        applyStagedFile();
+      }
+    });
+    return () => {
+      unsubRoute();
+      unsubStaged();
+    };
   });
 
   function toBlob(
