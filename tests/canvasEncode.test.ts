@@ -132,6 +132,14 @@ Deno.test("canvasEncode: falls back to PNG deflate and WASM JPEG/WebP when nativ
     assertEquals(webpRes.blob.type, "image/webp");
     assertEquals(seenWebpQ, 82);
     assert(webpRes.blob.size === 4);
+
+    // Large PNG (>1 MiB raw RGBA) must not deadlock on CompressionStream backpressure
+    const largeCanvas = new MockOffscreenCanvas(512, 512, true) as unknown as OffscreenCanvas;
+    const largePng = await encodeCanvasBlob(largeCanvas, "image/png");
+    assertEquals(largePng.usedWasmFallback, true);
+    assertEquals(largePng.blob.type, "image/png");
+    const largeBytes = new Uint8Array(await largePng.blob.arrayBuffer());
+    assertEquals([...largeBytes.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   } finally {
     setCanvasWasmEncodersForTesting({ jpeg: null, webp: null });
     g.OffscreenCanvas = prevOffscreen;
