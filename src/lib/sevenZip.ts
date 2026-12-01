@@ -168,7 +168,11 @@ function runInWorkerOrDirect(
 function normalizeSevenZipError(err: unknown, op: "pack" | "extract", password?: string): EngineError {
   let msg = err instanceof Error ? err.message : String(err);
   if (password) {
-    msg = msg.split(password).join("[redacted]");
+    if (password.length >= 3) {
+      msg = msg.split(password).join("[redacted]");
+    } else {
+      msg = msg.split(`-p${password}`).join("-p[redacted]");
+    }
   }
   if (/cannot allocate|out of memory|memory access|enlarge memory|abort/i.test(msg)) {
     return new EngineError(

@@ -251,8 +251,9 @@ function cleanElementAttributes(tagAttrs: string): string {
       continue;
     }
 
-    // Neutralize javascript: and executable data URIs in href and xlink:href,
-    // and neutralize URI attributes containing unresolved entity references
+    // Allow only #fragments, relative paths without a scheme, safe http(s) URLs,
+    // or safe raster data:image/(png|jpeg|webp|gif) URIs in href/xlink:href.
+    // Blocks javascript:, vbscript:, data:image/svg+xml, data:text/html, etc.
     if (lowerAttrName === "href" || lowerAttrName === "xlink:href") {
       const decoded = decodeEntities(rawVal);
       let stripped = "";
@@ -261,11 +262,15 @@ function cleanElementAttributes(tagAttrs: string): string {
           stripped += decoded[c];
         }
       }
-      if (
-        /^javascript:/i.test(stripped) ||
-        /^data:text\/(?:html|javascript)/i.test(stripped) ||
-        /&[a-z][a-z0-9_.-]*;/i.test(decoded)
-      ) {
+      const hasUnresolvedEntity = /&[a-z][a-z0-9_.-]*;/i.test(decoded);
+      const schemeMatch = stripped.match(/^([a-z][a-z0-9+.-]*):/i);
+      const isSafeDataImage = /^data:image\/(?:png|jpe?g|webp|gif)[;,]/i.test(stripped);
+      const isSafeScheme =
+        !schemeMatch ||
+        schemeMatch[1].toLowerCase() === "http" ||
+        schemeMatch[1].toLowerCase() === "https" ||
+        isSafeDataImage;
+      if (hasUnresolvedEntity || !isSafeScheme) {
         out += `${rawAttrName}="#"`;
         continue;
       }
@@ -341,7 +346,17 @@ function findTagEnd(str: string, startIndex: number): number {
   return -1;
 }
 
-const DISCARD_TAGS = new Set(["script", "foreignobject", "metadata"]);
+const DISCARD_TAGS = new Set([
+  "script",
+  "foreignobject",
+  "metadata",
+  "style",
+  "animate",
+  "set",
+  "animatemotion",
+  "animatetransform",
+  "mpath",
+]);
 
 function shouldDiscardElement(tagName: string): boolean {
   const lower = tagName.toLowerCase();
@@ -756,7 +771,7 @@ function processSvgLinear(rawSvg: string): string {
       // rewrote visible text nodes, so `<text>v1.2345</text>` came out as
       // `v1.23` and intentional spacing inside `<tspan>` was lost.
       const tagOut = `<${tagName}${cleanedAttrs}${isSelfClosing ? " /" : ""}>`;
-      chunks.push(roundLongDecimals(tagOut));
+      chunks.push(roundLongDecimalsOutsideProtectedAttrs(tagOut));
     }
 
     pos = tagEnd + 1;
@@ -764,12 +779,63 @@ function processSvgLinear(rawSvg: string): string {
 
   let result = chunks.join("");
 
-  // Remove empty groups and defs
-  result = result.replace(/<g[^>]*>\s*<\/g>/gi, "");
+  // Remove empty groups and defs without matching `>` inside quoted attribute values
+  result = result.replace(/<g(?:\s+[^>"']*(?:"[^"]*"|'[^']*'))*\s*>\s*<\/g>/gi, "");
   result = result.replace(/<g\s*\/>/gi, "");
   result = result.replace(/<defs>\s*<\/defs>/gi, "");
 
   return result;
+}
+
+/**
+ * Round long decimals in tag markup while preserving string/URI/ID attributes verbatim.
+ */
+function roundLongDecimalsOutsideProtectedAttrs(tag: string): string {
+  const PROTECTED_ATTR = /^(?:id|href|xlink:href|class|data-[a-z0-9_-]+|aria-[a-z0-9_-]+)$/i;
+  let out = "";
+  let i = 0;
+  const len = tag.length;
+  // Copy `<tagName` verbatim
+  while (i < len && !/\s/.test(tag[i]) && tag[i] !== ">") {
+    out += tag[i++];
+  }
+  while (i < len) {
+    if (/\s/.test(tag[i])) {
+      out += tag[i++];
+      continue;
+    }
+    if (tag[i] === "/" || tag[i] === ">") {
+      out += tag[i++];
+      continue;
+    }
+    const nameStart = i;
+    while (i < len && !/[\s=/>]/.test(tag[i])) i++;
+    const attrName = tag.slice(nameStart, i);
+    let eqPart = "";
+    while (i < len && /\s/.test(tag[i])) eqPart += tag[i++];
+    if (i < len && tag[i] === "=") {
+      eqPart += tag[i++];
+      while (i < len && /\s/.test(tag[i])) eqPart += tag[i++];
+      if (i < len && (tag[i] === '"' || tag[i] === "'")) {
+        const q = tag[i++];
+        const valStart = i;
+        while (i < len && tag[i] !== q) i++;
+        const rawVal = tag.slice(valStart, i);
+        if (i < len && tag[i] === q) i++;
+        const valOut = PROTECTED_ATTR.test(attrName) ? rawVal : roundLongDecimals(rawVal);
+        out += `${attrName}${eqPart}${q}${valOut}${q}`;
+        continue;
+      }
+      const valStart = i;
+      while (i < len && !/[\s>]/.test(tag[i])) i++;
+      const rawVal = tag.slice(valStart, i);
+      const valOut = PROTECTED_ATTR.test(attrName) ? rawVal : roundLongDecimals(rawVal);
+      out += `${attrName}${eqPart}${valOut}`;
+      continue;
+    }
+    out += attrName + eqPart;
+  }
+  return out;
 }
 
 /**
@@ -862,7 +928,7 @@ export async function optimizeSvg(
     blob,
     originalSize: file.size,
     compressedSize: blob.size,
-    compressionRatio: file.size / blob.size,
+    compressionRatio: blob.size > 0 ? file.size / blob.size : 1,
     format: "SVG (optimised · pure TS)",
   };
 }

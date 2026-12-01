@@ -120,9 +120,17 @@ function ensureDirTree(fs: SevenZipFsLike, dirPath: string): void {
   for (const part of parts) {
     cur += `/${part}`;
     try {
-      fs.mkdir(cur);
+      const st = fs.stat(cur);
+      if (!fs.isDir(st.mode)) {
+        fs.unlink(cur);
+        fs.mkdir(cur);
+      }
     } catch {
-      // Directory already exists
+      try {
+        fs.mkdir(cur);
+      } catch {
+        // Directory already exists
+      }
     }
   }
 }
@@ -397,7 +405,8 @@ export async function executeSevenZipRequest(
       }
     }
   } else {
-    const archivePath = `/${sanitizePath(req.archiveName)}`;
+    const archiveBase = sanitizePath(req.archiveName).split("/").pop() || "archive.7z";
+    const archivePath = `/${archiveBase}`;
     const outRoot = "/out";
     const maxEntries = 10_000;
     const maxTotalBytes = req.maxTotalBytes ?? 256 * 1024 * 1024;

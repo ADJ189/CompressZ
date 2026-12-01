@@ -64,21 +64,7 @@ export async function getQpdf(customLoader?: () => Promise<any>): Promise<any> {
         return _qpdfModule;
       }
 
-      // Load version-locked ESM module with Cache API persistence
-      if (typeof caches !== "undefined") {
-        try {
-          const cache = await caches.open("compressz-engines-v1");
-          const cachedWasm = await cache.match(QPDF_WASM_URL);
-          if (!cachedWasm) {
-            fetch(QPDF_WASM_URL).then((res) => {
-              if (res.ok) void cache.put(QPDF_WASM_URL, res);
-            }).catch(() => {});
-          }
-        } catch {
-          // Ignore cache storage errors
-        }
-      }
-
+      // Load version-locked ESM module
       const mod = await import(/* @vite-ignore */ QPDF_ESM_URL);
       const initQpdf = mod.default || mod;
       if (typeof initQpdf === "function") {
@@ -210,8 +196,13 @@ export async function runQpdfCommand(
       (typeof window !== "undefined" && Boolean((window as any).qpdfModule));
 
     if (!hasPreloaded && typeof Worker !== "undefined") {
+      let worker: Worker | null = null;
       try {
-        const worker = getOrCreateQpdfWorker();
+        worker = getOrCreateQpdfWorker();
+      } catch (initErr) {
+        console.warn("[qpdf] Worker creation failed, falling back to main thread:", initErr);
+      }
+      if (worker) {
         const id = _qpdfWorkerJobId++;
         const cloned = inputFiles.map((f) => {
           const copy = new Uint8Array(f.data.byteLength);
@@ -219,12 +210,19 @@ export async function runQpdfCommand(
           return { name: f.name, data: copy.buffer };
         });
         const transfers = cloned.map((f) => f.data);
-        return await new Promise((resolve, reject) => {
-          _qpdfPending.set(id, { resolve, reject });
-          worker.postMessage({ id, args, inputFiles: cloned }, transfers);
-        });
-      } catch (workerErr) {
-        console.warn("[qpdf] Worker execution failed, falling back to main thread:", workerErr);
+        try {
+          return await new Promise((resolve, reject) => {
+            _qpdfPending.set(id, { resolve, reject });
+            worker.postMessage({ id, args, inputFiles: cloned }, transfers);
+          });
+        } catch (workerErr) {
+          // Only fall back to the main thread if the worker crashed/failed to initialize,
+          // never re-run deterministic QPDF errors (bad password, corrupt file, etc.) on UI thread.
+          if (_qpdfWorker !== null) {
+            throw workerErr;
+          }
+          console.warn("[qpdf] Worker crashed, retrying on main thread:", workerErr);
+        }
       }
     }
 

@@ -13,7 +13,7 @@ import {
   supportsWebpCanvasEncode,
 } from "./browserProfile";
 import { encodeAvifWasm } from "./avifEncode";
-import { canvasToImageData } from "./canvasEncode";
+import { canvasToImageData, encodeCanvasBlob } from "./canvasEncode";
 import {
   computeSsim,
   decideQualityGuard,
@@ -667,23 +667,15 @@ function canvasEncodeFailure(fmt: string, cause: unknown): EngineError {
   );
 }
 
-function encode(
+async function encode(
   c: HTMLCanvasElement | OffscreenCanvas,
   fmt: string,
   q: number,
 ): Promise<Blob> {
-  if (typeof OffscreenCanvas !== "undefined" && c instanceof OffscreenCanvas)
-    return c.convertToBlob({ type: fmt, quality: q }).catch((err: unknown) => {
-      throw canvasEncodeFailure(fmt, err);
-    });
-  return new Promise((res, rej) =>
-    (c as HTMLCanvasElement).toBlob(
-      (b) =>
-        b
-          ? res(b)
-          : rej(canvasEncodeFailure(fmt, new Error("toBlob returned null"))),
-      fmt,
-      q,
-    ),
-  );
+  try {
+    const res = await encodeCanvasBlob(c, fmt, q);
+    return res.blob;
+  } catch (err: unknown) {
+    throw canvasEncodeFailure(fmt, err);
+  }
 }

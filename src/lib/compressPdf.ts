@@ -5,7 +5,7 @@ import {
   openPdfDocument,
 } from "./pdfLibs";
 import { toErrorMessage } from "./engineError";
-import { get2D } from "./gpu";
+import { get2D, makeCanvas } from "./gpu";
 import { resolveExecutionProfile } from "./settings";
 import { clampCanvasDimensions } from "./browserProfile";
 
@@ -1068,27 +1068,42 @@ async function decodeXObjectToBlob(
   if (rawBytes.length < w * h * channels)
     throw new Error("stream too short for stated dimensions");
 
-  const osc = new OffscreenCanvas(w, h);
-  const ctx = get2D(osc, "pdf") as OffscreenCanvasRenderingContext2D;
-  const imgData = ctx.createImageData(w, h);
-  const d = imgData.data;
+  const osc = makeCanvas(w, h);
+  try {
+    const ctx = get2D(osc, "pdf") as
+      | CanvasRenderingContext2D
+      | OffscreenCanvasRenderingContext2D;
+    const imgData = ctx.createImageData(w, h);
+    const d = imgData.data;
 
-  for (let i = 0; i < w * h; i++) {
-    if (channels === 1) {
-      const v = rawBytes[i];
-      d[i * 4] = v;
-      d[i * 4 + 1] = v;
-      d[i * 4 + 2] = v;
-      d[i * 4 + 3] = 255;
-    } else {
-      d[i * 4] = rawBytes[i * 3];
-      d[i * 4 + 1] = rawBytes[i * 3 + 1];
-      d[i * 4 + 2] = rawBytes[i * 3 + 2];
-      d[i * 4 + 3] = 255;
+    for (let i = 0; i < w * h; i++) {
+      if (channels === 1) {
+        const v = rawBytes[i];
+        d[i * 4] = v;
+        d[i * 4 + 1] = v;
+        d[i * 4 + 2] = v;
+        d[i * 4 + 3] = 255;
+      } else {
+        d[i * 4] = rawBytes[i * 3];
+        d[i * 4 + 1] = rawBytes[i * 3 + 1];
+        d[i * 4 + 2] = rawBytes[i * 3 + 2];
+        d[i * 4 + 3] = 255;
+      }
     }
+    ctx.putImageData(imgData, 0, 0);
+    if (typeof OffscreenCanvas !== "undefined" && osc instanceof OffscreenCanvas) {
+      return await osc.convertToBlob({ type: "image/png" });
+    }
+    return await new Promise<Blob>((resolve, reject) =>
+      (osc as HTMLCanvasElement).toBlob(
+        (b) => (b ? resolve(b) : reject(new Error("Canvas PNG encoding failed"))),
+        "image/png",
+      ),
+    );
+  } finally {
+    osc.width = 0;
+    osc.height = 0;
   }
-  ctx.putImageData(imgData, 0, 0);
-  return osc.convertToBlob({ type: "image/png" });
 }
 
 // ── Re-encode blob → JPEG at target dimensions ────────────────
@@ -1099,14 +1114,30 @@ async function reencodeToJpeg(
   quality: number,
 ): Promise<Uint8Array> {
   const bitmap = await createImageBitmap(blob);
-  const osc = new OffscreenCanvas(w, h);
-  const ctx = get2D(osc, "pdf") as OffscreenCanvasRenderingContext2D;
-  ctx.fillStyle = "#ffffff"; // flatten transparency before JPEG
-  ctx.fillRect(0, 0, w, h);
-  ctx.drawImage(bitmap, 0, 0, w, h);
-  bitmap.close();
-  const out = await osc.convertToBlob({ type: "image/jpeg", quality });
-  return new Uint8Array(await out.arrayBuffer());
+  const osc = makeCanvas(w, h);
+  try {
+    const ctx = get2D(osc, "pdf") as
+      | CanvasRenderingContext2D
+      | OffscreenCanvasRenderingContext2D;
+    ctx.fillStyle = "#ffffff"; // flatten transparency before JPEG
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(bitmap, 0, 0, w, h);
+    const out =
+      typeof OffscreenCanvas !== "undefined" && osc instanceof OffscreenCanvas
+        ? await osc.convertToBlob({ type: "image/jpeg", quality })
+        : await new Promise<Blob>((resolve, reject) =>
+            (osc as HTMLCanvasElement).toBlob(
+              (b) => (b ? resolve(b) : reject(new Error("Canvas JPEG encoding failed"))),
+              "image/jpeg",
+              quality,
+            ),
+          );
+    return new Uint8Array(await out.arrayBuffer());
+  } finally {
+    bitmap.close();
+    osc.width = 0;
+    osc.height = 0;
+  }
 }
 
 // ── Strategy B: full page canvas render via PDF.js ────────────

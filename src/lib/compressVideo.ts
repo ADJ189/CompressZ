@@ -280,12 +280,16 @@ async function videoViaFFmpeg(
     // (TrueHD, DTS, DTS-HD, etc.) intact while the video re-encodes.
     audioArgs.push("-c:a", "copy");
   } else {
+    const ab =
+      typeof opts.audioBitrate === "number" && Number.isFinite(opts.audioBitrate) && opts.audioBitrate > 0
+        ? `${Math.round(opts.audioBitrate)}k`
+        : null;
     // WebM (vp8/vp9) can only legally carry Opus/Vorbis audio — AAC in a
     // WebM container is invalid and can fail muxing or produce an
     // unplayable file. Only mp4/mkv containers get AAC.
     if (codec === "vp8" || codec === "vp9")
-      audioArgs.push("-c:a", "libopus", "-b:a", "96k");
-    else audioArgs.push("-c:a", "aac", "-b:a", "128k");
+      audioArgs.push("-c:a", "libopus", "-b:a", ab ?? "96k");
+    else audioArgs.push("-c:a", "aac", "-b:a", ab ?? "128k");
     if (opts.audioDownmixStereo) audioArgs.push("-ac", "2");
   }
 
@@ -373,7 +377,11 @@ async function videoViaMediaRecorder(
   const mimeType =
     profile.media.mediaRecorderMimeOrder.find((t) =>
       MediaRecorder.isTypeSupported(t),
-    ) ?? "video/webm";
+    ) ??
+    (["video/mp4", "video/webm", ""].find(
+      (t) => t === "" || MediaRecorder.isTypeSupported(t),
+    ) ||
+      "video/webm");
 
   const url = URL.createObjectURL(file);
   let urlRevoked = false;
@@ -579,11 +587,16 @@ async function videoViaMediaRecorder(
     rec.stop();
     await new Promise<void>((resolve, reject) => {
       if (!rec) return resolve();
+      const stopTimer = setTimeout(() => {
+        resolve();
+      }, 5_000);
       rec.onstop = () => {
+        clearTimeout(stopTimer);
         if (recorderError) reject(recorderError);
         else resolve();
       };
       rec.onerror = (e: any) => {
+        clearTimeout(stopTimer);
         reject(
           e?.error instanceof Error
             ? e.error
@@ -602,9 +615,13 @@ async function videoViaMediaRecorder(
     }
     try {
       vid.pause();
+      vid.removeAttribute("src");
+      vid.load();
     } catch {
       /**/
     }
+    canvas.width = 0;
+    canvas.height = 0;
     try {
       combinedStream?.getTracks()?.forEach((track) => track.stop());
       videoStream?.getTracks()?.forEach((track) => track.stop());
