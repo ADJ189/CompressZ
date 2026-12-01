@@ -780,11 +780,65 @@ function processSvgLinear(rawSvg: string): string {
   let result = chunks.join("");
 
   // Remove empty groups and defs without matching `>` inside quoted attribute values
-  result = result.replace(/<g(?:\s+[^>"']*(?:"[^"]*"|'[^']*'))*\s*>\s*<\/g>/gi, "");
+  result = removeEmptyGroupTags(result);
   result = result.replace(/<g\s*\/>/gi, "");
   result = result.replace(/<defs>\s*<\/defs>/gi, "");
 
   return result;
+}
+
+function removeEmptyGroupTags(input: string): string {
+  let out = "";
+  let i = 0;
+
+  while (i < input.length) {
+    if (
+      i + 1 < input.length &&
+      input[i] === "<" &&
+      (input[i + 1] === "g" || input[i + 1] === "G")
+    ) {
+      let j = i + 2;
+      let quote: '"' | "'" | null = null;
+      let openTagEnd = -1;
+
+      while (j < input.length) {
+        const ch = input[j];
+        if (quote) {
+          if (ch === quote) quote = null;
+        } else if (ch === '"' || ch === "'") {
+          quote = ch as '"' | "'";
+        } else if (ch === ">") {
+          openTagEnd = j;
+          break;
+        }
+        j++;
+      }
+
+      if (openTagEnd === -1) {
+        out += input.slice(i);
+        break;
+      }
+
+      let k = openTagEnd + 1;
+      while (k < input.length && /\s/.test(input[k])) k++;
+
+      if (
+        k + 3 < input.length &&
+        input[k] === "<" &&
+        input[k + 1] === "/" &&
+        (input[k + 2] === "g" || input[k + 2] === "G") &&
+        input[k + 3] === ">"
+      ) {
+        i = k + 4;
+        continue;
+      }
+    }
+
+    out += input[i];
+    i++;
+  }
+
+  return out;
 }
 
 /**
