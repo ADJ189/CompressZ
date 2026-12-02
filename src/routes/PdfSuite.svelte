@@ -3381,10 +3381,16 @@
     .cz-tool-workspace-panel {
       padding: 0.95rem;
     }
+    .cz-input {
+      font-size: 16px;
+      min-height: 42px;
+      max-width: 100%;
+    }
     .cz-pos-grid {
       gap: 0.35rem;
     }
     .cz-pos-btn {
+      min-height: 40px;
       padding: 0.5rem 0.35rem;
       font-size: 0.74rem;
     }

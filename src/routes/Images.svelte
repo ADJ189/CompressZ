@@ -940,8 +940,8 @@ import { entryError } from "../lib/engineError";
     .cz-select-pill {
       flex: 1;
       min-width: 0;
-      min-height: 36px;
-      font-size: 0.85rem;
+      min-height: 40px;
+      font-size: 16px;
     }
   }
 </style>

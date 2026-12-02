@@ -14,7 +14,8 @@
   import { runHandwritingOcr } from "../lib/ocrHandwriting";
   import { decodeImageBitmap } from "../lib/imageDecode";
   import { openPdfDocument, getPdfWorkerFallbackWarning } from "../lib/pdfLibs";
-  import { getSettings } from "../lib/settings";
+  import { getSettings, resolveExecutionProfile } from "../lib/settings";
+  import { clampCanvasDimensions } from "../lib/browserProfile";
   import {
     createSearchablePdfBuilder,
     describeTextLayerGap,
@@ -179,12 +180,17 @@
     });
   }
 
-  /** Draw an image file at its natural size (never upscaled). */
+  /** Draw an image file clamped to the active browser's safe canvas bounds (never upscaled). */
   async function rasteriseImage(file: File): Promise<HTMLCanvasElement> {
     const bitmap = await decodeImageBitmap(file);
+    const safe = clampCanvasDimensions(
+      bitmap.width,
+      bitmap.height,
+      resolveExecutionProfile().browserProfile,
+    );
     const canvas = document.createElement("canvas");
-    canvas.width = bitmap.width;
-    canvas.height = bitmap.height;
+    canvas.width = safe.width;
+    canvas.height = safe.height;
     const ctx = canvas.getContext("2d", { alpha: false });
     if (!ctx) {
       bitmap.close();
@@ -192,7 +198,7 @@
     }
     ctx.fillStyle = "#fff";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.drawImage(bitmap, 0, 0);
+    ctx.drawImage(bitmap, 0, 0, safe.width, safe.height);
     bitmap.close();
     return canvas;
   }
@@ -319,12 +325,29 @@
               pdfDoc = await openPdfDocument(pdfBytes);
               const numPages: number = pdfDoc.numPages;
 
+              const browserProfile = resolveExecutionProfile().browserProfile;
+              const requestedDpi = Math.min(
+                ocrState.renderDpi,
+                browserProfile.wasm.ocrMaxRenderDpi,
+              );
               for (let pageNum = 1; pageNum <= numPages; pageNum++) {
                 throwIfAborted();
                 const page = await pdfDoc.getPage(pageNum);
-                const viewport = page.getViewport({
-                  scale: ocrState.renderDpi / 72,
+                const rawViewport = page.getViewport({
+                  scale: requestedDpi / 72,
                 });
+                const safeDims = clampCanvasDimensions(
+                  rawViewport.width,
+                  rawViewport.height,
+                  browserProfile,
+                );
+                const clampScale = safeDims.clamped
+                  ? safeDims.width / Math.max(1, rawViewport.width)
+                  : 1;
+                const effectiveDpi = requestedDpi * clampScale;
+                const viewport = safeDims.clamped
+                  ? page.getViewport({ scale: effectiveDpi / 72 })
+                  : rawViewport;
                 const canvas = document.createElement("canvas");
                 canvas.width = Math.max(1, Math.round(viewport.width));
                 canvas.height = Math.max(1, Math.round(viewport.height));
@@ -354,7 +377,7 @@
                       imageType: "image/jpeg",
                       widthPx,
                       heightPx,
-                      dpi: ocrState.renderDpi,
+                      dpi: effectiveDpi,
                       words,
                     });
                     skipped += stats.skippedWords;

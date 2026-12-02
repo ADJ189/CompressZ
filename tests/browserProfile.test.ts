@@ -139,4 +139,28 @@ Deno.test("browserProfile: resolveExecutionProfile integrates browser limits and
     fakePlatform("WebKit", "mobile", "iOS", { tier: "balanced" }),
   );
   assertEquals(balancedExplicit.maxConcurrentImages, 3);
+
+  // Tablet profiles keep iPadOS 16 MP / 4096 px safety limits while allowing
+  // tablet-appropriate concurrency & PDF/OCR scale, and Android tablets expand to 8K.
+  const ipadProfile = resolveExecutionProfile(
+    s,
+    fakePlatform("WebKit", "tablet", "iOS", { tier: "balanced" }),
+  );
+  assertEquals(ipadProfile.deviceClass, "tablet");
+  assertEquals(ipadProfile.browserProfile.id, "webkit-mobile");
+  assertEquals(ipadProfile.browserProfile.canvas.maxCanvasDim, 4096);
+  assertEquals(ipadProfile.browserProfile.canvas.maxCanvasPixels, 16_000_000);
+  assertEquals(ipadProfile.maxConcurrentImages, 2);
+  assertEquals(ipadProfile.browserProfile.wasm.pdfMaxRenderScale, 2.0);
+  assertEquals(ipadProfile.ffmpegFallbackPreset, "fast");
+
+  const androidTabletProfile = resolveExecutionProfile(
+    s,
+    fakePlatform("Blink", "tablet", "Android", { tier: "balanced" }),
+  );
+  assertEquals(androidTabletProfile.deviceClass, "tablet");
+  assertEquals(androidTabletProfile.browserProfile.id, "chromium-mobile");
+  assertEquals(androidTabletProfile.browserProfile.canvas.maxCanvasDim, 8192);
+  assertEquals(androidTabletProfile.maxConcurrentImages, 2);
+  assertEquals(androidTabletProfile.aiBackendPreference, "wasm");
 });

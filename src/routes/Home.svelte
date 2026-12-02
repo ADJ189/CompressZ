@@ -556,7 +556,8 @@
   }
   @media (max-width: 768px) {
     .cz-wb-quick-settings {
-      bottom: calc(68px + env(safe-area-inset-bottom, 0px));
+      bottom: calc(74px + env(safe-area-inset-bottom, 0px));
+      pointer-events: none;
     }
   }
 </style>

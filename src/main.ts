@@ -16,9 +16,11 @@ initTelemetry();
 initTheme();
 
 // Apply browser optimization profile attributes/tokens to documentElement
-applyBrowserProfileDom(resolveExecutionProfile().browserProfile);
+const initialProfile = resolveExecutionProfile();
+applyBrowserProfileDom(initialProfile.browserProfile, initialProfile.deviceClass);
 onSettingsChange(() => {
-  applyBrowserProfileDom(resolveExecutionProfile().browserProfile);
+  const nextProfile = resolveExecutionProfile();
+  applyBrowserProfileDom(nextProfile.browserProfile, nextProfile.deviceClass);
 });
 
 // Initialize History API router
