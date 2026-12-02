@@ -70,35 +70,42 @@ function canvasToJpegUrl(canvas: HTMLCanvasElement): Promise<string | null> {
 }
 
 async function renderImageThumb(file: File): Promise<string | null> {
+  const canvas = document.createElement("canvas");
   try {
     const bitmap = await decodeImageBitmap(file);
-    const scale = Math.min(1, THUMB_PX / Math.max(bitmap.width, bitmap.height));
-    const w = Math.max(1, Math.round(bitmap.width * scale));
-    const h = Math.max(1, Math.round(bitmap.height * scale));
-    const canvas = document.createElement("canvas");
-    canvas.width = w;
-    canvas.height = h;
-    const ctx = canvas.getContext("2d")!;
-    ctx.fillStyle = "#fff";
-    ctx.fillRect(0, 0, w, h); // JPEG has no alpha — avoid black behind transparency
-    ctx.drawImage(bitmap, 0, 0, w, h);
-    bitmap.close?.();
+    try {
+      const scale = Math.min(1, THUMB_PX / Math.max(bitmap.width, bitmap.height));
+      const w = Math.max(1, Math.round(bitmap.width * scale));
+      const h = Math.max(1, Math.round(bitmap.height * scale));
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d")!;
+      ctx.fillStyle = "#fff";
+      ctx.fillRect(0, 0, w, h); // JPEG has no alpha — avoid black behind transparency
+      ctx.drawImage(bitmap, 0, 0, w, h);
+    } finally {
+      bitmap.close?.();
+    }
     return await canvasToJpegUrl(canvas);
   } catch {
     return null; // falls back to the icon — thumbnails are best-effort
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
   }
 }
 
 async function renderPdfThumb(file: File): Promise<string | null> {
   let doc: any = null;
+  let page: any = null;
+  const canvas = document.createElement("canvas");
   try {
     const bytes = new Uint8Array(await file.arrayBuffer());
     doc = await openPdfDocument(bytes);
-    const page = await doc.getPage(1);
+    page = await doc.getPage(1);
     const base = page.getViewport({ scale: 1 });
     const scale = THUMB_PX / Math.max(base.width, base.height);
     const viewport = page.getViewport({ scale });
-    const canvas = document.createElement("canvas");
     canvas.width = Math.max(1, Math.round(viewport.width));
     canvas.height = Math.max(1, Math.round(viewport.height));
     const ctx = canvas.getContext("2d")!;
@@ -109,6 +116,13 @@ async function renderPdfThumb(file: File): Promise<string | null> {
   } catch {
     return null;
   } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+    try {
+      page?.cleanup?.();
+    } catch {
+      /* ignore */
+    }
     if (doc) {
       await doc.destroy?.().catch(() => {});
     }

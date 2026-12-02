@@ -2564,6 +2564,21 @@
       white-space: normal;
       line-height: 1.2;
     }
+    .cz-select-pill {
+      font-size: 16px;
+      min-height: 38px;
+    }
+    .cz-mac-switch {
+      width: 42px;
+      height: 24px;
+    }
+    .cz-mac-switch::before {
+      width: 18px;
+      height: 18px;
+    }
+    .cz-mac-switch:checked::before {
+      transform: translateX(18px);
+    }
     .cz-advanced-drawer-toggle {
       flex-wrap: wrap;
       gap: 0.35rem;

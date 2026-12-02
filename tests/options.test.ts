@@ -127,6 +127,16 @@ Deno.test("options: 10-bit is only offered to h265/av1", () => {
     tenBit: true,
   });
   assertEquals(h264.videoTenBit, undefined);
+
+  const autoPreset = videoOptions({
+    mode: "crf",
+    crfQuality: 75,
+    bitrate: 0,
+    targetSizeMB: 0,
+    codec: "h264",
+    preset: "auto",
+  });
+  assertEquals(autoPreset.videoPreset, undefined);
 });
 
 Deno.test("options: PDF level and metadata intent", () => {

@@ -3,7 +3,7 @@
   import FileDropzone from "../components/FileDropzone.svelte";
   import ProgressStatus from "../components/ProgressStatus.svelte";
   import MacIcon from "../components/MacIcon.svelte";
-  import { consumeStagedUniversalFile, currentRoute } from "../store";
+  import { consumeStagedUniversalFile, currentRoute, stagedUniversalFile } from "../store";
   import { renderMarkdownToHtml } from "../lib/markdownPreview";
   import {
     convertPdfToMarkdown,
@@ -47,6 +47,11 @@
 
   function handleFileSelected(files: File[]) {
     if (files.length > 0) {
+      if (abortController) {
+        abortController.abort();
+        abortController = null;
+      }
+      isProcessing = false;
       const file = files[0];
       selectedFile = file;
       const preload = file.arrayBuffer().then((buf) => new Uint8Array(buf));
@@ -74,15 +79,28 @@
   });
 
   $effect(() => {
-    const unsub = currentRoute.subscribe((r) => {
+    const unsubRoute = currentRoute.subscribe((r) => {
       if (r === "convert/pdf-markdown") {
         applyStagedFile();
       }
     });
-    return unsub;
+    const unsubStaged = stagedUniversalFile.subscribe((item) => {
+      if (item && currentRoute.get() === "convert/pdf-markdown") {
+        applyStagedFile();
+      }
+    });
+    return () => {
+      unsubRoute();
+      unsubStaged();
+    };
   });
 
   function handleClear() {
+    if (abortController) {
+      abortController.abort();
+      abortController = null;
+    }
+    isProcessing = false;
     selectedFile = null;
     selectedBytesPromise = null;
     bundleResult = null;
@@ -99,10 +117,10 @@
     const controller = new AbortController();
     abortController = controller;
 
+    const targetFile = selectedFile;
+    const preloadedPromise = selectedBytesPromise;
     const releaseWake = await acquireWakeLock();
     try {
-      const targetFile = selectedFile;
-      const preloadedPromise = selectedBytesPromise;
       const res = await runScheduled(
         { kind: "ocr", label: targetFile.name, bytes: targetFile.size },
         async () => {
@@ -130,6 +148,7 @@
         { signal: controller.signal },
       );
 
+      if (selectedFile !== targetFile) return;
       bundleResult = res;
       editableMarkdown = res.markdown;
       activePageIndex = 0;
@@ -139,11 +158,14 @@
         statusMessage = "Cancelled by user";
         return;
       }
+      if (selectedFile !== targetFile) return;
       console.error("[pdfMarkdown] error:", err);
       toast(`Extraction failed: ${(err as Error).message}`, "error");
     } finally {
-      isProcessing = false;
-      abortController = null;
+      if (abortController === controller) {
+        isProcessing = false;
+        abortController = null;
+      }
       await releaseWake();
     }
   }

@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import FileDropzone from "../components/FileDropzone.svelte";
   import FileQueue from "../components/FileQueue.svelte";
-  import { imageStore, type ImageState, consumeStagedUniversalFile, currentRoute } from "../store";
+  import { imageStore, type ImageState, consumeStagedUniversalFile, currentRoute, stagedUniversalFile } from "../store";
   import { compress } from "../lib/compress";
   import { compressImage } from "../lib/compressImage";
   import { imageOptions } from "../lib/options";
@@ -130,12 +130,20 @@ import { entryError } from "../lib/engineError";
   });
 
   $effect(() => {
-    const unsub = currentRoute.subscribe((r) => {
+    const unsubRoute = currentRoute.subscribe((r) => {
       if (r === "compress/images") {
         applyStagedFile();
       }
     });
-    return unsub;
+    const unsubStaged = stagedUniversalFile.subscribe((item) => {
+      if (item && currentRoute.get() === "compress/images") {
+        applyStagedFile();
+      }
+    });
+    return () => {
+      unsubRoute();
+      unsubStaged();
+    };
   });
 
   /** Quick Natural Sort action */
@@ -159,13 +167,16 @@ import { entryError } from "../lib/engineError";
       const rawFiles = imageState.files.map((f) => f.file);
       const tier: AiModelTier = (settings.ai?.modelTier as AiModelTier) ?? "efficient";
       const analyses = await smartAnalyze(rawFiles, tier);
-      if (aiSortRevision !== startSortRevision || imageState.files.length === 0) return;
+      const currentFiles = imageStore.get().files;
+      if (aiSortRevision !== startSortRevision || currentFiles.length === 0) return;
       const aiWarn = getAiRuntimeInfo()?.lastFallbackWarning;
       aiWarnings = aiWarn ? [aiWarn] : [];
       const sortedFiles = sortByPredictedLabel(rawFiles, analyses);
-      const fileMap = new Map(imageState.files.map((f) => [f.file, f]));
+      const fileMap = new Map(currentFiles.map((f) => [f.file, f]));
       const sortedEntries = sortedFiles.map((f) => fileMap.get(f)!).filter(Boolean);
-      updateStore({ files: sortedEntries });
+      const analyzedIds = new Set(sortedEntries.map((entry) => entry.id));
+      const newlyAddedEntries = currentFiles.filter((entry) => !analyzedIds.has(entry.id));
+      updateStore({ files: [...sortedEntries, ...newlyAddedEntries] });
       toast(
         aiWarn
           ? "Organized files using CPU/WASM fallback (WebGPU unavailable)"
@@ -932,8 +943,8 @@ import { entryError } from "../lib/engineError";
     .cz-select-pill {
       flex: 1;
       min-width: 0;
-      min-height: 36px;
-      font-size: 0.85rem;
+      min-height: 40px;
+      font-size: 16px;
     }
   }
 </style>

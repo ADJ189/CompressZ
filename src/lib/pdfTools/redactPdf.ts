@@ -9,6 +9,8 @@
  */
 
 import { getPdfLib, openPdfDocument } from "../pdfLibs";
+import { clampCanvasDimensions } from "../browserProfile";
+import { resolveExecutionProfile } from "../settings";
 
 export interface RedactionRegion {
   pageIndex: number; // 0-based
@@ -112,8 +114,18 @@ export async function renderSanitizedRasterPage(
   dpi: number = 300,
 ): Promise<{ pngBytes: Uint8Array; widthPt: number; heightPt: number }> {
   const page = await pdfJsDoc.getPage(pageIndex + 1);
-  const scale = dpi / 72; // 72 pt = 1 inch
-  const viewport = page.getViewport({ scale });
+  const rawScale = dpi / 72; // 72 pt = 1 inch
+  const rawViewport = page.getViewport({ scale: rawScale });
+  const safeDims = clampCanvasDimensions(
+    rawViewport.width,
+    rawViewport.height,
+    resolveExecutionProfile().browserProfile,
+  );
+  const scale =
+    safeDims.clamped && rawViewport.width > 0
+      ? rawScale * (safeDims.width / rawViewport.width)
+      : rawScale;
+  const viewport = safeDims.clamped ? page.getViewport({ scale }) : rawViewport;
 
   const canvas = document.createElement("canvas");
   canvas.width = Math.round(viewport.width);

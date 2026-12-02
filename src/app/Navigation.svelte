@@ -185,6 +185,7 @@
             data-tab
             data-nav={tab.route}
             aria-label={tab.label}
+            aria-current={active ? "page" : undefined}
             onclick={(e) => handleTabClick(tab, e)}
           >
             <span class="cz-tab-icon"><MacIcon name={tab.icon} size={15} /></span>
@@ -339,7 +340,7 @@
       transform: none;
     }
   }
-  @media (max-width: 820px) {
+  @media (max-width: 920px) {
     .cz-tabbar-center {
       justify-content: flex-start;
       padding: 0 0.25rem;
@@ -362,6 +363,11 @@
     }
     .cz-tab-badge {
       display: none;
+    }
+  }
+  @media (pointer: coarse) {
+    .cz-tab {
+      min-height: 38px;
     }
   }
 </style>

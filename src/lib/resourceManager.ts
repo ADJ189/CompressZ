@@ -131,9 +131,14 @@ export function getResourcePolicy(): ResourcePolicy {
     case 'memory-saver':
       lightBase = 1;
       break;
-    case 'maximum':
-      lightBase = Math.max(2, Math.min(4, Math.floor(cores / 2)));
+    case 'maximum': {
+      const mobilePhoneMax =
+        profile.browserProfile.formFactor === 'mobile' && profile.deviceClass !== 'tablet'
+          ? Math.max(2, profile.browserProfile.wasm.maxBatchConcurrency)
+          : 4;
+      lightBase = Math.max(2, Math.min(mobilePhoneMax, Math.floor(cores / 2)));
       break;
+    }
     case 'balanced':
       lightBase = Math.min(2, profile.browserProfile.wasm.maxBatchConcurrency);
       break;

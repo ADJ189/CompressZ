@@ -820,6 +820,17 @@
     display: flex;
     gap: 0.5rem;
   }
+  @media (pointer: coarse) {
+    .cz-reorder-controls {
+      flex-direction: row;
+      gap: 0.35rem;
+    }
+    .cz-icon-btn {
+      width: 38px;
+      height: 38px;
+      font-size: 0.85rem;
+    }
+  }
   @media (max-width: 640px) {
     .cz-tool-view {
       padding: 1rem 0.85rem 2.5rem;
