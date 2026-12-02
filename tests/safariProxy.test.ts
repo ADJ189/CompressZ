@@ -69,7 +69,7 @@ Deno.test("safari pdf-inspect: extractPdfPageTexts preserves PDF page-tree /Kids
   const { buildNodeFixtures } = await import(
     pathToFileURL(resolve(process.cwd(), "scripts/safari-e2e.mjs")).href
   );
-  const { extractPdfPageTexts } = await import(
+  const { extractPdfPageTexts, extractPdfStreamText } = await import(
     pathToFileURL(resolve(process.cwd(), "scripts/safari/pdf-inspect.mjs")).href
   );
   const fixtures = buildNodeFixtures();
@@ -78,6 +78,28 @@ Deno.test("safari pdf-inspect: extractPdfPageTexts preserves PDF page-tree /Kids
   assert(pageTexts[0].includes("Keep Alpha Page 1"));
   assert(pageTexts[1].includes("Delete Secret Page 2"));
   assert(pageTexts[2].includes("Keep Omega Page 3"));
+
+  // Verify /Contents [...] array refs and linear scanning with long digit runs
+  const digits = "0".repeat(20_000);
+  const syntheticPdf = Buffer.from(
+    [
+      "%PDF-1.4",
+      "1 0 obj<< /Type /Catalog /Pages 2 0 R >>endobj",
+      "2 0 obj<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>endobj",
+      "3 0 obj<< /Type /Page /Parent 2 0 R /Contents [5 0 R 6 0 R] >>endobj",
+      "4 0 obj<< /Type /Page /Parent 2 0 R /Contents 7 0 R >>endobj",
+      `5 0 obj<< /Length 30 >>stream\n(${digits}) Tj\nBT (FirstHalf) Tj ET\nendstream\nendobj`,
+      "6 0 obj<< /Length 22 >>stream\nBT (SecondHalf) Tj ET\nendstream\nendobj",
+      "7 0 obj<< /Length 20 >>stream\nBT (PageTwoOnly) Tj ET\nendstream\nendobj",
+      "trailer<< /Root 1 0 R >>",
+    ].join("\n"),
+    "latin1",
+  );
+  const synPages = extractPdfPageTexts(syntheticPdf);
+  assertEquals(synPages.length, 2);
+  assert(synPages[0].includes("FirstHalf") && synPages[0].includes("SecondHalf"));
+  assert(synPages[1].includes("PageTwoOnly"));
+  assert(extractPdfStreamText(syntheticPdf).includes("PageTwoOnly"));
 });
 
 Deno.test("stagedQueue: queues multiple selections in FIFO order per route", () => {

@@ -50,57 +50,72 @@ const g = globalThis as unknown as {
   document?: unknown;
 };
 
-Deno.test("canvasEncode: uses native convertToBlob when available", async () => {
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+
+async function assertPngBlob(blob: Blob): Promise<void> {
+  assertEquals(blob.type, "image/png");
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  assertEquals([...bytes.subarray(0, 8)], PNG_SIGNATURE);
+}
+
+async function withMockCanvasEnv(
+  options: {
+    toBlob?: (cb: (b: Blob | null) => void, mime: string) => void;
+    resetEncoders?: boolean;
+  },
+  fn: () => Promise<void>,
+): Promise<void> {
   const prevOffscreen = g.OffscreenCanvas;
+  const prevDocument = g.document;
   g.OffscreenCanvas = MockOffscreenCanvas;
+  if (options.toBlob) {
+    const toBlob = options.toBlob;
+    g.document = {
+      createElement: () => ({
+        width: 0,
+        height: 0,
+        getContext: () => ({ drawImage: () => {} }),
+        toBlob,
+      }),
+    };
+  }
   try {
+    await fn();
+  } finally {
+    if (options.resetEncoders) {
+      setCanvasWasmEncodersForTesting({ jpeg: null, webp: null, loadModule: null });
+    }
+    g.OffscreenCanvas = prevOffscreen;
+    g.document = prevDocument;
+  }
+}
+
+Deno.test("canvasEncode: uses native convertToBlob when available", async () => {
+  await withMockCanvasEnv({}, async () => {
     const canvas = new MockOffscreenCanvas(8, 8, false) as unknown as OffscreenCanvas;
     const res = await encodeCanvasBlob(canvas, "image/jpeg", 0.9);
     assertEquals(res.usedWasmFallback, false);
     assertEquals(res.blob.type, "image/jpeg");
     assertEquals(res.blob.size, 4);
-  } finally {
-    g.OffscreenCanvas = prevOffscreen;
-  }
+  });
 });
 
 Deno.test("canvasEncode: falls back to HTMLCanvasElement.toBlob before WASM", async () => {
-  const prevOffscreen = g.OffscreenCanvas;
-  const prevDocument = g.document;
-  g.OffscreenCanvas = MockOffscreenCanvas;
-  g.document = {
-    createElement: () => ({
-      width: 0,
-      height: 0,
-      getContext: () => ({ drawImage: () => {} }),
-      toBlob: (cb: (b: Blob | null) => void, mime: string) =>
-        cb(new Blob([new Uint8Array([1, 2, 3, 4])], { type: mime })),
-    }),
-  };
-  try {
-    const canvas = new MockOffscreenCanvas(8, 8, true) as unknown as OffscreenCanvas;
-    const res = await encodeCanvasBlob(canvas, "image/jpeg", 0.85);
-    assertEquals(res.usedWasmFallback, false);
-    assertEquals(res.blob.type, "image/jpeg");
-    assertEquals(res.blob.size, 4);
-  } finally {
-    g.OffscreenCanvas = prevOffscreen;
-    g.document = prevDocument;
-  }
+  await withMockCanvasEnv(
+    {
+      toBlob: (cb, mime) => cb(new Blob([new Uint8Array([1, 2, 3, 4])], { type: mime })),
+    },
+    async () => {
+      const canvas = new MockOffscreenCanvas(8, 8, true) as unknown as OffscreenCanvas;
+      const res = await encodeCanvasBlob(canvas, "image/jpeg", 0.85);
+      assertEquals(res.usedWasmFallback, false);
+      assertEquals(res.blob.type, "image/jpeg");
+      assertEquals(res.blob.size, 4);
+    },
+  );
 });
 
 Deno.test("canvasEncode: falls back to PNG deflate and WASM JPEG/WebP when native encoders fail", async () => {
-  const prevOffscreen = g.OffscreenCanvas;
-  const prevDocument = g.document;
-  g.OffscreenCanvas = MockOffscreenCanvas;
-  g.document = {
-    createElement: () => ({
-      width: 0,
-      height: 0,
-      getContext: () => ({ drawImage: () => {} }),
-      toBlob: (cb: (b: Blob | null) => void) => cb(null),
-    }),
-  };
   let seenJpegQ = -1;
   let seenWebpQ = -1;
   setCanvasWasmEncodersForTesting({
@@ -113,14 +128,12 @@ Deno.test("canvasEncode: falls back to PNG deflate and WASM JPEG/WebP when nativ
       return new Uint8Array([0x52, 0x49, 0x46, 0x46]).buffer;
     },
   });
-  try {
+  await withMockCanvasEnv({ toBlob: (cb) => cb(null), resetEncoders: true }, async () => {
     const canvas = new MockOffscreenCanvas(4, 4, true) as unknown as OffscreenCanvas;
 
     const pngRes = await encodeCanvasBlob(canvas, "image/png");
     assertEquals(pngRes.usedWasmFallback, true);
-    assertEquals(pngRes.blob.type, "image/png");
-    const pngBytes = new Uint8Array(await pngRes.blob.arrayBuffer());
-    assertEquals([...pngBytes.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    await assertPngBlob(pngRes.blob);
 
     const jpgRes = await encodeCanvasBlob(canvas, "image/jpeg", 0.85);
     assertEquals(jpgRes.usedWasmFallback, true);
@@ -137,29 +150,11 @@ Deno.test("canvasEncode: falls back to PNG deflate and WASM JPEG/WebP when nativ
     const largeCanvas = new MockOffscreenCanvas(512, 512, true) as unknown as OffscreenCanvas;
     const largePng = await encodeCanvasBlob(largeCanvas, "image/png");
     assertEquals(largePng.usedWasmFallback, true);
-    assertEquals(largePng.blob.type, "image/png");
-    const largeBytes = new Uint8Array(await largePng.blob.arrayBuffer());
-    assertEquals([...largeBytes.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-  } finally {
-    setCanvasWasmEncodersForTesting({ jpeg: null, webp: null });
-    g.OffscreenCanvas = prevOffscreen;
-    g.document = prevDocument;
-  }
+    await assertPngBlob(largePng.blob);
+  });
 });
 
 Deno.test("canvasEncode: retries WASM JPEG/WebP with a fresh module specifier after encode failure", async () => {
-  const prevOffscreen = g.OffscreenCanvas;
-  const prevDocument = g.document;
-  g.OffscreenCanvas = MockOffscreenCanvas;
-  g.document = {
-    createElement: () => ({
-      width: 0,
-      height: 0,
-      getContext: () => ({ drawImage: () => {} }),
-      toBlob: (cb: (b: Blob | null) => void) => cb(null),
-    }),
-  };
-
   const loadedUrls: string[] = [];
   const moduleFailures = new Set<string>();
   setCanvasWasmEncodersForTesting({
@@ -182,7 +177,7 @@ Deno.test("canvasEncode: retries WASM JPEG/WebP with a fresh module specifier af
     },
   });
 
-  try {
+  await withMockCanvasEnv({ toBlob: (cb) => cb(null), resetEncoders: true }, async () => {
     const canvas = new MockOffscreenCanvas(4, 4, true) as unknown as OffscreenCanvas;
     let firstFailed = false;
     try {
@@ -198,9 +193,5 @@ Deno.test("canvasEncode: retries WASM JPEG/WebP with a fresh module specifier af
     assertEquals(loadedUrls.length, 2);
     assertEquals(loadedUrls[0].includes("#retry="), false);
     assertEquals(loadedUrls[1].includes("#retry=1"), true);
-  } finally {
-    setCanvasWasmEncodersForTesting({ jpeg: null, webp: null, loadModule: null });
-    g.OffscreenCanvas = prevOffscreen;
-    g.document = prevDocument;
-  }
+  });
 });
