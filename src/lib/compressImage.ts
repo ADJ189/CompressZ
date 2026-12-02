@@ -667,12 +667,30 @@ async function encodeWithFallback(
  * opaque "The object is in an invalid state." on the file card. Name the real
  * failure instead, and point at the one thing the person can change.
  */
+function isCanvasReadbackFailure(cause: unknown, detail: string): boolean {
+  const name =
+    cause && typeof cause === "object" && "name" in cause
+      ? String((cause as { name?: unknown }).name ?? "")
+      : "";
+  if (name === "InvalidStateError" || name === "SecurityError") return true;
+  return /toBlob null|convertToBlob returned empty|getImageData|tainted|cannot read|pixel readback|EncodingError/i.test(
+    detail,
+  );
+}
+
 function canvasEncodeFailure(fmt: string, cause: unknown): EngineError {
   const detail = toErrorMessage(cause, "the browser returned no encoded bytes");
+  if (isCanvasReadbackFailure(cause, detail)) {
+    return new EngineError(
+      `This browser could not encode the canvas as ${fmt} (${detail}). ` +
+        `It can draw to a canvas but cannot read the pixels back, so no output file can be produced. ` +
+        `Try a different browser, or disable accelerated/GPU-process 2D canvas rendering in this browser's settings.`,
+      "other",
+      { log: [detail] },
+    );
+  }
   return new EngineError(
-    `This browser could not encode the canvas as ${fmt} (${detail}). ` +
-      `It can draw to a canvas but cannot read the pixels back, so no output file can be produced. ` +
-      `Try a different browser, or disable accelerated/GPU-process 2D canvas rendering in this browser's settings.`,
+    `Could not encode the image as ${fmt} (${detail}).`,
     "other",
     { log: [detail] },
   );

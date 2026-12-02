@@ -33,16 +33,30 @@ type WasmImageEncodeFn = (
   options?: { quality?: number },
 ) => Promise<ArrayBuffer>;
 
+type WasmModuleLoaderFn = (url: string) => Promise<{
+  encode: WasmImageEncodeFn;
+  init?: (moduleOrPath?: unknown) => Promise<unknown>;
+}>;
+
 let _jpegEncoderOverride: WasmImageEncodeFn | null = null;
 let _webpEncoderOverride: WasmImageEncodeFn | null = null;
+let _wasmModuleLoaderOverride: WasmModuleLoaderFn | null = null;
 
 /** Test-only hook for offline unit tests. */
 export function setCanvasWasmEncodersForTesting(overrides: {
   jpeg?: WasmImageEncodeFn | null;
   webp?: WasmImageEncodeFn | null;
+  loadModule?: WasmModuleLoaderFn | null;
 }): void {
   if ("jpeg" in overrides) _jpegEncoderOverride = overrides.jpeg ?? null;
   if ("webp" in overrides) _webpEncoderOverride = overrides.webp ?? null;
+  if ("loadModule" in overrides) {
+    _wasmModuleLoaderOverride = overrides.loadModule ?? null;
+    _jpegState.modPromise = null;
+    _jpegState.retryCount = 0;
+    _webpState.modPromise = null;
+    _webpState.retryCount = 0;
+  }
 }
 
 /** Extract RGBA ImageData from any 2D or WebGL2 canvas. */
@@ -169,45 +183,81 @@ async function encodePngFromImageData(imageData: ImageData): Promise<Blob> {
   });
 }
 
-let _jpegMod: Promise<{ encode: WasmImageEncodeFn }> | null = null;
-let _webpMod: Promise<{ encode: WasmImageEncodeFn }> | null = null;
+interface WasmEncoderState {
+  modPromise: Promise<{
+    encode: WasmImageEncodeFn;
+    init?: (moduleOrPath?: unknown) => Promise<unknown>;
+  }> | null;
+  retryCount: number;
+}
+
+const _jpegState: WasmEncoderState = { modPromise: null, retryCount: 0 };
+const _webpState: WasmEncoderState = { modPromise: null, retryCount: 0 };
+
+function loadWasmEncoderModule(url: string): Promise<{
+  encode: WasmImageEncodeFn;
+  init?: (moduleOrPath?: unknown) => Promise<unknown>;
+}> {
+  if (_wasmModuleLoaderOverride) {
+    return _wasmModuleLoaderOverride(url);
+  }
+  return import(/* @vite-ignore */ url) as Promise<{
+    encode: WasmImageEncodeFn;
+    init?: (moduleOrPath?: unknown) => Promise<unknown>;
+  }>;
+}
+
+async function encodeViaWasmModule(
+  state: WasmEncoderState,
+  baseUrl: string,
+  mime: string,
+  imageData: ImageData,
+  qualityUnit: number,
+  override: WasmImageEncodeFn | null,
+): Promise<Blob> {
+  const quality = Math.max(1, Math.min(100, Math.round(qualityUnit * 100)));
+  if (override) {
+    const buf = await override(imageData, { quality });
+    return new Blob([buf], { type: mime });
+  }
+  if (!state.modPromise) {
+    // Include a retry fragment after any failure so ES module evaluation creates a fresh
+    // module instance rather than reusing a cached module with a retained failed init promise.
+    const moduleUrl =
+      state.retryCount === 0 ? baseUrl : `${baseUrl}#retry=${state.retryCount}`;
+    state.modPromise = loadWasmEncoderModule(moduleUrl);
+  }
+  try {
+    const mod = await state.modPromise;
+    const buf = await mod.encode(imageData, { quality });
+    return new Blob([buf], { type: mime });
+  } catch (err) {
+    state.modPromise = null;
+    state.retryCount += 1;
+    throw err;
+  }
+}
 
 async function encodeJpegWasm(imageData: ImageData, qualityUnit: number): Promise<Blob> {
-  const quality = Math.max(1, Math.min(100, Math.round(qualityUnit * 100)));
-  if (_jpegEncoderOverride) {
-    const buf = await _jpegEncoderOverride(imageData, { quality });
-    return new Blob([buf], { type: "image/jpeg" });
-  }
-  if (!_jpegMod) {
-    _jpegMod = import(/* @vite-ignore */ JSQUASH_JPEG_URL) as Promise<{
-      encode: WasmImageEncodeFn;
-    }>;
-  }
-  const mod = await _jpegMod.catch((err) => {
-    _jpegMod = null;
-    throw err;
-  });
-  const buf = await mod.encode(imageData, { quality });
-  return new Blob([buf], { type: "image/jpeg" });
+  return encodeViaWasmModule(
+    _jpegState,
+    JSQUASH_JPEG_URL,
+    "image/jpeg",
+    imageData,
+    qualityUnit,
+    _jpegEncoderOverride,
+  );
 }
 
 async function encodeWebpWasm(imageData: ImageData, qualityUnit: number): Promise<Blob> {
-  const quality = Math.max(1, Math.min(100, Math.round(qualityUnit * 100)));
-  if (_webpEncoderOverride) {
-    const buf = await _webpEncoderOverride(imageData, { quality });
-    return new Blob([buf], { type: "image/webp" });
-  }
-  if (!_webpMod) {
-    _webpMod = import(/* @vite-ignore */ JSQUASH_WEBP_URL) as Promise<{
-      encode: WasmImageEncodeFn;
-    }>;
-  }
-  const mod = await _webpMod.catch((err) => {
-    _webpMod = null;
-    throw err;
-  });
-  const buf = await mod.encode(imageData, { quality });
-  return new Blob([buf], { type: "image/webp" });
+  return encodeViaWasmModule(
+    _webpState,
+    JSQUASH_WEBP_URL,
+    "image/webp",
+    imageData,
+    qualityUnit,
+    _webpEncoderOverride,
+  );
 }
 
 /**

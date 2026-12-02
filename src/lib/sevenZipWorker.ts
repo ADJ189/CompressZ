@@ -120,17 +120,40 @@ function ensureDirTree(fs: SevenZipFsLike, dirPath: string): void {
   for (const part of parts) {
     cur += `/${part}`;
     try {
-      const st = fs.stat(cur);
-      if (!fs.isDir(st.mode)) {
-        fs.unlink(cur);
-        fs.mkdir(cur);
-      }
+      fs.mkdir(cur);
     } catch {
+      let st: { mode: number } | null;
       try {
-        fs.mkdir(cur);
+        st = fs.stat(cur);
       } catch {
-        // Directory already exists
+        st = null;
       }
+      if (st !== null && !fs.isDir(st.mode)) {
+        throw new Error(
+          `Archive path conflict: "${cur}" exists as a file and cannot be used as a directory.`,
+        );
+      }
+      // Directory already exists
+    }
+  }
+}
+
+function assertNoPackPathConflicts(files: Array<{ name: string }>): void {
+  const filePaths = new Set<string>();
+  const dirPrefixes = new Set<string>();
+  for (const f of files) {
+    const clean = sanitizePath(f.name);
+    const parts = clean.split("/").filter(Boolean);
+    for (let i = 1; i < parts.length; i++) {
+      dirPrefixes.add(parts.slice(0, i).join("/"));
+    }
+    filePaths.add(clean);
+  }
+  for (const fp of filePaths) {
+    if (dirPrefixes.has(fp)) {
+      throw new Error(
+        `Archive path conflict: "${fp}" cannot be both a file and a parent directory.`,
+      );
     }
   }
 }
@@ -365,6 +388,7 @@ export async function executeSevenZipRequest(
 
   const fs = mod.FS;
   if (req.op === "pack") {
+    assertNoPackPathConflicts(req.files);
     const inRoot = "/in";
     const prevCwd = typeof fs.cwd === "function" ? fs.cwd() : "/";
     ensureDirTree(fs, inRoot);

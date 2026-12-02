@@ -779,12 +779,34 @@ function processSvgLinear(rawSvg: string): string {
 
   let result = chunks.join("");
 
-  // Remove empty groups and defs without matching `>` inside quoted attribute values
-  result = removeEmptyGroupTags(result);
-  result = result.replace(/<g\s*\/>/gi, "");
-  result = result.replace(/<defs>\s*<\/defs>/gi, "");
+  // Remove empty groups and defs without matching `>` inside quoted attribute values or CDATA
+  result = transformOutsideCdata(result, (segment) =>
+    removeEmptyGroupTags(segment)
+      .replace(/<g\s*\/>/gi, "")
+      .replace(/<defs>\s*<\/defs>/gi, ""),
+  );
 
   return result;
+}
+
+function transformOutsideCdata(input: string, fn: (segment: string) => string): string {
+  let out = "";
+  let pos = 0;
+  while (pos < input.length) {
+    const cdataStart = input.indexOf("<![CDATA[", pos);
+    if (cdataStart === -1) {
+      out += fn(input.slice(pos));
+      break;
+    }
+    if (cdataStart > pos) {
+      out += fn(input.slice(pos, cdataStart));
+    }
+    const cdataEnd = input.indexOf("]]>", cdataStart + 9);
+    const endPos = cdataEnd === -1 ? input.length : cdataEnd + 3;
+    out += input.slice(cdataStart, endPos);
+    pos = endPos;
+  }
+  return out;
 }
 
 function removeEmptyGroupTags(input: string): string {
@@ -876,18 +898,38 @@ function roundLongDecimalsOutsideProtectedAttrs(tag: string): string {
         while (i < len && tag[i] !== q) i++;
         const rawVal = tag.slice(valStart, i);
         if (i < len && tag[i] === q) i++;
-        const valOut = PROTECTED_ATTR.test(attrName) ? rawVal : roundLongDecimals(rawVal);
+        const valOut = PROTECTED_ATTR.test(attrName) ? rawVal : roundLongDecimalsPreservingUrlRefs(rawVal);
         out += `${attrName}${eqPart}${q}${valOut}${q}`;
         continue;
       }
       const valStart = i;
       while (i < len && !/[\s>]/.test(tag[i])) i++;
       const rawVal = tag.slice(valStart, i);
-      const valOut = PROTECTED_ATTR.test(attrName) ? rawVal : roundLongDecimals(rawVal);
+      const valOut = PROTECTED_ATTR.test(attrName) ? rawVal : roundLongDecimalsPreservingUrlRefs(rawVal);
       out += `${attrName}${eqPart}${valOut}`;
       continue;
     }
     out += attrName + eqPart;
+  }
+  return out;
+}
+
+/** Round decimals in attribute values while keeping `url(...)` paint/filter/clip-path references intact. */
+function roundLongDecimalsPreservingUrlRefs(str: string): string {
+  if (!/url\s*\(/i.test(str)) return roundLongDecimals(str);
+  let out = "";
+  let pos = 0;
+  const rx = /url\s*\([^)]*\)/gi;
+  for (const match of str.matchAll(rx)) {
+    const start = match.index ?? 0;
+    if (start > pos) {
+      out += roundLongDecimals(str.slice(pos, start));
+    }
+    out += match[0];
+    pos = start + match[0].length;
+  }
+  if (pos < str.length) {
+    out += roundLongDecimals(str.slice(pos));
   }
   return out;
 }

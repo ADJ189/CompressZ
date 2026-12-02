@@ -694,10 +694,11 @@ export async function convertPdfToMarkdown(
         if (!isNative || emitVisualAssets) {
           const browserProfile = resolveExecutionProfile().browserProfile;
           const safeDims = clampCanvasDimensions(viewport.width, viewport.height, browserProfile);
-          const renderScale =
-            safeDims.clamped && viewport.width > 0
-              ? (dpi / 72) * (safeDims.width / viewport.width)
-              : dpi / 72;
+          const widthRatio = viewport.width > 0 ? safeDims.width / viewport.width : 1;
+          const heightRatio = viewport.height > 0 ? safeDims.height / viewport.height : 1;
+          const renderScale = safeDims.clamped
+            ? (dpi / 72) * Math.min(widthRatio, heightRatio)
+            : dpi / 72;
           const clampedViewport = safeDims.clamped ? page.getViewport({ scale: renderScale }) : viewport;
           pageCanvas = document.createElement("canvas");
           pageCanvas.width = Math.round(clampedViewport.width);

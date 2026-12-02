@@ -166,6 +166,14 @@ async function videoViaFFmpeg(
     !!(opts.targetSizeKB && opts.targetSizeKB > 0) || !!opts.videoBitrate;
   let targetBitrateK = 0;
 
+  const defaultAudioBitrateK = codec === "vp8" || codec === "vp9" ? 96 : 128;
+  const effectiveAudioBitrateK =
+    typeof opts.audioBitrate === "number" &&
+    Number.isFinite(opts.audioBitrate) &&
+    opts.audioBitrate > 0
+      ? Math.round(opts.audioBitrate)
+      : defaultAudioBitrateK;
+
   if (opts.targetSizeKB && opts.targetSizeKB > 0) {
     // FIX 1: use actual duration instead of hardcoded 60
     const dur = Math.max(1, meta.duration);
@@ -184,14 +192,13 @@ async function videoViaFFmpeg(
     // reserve for all of them, not just one. Only probe the source when we
     // actually need the count (passthrough doesn't need it either, since
     // its reservation is always 0).
-    const perTrackAudioK = codec === "vp8" || codec === "vp9" ? 96 : 128;
     const audioTrackCount = opts.audioPassthrough
       ? 0
       : await probeAudioTrackCount(ff, inN);
     const audioBitrateK =
       opts.audioPassthrough || audioTrackCount === 0
         ? 0
-        : perTrackAudioK * (audioTrackMode === "all" ? audioTrackCount : 1);
+        : effectiveAudioBitrateK * (audioTrackMode === "all" ? audioTrackCount : 1);
     const overheadK = Math.round(totalBitrateK * 0.02); // ~2% container/muxing overhead
     targetBitrateK = Math.max(32, totalBitrateK - audioBitrateK - overheadK);
   } else if (opts.videoBitrate) {
@@ -298,16 +305,13 @@ async function videoViaFFmpeg(
     // (TrueHD, DTS, DTS-HD, etc.) intact while the video re-encodes.
     audioArgs.push("-c:a", "copy");
   } else {
-    const ab =
-      typeof opts.audioBitrate === "number" && Number.isFinite(opts.audioBitrate) && opts.audioBitrate > 0
-        ? `${Math.round(opts.audioBitrate)}k`
-        : null;
+    const ab = `${effectiveAudioBitrateK}k`;
     // WebM (vp8/vp9) can only legally carry Opus/Vorbis audio — AAC in a
     // WebM container is invalid and can fail muxing or produce an
     // unplayable file. Only mp4/mkv containers get AAC.
     if (codec === "vp8" || codec === "vp9")
-      audioArgs.push("-c:a", "libopus", "-b:a", ab ?? "96k");
-    else audioArgs.push("-c:a", "aac", "-b:a", ab ?? "128k");
+      audioArgs.push("-c:a", "libopus", "-b:a", ab);
+    else audioArgs.push("-c:a", "aac", "-b:a", ab);
     if (opts.audioDownmixStereo) audioArgs.push("-ac", "2");
   }
 
@@ -619,7 +623,7 @@ async function videoViaMediaRecorder(
     await new Promise<void>((resolve, reject) => {
       if (!rec) return resolve();
       const stopTimer = setTimeout(() => {
-        resolve();
+        reject(new Error("MediaRecorder timed out waiting for stop event"));
       }, 5_000);
       rec.onstop = () => {
         clearTimeout(stopTimer);
