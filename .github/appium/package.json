@@ -1,0 +1,7 @@
+{
+  "name": "compressz-appium-ci",
+  "private": true,
+  "dependencies": {
+    "appium": "4.0.2"
+  }
+}
