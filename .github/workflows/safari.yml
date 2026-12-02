@@ -254,6 +254,8 @@ jobs:
           path: |
             ~/.appium-ci
             ~/.appium
+            ~/.cache/compressz-prebuilt-wda
+            ~/.cache/compressz-wda-derived-data
           key: appium-xcuitest-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('.github/appium/package-lock.json', '.github/workflows/safari.yml') }}
 
       - name: Install Appium & XCUITest (ephemeral)
@@ -264,14 +266,56 @@ jobs:
           npm ci --prefix "$HOME/.appium-ci" --ignore-scripts
           APPIUM_HOME="$HOME/.appium" "$HOME/.appium-ci/node_modules/.bin/appium" driver install xcuitest@13.8.5
 
-      - name: Clean stale WDA DerivedData & start Appium server
+      - name: Prepare prebuilt WebDriverAgent (WDA)
         if: (!cancelled()) && steps.scope.outputs.run_simulator == 'true'
         run: |
-          rm -rf "$HOME/Library/Developer/Xcode/DerivedData/WebDriverAgent-"* "$HOME/.cache/compressz-wda-derived-data"
+          rm -rf "$HOME/Library/Developer/Xcode/DerivedData/WebDriverAgent-"*
           xcrun simctl list > /dev/null
-          nohup env APPIUM_HOME="$HOME/.appium" "$HOME/.appium-ci/node_modules/.bin/appium" \
-            --port 4723 --log-level info > appium.log 2>&1 < /dev/null &
-          echo "APPIUM_PID=$!" >> "$GITHUB_ENV"
+          APPIUM_BIN="$HOME/.appium-ci/node_modules/.bin/appium"
+          WDA_CACHE_DIR="$HOME/.cache/compressz-prebuilt-wda"
+          WDA_DERIVED_DIR="$HOME/.cache/compressz-wda-derived-data"
+
+          find_wda_app() {
+            local dir="$1"
+            [ -d "$dir" ] || return 0
+            find "$dir" -maxdepth 4 -name "WebDriverAgentRunner-Runner.app" -type d | head -n 1 || true
+          }
+
+          PREBUILT_WDA=$(find_wda_app "$WDA_CACHE_DIR")
+          if [ -z "$PREBUILT_WDA" ]; then
+            PREBUILT_WDA=$(find_wda_app "$WDA_DERIVED_DIR/Build/Products")
+          fi
+
+          if [ -z "$PREBUILT_WDA" ]; then
+            echo "Downloading prebuilt simulator WDA..."
+            rm -rf "$WDA_CACHE_DIR"
+            APPIUM_HOME="$HOME/.appium" "$APPIUM_BIN" driver run xcuitest download-wda -- \
+              --platform=ios --kind=sim --outdir="$WDA_CACHE_DIR" || true
+            PREBUILT_WDA=$(find_wda_app "$WDA_CACHE_DIR")
+          fi
+
+          if [ -z "$PREBUILT_WDA" ]; then
+            echo "Prebuilt download unavailable; building WDA once for iOS Simulator..."
+            rm -rf "$WDA_DERIVED_DIR"
+            WDA_PROJ="$HOME/.appium/node_modules/appium-xcuitest-driver/node_modules/appium-webdriveragent/WebDriverAgent.xcodeproj"
+            xcodebuild build-for-testing \
+              -project "$WDA_PROJ" \
+              -scheme WebDriverAgentRunner \
+              -destination "generic/platform=iOS Simulator" \
+              -derivedDataPath "$WDA_DERIVED_DIR" \
+              COMPILER_INDEX_STORE_ENABLE=NO \
+              GCC_TREAT_WARNINGS_AS_ERRORS=0 || true
+            PREBUILT_WDA=$(find_wda_app "$WDA_DERIVED_DIR/Build/Products")
+          fi
+
+          if [ -n "$PREBUILT_WDA" ]; then
+            echo "Prepared prebuilt WDA: $PREBUILT_WDA"
+            echo "PREBUILT_WDA_PATH=$PREBUILT_WDA" >> "$GITHUB_ENV"
+          else
+            echo "::warning::Could not prepare prebuilt WDA; Appium will build WDA at session start."
+          fi
+          echo "APPIUM_BIN=$APPIUM_BIN" >> "$GITHUB_ENV"
+          echo "APPIUM_HOME=$HOME/.appium" >> "$GITHUB_ENV"
 
       - name: Run iPhone & iPad Simulator Safari tests
         id: simulator-test
@@ -281,13 +325,20 @@ jobs:
           SUITE: ${{ steps.scope.outputs.suite }}
           MEDIA: ${{ steps.scope.outputs.media }}
           TARGETS: ${{ steps.scope.outputs.sim_targets }}
+          APPIUM_MANAGED: "1"
+          SAFARI_SIM_HEADLESS: "1"
         run: bash scripts/ci-safari.sh simulators
 
-      - name: Stop Appium server
+      - name: Cleanup stray Appium processes
         if: always() && steps.scope.outputs.run_simulator == 'true'
         run: |
-          if [ -n "${APPIUM_PID:-}" ]; then
-            kill "$APPIUM_PID" 2>/dev/null || true
+          APPIUM_PIDS=$(lsof -ti :4723 2>/dev/null || true)
+          if [ -n "$APPIUM_PIDS" ]; then
+            kill -9 $APPIUM_PIDS 2>/dev/null || true
+          fi
+          WDA_PIDS=$(lsof -ti :8100 2>/dev/null || true)
+          if [ -n "$WDA_PIDS" ]; then
+            kill -9 $WDA_PIDS 2>/dev/null || true
           fi
 
       - name: Upload Safari artifacts
