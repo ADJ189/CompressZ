@@ -15,7 +15,6 @@ import {
   type ResourceSnapshot,
 } from './resourceManager';
 import { getFavourites, getRecents, toggleFavourite } from './recents';
-import { navigate } from '../router';
 
 const MAX_RECENT = 5;
 
@@ -117,10 +116,13 @@ function renderQueue(host: HTMLElement, snapshot: ResourceSnapshot): void {
 }
 
 /** Wire the home workbench. Safe to call on every visit; replaces listeners. */
-export function mountWorkbench(root: HTMLElement): void {
+export function mountWorkbench(root: HTMLElement): () => void {
   // One mount per rendered host. A late dynamic-import callback must not wire
   // the same markup twice (duplicate star/queue handlers).
-  if (root.dataset.wbMounted === '1') return;
+  if (root.dataset.wbMounted === '1') return () => {
+    queueUnsub?.();
+    queueUnsub = null;
+  };
   root.dataset.wbMounted = '1';
 
   const tools = readTools(root);
@@ -204,4 +206,9 @@ export function mountWorkbench(root: HTMLElement): void {
     paint();
     queueUnsub = subscribeResource(paint);
   }
+
+  return () => {
+    queueUnsub?.();
+    queueUnsub = null;
+  };
 }

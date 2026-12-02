@@ -1,6 +1,6 @@
 # CompressZ Technical Reference: Policies, Architecture, UI Specs & Security Audit
 
-Unified operational reference synthesized from `docs/` policies, implemented `docs/superpowers/plans/`, `docs/security/AUDIT-REPORT.md`, and the cross-browser engine audit, aligned with the current codebase (`v1.15.7`).
+Unified operational reference synthesized from `docs/` policies, implemented `docs/superpowers/plans/`, `docs/security/AUDIT-REPORT.md`, and the cross-browser engine audit, aligned with the current codebase (`v1.15.8`).
 
 ---
 
@@ -132,7 +132,8 @@ Unified operational reference synthesized from `docs/` policies, implemented `do
 
 ## 6. Resource Governance, Settings & Memory Lifecycle
 
-- **Settings Validation (`src/lib/settings.ts`)**: `mergeSettings(base, raw)` validates types, enums, and numeric ranges on both v1 migration and `cz-settings-v2` load so malformed stored JSON cannot pass invalid options to engines. `resolveExecutionProfile()` is the single source of truth for execution tier, AI tier, backend, concurrency, image cap, FFmpeg threading, and video preset.
+- **Settings Validation (`src/lib/settings.ts`)**: `mergeSettings(base, raw)` validates types, enums, and numeric ranges on both v1 migration and `cz-settings-v2` load so malformed stored JSON cannot pass invalid options to engines. `resolveExecutionProfile()` is the single source of truth for execution tier, `deviceClass` (`desktop` / `tablet` / `mobile`), `browserProfile`, AI tier, backend, concurrency, image cap, FFmpeg threading, video preset (`"fast"` on WebCodecs-capable devices so mobile/tablet sessions use hardware WebCodecs first), and `ffmpegFallbackPreset` (`"ultrafast"` on phones when falling back to FFmpeg.wasm).
+- **Mobile & Tablet Profile Tuning (`src/lib/platform.ts`, `src/lib/browserProfile.ts`)**: `classifyDeviceClass()` distinguishes iPadOS desktop UAs (`MacIntel` + multi-touch) and Android tablets as `"tablet"` alongside phones (`"mobile"`). `tuneProfileForDeviceClass()` preserves iOS WebKit's `4096 px` / `16 MP` canvas safety ceiling while giving tablets higher batch concurrency and PDF/OCR render budgets; `gpu.ts` checks WebGL2 `MAX_TEXTURE_SIZE` before shader/texture upload; `Ocr.svelte` and `compressPdf.ts` clamp raster canvases via `clampCanvasDimensions()`; and `SignaturePad.svelte` uses Pointer Events with DPR scaling and responsive coarse-pointer controls.
 - **Adaptive Resource Guard (`src/lib/resourceManager.ts`)**:
   - All heavyweight/batch work passes through `runScheduled()`.
   - Capacity changes mutate existing semaphores via `setCapacity()` (never replacing semaphores with active waiters), clamp queued weights on shrink, and apply immediately via `onSettingsChange()`.

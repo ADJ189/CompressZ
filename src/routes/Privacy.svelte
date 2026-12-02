@@ -53,7 +53,8 @@
     <p>
       Public runtimes and model weights (e.g. Tesseract language data, TrOCR model weights, FFmpeg WASM,
       QPDF WASM, and optional 7-Zip WASM)
-      are downloaded on first use from public CDNs (jsdelivr.net, huggingface.co, esm.sh) and cached
+      are downloaded on first use from public CDNs (jsdelivr.net, huggingface.co, esm.sh,
+      tessdata.projectnaptha.com, paddlejs.bj.bcebos.com) and cached
       locally. In particular, 7-Zip WASM and QPDF WASM binaries are cached in browser
       <code>CacheStorage</code> under <code>compressz-engines-v1</code>; you can remove cached
       engine binaries and model weights anytime by clearing site data / storage for this site in your

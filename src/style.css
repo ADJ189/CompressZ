@@ -1082,7 +1082,11 @@ input.ti:focus { outline: none; border-color: var(--accent); }
 input[type="range"].slider {
   -webkit-appearance: none; appearance: none;
   width: 100%; height: 4px; background: var(--border-mid); border-radius: 2px;
-  outline: none; cursor: pointer; accent-color: var(--accent);
+  cursor: pointer; accent-color: var(--accent);
+}
+input[type="range"].slider:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
 }
 input[type="range"].slider::-webkit-slider-thumb {
   -webkit-appearance: none; width: 18px; height: 18px; border-radius: 50%;
@@ -1448,7 +1452,8 @@ input[type="range"].slider::-webkit-slider-thumb:hover {
   .ocr-layout .ocr-side { position: static; }
   .device-info-row { flex-direction: column; align-items: flex-start; gap: 0.4rem; }
   .device-info-val { text-align: left; }
-  #toast { bottom: calc(68px + env(safe-area-inset-bottom, 0px)); left: 0.75rem; right: 0.75rem; align-items: stretch; }
+  .cz-wb-search input { font-size: 16px; }
+  #toast { bottom: calc(74px + env(safe-area-inset-bottom, 0px)); left: max(0.75rem, env(safe-area-inset-left, 0px)); right: max(0.75rem, env(safe-area-inset-right, 0px)); align-items: stretch; }
 }
 
 /* ════════════════════════════════════════════════════════════
@@ -1716,11 +1721,60 @@ input[type="range"].slider::-webkit-slider-thumb:hover {
 }
 
 /* ════════════════════════════════════════════════════════════
-   SMALL-PHONE REFINEMENTS (≤420px)
-   The 768px breakpoint above covers general mobile; this tightens
-   spacing further for narrow phones (iPhone SE class and similar)
-   so grouped cards, sliders, and the tab bar don't feel cramped.
+   SMALL-PHONE REFINEMENTS (≤420px) & TABLET / TOUCH ERGONOMICS
+   Tightens spacing on narrow phones (≤420px), adapts grids on
+   tablets (769–1023px), and prevents iOS auto-zoom & hover-latch
+   on coarse touch pointers.
 ════════════════════════════════════════════════════════════ */
+@media (max-width: 420px) {
+  .home-wrap,
+  .tool-wrap {
+    padding: 1rem 0.75rem 2.25rem;
+  }
+  .home-title {
+    font-size: 1.78rem;
+  }
+  .home-tools-grid {
+    gap: 0.45rem;
+  }
+  .cz-card-main {
+    padding: 1rem;
+    gap: 1rem;
+  }
+  .em-grid {
+    grid-template-columns: 70px minmax(0, 1fr) minmax(0, 1fr);
+    font-size: 0.74rem;
+  }
+}
+
+@media (min-width: 769px) and (max-width: 1023px) {
+  .cz-apple-workbench {
+    padding: 1.25rem 1.25rem 3rem;
+    gap: 1.25rem;
+  }
+  .home-tools-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (pointer: coarse) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  select,
+  textarea {
+    font-size: max(16px, 1rem);
+  }
+  button,
+  [role="button"],
+  a {
+    -webkit-tap-highlight-color: transparent;
+  }
+  .cz-segmented-item {
+    min-height: 38px;
+  }
+  .cz-btn-download-all {
+    min-height: 44px;
+  }
+}
 /* ════════════════════════════════════════════════════════════
    APPLE-STYLE WORKBENCH, INSET TABLES & SEGMENTED CONTROLS
 ════════════════════════════════════════════════════════════ */

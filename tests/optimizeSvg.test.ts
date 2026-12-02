@@ -359,7 +359,98 @@ Deno.test("optimizeSvg: out-of-range numeric character reference &#x110000; does
   assert(text.includes("<a "), "Link must be preserved without throwing RangeError");
 });
 
+function assertSvgOutput(
+  text: string,
+  expected: readonly string[],
+  forbidden: readonly string[] = [],
+) {
+  assertEquals(expected.filter((s) => !text.includes(s)), []);
+  assertEquals(forbidden.filter((s) => text.includes(s)), []);
+}
 
+Deno.test("optimizeSvg: strips data:image/svg+xml, vbscript:, style, and SMIL tags while preserving IDs", async () => {
+  const dirty = `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
+    <style>circle { fill: url(https://evil.example/track); }</style>
+    <a id="item_1.2345" href="vbscript:msgbox(1)"><circle cx="50" cy="50" r="40" fill="green"/></a>
+    <a xlink:href="data:image/svg+xml;base64,PHN2Zy8+"><rect x="0" y="0" width="10" height="10"/></a>
+    <set attributeName="href" to="javascript:alert(1)"/>
+    <animate attributeName="xlink:href" values="javascript:alert(2)"/>
+  </svg>`;
+  const { text } = await optimize(dirty, "smil-style.svg");
+  assertSvgOutput(text, ['id="item_1.2345"'], ["<style", "vbscript:", "data:image/svg+xml", "<set", "<animate"]);
+});
 
+Deno.test("optimizeSvg: returns finite compressionRatio when output is empty", async () => {
+  const { result } = await optimize(`<script>alert(1)</script>`, "empty.svg");
+  assert(Number.isFinite(result.compressionRatio), "compressionRatio must be finite when blob.size is 0");
+});
 
+Deno.test("optimizeSvg: preserves url(#id) references with long decimals across paint/style attrs while rounding geometry", async () => {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
+    <defs>
+      <linearGradient id="paint_1.2345"><stop offset="0" stop-color="#000"/></linearGradient>
+      <filter id="filt_2.3456"><feGaussianBlur stdDeviation="1.2345"/></filter>
+      <clipPath id="clip_3.4567"><rect x="0" y="0" width="50.12345" height="50"/></clipPath>
+    </defs>
+    <circle cx="50.12345" cy="50" r="20.9876" fill="url(#paint_1.2345)" stroke="url(#paint_1.2345)" filter="url(#filt_2.3456)" clip-path="url(#clip_3.4567)" style="fill:url(#paint_1.2345);stroke-width:1.2345"/>
+  </svg>`;
+  const { text } = await optimize(svg, "url-refs.svg");
+  assertSvgOutput(text, [
+    'id="paint_1.2345"',
+    'fill="url(#paint_1.2345)"',
+    'stroke="url(#paint_1.2345)"',
+    'filter="url(#filt_2.3456)"',
+    'clip-path="url(#clip_3.4567)"',
+    "fill:url(#paint_1.2345)",
+    'cx="50.12"',
+    "stroke-width:1.23",
+  ]);
+});
 
+Deno.test("optimizeSvg: preserves markup-like text inside CDATA while still removing real empty groups", async () => {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
+    <g>   </g>
+    <text><![CDATA[<g></g><defs></defs><g/>]]></text>
+  </svg>`;
+  const { text } = await optimize(svg, "cdata-groups.svg");
+  assertSvgOutput(text, ["<![CDATA[<g></g><defs></defs><g/>]]>"], ["<g>   </g>"]);
+});
+
+Deno.test("optimizeSvg: inlines safe <style> declarations onto matching elements before stripping <style>", async () => {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
+    <style>
+      .cls-1 { fill: #0b6e4f !important; stroke-width: 2px; }
+      #accent { opacity: 0.75; }
+      circle { fill: #123456; }
+      .evil { fill: url(https://evil.example/steal); behavior: url(evil.htc); }
+    </style>
+    <circle id="accent" class="cls-1" cx="50" cy="50" r="20" style="opacity:0.9"/>
+    <rect class="evil" x="0" y="0" width="10" height="10"/>
+    <text class="cls-1" style='font-family:"$1 Mono"'>Hi</text>
+  </svg>`;
+  const { text } = await optimize(svg, "styled.svg");
+  assertSvgOutput(
+    text,
+    ["fill:#0b6e4f", "stroke-width:2px", "opacity:0.9", "font-family:'$1 Mono'"],
+    ["<style", "evil.example", "behavior:", "!important"],
+  );
+});
+
+Deno.test("optimizeSvg: strips !important and handles huge whitespace in CSS values in linear time", async () => {
+  const paddedValue = `red${" ".repeat(40000)}x`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
+    <style>.slow { fill: ${paddedValue}; stroke: #112233 !IMPORTANT; }</style>
+    <rect class="slow" x="0" y="0" width="10" height="10"/>
+  </svg>`;
+  const { duration, text } = await optimizeWithTiming(svg, "css-whitespace.svg");
+  assert(duration < 1000, `CSS declaration parsing must be linear (<1000ms), took ${duration.toFixed(1)}ms`);
+  assert(text.includes("stroke:#112233"), "Must strip case-insensitive !IMPORTANT suffix");
+});
+
+Deno.test("optimizeSvg: self-closing <g/> with attributes does not consume parent </g>", async () => {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
+    <g id="outer"><circle cx="20" cy="20" r="10"/><g id="keep"/></g>
+  </svg>`;
+  const { text } = await optimize(svg, "nested-self-closing-g.svg");
+  assertSvgOutput(text, ['<g id="outer">', "</g>"]);
+});

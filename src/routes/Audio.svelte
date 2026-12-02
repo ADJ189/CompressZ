@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import FileDropzone from "../components/FileDropzone.svelte";
   import FileQueue from "../components/FileQueue.svelte";
-  import { audioStore, type AudioState, consumeStagedUniversalFile, currentRoute } from "../store";
+  import { audioStore, type AudioState, consumeStagedUniversalFile, currentRoute, stagedUniversalFile } from "../store";
   import { compressAudio } from "../lib/compressAudio";
   import { audioOptions } from "../lib/options";
   import { runScheduled } from "../lib/resourceManager";
@@ -50,12 +50,20 @@ import { entryError } from "../lib/engineError";
   });
 
   $effect(() => {
-    const unsub = currentRoute.subscribe((r) => {
+    const unsubRoute = currentRoute.subscribe((r) => {
       if (r === "compress/audio") {
         applyStagedFile();
       }
     });
-    return unsub;
+    const unsubStaged = stagedUniversalFile.subscribe((item) => {
+      if (item && currentRoute.get() === "compress/audio") {
+        applyStagedFile();
+      }
+    });
+    return () => {
+      unsubRoute();
+      unsubStaged();
+    };
   });
 
   async function compressSingle(entry: FileEntry, notify = true): Promise<boolean> {

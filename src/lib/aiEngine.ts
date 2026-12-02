@@ -283,13 +283,16 @@ async function getClassifier(
       // 'webgpu' both feature-test the adapter, and every path still falls
       // back to WASM rather than making Smart features unavailable.
       let preference: "auto" | "webgpu" | "wasm" = "auto";
+      let resolvedBackend: "webgpu" | "wasm" = "wasm";
       try {
-        preference = getSettings().ai.backend ?? "auto";
+        const s = getSettings();
+        preference = s.ai.backend ?? "auto";
+        resolvedBackend = resolveExecutionProfile(s).aiBackendPreference;
       } catch {
-        /* settings unavailable (test/SSR) — use the auto path */
+        /* settings unavailable (test/SSR) — fall back to conservative WASM */
       }
       const canWebGpu =
-        preference !== "wasm" && (await canUseWebGpu());
+        resolvedBackend !== "wasm" && (await canUseWebGpu());
       // Dtype matters per backend: q8 is the small, tested WASM export; WebGPU
       // tries fp16 first (smaller/faster on supported GPUs) then fp32 for
       // exports that don't publish an fp16 variant. WASM is always the final
@@ -383,10 +386,16 @@ export async function guessContentType(file: File): Promise<ContentGuess> {
     const canvas = document.createElement("canvas");
     canvas.width = size;
     canvas.height = size;
-    const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
-    ctx.drawImage(bmp, 0, 0, size, size);
-    bmp.close?.();
-    const { data } = ctx.getImageData(0, 0, size, size);
+    let data: Uint8ClampedArray;
+    try {
+      const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
+      ctx.drawImage(bmp, 0, 0, size, size);
+      data = ctx.getImageData(0, 0, size, size).data;
+    } finally {
+      bmp.close?.();
+      canvas.width = 0;
+      canvas.height = 0;
+    }
 
     // Edge density: average gradient magnitude between horizontally adjacent
     // pixels. Flat illustrations/screenshots/documents have large uniform
