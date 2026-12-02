@@ -27,30 +27,32 @@ function isPdfBoundary(ch) {
   );
 }
 
+function skipBackWhile(text, start, predicate) {
+  let p = start;
+  while (p >= 0 && predicate(text[p])) p--;
+  return p;
+}
+
 /**
  * Walk backward from `keywordIdx` to parse `<objNum> <genNum> <ws>` preceding a PDF keyword
  * (`obj` or `R`) in strictly linear time without regex backtracking.
  */
 function parsePrecedingObjGenPair(text, keywordIdx) {
-  let p = keywordIdx - 1;
-  const ws2End = p;
-  while (p >= 0 && isPdfSpace(text[p])) p--;
-  if (p === ws2End) return null;
+  const ws2Start = keywordIdx - 1;
+  const genEnd = skipBackWhile(text, ws2Start, isPdfSpace);
+  if (genEnd === ws2Start) return null;
 
-  const genEnd = p;
-  while (p >= 0 && isAsciiDigit(text[p])) p--;
-  if (p === genEnd) return null;
+  const ws1End = skipBackWhile(text, genEnd, isAsciiDigit);
+  if (ws1End === genEnd) return null;
 
-  const ws1End = p;
-  while (p >= 0 && isPdfSpace(text[p])) p--;
-  if (p === ws1End) return null;
+  const numEnd = skipBackWhile(text, ws1End, isPdfSpace);
+  if (numEnd === ws1End) return null;
 
-  const numEnd = p;
-  while (p >= 0 && isAsciiDigit(text[p])) p--;
-  if (p === numEnd) return null;
-  if (p >= 0 && !isPdfBoundary(text[p])) return null;
+  const beforeNum = skipBackWhile(text, numEnd, isAsciiDigit);
+  if (beforeNum === numEnd) return null;
+  if (beforeNum >= 0 && !isPdfBoundary(text[beforeNum])) return null;
 
-  return Number(text.slice(p + 1, numEnd + 1));
+  return Number(text.slice(beforeNum + 1, numEnd + 1));
 }
 
 function extractIndirectRefIds(segment) {
@@ -109,8 +111,7 @@ function parseDirectIntegerDictValue(dictText) {
   return /^\d+$/.test(trimmed) ? Number(trimmed) : null;
 }
 
-function buildIndirectIntMap(raw) {
-  const intMap = new Map();
+function forEachRawIndirectObject(raw, onObject) {
   let pos = 0;
   while (pos < raw.length) {
     const objIdx = raw.indexOf("obj", pos);
@@ -122,9 +123,16 @@ function buildIndirectIntMap(raw) {
     if (objNum === null) continue;
     const endObjIdx = raw.indexOf("endobj", bodyStart);
     if (endObjIdx < 0) continue;
+    onObject(objNum, bodyStart, endObjIdx);
+  }
+}
+
+function buildIndirectIntMap(raw) {
+  const intMap = new Map();
+  forEachRawIndirectObject(raw, (objNum, bodyStart, endObjIdx) => {
     const val = parseDirectIntegerDictValue(raw.slice(bodyStart, endObjIdx));
     if (val !== null) intMap.set(objNum, val);
-  }
+  });
   return intMap;
 }
 
@@ -252,20 +260,8 @@ function parsePdfObjects(bytes) {
   const indirectIntMap = buildIndirectIntMap(raw);
   const objects = new Map();
   const objStreams = [];
-  let pos = 0;
 
-  while (pos < raw.length) {
-    const objIdx = raw.indexOf("obj", pos);
-    if (objIdx < 0) break;
-    const bodyStart = objIdx + 3;
-    pos = bodyStart;
-    if (bodyStart < raw.length && !isPdfBoundary(raw[bodyStart])) continue;
-
-    const objNum = parsePrecedingObjGenPair(raw, objIdx);
-    if (objNum === null) continue;
-
-    const endObjIdx = raw.indexOf("endobj", bodyStart);
-    if (endObjIdx < 0) continue;
+  forEachRawIndirectObject(raw, (objNum, bodyStart, endObjIdx) => {
     const objRaw = raw.slice(bodyStart, endObjIdx);
     const foundStream = findNextStreamSlice(bytes, bodyStart, endObjIdx, objRaw, indirectIntMap);
     const streamText = foundStream ? decodeStreamChunk(foundStream.slice, foundStream.exactLength) : "";
@@ -273,7 +269,7 @@ function parsePdfObjects(bytes) {
     if (foundStream && /\/Type\s*\/ObjStm\b/.test(objRaw)) {
       objStreams.push({ dict: objRaw, slice: foundStream.slice, exactLength: foundStream.exactLength });
     }
-  }
+  });
 
   for (const stm of objStreams) {
     unpackObjectStream(stm.dict, stm.slice, objects, stm.exactLength);
