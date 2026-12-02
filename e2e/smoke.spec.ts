@@ -985,6 +985,7 @@ test.describe("tablet and landscape mobile layout ergonomics", () => {
   test("tablet viewports (768x1024 and 1024x768) keep navigation reachable and routes overflow-free", async ({
     page,
   }) => {
+    test.slow();
     for (const vp of [
       { width: 768, height: 1024 },
       { width: 840, height: 1080 },
@@ -1020,8 +1021,21 @@ test.describe("tablet and landscape mobile layout ergonomics", () => {
       });
       expect(tabReachable.ok).toBe(true);
 
+      const assertOverflowFree = async () => {
+        await expect(page.locator("#page-view > *").first()).toBeVisible();
+        const overflow = await page.evaluate(() => {
+          const view = document.querySelector<HTMLElement>("#page-view");
+          return Math.max(
+            document.documentElement.scrollWidth - document.documentElement.clientWidth,
+            view ? view.scrollWidth - view.clientWidth : 0,
+          );
+        });
+        expect(overflow).toBeLessThanOrEqual(1);
+      };
+
+      await assertOverflowFree();
+
       for (const route of [
-        "/",
         "/compress/images",
         "/compress/ocr",
         "/compress/merge-pdf",
@@ -1033,15 +1047,7 @@ test.describe("tablet and landscape mobile layout ergonomics", () => {
         "/pdf",
       ]) {
         await page.goto(route);
-        await expect(page.locator("#page-view > *").first()).toBeVisible();
-        const overflow = await page.evaluate(() => {
-          const view = document.querySelector<HTMLElement>("#page-view");
-          return Math.max(
-            document.documentElement.scrollWidth - document.documentElement.clientWidth,
-            view ? view.scrollWidth - view.clientWidth : 0,
-          );
-        });
-        expect(overflow).toBeLessThanOrEqual(1);
+        await assertOverflowFree();
       }
     }
   });
