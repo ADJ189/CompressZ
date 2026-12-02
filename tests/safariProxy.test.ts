@@ -5,16 +5,23 @@ import { deflateSync } from "node:zlib";
 import { assert, assertEquals } from "./assert.ts";
 import { createStagedFileQueue, type UniversalStagedItem } from "../src/lib/stagedQueue.ts";
 
-Deno.test("safari-e2e proxy: supports root & subpath deployments and discovers bare assets/", async () => {
+Deno.test("safari-e2e proxy: supports root & subpath deployments and discovers bare and base-prefixed assets", async () => {
   const { startExternalBootstrapProxy } = await import(
     pathToFileURL(resolve(process.cwd(), "scripts/safari-e2e.mjs")).href
   );
   const upstream = createServer((req, res) => {
     const url = req.url || "/";
-    if (url === "/" || url === "/sub/" || url === "/sub/compress/images") {
+    if (url === "/") {
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
       res.end(
         '<!doctype html><html><head></head><body><script type="module" src="assets/app-123.js"></script></body></html>',
+      );
+      return;
+    }
+    if (url === "/sub/" || url === "/sub/compress/images") {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(
+        '<!doctype html><html><head></head><body><script type="module" src="/sub/assets/app-123.js"></script><script type="module" src="/assets/outside-999.js"></script></body></html>',
       );
       return;
     }
@@ -30,38 +37,47 @@ Deno.test("safari-e2e proxy: supports root & subpath deployments and discovers b
   await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", () => resolve()));
   const upPort = (upstream.address() as { port: number }).port;
 
-  // 1) Root deployment
-  const rootProxy = await startExternalBootstrapProxy(`http://127.0.0.1:${upPort}`, 0);
   try {
-    const htmlRes = await fetch(`${rootProxy.url}/`);
-    assertEquals(htmlRes.status, 200);
-    const html = await htmlRes.text();
-    assert(html.includes("/__cz_test_hooks.js"), "Injects bootstrap hooks on root");
+    // 1) Root deployment
+    const rootProxy = await startExternalBootstrapProxy(`http://127.0.0.1:${upPort}`, 0);
+    try {
+      const htmlRes = await fetch(`${rootProxy.url}/`);
+      assertEquals(htmlRes.status, 200);
+      const html = await htmlRes.text();
+      assert(html.includes("/__cz_test_hooks.js"), "Injects bootstrap hooks on root");
+      const srcMatch = html.match(/src="(assets\/app-123\.js)"/);
+      assert(srcMatch !== null, "Expected bare asset script src in root HTML");
 
-    const assetRes = await fetch(`${rootProxy.url}/assets/app-123.js`);
-    assertEquals(assetRes.status, 200);
-    assert((await assetRes.text()).includes('console.log("ok")'));
+      const assetRes = await fetch(new URL(srcMatch[1], htmlRes.url));
+      assertEquals(assetRes.status, 200);
+      assert((await assetRes.text()).includes('console.log("ok")'));
+    } finally {
+      await rootProxy.close();
+    }
+
+    // 2) Subpath deployment
+    const subProxy = await startExternalBootstrapProxy(`http://127.0.0.1:${upPort}/sub/`, 0);
+    try {
+      assertEquals(subProxy.url.endsWith("/sub"), true);
+      const htmlRes = await fetch(`${subProxy.url}/compress/images`);
+      assertEquals(htmlRes.status, 200);
+      const html = await htmlRes.text();
+      assert(html.includes("/__cz_test_hooks.js"), "Injects bootstrap hooks on subpath");
+      const srcMatch = html.match(/src="(\/sub\/assets\/app-123\.js)"/);
+      assert(srcMatch !== null, "Expected base-prefixed asset script src in nested-route HTML");
+
+      const assetRes = await fetch(new URL(srcMatch[1], htmlRes.url));
+      assertEquals(assetRes.status, 200);
+      assert((await assetRes.text()).includes('console.log("ok")'));
+
+      const outsideRes = await fetch(`http://127.0.0.1:${new URL(subProxy.url).port}/assets/app-123.js`);
+      assertEquals(outsideRes.status, 404);
+      const outsideDiscoveredRes = await fetch(`${subProxy.url}/assets/outside-999.js`);
+      assertEquals(outsideDiscoveredRes.status, 404);
+    } finally {
+      await subProxy.close();
+    }
   } finally {
-    await rootProxy.close();
-  }
-
-  // 2) Subpath deployment
-  const subProxy = await startExternalBootstrapProxy(`http://127.0.0.1:${upPort}/sub/`, 0);
-  try {
-    assertEquals(subProxy.url.endsWith("/sub"), true);
-    const htmlRes = await fetch(`${subProxy.url}/compress/images`);
-    assertEquals(htmlRes.status, 200);
-    const html = await htmlRes.text();
-    assert(html.includes("/__cz_test_hooks.js"), "Injects bootstrap hooks on subpath");
-
-    const assetRes = await fetch(`${subProxy.url}/assets/app-123.js`);
-    assertEquals(assetRes.status, 200);
-    assert((await assetRes.text()).includes('console.log("ok")'));
-
-    const outsideRes = await fetch(`http://127.0.0.1:${new URL(subProxy.url).port}/assets/app-123.js`);
-    assertEquals(outsideRes.status, 404);
-  } finally {
-    await subProxy.close();
     await new Promise<void>((resolve) => upstream.close(() => resolve()));
   }
 });
@@ -102,10 +118,10 @@ Deno.test("safari pdf-inspect: extractPdfPageTexts preserves PDF page-tree /Kids
   assert(synPages[1].includes("PageTwoOnly"));
   assert(extractPdfStreamText(syntheticPdf).includes("PageTwoOnly"));
 
-  // Verify PDF 1.5+ /Type /ObjStm compressed page trees (emitted by pdf-lib's default save())
+  // Verify PDF 1.5+ /Type /ObjStm compressed page trees with /Kids in reverse object order
   const objStmEntries = [
     [1, "<< /Type /Catalog /Pages 2 0 R >>"],
-    [2, "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>"],
+    [2, "<< /Type /Pages /Kids [4 0 R 3 0 R] /Count 2 >>"],
     [3, "<< /Type /Page /Parent 2 0 R /Contents 5 0 R >>"],
     [4, "<< /Type /Page /Parent 2 0 R /Contents 6 0 R >>"],
   ];
@@ -121,21 +137,34 @@ Deno.test("safari pdf-inspect: extractPdfPageTexts preserves PDF page-tree /Kids
       "%PDF-1.7\n" +
         "5 0 obj\n<< /Length 28 >>\nstream\nBT (Keep Alpha Page 1) Tj ET\nendstream\nendobj\n" +
         "6 0 obj\n<< /Length 28 >>\nstream\nBT (Keep Omega Page 3) Tj ET\nendstream\nendobj\n" +
-        `7 0 obj\n<< /Type /ObjStm /N 4 /First ${objHdr.length} /Filter /FlateDecode /Length ${compressedObjStm.length} >>\nstream\n`,
+        `7 0 obj\n<< /Type /ObjStm /N 4 /First ${objHdr.length} /Filter /FlateDecode /Length 9 0 R >>\nstream\n`,
       "latin1",
     ),
     compressedObjStm,
     Buffer.from(
-      "\nendstream\nendobj\n" +
-        "8 0 obj\n<< /Type /XRef /Root 1 0 R /Size 9 /Length 0 >>\nstream\n\nendstream\nendobj\n" +
+      `\nendstream\nendobj\n9 0 obj\n${compressedObjStm.length}\nendobj\n` +
+        "8 0 obj\n<< /Type /XRef /Root 1 0 R /Size 10 /Length 0 >>\nstream\n\nendstream\nendobj\n" +
         "startxref\n0\n%%EOF\n",
       "latin1",
     ),
   ]);
   const objStmPages = extractPdfPageTexts(objStmPdf);
   assertEquals(objStmPages.length, 2);
-  assert(objStmPages[0].includes("Keep Alpha Page 1"));
-  assert(objStmPages[1].includes("Keep Omega Page 3"));
+  assert(objStmPages[0].includes("Keep Omega Page 3"));
+  assert(objStmPages[1].includes("Keep Alpha Page 1"));
+
+  // Odd-length UTF-16 BOM hex candidate (<FEFF004100>) must not abort inspection
+  const oddUtf16Pdf = Buffer.from(
+    "%PDF-1.4\n1 0 obj<< /Type /Catalog /Pages 2 0 R >>endobj\n" +
+      "2 0 obj<< /Type /Pages /Kids [3 0 R] /Count 1 >>endobj\n" +
+      "3 0 obj<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>endobj\n" +
+      "4 0 obj<< /Length 36 >>stream\n<FEFF004100> Tj BT (AfterOddHex) Tj ET\nendstream\nendobj\n" +
+      "trailer<< /Root 1 0 R >>",
+    "latin1",
+  );
+  const oddPages = extractPdfPageTexts(oddUtf16Pdf);
+  assertEquals(oddPages.length, 1);
+  assert(oddPages[0].includes("AfterOddHex"));
 });
 
 Deno.test("stagedQueue: queues multiple selections in FIFO order per route", () => {
@@ -176,6 +205,25 @@ Deno.test("stagedQueue: queues multiple selections in FIFO order per route", () 
 
   const img = consume("compress/images");
   assertEquals(img?.file.name, "pic.png");
+  assertEquals(store.get(), null);
+
+  // Targeted items must match only their exact normalized consumer route
+  const convFile = new File(["d"], "doc.pdf", { type: "application/pdf" });
+  const mdFile = new File(["e"], "md.pdf", { type: "application/pdf" });
+  const img2PdfFile = new File(["f"], "p.png", { type: "image/png" });
+  const untargetedFile = new File(["g"], "any.bin", { type: "application/octet-stream" });
+
+  store.set({ file: convFile, targetRoute: "convert?from=pdf&to=docx" });
+  store.set({ file: mdFile, targetRoute: "convert/pdf-markdown" });
+  store.set({ file: img2PdfFile, targetRoute: "compress/images-to-pdf" });
+  store.set({ file: untargetedFile });
+
+  // PdfMarkdown must not steal "convert"; Convert must not steal "convert/pdf-markdown"
+  assertEquals(consume("convert/pdf-markdown")?.file.name, "md.pdf");
+  assertEquals(consume("convert")?.file.name, "doc.pdf");
+  // Images must not steal "compress/images-to-pdf" (matches only untargeted item)
+  assertEquals(consume("compress/images")?.file.name, "any.bin");
+  assertEquals(consume("compress/images-to-pdf")?.file.name, "p.png");
   assertEquals(store.get(), null);
 });
 

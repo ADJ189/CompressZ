@@ -415,6 +415,37 @@ Deno.test("optimizeSvg: preserves markup-like text inside CDATA while still remo
   assert(!text.includes("<g>   </g>"), "Actual empty group outside CDATA must be removed");
 });
 
+Deno.test("optimizeSvg: inlines safe <style> declarations onto matching elements before stripping <style>", async () => {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
+    <style>
+      .cls-1 { fill: #0b6e4f; stroke-width: 2px; }
+      #accent { opacity: 0.75; }
+      circle { fill: #123456; }
+      .evil { fill: url(https://evil.example/steal); behavior: url(evil.htc); }
+    </style>
+    <circle id="accent" class="cls-1" cx="50" cy="50" r="20" style="opacity:0.9"/>
+    <rect class="evil" x="0" y="0" width="10" height="10"/>
+  </svg>`;
+
+  const { text } = await optimize(svg, "styled.svg");
+  assert(!text.includes("<style"), "Must still strip <style> elements");
+  assert(!text.includes("evil.example"), "Must strip unsafe external stylesheet url()");
+  assert(!text.includes("behavior:"), "Must strip unsafe CSS behavior property");
+  assert(text.includes("fill:#0b6e4f"), "Class rule must override lower-specificity tag rule");
+  assert(text.includes("stroke-width:2px"), "Safe declaration from <style> must be retained inline");
+  assert(text.includes("opacity:0.9"), "Inline style attribute must retain precedence over #id rule");
+});
+
+Deno.test("optimizeSvg: self-closing <g/> with attributes does not consume parent </g>", async () => {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
+    <g id="outer"><circle cx="20" cy="20" r="10"/><g id="keep"/></g>
+  </svg>`;
+
+  const { text } = await optimize(svg, "nested-self-closing-g.svg");
+  assert(text.includes('<g id="outer">'), "Outer group opening tag must remain");
+  assert(text.includes('</g>'), "Parent closing </g> must not be consumed by self-closing child <g/>");
+});
+
 
 
 

@@ -154,26 +154,47 @@ Deno.test("canvasEncode: falls back to PNG deflate and WASM JPEG/WebP when nativ
   });
 });
 
-Deno.test("canvasEncode: retries WASM JPEG/WebP with a fresh module specifier after encode failure", async () => {
+Deno.test("canvasEncode: retries WASM JPEG/WebP with fresh initialization state after encode failure", async () => {
   const loadedUrls: string[] = [];
-  const moduleFailures = new Set<string>();
+  const cachedByNonFragmentUrl = new Map<
+    string,
+    {
+      initCount: number;
+      initPromise: Promise<void>;
+      init: () => Promise<void>;
+      encode: () => Promise<ArrayBuffer>;
+    }
+  >();
+  let nextAttemptSucceeds = false;
   setCanvasWasmEncodersForTesting({
     jpeg: null,
     webp: null,
     loadModule: async (url: string) => {
       loadedUrls.push(url);
-      // First module instance retains a permanent failed init state across calls
-      if (!url.includes("#retry=")) {
-        moduleFailures.add(url);
+      // Key by URL without #fragment: a #retry= fragment alone reuses the cached failed state
+      const nonFragmentUrl = url.split("#")[0];
+      let mod = cachedByNonFragmentUrl.get(nonFragmentUrl);
+      if (!mod) {
+        const shouldFail = !nextAttemptSucceeds;
+        mod = {
+          initCount: 1,
+          initPromise: shouldFail
+            ? Promise.reject(new Error("retained init failure"))
+            : Promise.resolve(),
+          init: () => {
+            mod!.initCount += 1;
+            mod!.initPromise = Promise.resolve();
+            return mod!.initPromise;
+          },
+          encode: async () => {
+            await mod!.initPromise;
+            return new Uint8Array([0xff, 0xd8, 0xff, 0xd9]).buffer;
+          },
+        };
+        mod.initPromise.catch(() => {});
+        cachedByNonFragmentUrl.set(nonFragmentUrl, mod);
       }
-      return {
-        encode: async () => {
-          if (moduleFailures.has(url)) {
-            throw new Error("retained init failure");
-          }
-          return new Uint8Array([0xff, 0xd8, 0xff, 0xd9]).buffer;
-        },
-      };
+      return mod;
     },
   });
 
@@ -187,11 +208,11 @@ Deno.test("canvasEncode: retries WASM JPEG/WebP with a fresh module specifier af
     }
     assertEquals(firstFailed, true);
 
+    nextAttemptSucceeds = true;
     const retryRes = await encodeCanvasBlob(canvas, "image/jpeg", 0.8);
     assertEquals(retryRes.usedWasmFallback, true);
     assertEquals(retryRes.blob.type, "image/jpeg");
     assertEquals(loadedUrls.length, 2);
-    assertEquals(loadedUrls[0].includes("#retry="), false);
-    assertEquals(loadedUrls[1].includes("#retry=1"), true);
+    assertEquals(loadedUrls[0].split("#")[0] === loadedUrls[1].split("#")[0], false);
   });
 });
