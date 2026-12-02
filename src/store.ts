@@ -107,7 +107,7 @@ export interface VideoState {
   bitrate: number;
   targetSizeMB: number;
   codec: VideoCodec;
-  preset: "ultrafast" | "fast" | "medium" | "slow";
+  preset: "auto" | "ultrafast" | "fast" | "medium" | "slow";
   maxWidth: number;
   fps: number;
   tenBit: boolean;
@@ -126,7 +126,7 @@ export const videoStore = createStore<VideoState>({
   bitrate: 2000,
   targetSizeMB: 10,
   codec: engineDefaults.video.codec,
-  preset: engineDefaults.video.preset,
+  preset: engineDefaults.video.preset === "fast" ? "auto" : engineDefaults.video.preset,
   maxWidth: 0,
   fps: 0,
   tenBit: false,
@@ -381,7 +381,7 @@ export function syncEngineSettingsToStores(): void {
     ...s,
     crfQuality: current.video.crfQuality,
     codec: current.video.codec,
-    preset: current.video.preset,
+    preset: current.video.preset === "fast" ? "auto" : current.video.preset,
   }));
   pdfStore.update((s) => ({
     ...s,
