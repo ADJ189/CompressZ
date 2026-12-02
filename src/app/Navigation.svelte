@@ -340,7 +340,7 @@
       transform: none;
     }
   }
-  @media (max-width: 820px) {
+  @media (max-width: 920px) {
     .cz-tabbar-center {
       justify-content: flex-start;
       padding: 0 0.25rem;
@@ -363,6 +363,11 @@
     }
     .cz-tab-badge {
       display: none;
+    }
+  }
+  @media (pointer: coarse) {
+    .cz-tab {
+      min-height: 38px;
     }
   }
 </style>

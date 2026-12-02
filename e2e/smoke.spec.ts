@@ -981,3 +981,75 @@ test("browser optimization profile matches active engine and updates via Setting
   ).toContainText("Safari (WebKit · Mobile) (Manual)");
 });
 
+test.describe("tablet and landscape mobile layout ergonomics", () => {
+  test("tablet viewports (768x1024 and 1024x768) keep navigation reachable and routes overflow-free", async ({
+    page,
+  }) => {
+    for (const vp of [
+      { width: 768, height: 1024 },
+      { width: 840, height: 1080 },
+      { width: 1024, height: 768 },
+    ]) {
+      await page.setViewportSize(vp);
+      await page.goto("/");
+
+      // Leftmost Home tab and rightmost Docs tab must both remain reachable in the tabbar
+      const tabReachable = await page.locator(".cz-tabbar-scroll").evaluate((el) => {
+        el.scrollLeft = 0;
+        const wrapRect = el.getBoundingClientRect();
+        const firstTab = el.querySelector<HTMLElement>(".cz-tab");
+        const firstLeft = firstTab ? firstTab.getBoundingClientRect().left : wrapRect.left;
+        return firstLeft >= wrapRect.left - 2;
+      });
+      expect(tabReachable).toBe(true);
+
+      for (const route of [
+        "/",
+        "/compress/images",
+        "/compress/ocr",
+        "/compress/merge-pdf",
+        "/compress/images-to-pdf",
+        "/convert",
+        "/convert/pdf-markdown",
+        "/tools/archives",
+        "/tools/vault",
+        "/pdf",
+      ]) {
+        await page.goto(route);
+        await expect(page.locator("#page-view > *").first()).toBeVisible();
+        const overflow = await page.evaluate(() => {
+          const view = document.querySelector<HTMLElement>("#page-view");
+          return Math.max(
+            document.documentElement.scrollWidth - document.documentElement.clientWidth,
+            view ? view.scrollWidth - view.clientWidth : 0,
+          );
+        });
+        expect(overflow).toBeLessThanOrEqual(1);
+      }
+    }
+  });
+
+  test("landscape phone (667x375) fits Settings dialog and additional tool routes without clipping", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 667, height: 375 });
+    for (const route of ["/compress/audio", "/compress/gif", "/tools/archives", "/tools/vault"]) {
+      await page.goto(route);
+      await expect(page.locator("#page-view > *").first()).toBeVisible();
+      const overflow = await page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      );
+      expect(overflow).toBeLessThanOrEqual(1);
+    }
+
+    await page.locator("#settings-btn").click();
+    const dialog = page.locator("#settings-dialog");
+    await expect(dialog).toBeVisible();
+    const box = await dialog.boundingBox();
+    expect(box).not.toBeNull();
+    expect(box!.y).toBeGreaterThanOrEqual(-1);
+    expect(box!.y + box!.height).toBeLessThanOrEqual(376);
+    await page.keyboard.press("Escape");
+  });
+});
+

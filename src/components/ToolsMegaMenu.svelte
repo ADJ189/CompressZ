@@ -17,7 +17,12 @@
   $effect(() => {
     if (open) {
       void tick().then(() => {
-        searchInputEl?.focus();
+        // Avoid popping the virtual keyboard on touch phones/tablets when opening.
+        if (window.matchMedia?.("(pointer: fine)")?.matches) {
+          searchInputEl?.focus();
+        } else {
+          trayEl?.focus?.();
+        }
       });
     }
   });

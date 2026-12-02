@@ -82,7 +82,7 @@
     }
     const maxWidth = Math.max(80, canvasWidthPx - pad * 2);
     const popW = Math.min(idealW, maxWidth);
-    const popH = maxWidth < idealW ? 82 : 44;
+    const popH = maxWidth < idealW ? 90 : 48;
     const maxLeft = Math.max(pad, canvasWidthPx - popW - pad);
     const maxTop = Math.max(pad, canvasHeightPx - popH - pad);
     const left = rawLeft > maxLeft ? rawLeft - popW : rawLeft;
@@ -757,6 +757,7 @@
     display: flex;
     flex-direction: column;
     height: 82vh;
+    height: 82dvh;
     background: var(--bg);
     border: 1px solid var(--border);
     border-radius: var(--r);
@@ -977,6 +978,7 @@
   .cz-sig-modal-backdrop {
     position: fixed;
     inset: 0;
+    padding: 0.75rem;
     background: rgba(0, 0, 0, 0.5);
     backdrop-filter: blur(4px);
     display: flex;
@@ -985,10 +987,36 @@
     z-index: 1000;
   }
 
+  @media (pointer: coarse) {
+    .cz-inline-text-input {
+      font-size: 16px;
+    }
+    .cz-studio-btn,
+    .cz-zoom-btn {
+      min-height: 36px;
+    }
+  }
+
   @media (max-width: 640px) {
+    .cz-studio-workspace {
+      flex-direction: column-reverse;
+    }
+
     .cz-studio-thumbnails {
-      width: 72px;
-      padding: 0.5rem 0.35rem;
+      width: 100%;
+      height: 86px;
+      flex-direction: row;
+      overflow-x: auto;
+      overflow-y: hidden;
+      border-right: none;
+      border-top: 1px solid var(--border);
+      padding: 0.45rem 0.6rem;
+      gap: 0.5rem;
+    }
+
+    .cz-studio-thumb-card {
+      width: 52px;
+      flex-shrink: 0;
     }
 
     .cz-studio-canvas-wrap {

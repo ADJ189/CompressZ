@@ -182,6 +182,7 @@
 <style>
   .cz-shell {
     min-height: 100vh;
+    min-height: 100dvh;
     display: flex;
     flex-direction: column;
     background: var(--bg);
@@ -286,7 +287,7 @@
       backdrop-filter: blur(var(--chrome-blur, 20px)) saturate(180%);
       -webkit-backdrop-filter: blur(var(--chrome-blur, 20px)) saturate(180%);
       border-top: 1px solid var(--border);
-      padding: 0.3rem 0.25rem calc(0.3rem + env(safe-area-inset-bottom, 0px));
+      padding: 0.3rem max(0.25rem, env(safe-area-inset-right, 0px)) calc(0.3rem + env(safe-area-inset-bottom, 0px)) max(0.25rem, env(safe-area-inset-left, 0px));
       box-shadow: 0 -4px 20px rgba(0, 0, 0, 0.08);
     }
     .cz-dock-item {
@@ -304,6 +305,7 @@
       background: transparent;
       border: none;
       cursor: pointer;
+      -webkit-tap-highlight-color: transparent;
       transition: color var(--t), background-color var(--t);
     }
     .cz-dock-item.is-active {
@@ -311,9 +313,9 @@
       background: var(--accent-soft);
     }
     .cz-toast-container {
-      bottom: calc(68px + env(safe-area-inset-bottom, 0px));
-      left: 0.75rem;
-      right: 0.75rem;
+      bottom: calc(74px + env(safe-area-inset-bottom, 0px));
+      left: max(0.75rem, env(safe-area-inset-left, 0px));
+      right: max(0.75rem, env(safe-area-inset-right, 0px));
     }
   }
 </style>

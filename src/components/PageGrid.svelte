@@ -312,6 +312,19 @@
     cursor: not-allowed;
   }
 
+  @media (pointer: coarse) {
+    .cz-icon-btn {
+      min-width: 36px;
+      min-height: 36px;
+      padding: 0.3rem 0.5rem;
+      font-size: 0.82rem;
+    }
+    .cz-action-btn {
+      min-height: 40px;
+      padding: 0.45rem 0.35rem;
+    }
+  }
+
   .cz-page-preview-box {
     aspect-ratio: 1 / 1.414; /* A4 aspect ratio */
     background: var(--surface2);

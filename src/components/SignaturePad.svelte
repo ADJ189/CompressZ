@@ -8,10 +8,15 @@
 
   let { onSave, onCancel }: Props = $props();
 
+  const LOGICAL_W = 600;
+  const LOGICAL_H = 220;
+
   let mode = $state<"draw" | "type">("draw");
   let canvasEl: HTMLCanvasElement | undefined = $state();
   let ctx: CanvasRenderingContext2D | null = null;
   let isDrawing = $state(false);
+  let activePointerId: number | null = null;
+  let lastPos: { x: number; y: number } | null = null;
   let hasInk = $state(false);
 
   // Drawing settings
@@ -29,58 +34,100 @@
     { label: "Blue", hex: "#1d4ed8" },
   ];
 
-  onMount(() => {
-    if (canvasEl) {
-      ctx = canvasEl.getContext("2d");
-      if (ctx) {
-        ctx.lineCap = "round";
-        ctx.lineJoin = "round";
-      }
+  function setupDrawCanvas() {
+    if (!canvasEl) return;
+    const dpr =
+      typeof window !== "undefined"
+        ? Math.min(2, Math.max(1, window.devicePixelRatio || 1))
+        : 1;
+    canvasEl.width = LOGICAL_W * dpr;
+    canvasEl.height = LOGICAL_H * dpr;
+    ctx = canvasEl.getContext("2d");
+    if (ctx) {
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
     }
+  }
+
+  onMount(() => {
+    setupDrawCanvas();
   });
 
-  function getCanvasPos(e: MouseEvent | TouchEvent): { x: number; y: number } {
+  function getCanvasPos(e: PointerEvent): { x: number; y: number } {
     const canvas = canvasEl;
     if (!canvas) return { x: 0, y: 0 };
     const rect = canvas.getBoundingClientRect();
-    const clientX = "touches" in e ? e.touches[0].clientX : e.clientX;
-    const clientY = "touches" in e ? e.touches[0].clientY : e.clientY;
-    const scaleX = canvas.width / rect.width;
-    const scaleY = canvas.height / rect.height;
+    const scaleX = LOGICAL_W / Math.max(1, rect.width);
+    const scaleY = LOGICAL_H / Math.max(1, rect.height);
     return {
-      x: (clientX - rect.left) * scaleX,
-      y: (clientY - rect.top) * scaleY,
+      x: (e.clientX - rect.left) * scaleX,
+      y: (e.clientY - rect.top) * scaleY,
     };
   }
 
-  function startDrawing(e: MouseEvent | TouchEvent) {
-    if (!ctx) return;
+  function handlePointerDown(e: PointerEvent) {
+    if (!ctx || !canvasEl) return;
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    if (activePointerId !== null) return;
+    activePointerId = e.pointerId;
+    try {
+      canvasEl.setPointerCapture?.(e.pointerId);
+    } catch {
+      /* synthetic test events may have no active pointer */
+    }
     isDrawing = true;
     const pos = getCanvasPos(e);
+    lastPos = pos;
+    const width =
+      e.pointerType === "pen" && e.pressure > 0
+        ? Math.max(1, strokeWidth * (0.65 + e.pressure * 0.7))
+        : strokeWidth;
     ctx.beginPath();
     ctx.moveTo(pos.x, pos.y);
+    ctx.lineTo(pos.x + 0.01, pos.y + 0.01);
     ctx.strokeStyle = strokeColor;
-    ctx.lineWidth = strokeWidth;
-  }
-
-  function draw(e: MouseEvent | TouchEvent) {
-    if (!isDrawing || !ctx) return;
-    e.preventDefault();
-    const pos = getCanvasPos(e);
-    ctx.lineTo(pos.x, pos.y);
+    ctx.lineWidth = width;
     ctx.stroke();
     hasInk = true;
   }
 
-  function stopDrawing() {
-    if (!isDrawing || !ctx) return;
+  function handlePointerMove(e: PointerEvent) {
+    if (!isDrawing || !ctx || e.pointerId !== activePointerId || !lastPos) return;
+    e.preventDefault();
+    const pos = getCanvasPos(e);
+    const width =
+      e.pointerType === "pen" && e.pressure > 0
+        ? Math.max(1, strokeWidth * (0.65 + e.pressure * 0.7))
+        : strokeWidth;
+    ctx.beginPath();
+    ctx.moveTo(lastPos.x, lastPos.y);
+    ctx.lineTo(pos.x, pos.y);
+    ctx.strokeStyle = strokeColor;
+    ctx.lineWidth = width;
+    ctx.stroke();
+    lastPos = pos;
+    hasInk = true;
+  }
+
+  function handlePointerUp(e: PointerEvent) {
+    if (e.pointerId !== activePointerId) return;
+    try {
+      canvasEl?.releasePointerCapture?.(e.pointerId);
+    } catch {
+      /* best-effort release */
+    }
+    activePointerId = null;
+    lastPos = null;
     isDrawing = false;
-    ctx.closePath();
   }
 
   function handleClear() {
     if (!ctx || !canvasEl) return;
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, canvasEl.width, canvasEl.height);
+    ctx.restore();
     hasInk = false;
   }
 
@@ -102,14 +149,10 @@
     mode = newMode;
     if (newMode === "draw") {
       hasInk = false;
+      activePointerId = null;
+      lastPos = null;
       setTimeout(() => {
-        if (canvasEl) {
-          ctx = canvasEl.getContext("2d");
-          if (ctx) {
-            ctx.lineCap = "round";
-            ctx.lineJoin = "round";
-          }
-        }
+        setupDrawCanvas();
       }, 0);
     }
   }
@@ -157,13 +200,10 @@
           width="600"
           height="220"
           class="cz-sig-canvas"
-          onmousedown={startDrawing}
-          onmousemove={draw}
-          onmouseup={stopDrawing}
-          onmouseleave={stopDrawing}
-          ontouchstart={startDrawing}
-          ontouchmove={draw}
-          ontouchend={stopDrawing}
+          onpointerdown={handlePointerDown}
+          onpointermove={handlePointerMove}
+          onpointerup={handlePointerUp}
+          onpointercancel={handlePointerUp}
         ></canvas>
         <div class="cz-sig-baseline" aria-hidden="true"></div>
       </div>
@@ -454,5 +494,61 @@
   .cz-sig-footer-actions {
     display: flex;
     gap: 0.5rem;
+  }
+
+  @media (pointer: coarse) {
+    .cz-sig-color-dot {
+      width: 34px;
+      height: 34px;
+    }
+    .cz-sig-stroke-pill,
+    .cz-sig-tab {
+      min-height: 38px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .cz-sig-type-input {
+      font-size: 16px;
+      min-height: 44px;
+    }
+  }
+
+  @media (max-width: 640px) {
+    .cz-signature-modal {
+      padding: 1rem;
+      gap: 0.85rem;
+      max-height: 92dvh;
+      overflow-y: auto;
+    }
+    .cz-sig-header {
+      flex-wrap: wrap;
+      gap: 0.5rem;
+    }
+    .cz-sig-controls {
+      flex-wrap: wrap;
+      gap: 0.65rem;
+    }
+    .cz-sig-canvas {
+      height: 170px;
+    }
+    .cz-sig-footer {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 0.65rem;
+    }
+    .cz-sig-footer-actions {
+      width: 100%;
+    }
+    .cz-sig-footer-actions > button {
+      flex: 1;
+      min-height: 42px;
+    }
+  }
+
+  @media (max-width: 420px) {
+    .cz-sig-font-choices {
+      grid-template-columns: 1fr;
+    }
   }
 </style>

@@ -256,9 +256,11 @@
     justify-content: center;
     transition: color var(--t), background var(--t);
   }
-  .cz-icon-btn:hover {
-    color: var(--text);
-    background: var(--bg2);
+  @media (hover: hover) and (pointer: fine) {
+    .cz-icon-btn:hover {
+      color: var(--text);
+      background: var(--bg2);
+    }
   }
   .cz-icon-btn-download {
     border: 1px solid var(--border);
@@ -273,11 +275,21 @@
     justify-content: center;
     transition: background var(--t), border-color var(--t), transform var(--t);
   }
-  .cz-icon-btn-download:hover {
-    background: var(--accent);
-    color: white;
-    border-color: var(--accent);
-    transform: scale(1.05);
+  @media (hover: hover) and (pointer: fine) {
+    .cz-icon-btn-download:hover {
+      background: var(--accent);
+      color: white;
+      border-color: var(--accent);
+      transform: scale(1.05);
+    }
+  }
+  @media (pointer: coarse) {
+    .cz-icon-btn,
+    .cz-icon-btn-download {
+      min-width: 40px;
+      min-height: 40px;
+      -webkit-tap-highlight-color: transparent;
+    }
   }
   .cz-spin-dot {
     width: 6px;
