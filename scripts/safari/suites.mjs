@@ -328,7 +328,12 @@ async function compressAndDownload(
 async function convertAndDownload(wd, baseUrl, categoryPattern, files, { subFormatLabel = null } = {}) {
   await wd.goto(`${baseUrl}/convert`);
   await clickButton(wd, categoryPattern, { rootSelector: ".cz-cat-segmented" });
-  if (subFormatLabel) await clickButton(wd, subFormatLabel);
+  if (subFormatLabel) {
+    await clickButton(wd, subFormatLabel, {
+      exact: true,
+      rootSelector: '#convert-workspace-target [aria-label="Target format"]',
+    });
+  }
   await stageFiles(wd, "#dz-mount input[type='file']", files);
   await clickButton(wd, "Convert All", { exact: true });
   return triggerAndReadDownload(
