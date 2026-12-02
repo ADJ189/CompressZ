@@ -13,9 +13,12 @@
   let searchQuery = $state("");
   let trayEl: HTMLElement | undefined = $state();
   let searchInputEl: HTMLInputElement | undefined = $state();
+  let previousFocusEl: HTMLElement | null = null;
 
   $effect(() => {
     if (open) {
+      previousFocusEl =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
       void tick().then(() => {
         // Avoid popping the virtual keyboard on touch phones/tablets when opening.
         if (window.matchMedia?.("(pointer: fine)")?.matches) {
@@ -24,6 +27,12 @@
           trayEl?.focus?.();
         }
       });
+    } else if (previousFocusEl) {
+      const target = previousFocusEl;
+      previousFocusEl = null;
+      if (target.isConnected) {
+        void tick().then(() => target.focus?.());
+      }
     }
   });
 
@@ -174,6 +183,7 @@
     role="dialog"
     aria-modal="true"
     aria-label="All Tools & Features"
+    tabindex="-1"
   >
     <!-- Tray Header with Search & Counter -->
     <div class="cz-mega-header">

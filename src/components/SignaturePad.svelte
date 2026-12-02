@@ -214,10 +214,12 @@
             <button
               type="button"
               class="cz-sig-color-dot {strokeColor === c.hex ? 'is-selected' : ''}"
-              style="background: {c.hex};"
               title={c.label}
+              aria-label={c.label}
               onclick={() => (strokeColor = c.hex)}
-            ></button>
+            >
+              <span class="cz-sig-color-swatch" style="background: {c.hex};"></span>
+            </button>
           {/each}
         </div>
 
@@ -281,10 +283,12 @@
             <button
               type="button"
               class="cz-sig-color-dot {strokeColor === c.hex ? 'is-selected' : ''}"
-              style="background: {c.hex};"
               title={c.label}
+              aria-label={c.label}
               onclick={() => (strokeColor = c.hex)}
-            ></button>
+            >
+              <span class="cz-sig-color-swatch" style="background: {c.hex};"></span>
+            </button>
           {/each}
         </div>
       </div>
@@ -397,15 +401,28 @@
   }
 
   .cz-sig-color-dot {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: transparent;
+    cursor: pointer;
+  }
+
+  .cz-sig-color-swatch {
     width: 24px;
     height: 24px;
     border-radius: 50%;
     border: 2px solid transparent;
-    cursor: pointer;
     transition: transform var(--t);
+    pointer-events: none;
   }
 
-  .cz-sig-color-dot.is-selected {
+  .cz-sig-color-dot.is-selected .cz-sig-color-swatch {
     transform: scale(1.15);
     border-color: var(--accent);
     box-shadow: 0 0 0 2px white, 0 0 6px var(--accent);
@@ -498,8 +515,12 @@
 
   @media (pointer: coarse) {
     .cz-sig-color-dot {
-      width: 34px;
-      height: 34px;
+      width: 44px;
+      height: 44px;
+    }
+    .cz-sig-color-swatch {
+      width: 28px;
+      height: 28px;
     }
     .cz-sig-stroke-pill,
     .cz-sig-tab {

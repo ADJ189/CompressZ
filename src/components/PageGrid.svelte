@@ -313,11 +313,14 @@
   }
 
   @media (pointer: coarse) {
+    .cz-page-reorder-btns {
+      gap: 0.35rem;
+    }
     .cz-icon-btn {
-      min-width: 36px;
-      min-height: 36px;
-      padding: 0.3rem 0.5rem;
-      font-size: 0.82rem;
+      min-width: 44px;
+      min-height: 44px;
+      padding: 0.35rem 0.5rem;
+      font-size: 0.85rem;
     }
     .cz-action-btn {
       min-height: 40px;
