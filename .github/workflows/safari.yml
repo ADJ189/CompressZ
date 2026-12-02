@@ -289,23 +289,30 @@ jobs:
           if [ -z "$PREBUILT_WDA" ]; then
             echo "Downloading prebuilt simulator WDA..."
             rm -rf "$WDA_CACHE_DIR"
-            APPIUM_HOME="$HOME/.appium" "$APPIUM_BIN" driver run xcuitest download-wda -- \
-              --platform=ios --kind=sim --outdir="$WDA_CACHE_DIR" || true
-            PREBUILT_WDA=$(find_wda_app "$WDA_CACHE_DIR")
+            mkdir -p "$(dirname "$WDA_CACHE_DIR")"
+            if APPIUM_HOME="$HOME/.appium" "$APPIUM_BIN" driver run xcuitest download-wda -- \
+              --platform=ios --kind=sim --outdir="$WDA_CACHE_DIR"; then
+              PREBUILT_WDA=$(find_wda_app "$WDA_CACHE_DIR")
+            else
+              rm -rf "$WDA_CACHE_DIR"
+            fi
           fi
 
           if [ -z "$PREBUILT_WDA" ]; then
             echo "Prebuilt download unavailable; building WDA once for iOS Simulator..."
             rm -rf "$WDA_DERIVED_DIR"
             WDA_PROJ="$HOME/.appium/node_modules/appium-xcuitest-driver/node_modules/appium-webdriveragent/WebDriverAgent.xcodeproj"
-            xcodebuild build-for-testing \
+            if xcodebuild build-for-testing \
               -project "$WDA_PROJ" \
               -scheme WebDriverAgentRunner \
               -destination "generic/platform=iOS Simulator" \
               -derivedDataPath "$WDA_DERIVED_DIR" \
               COMPILER_INDEX_STORE_ENABLE=NO \
-              GCC_TREAT_WARNINGS_AS_ERRORS=0 || true
-            PREBUILT_WDA=$(find_wda_app "$WDA_DERIVED_DIR/Build/Products")
+              GCC_TREAT_WARNINGS_AS_ERRORS=0; then
+              PREBUILT_WDA=$(find_wda_app "$WDA_DERIVED_DIR/Build/Products")
+            else
+              rm -rf "$WDA_DERIVED_DIR"
+            fi
           fi
 
           if [ -n "$PREBUILT_WDA" ]; then
