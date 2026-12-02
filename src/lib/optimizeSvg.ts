@@ -622,11 +622,14 @@ function isElementHidden(tagAttrs: string): boolean {
       return true;
     }
     if (lowerAttrName === "style") {
-      if (
-        /(?:^|;)\s*display\s*:\s*none(?:\s*!important)?\s*(?:;|$)/i.test(rawVal) ||
-        /(?:^|;)\s*visibility\s*:\s*hidden(?:\s*!important)?\s*(?:;|$)/i.test(rawVal)
-      ) {
-        return true;
+      for (const decl of rawVal.split(";")) {
+        const colon = decl.indexOf(":");
+        if (colon <= 0) continue;
+        const prop = decl.slice(0, colon).trim().toLowerCase();
+        const val = stripImportantSuffix(decl.slice(colon + 1)).toLowerCase();
+        if ((prop === "display" && val === "none") || (prop === "visibility" && val === "hidden")) {
+          return true;
+        }
       }
     }
   }
@@ -757,6 +760,13 @@ function isSafeCssValue(val: string): boolean {
   return true;
 }
 
+function stripImportantSuffix(value: string): string {
+  const trimmed = value.trim();
+  return trimmed.toLowerCase().endsWith("!important")
+    ? trimmed.slice(0, -10).trim()
+    : trimmed;
+}
+
 function parseCssDeclarations(block: string): Map<string, string> {
   const decls = new Map<string, string>();
   const parts: string[] = [];
@@ -786,7 +796,7 @@ function parseCssDeclarations(block: string): Map<string, string> {
     const prop = rawDecl.slice(0, colonIdx).trim().toLowerCase();
     if (!SAFE_CSS_PROPERTIES.has(prop)) continue;
     const rawVal = rawDecl.slice(colonIdx + 1).trim().replace(/"/g, "'");
-    const cleanVal = rawVal.replace(/\s*!important\s*$/i, "").trim();
+    const cleanVal = stripImportantSuffix(rawVal);
     if (!isSafeCssValue(cleanVal)) continue;
     decls.set(prop, cleanVal);
   }
@@ -984,7 +994,7 @@ function applyStyleRulesToTagAttrs(
       const colonIdx = rawDecl.indexOf(":");
       if (colonIdx <= 0) continue;
       const prop = rawDecl.slice(0, colonIdx).trim().toLowerCase();
-      const val = rawDecl.slice(colonIdx + 1).trim();
+      const val = rawDecl.slice(colonIdx + 1).trim().replace(/"/g, "'");
       if (prop && val) merged.set(prop, val);
     }
   }
@@ -996,7 +1006,7 @@ function applyStyleRulesToTagAttrs(
 
   const styleAttrRx = /(\sstyle\s*=\s*)(?:"[^"]*"|'[^']*'|[^\s/>]+)/i;
   if (styleAttrRx.test(tagAttrs)) {
-    return tagAttrs.replace(styleAttrRx, `$1"${serialized}"`);
+    return tagAttrs.replace(styleAttrRx, (_m, prefix: string) => `${prefix}"${serialized}"`);
   }
   return `${tagAttrs} style="${serialized}"`;
 }
