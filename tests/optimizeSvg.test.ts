@@ -383,6 +383,38 @@ Deno.test("optimizeSvg: returns finite compressionRatio when output is empty", a
   assert(Number.isFinite(result.compressionRatio), "compressionRatio must be finite when blob.size is 0");
 });
 
+Deno.test("optimizeSvg: preserves url(#id) references with long decimals across paint/style attrs while rounding geometry", async () => {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
+    <defs>
+      <linearGradient id="paint_1.2345"><stop offset="0" stop-color="#000"/></linearGradient>
+      <filter id="filt_2.3456"><feGaussianBlur stdDeviation="1.2345"/></filter>
+      <clipPath id="clip_3.4567"><rect x="0" y="0" width="50.12345" height="50"/></clipPath>
+    </defs>
+    <circle cx="50.12345" cy="50" r="20.9876" fill="url(#paint_1.2345)" stroke="url(#paint_1.2345)" filter="url(#filt_2.3456)" clip-path="url(#clip_3.4567)" style="fill:url(#paint_1.2345);stroke-width:1.2345"/>
+  </svg>`;
+
+  const { text } = await optimize(svg, "url-refs.svg");
+  assert(text.includes('id="paint_1.2345"'), "Target ID with long decimal must remain unchanged");
+  assert(text.includes('fill="url(#paint_1.2345)"'), "fill url(#...) reference must remain unchanged");
+  assert(text.includes('stroke="url(#paint_1.2345)"'), "stroke url(#...) reference must remain unchanged");
+  assert(text.includes('filter="url(#filt_2.3456)"'), "filter url(#...) reference must remain unchanged");
+  assert(text.includes('clip-path="url(#clip_3.4567)"'), "clip-path url(#...) reference must remain unchanged");
+  assert(text.includes("fill:url(#paint_1.2345)"), "style url(#...) reference must remain unchanged");
+  assert(text.includes('cx="50.12"'), "Numeric geometry values must still be rounded");
+  assert(text.includes("stroke-width:1.23"), "Non-url style numbers must still be rounded");
+});
+
+Deno.test("optimizeSvg: preserves markup-like text inside CDATA while still removing real empty groups", async () => {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
+    <g>   </g>
+    <text><![CDATA[<g></g><defs></defs><g/>]]></text>
+  </svg>`;
+
+  const { text } = await optimize(svg, "cdata-groups.svg");
+  assert(text.includes("<![CDATA[<g></g><defs></defs><g/>]]>"), "CDATA payload must remain intact");
+  assert(!text.includes("<g>   </g>"), "Actual empty group outside CDATA must be removed");
+});
+
 
 
 

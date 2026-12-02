@@ -146,3 +146,61 @@ Deno.test("canvasEncode: falls back to PNG deflate and WASM JPEG/WebP when nativ
     g.document = prevDocument;
   }
 });
+
+Deno.test("canvasEncode: retries WASM JPEG/WebP with a fresh module specifier after encode failure", async () => {
+  const prevOffscreen = g.OffscreenCanvas;
+  const prevDocument = g.document;
+  g.OffscreenCanvas = MockOffscreenCanvas;
+  g.document = {
+    createElement: () => ({
+      width: 0,
+      height: 0,
+      getContext: () => ({ drawImage: () => {} }),
+      toBlob: (cb: (b: Blob | null) => void) => cb(null),
+    }),
+  };
+
+  const loadedUrls: string[] = [];
+  const moduleFailures = new Set<string>();
+  setCanvasWasmEncodersForTesting({
+    jpeg: null,
+    webp: null,
+    loadModule: async (url: string) => {
+      loadedUrls.push(url);
+      // First module instance retains a permanent failed init state across calls
+      if (!url.includes("#retry=")) {
+        moduleFailures.add(url);
+      }
+      return {
+        encode: async () => {
+          if (moduleFailures.has(url)) {
+            throw new Error("retained init failure");
+          }
+          return new Uint8Array([0xff, 0xd8, 0xff, 0xd9]).buffer;
+        },
+      };
+    },
+  });
+
+  try {
+    const canvas = new MockOffscreenCanvas(4, 4, true) as unknown as OffscreenCanvas;
+    let firstFailed = false;
+    try {
+      await encodeCanvasBlob(canvas, "image/jpeg", 0.8);
+    } catch (err) {
+      firstFailed = String(err).includes("retained init failure");
+    }
+    assertEquals(firstFailed, true);
+
+    const retryRes = await encodeCanvasBlob(canvas, "image/jpeg", 0.8);
+    assertEquals(retryRes.usedWasmFallback, true);
+    assertEquals(retryRes.blob.type, "image/jpeg");
+    assertEquals(loadedUrls.length, 2);
+    assertEquals(loadedUrls[0].includes("#retry="), false);
+    assertEquals(loadedUrls[1].includes("#retry=1"), true);
+  } finally {
+    setCanvasWasmEncodersForTesting({ jpeg: null, webp: null, loadModule: null });
+    g.OffscreenCanvas = prevOffscreen;
+    g.document = prevDocument;
+  }
+});

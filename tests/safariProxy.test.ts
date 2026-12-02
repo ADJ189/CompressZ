@@ -1,0 +1,122 @@
+import { createServer } from "node:http";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { assert, assertEquals } from "./assert.ts";
+import { createStagedFileQueue, type UniversalStagedItem } from "../src/lib/stagedQueue.ts";
+
+Deno.test("safari-e2e proxy: supports root & subpath deployments and discovers bare assets/", async () => {
+  const { startExternalBootstrapProxy } = await import(
+    pathToFileURL(resolve(process.cwd(), "scripts/safari-e2e.mjs")).href
+  );
+  const upstream = createServer((req, res) => {
+    const url = req.url || "/";
+    if (url === "/" || url === "/sub/" || url === "/sub/compress/images") {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(
+        '<!doctype html><html><head></head><body><script type="module" src="assets/app-123.js"></script></body></html>',
+      );
+      return;
+    }
+    if (url === "/assets/app-123.js" || url === "/sub/assets/app-123.js") {
+      res.writeHead(200, { "Content-Type": "text/javascript; charset=utf-8" });
+      res.end('console.log("ok");');
+      return;
+    }
+    res.writeHead(404);
+    res.end("Not found");
+  });
+
+  await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", () => resolve()));
+  const upPort = (upstream.address() as { port: number }).port;
+
+  // 1) Root deployment
+  const rootProxy = await startExternalBootstrapProxy(`http://127.0.0.1:${upPort}`, 0);
+  try {
+    const htmlRes = await fetch(`${rootProxy.url}/`);
+    assertEquals(htmlRes.status, 200);
+    const html = await htmlRes.text();
+    assert(html.includes("/__cz_test_hooks.js"), "Injects bootstrap hooks on root");
+
+    const assetRes = await fetch(`${rootProxy.url}/assets/app-123.js`);
+    assertEquals(assetRes.status, 200);
+    assert((await assetRes.text()).includes('console.log("ok")'));
+  } finally {
+    await rootProxy.close();
+  }
+
+  // 2) Subpath deployment
+  const subProxy = await startExternalBootstrapProxy(`http://127.0.0.1:${upPort}/sub/`, 0);
+  try {
+    assertEquals(subProxy.url.endsWith("/sub"), true);
+    const htmlRes = await fetch(`${subProxy.url}/compress/images`);
+    assertEquals(htmlRes.status, 200);
+    const html = await htmlRes.text();
+    assert(html.includes("/__cz_test_hooks.js"), "Injects bootstrap hooks on subpath");
+
+    const assetRes = await fetch(`${subProxy.url}/assets/app-123.js`);
+    assertEquals(assetRes.status, 200);
+    assert((await assetRes.text()).includes('console.log("ok")'));
+
+    const outsideRes = await fetch(`http://127.0.0.1:${new URL(subProxy.url).port}/assets/app-123.js`);
+    assertEquals(outsideRes.status, 404);
+  } finally {
+    await subProxy.close();
+    await new Promise<void>((resolve) => upstream.close(() => resolve()));
+  }
+});
+
+Deno.test("safari pdf-inspect: extractPdfPageTexts preserves PDF page-tree /Kids order", async () => {
+  const { buildNodeFixtures } = await import(
+    pathToFileURL(resolve(process.cwd(), "scripts/safari-e2e.mjs")).href
+  );
+  const { extractPdfPageTexts } = await import(
+    pathToFileURL(resolve(process.cwd(), "scripts/safari/pdf-inspect.mjs")).href
+  );
+  const fixtures = buildNodeFixtures();
+  const pageTexts = extractPdfPageTexts(fixtures.threePagePdf);
+  assertEquals(pageTexts.length, 3);
+  assert(pageTexts[0].includes("Keep Alpha Page 1"));
+  assert(pageTexts[1].includes("Delete Secret Page 2"));
+  assert(pageTexts[2].includes("Keep Omega Page 3"));
+});
+
+Deno.test("stagedQueue: queues multiple selections in FIFO order per route", () => {
+  let value: UniversalStagedItem | null = null;
+  const subs = new Set<(v: UniversalStagedItem | null) => void>();
+  const { store, consume } = createStagedFileQueue({
+    subscribe(fn) {
+      subs.add(fn);
+      fn(value);
+      return () => subs.delete(fn);
+    },
+    get: () => value,
+    set(next) {
+      value = next;
+      for (const fn of subs) fn(value);
+    },
+    update(fn) {
+      this.set(fn(value));
+    },
+  });
+
+  const f1 = new File(["a"], "one.mp3", { type: "audio/mpeg" });
+  const f2 = new File(["b"], "two.mp3", { type: "audio/mpeg" });
+  const fImg = new File(["c"], "pic.png", { type: "image/png" });
+
+  store.set({ file: f1, targetRoute: "compress/audio" });
+  store.set({ file: fImg, targetRoute: "compress/images" });
+  store.set({ file: f2, targetRoute: "compress/audio" });
+
+  const firstAudio = consume("compress/audio");
+  assertEquals(firstAudio?.file.name, "one.mp3");
+
+  const secondAudio = consume("compress/audio");
+  assertEquals(secondAudio?.file.name, "two.mp3");
+
+  const noneLeftAudio = consume("compress/audio");
+  assertEquals(noneLeftAudio, null);
+
+  const img = consume("compress/images");
+  assertEquals(img?.file.name, "pic.png");
+  assertEquals(store.get(), null);
+});
