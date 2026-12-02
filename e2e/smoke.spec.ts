@@ -995,13 +995,30 @@ test.describe("tablet and landscape mobile layout ergonomics", () => {
 
       // Leftmost Home tab and rightmost Docs tab must both remain reachable in the tabbar
       const tabReachable = await page.locator(".cz-tabbar-scroll").evaluate((el) => {
+        const tabs = Array.from(el.querySelectorAll<HTMLElement>(".cz-tab"));
+        const homeTab = tabs.find((t) => (t.textContent || "").trim() === "Home");
+        const docsTab = tabs.find((t) => (t.textContent || "").trim() === "Docs");
+        if (!homeTab || !docsTab) {
+          return { ok: false, reason: "Missing Home or Docs tab" };
+        }
+
         el.scrollLeft = 0;
-        const wrapRect = el.getBoundingClientRect();
-        const firstTab = el.querySelector<HTMLElement>(".cz-tab");
-        const firstLeft = firstTab ? firstTab.getBoundingClientRect().left : wrapRect.left;
-        return firstLeft >= wrapRect.left - 2;
+        const wrapLeftRect = el.getBoundingClientRect();
+        const homeRect = homeTab.getBoundingClientRect();
+        const homeFits =
+          homeRect.left >= wrapLeftRect.left - 2 &&
+          homeRect.right <= wrapLeftRect.right + 2;
+
+        el.scrollLeft = Math.max(0, el.scrollWidth - el.clientWidth);
+        const wrapRightRect = el.getBoundingClientRect();
+        const docsRect = docsTab.getBoundingClientRect();
+        const docsFits =
+          docsRect.left >= wrapRightRect.left - 2 &&
+          docsRect.right <= wrapRightRect.right + 2;
+
+        return { ok: homeFits && docsFits, homeFits, docsFits };
       });
-      expect(tabReachable).toBe(true);
+      expect(tabReachable.ok).toBe(true);
 
       for (const route of [
         "/",
@@ -1050,6 +1067,31 @@ test.describe("tablet and landscape mobile layout ergonomics", () => {
     expect(box!.y).toBeGreaterThanOrEqual(-1);
     expect(box!.y + box!.height).toBeLessThanOrEqual(376);
     await page.keyboard.press("Escape");
+  });
+
+  test("lazy route chunk failure recovers after Retry across cached rejected imports", async ({
+    page,
+  }) => {
+    await page.route(/^https?:\/\/(?!localhost|127\.0\.0\.1)/, (r) => r.abort());
+    let allowDocsChunk = false;
+    let blockedRequests = 0;
+    await page.route(/\/assets\/Docs-[^/]+\.js$/i, async (route) => {
+      if (!allowDocsChunk) {
+        blockedRequests++;
+        await route.abort();
+        return;
+      }
+      await route.continue();
+    });
+
+    await page.goto("/");
+    await page.locator("footer a[data-nav='docs']").click();
+    await expect(page.locator(".cz-route-error")).toBeVisible();
+    expect(blockedRequests).toBeGreaterThan(0);
+
+    allowDocsChunk = true;
+    await page.locator(".cz-route-error button", { hasText: "Retry" }).click();
+    await expect(page.locator("#page-view .page-enter")).toBeVisible();
   });
 });
 
