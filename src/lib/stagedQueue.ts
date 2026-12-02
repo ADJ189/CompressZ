@@ -21,7 +21,7 @@ function matchesRoutePrefix(
   if (!targetRoute) return true;
   const normTarget = targetRoute.replace(/^\//, "").split("?")[0];
   const normPrefix = routePrefix.replace(/^\//, "").split("?")[0];
-  return normTarget.startsWith(normPrefix) || normPrefix.startsWith(normTarget);
+  return normTarget === normPrefix;
 }
 
 /**

@@ -54,8 +54,10 @@ export function setCanvasWasmEncodersForTesting(overrides: {
     _wasmModuleLoaderOverride = overrides.loadModule ?? null;
     _jpegState.modPromise = null;
     _jpegState.retryCount = 0;
+    _jpegState.needsReinit = false;
     _webpState.modPromise = null;
     _webpState.retryCount = 0;
+    _webpState.needsReinit = false;
   }
 }
 
@@ -189,10 +191,11 @@ interface WasmEncoderState {
     init?: (moduleOrPath?: unknown) => Promise<unknown>;
   }> | null;
   retryCount: number;
+  needsReinit: boolean;
 }
 
-const _jpegState: WasmEncoderState = { modPromise: null, retryCount: 0 };
-const _webpState: WasmEncoderState = { modPromise: null, retryCount: 0 };
+const _jpegState: WasmEncoderState = { modPromise: null, retryCount: 0, needsReinit: false };
+const _webpState: WasmEncoderState = { modPromise: null, retryCount: 0, needsReinit: false };
 
 function loadWasmEncoderModule(url: string): Promise<{
   encode: WasmImageEncodeFn;
@@ -221,19 +224,24 @@ async function encodeViaWasmModule(
     return new Blob([buf], { type: mime });
   }
   if (!state.modPromise) {
-    // Include a retry fragment after any failure so ES module evaluation creates a fresh
-    // module instance rather than reusing a cached module with a retained failed init promise.
+    // Include a query cache-buster after any failure so ES module evaluation
+    // avoids reusing a cached rejected import promise.
     const moduleUrl =
-      state.retryCount === 0 ? baseUrl : `${baseUrl}#retry=${state.retryCount}`;
+      state.retryCount === 0 ? baseUrl : `${baseUrl}?retry=${state.retryCount}`;
     state.modPromise = loadWasmEncoderModule(moduleUrl);
   }
   try {
     const mod = await state.modPromise;
+    if (state.needsReinit && typeof mod.init === "function") {
+      await mod.init();
+    }
+    state.needsReinit = false;
     const buf = await mod.encode(imageData, { quality });
     return new Blob([buf], { type: mime });
   } catch (err) {
     state.modPromise = null;
     state.retryCount += 1;
+    state.needsReinit = true;
     throw err;
   }
 }

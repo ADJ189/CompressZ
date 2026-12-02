@@ -634,14 +634,383 @@ function isElementHidden(tagAttrs: string): boolean {
   return false;
 }
 
+const SAFE_CSS_PROPERTIES = new Set([
+  "alignment-baseline",
+  "baseline-shift",
+  "clip-path",
+  "clip-rule",
+  "color",
+  "color-interpolation",
+  "color-interpolation-filters",
+  "cursor",
+  "direction",
+  "display",
+  "dominant-baseline",
+  "fill",
+  "fill-opacity",
+  "fill-rule",
+  "filter",
+  "flood-color",
+  "flood-opacity",
+  "font-family",
+  "font-size",
+  "font-style",
+  "font-variant",
+  "font-weight",
+  "image-rendering",
+  "isolation",
+  "letter-spacing",
+  "lighting-color",
+  "marker",
+  "marker-end",
+  "marker-mid",
+  "marker-start",
+  "mask",
+  "mix-blend-mode",
+  "opacity",
+  "overflow",
+  "paint-order",
+  "shape-rendering",
+  "stop-color",
+  "stop-opacity",
+  "stroke",
+  "stroke-dasharray",
+  "stroke-dashoffset",
+  "stroke-linecap",
+  "stroke-linejoin",
+  "stroke-miterlimit",
+  "stroke-opacity",
+  "stroke-width",
+  "text-anchor",
+  "text-decoration",
+  "transform",
+  "transform-box",
+  "transform-origin",
+  "unicode-bidi",
+  "vector-effect",
+  "visibility",
+  "word-spacing",
+  "writing-mode",
+]);
+
+interface ParsedCssSelector {
+  tag: string | null;
+  id: string | null;
+  classes: string[];
+  specificity: number;
+}
+
+interface ParsedCssRule {
+  selector: ParsedCssSelector;
+  order: number;
+  declarations: Map<string, string>;
+}
+
+function stripCssComments(css: string): string {
+  let out = "";
+  let i = 0;
+  while (i < css.length) {
+    if (css[i] === "/" && css[i + 1] === "*") {
+      const end = css.indexOf("*/", i + 2);
+      if (end === -1) break;
+      i = end + 2;
+      continue;
+    }
+    out += css[i++];
+  }
+  return out;
+}
+
+function isSafeCssValue(val: string): boolean {
+  if (!val || val.includes("\\") || val.includes("<") || val.includes(">")) {
+    return false;
+  }
+  const compact = val.replace(/\s+/g, "").toLowerCase();
+  if (
+    compact.includes("expression(") ||
+    compact.includes("javascript:") ||
+    compact.includes("vbscript:") ||
+    compact.includes("data:") ||
+    compact.includes("-moz-binding") ||
+    compact.includes("behavior:")
+  ) {
+    return false;
+  }
+  // Allow url(#local-id) fragment references; reject all external or scheme URLs.
+  let pos = 0;
+  const lower = val.toLowerCase();
+  while (pos < lower.length) {
+    const urlIdx = lower.indexOf("url(", pos);
+    if (urlIdx === -1) break;
+    const closeIdx = val.indexOf(")", urlIdx + 4);
+    if (closeIdx === -1) return false;
+    const inner = val
+      .slice(urlIdx + 4, closeIdx)
+      .trim()
+      .replace(/^["']|["']$/g, "")
+      .trim();
+    if (!inner.startsWith("#") || inner.length < 2) {
+      return false;
+    }
+    pos = closeIdx + 1;
+  }
+  return true;
+}
+
+function parseCssDeclarations(block: string): Map<string, string> {
+  const decls = new Map<string, string>();
+  const parts: string[] = [];
+  let start = 0;
+  let parenDepth = 0;
+  let quote: '"' | "'" | null = null;
+  for (let i = 0; i < block.length; i++) {
+    const ch = block[i];
+    if (quote) {
+      if (ch === quote) quote = null;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === "(") {
+      parenDepth++;
+    } else if (ch === ")" && parenDepth > 0) {
+      parenDepth--;
+    } else if (ch === ";" && parenDepth === 0) {
+      parts.push(block.slice(start, i));
+      start = i + 1;
+    }
+  }
+  if (start < block.length) parts.push(block.slice(start));
+
+  for (const rawDecl of parts) {
+    const colonIdx = rawDecl.indexOf(":");
+    if (colonIdx <= 0) continue;
+    const prop = rawDecl.slice(0, colonIdx).trim().toLowerCase();
+    if (!SAFE_CSS_PROPERTIES.has(prop)) continue;
+    const rawVal = rawDecl.slice(colonIdx + 1).trim().replace(/"/g, "'");
+    const cleanVal = rawVal.replace(/\s*!important\s*$/i, "").trim();
+    if (!isSafeCssValue(cleanVal)) continue;
+    decls.set(prop, cleanVal);
+  }
+  return decls;
+}
+
+function parseSimpleSelector(rawSel: string): ParsedCssSelector | null {
+  const sel = rawSel.trim();
+  if (!sel || /[\s>+~:,[\]*]/.test(sel)) return null;
+  let i = 0;
+  let tag: string | null = null;
+  let id: string | null = null;
+  const classes: string[] = [];
+
+  if (sel[0] !== "." && sel[0] !== "#") {
+    while (i < sel.length && sel[i] !== "." && sel[i] !== "#") i++;
+    const rawTag = sel.slice(0, i).toLowerCase();
+    if (!/^[a-z][a-z0-9:-]*$/.test(rawTag)) return null;
+    tag = rawTag;
+  }
+
+  while (i < sel.length) {
+    const prefix = sel[i++];
+    const start = i;
+    while (i < sel.length && sel[i] !== "." && sel[i] !== "#") i++;
+    const token = sel.slice(start, i);
+    if (!/^[a-zA-Z_-][a-zA-Z0-9_-]*$/.test(token)) return null;
+    if (prefix === "#") {
+      if (id !== null) return null;
+      id = token;
+    } else if (prefix === ".") {
+      classes.push(token);
+    } else {
+      return null;
+    }
+  }
+
+  if (!tag && !id && classes.length === 0) return null;
+  const specificity = (id ? 100 : 0) + classes.length * 10 + (tag ? 1 : 0);
+  return { tag, id, classes, specificity };
+}
+
+function parseStyleRulesFromBlocks(styleBodies: string[]): ParsedCssRule[] {
+  const rules: ParsedCssRule[] = [];
+  let order = 0;
+
+  for (const rawBody of styleBodies) {
+    let body = rawBody.trim();
+    if (body.startsWith("<![CDATA[")) {
+      body = body.slice(9);
+      const cdataEnd = body.lastIndexOf("]]>");
+      if (cdataEnd !== -1) body = body.slice(0, cdataEnd);
+    }
+    const css = stripCssComments(body);
+    let pos = 0;
+    while (pos < css.length) {
+      while (pos < css.length && /\s/.test(css[pos])) pos++;
+      if (pos >= css.length) break;
+
+      // Skip @at-rules safely (including @import, @media, @keyframes)
+      if (css[pos] === "@") {
+        let depth = 0;
+        let quote: '"' | "'" | null = null;
+        while (pos < css.length) {
+          const ch = css[pos++];
+          if (quote) {
+            if (ch === quote) quote = null;
+          } else if (ch === '"' || ch === "'") {
+            quote = ch;
+          } else if (ch === "{") {
+            depth++;
+          } else if (ch === "}") {
+            if (depth <= 1) break;
+            depth--;
+          } else if (ch === ";" && depth === 0) {
+            break;
+          }
+        }
+        continue;
+      }
+
+      const braceOpen = css.indexOf("{", pos);
+      if (braceOpen === -1) break;
+      const selectorText = css.slice(pos, braceOpen).trim();
+      let depth = 1;
+      let quote: '"' | "'" | null = null;
+      let j = braceOpen + 1;
+      while (j < css.length && depth > 0) {
+        const ch = css[j++];
+        if (quote) {
+          if (ch === quote) quote = null;
+        } else if (ch === '"' || ch === "'") {
+          quote = ch;
+        } else if (ch === "{") {
+          depth++;
+        } else if (ch === "}") {
+          depth--;
+        }
+      }
+      const declText = css.slice(braceOpen + 1, depth === 0 ? j - 1 : j);
+      pos = j;
+
+      const declarations = parseCssDeclarations(declText);
+      if (declarations.size === 0) continue;
+
+      for (const part of selectorText.split(",")) {
+        const selector = parseSimpleSelector(part);
+        if (selector) {
+          rules.push({ selector, order: order++, declarations });
+        }
+      }
+    }
+  }
+  return rules;
+}
+
+function collectStyleBodies(svg: string): string[] {
+  const bodies: string[] = [];
+  let pos = 0;
+  const len = svg.length;
+  while (pos < len) {
+    const lt = svg.indexOf("<", pos);
+    if (lt === -1) break;
+    if (svg.startsWith("<!--", lt)) {
+      const end = svg.indexOf("-->", lt + 4);
+      pos = end === -1 ? len : end + 3;
+      continue;
+    }
+    if (svg.startsWith("<![CDATA[", lt)) {
+      const end = svg.indexOf("]]>", lt + 9);
+      pos = end === -1 ? len : end + 3;
+      continue;
+    }
+    const tagEnd = findTagEnd(svg, lt);
+    if (tagEnd === -1) break;
+    const rawTag = svg.slice(lt + 1, tagEnd);
+    const isClose = rawTag.startsWith("/");
+    const isSelfClosing = !isClose && rawTag.trimEnd().endsWith("/");
+    const nameMatch = rawTag.match(/^([a-z0-9:-]+)/i);
+    if (!isClose && !isSelfClosing && nameMatch && nameMatch[1].toLowerCase() === "style") {
+      const lowerRest = svg.slice(tagEnd + 1).toLowerCase();
+      const closeRel = lowerRest.indexOf("</style>");
+      if (closeRel !== -1) {
+        bodies.push(svg.slice(tagEnd + 1, tagEnd + 1 + closeRel));
+        pos = tagEnd + 1 + closeRel + 8;
+        continue;
+      }
+    }
+    pos = tagEnd + 1;
+  }
+  return bodies;
+}
+
+function extractAttrValue(tagAttrs: string, attrName: string): string | null {
+  const rx = new RegExp(`(?:^|\\s)${attrName}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s/>]+))`, "i");
+  const m = tagAttrs.match(rx);
+  if (!m) return null;
+  return m[1] ?? m[2] ?? m[3] ?? "";
+}
+
+function applyStyleRulesToTagAttrs(
+  lowerTagName: string,
+  tagAttrs: string,
+  rules: ParsedCssRule[],
+): string {
+  if (rules.length === 0) return tagAttrs;
+  const id = extractAttrValue(tagAttrs, "id");
+  const classRaw = extractAttrValue(tagAttrs, "class");
+  const classSet = classRaw ? new Set(classRaw.trim().split(/\s+/).filter(Boolean)) : null;
+
+  const matched = rules.filter((r) => {
+    const s = r.selector;
+    if (s.tag && s.tag !== lowerTagName) return false;
+    if (s.id && s.id !== id) return false;
+    for (const cls of s.classes) {
+      if (!classSet || !classSet.has(cls)) return false;
+    }
+    return true;
+  });
+
+  if (matched.length === 0) return tagAttrs;
+
+  matched.sort((a, b) => a.selector.specificity - b.selector.specificity || a.order - b.order);
+  const merged = new Map<string, string>();
+  for (const rule of matched) {
+    for (const [k, v] of rule.declarations) {
+      merged.set(k, v);
+    }
+  }
+
+  // Preserve inline style precedence over stylesheet rules
+  const existingStyle = extractAttrValue(tagAttrs, "style");
+  if (existingStyle) {
+    for (const rawDecl of existingStyle.split(";")) {
+      const colonIdx = rawDecl.indexOf(":");
+      if (colonIdx <= 0) continue;
+      const prop = rawDecl.slice(0, colonIdx).trim().toLowerCase();
+      const val = rawDecl.slice(colonIdx + 1).trim();
+      if (prop && val) merged.set(prop, val);
+    }
+  }
+
+  if (merged.size === 0) return tagAttrs;
+  const serialized = Array.from(merged.entries())
+    .map(([k, v]) => `${k}:${v}`)
+    .join(";");
+
+  const styleAttrRx = /(\sstyle\s*=\s*)(?:"[^"]*"|'[^']*'|[^\s/>]+)/i;
+  if (styleAttrRx.test(tagAttrs)) {
+    return tagAttrs.replace(styleAttrRx, `$1"${serialized}"`);
+  }
+  return `${tagAttrs} style="${serialized}"`;
+}
+
 /**
  * Linear-pass SVG parser and optimizer (O(N) single pass).
  * - Collects surviving ranges into chunks and joins once, eliminating quadratic string copies.
  * - Leaves text nodes completely untouched, protecting user visible text (e.g. onload=).
+ * - Inlines safe presentation declarations from <style> blocks before stripping <style>.
  * - Discards <script>, <foreignObject>, <metadata>, editor tags, and hidden elements.
  */
 function processSvgLinear(rawSvg: string): string {
   const svg = resolveAndStripDocTypeEntities(rawSvg);
+  const styleRules = parseStyleRulesFromBlocks(collectStyleBodies(svg));
   const chunks: string[] = [];
   let pos = 0;
   const len = svg.length;
@@ -751,7 +1120,11 @@ function processSvgLinear(rawSvg: string): string {
 
     // Check if element is hidden (display:none or visibility:hidden)
     // Never discard the root <svg> container
-    const tagAttrs = tagContent.slice(tagName.length);
+    const rawTagAttrs = tagContent.slice(tagName.length);
+    const tagAttrs =
+      !isClose && styleRules.length > 0
+        ? applyStyleRulesToTagAttrs(lowerName, rawTagAttrs, styleRules)
+        : rawTagAttrs;
     if (!isClose && lowerName !== "svg" && isElementHidden(tagAttrs)) {
       if (!isSelfClosing) {
         discardDepth = 1;
@@ -781,8 +1154,7 @@ function processSvgLinear(rawSvg: string): string {
 
   // Remove empty groups and defs without matching `>` inside quoted attribute values or CDATA
   result = transformOutsideCdata(result, (segment) =>
-    removeEmptyGroupTags(segment)
-      .replace(/<g\s*\/>/gi, "")
+    removeEmptyGroupTags(segment.replace(/<g\s*\/>/gi, ""))
       .replace(/<defs>\s*<\/defs>/gi, ""),
   );
 
@@ -815,9 +1187,10 @@ function removeEmptyGroupTags(input: string): string {
 
   while (i < input.length) {
     if (
-      i + 1 < input.length &&
+      i + 2 < input.length &&
       input[i] === "<" &&
-      (input[i + 1] === "g" || input[i + 1] === "G")
+      (input[i + 1] === "g" || input[i + 1] === "G") &&
+      (input[i + 2] === ">" || /\s/.test(input[i + 2]))
     ) {
       let j = i + 2;
       let quote: '"' | "'" | null = null;
@@ -841,18 +1214,26 @@ function removeEmptyGroupTags(input: string): string {
         break;
       }
 
-      let k = openTagEnd + 1;
-      while (k < input.length && /\s/.test(input[k])) k++;
+      let lastNonWs = openTagEnd - 1;
+      while (lastNonWs > i + 1 && /\s/.test(input[lastNonWs])) {
+        lastNonWs--;
+      }
+      const isSelfClosing = input[lastNonWs] === "/";
 
-      if (
-        k + 3 < input.length &&
-        input[k] === "<" &&
-        input[k + 1] === "/" &&
-        (input[k + 2] === "g" || input[k + 2] === "G") &&
-        input[k + 3] === ">"
-      ) {
-        i = k + 4;
-        continue;
+      if (!isSelfClosing) {
+        let k = openTagEnd + 1;
+        while (k < input.length && /\s/.test(input[k])) k++;
+
+        if (
+          k + 3 < input.length &&
+          input[k] === "<" &&
+          input[k + 1] === "/" &&
+          (input[k + 2] === "g" || input[k + 2] === "G") &&
+          input[k + 3] === ">"
+        ) {
+          i = k + 4;
+          continue;
+        }
       }
     }
 

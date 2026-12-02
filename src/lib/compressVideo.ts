@@ -223,12 +223,7 @@ async function videoViaFFmpeg(
   }
 
   const execProfile = resolveExecutionProfile();
-  const requestedPreset = opts.videoPreset ?? "fast";
-  // When WebCodecs was eligible (`"fast"` default) and fell back to FFmpeg,
-  // honor the device's FFmpeg fallback preset (e.g. `"ultrafast"` on phones)
-  // so mobile CPUs don't stall on software x264/x265/VP9.
-  const preset =
-    requestedPreset === "fast" ? execProfile.ffmpegFallbackPreset : requestedPreset;
+  const preset = opts.videoPreset ?? execProfile.ffmpegFallbackPreset;
   if (codec === "h264" || codec === "h265") vArgs.push("-preset", preset);
   else if (codec === "vp9") {
     vArgs.push(

@@ -959,7 +959,7 @@ async function structuralCompress(
         originalSize,
       );
 
-      let reencoded: Uint8Array;
+      let reencoded: { bytes: Uint8Array; width: number; height: number };
       try {
         reencoded = await reencodeToJpeg(imgBlob, newW, newH, quality);
       } catch {
@@ -967,11 +967,11 @@ async function structuralCompress(
       }
 
       // Only replace when the new stream is actually smaller
-      if (reencoded.byteLength >= imgBlob.size) continue;
+      if (reencoded.bytes.byteLength >= imgBlob.size) continue;
 
       xObj.dict.set(PDFName.of("Filter"), PDFName.of("DCTDecode"));
-      xObj.dict.set(PDFName.of("Width"), pdfDoc.context.obj(newW));
-      xObj.dict.set(PDFName.of("Height"), pdfDoc.context.obj(newH));
+      xObj.dict.set(PDFName.of("Width"), pdfDoc.context.obj(reencoded.width));
+      xObj.dict.set(PDFName.of("Height"), pdfDoc.context.obj(reencoded.height));
       xObj.dict.set(PDFName.of("ColorSpace"), PDFName.of("DeviceRGB"));
       xObj.dict.set(PDFName.of("BitsPerComponent"), pdfDoc.context.obj(8));
       xObj.dict.delete(PDFName.of("DecodeParms"));
@@ -982,13 +982,13 @@ async function structuralCompress(
       // Otherwise register a new object, point the XObject dict entry at it,
       // and track the replacement so other aliases redirect to it.
       if (targetRef) {
-        pdfDoc.context.assign(targetRef, new PDFRawStream(xObj.dict, reencoded));
+        pdfDoc.context.assign(targetRef, new PDFRawStream(xObj.dict, reencoded.bytes));
         if (refKey) {
           replacementsByRef.set(refKey, targetRef);
         }
       } else {
         const newRef = pdfDoc.context.register(
-          new PDFRawStream(xObj.dict, reencoded),
+          new PDFRawStream(xObj.dict, reencoded.bytes),
         );
         xObjects.set(key, newRef);
         processedObjects.add(newRef);
@@ -1112,17 +1112,19 @@ async function reencodeToJpeg(
   w: number,
   h: number,
   quality: number,
-): Promise<Uint8Array> {
+): Promise<{ bytes: Uint8Array; width: number; height: number }> {
   const bitmap = await createImageBitmap(blob);
   const safe = clampCanvasDimensions(w, h, resolveExecutionProfile().browserProfile);
-  const osc = makeCanvas(safe.width, safe.height);
+  const targetW = safe.clamped ? safe.width : w;
+  const targetH = safe.clamped ? safe.height : h;
+  const osc = makeCanvas(targetW, targetH);
   try {
     const ctx = get2D(osc, "pdf") as
       | CanvasRenderingContext2D
       | OffscreenCanvasRenderingContext2D;
     ctx.fillStyle = "#ffffff"; // flatten transparency before JPEG
-    ctx.fillRect(0, 0, safe.width, safe.height);
-    ctx.drawImage(bitmap, 0, 0, safe.width, safe.height);
+    ctx.fillRect(0, 0, targetW, targetH);
+    ctx.drawImage(bitmap, 0, 0, targetW, targetH);
     const out =
       typeof OffscreenCanvas !== "undefined" && osc instanceof OffscreenCanvas
         ? await osc.convertToBlob({ type: "image/jpeg", quality })
@@ -1133,7 +1135,11 @@ async function reencodeToJpeg(
               quality,
             ),
           );
-    return new Uint8Array(await out.arrayBuffer());
+    return {
+      bytes: new Uint8Array(await out.arrayBuffer()),
+      width: targetW,
+      height: targetH,
+    };
   } finally {
     bitmap.close();
     osc.width = 0;
