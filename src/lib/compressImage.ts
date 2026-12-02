@@ -124,6 +124,11 @@ export async function compressImage(
   let outW!: number;
   let outH!: number;
 
+  const isPhoneProfile =
+    execProfile.browserProfile.formFactor === "mobile" &&
+    execProfile.deviceClass !== "tablet";
+  const avifSpeed = isPhoneProfile ? 8 : 6;
+
   try {
     if (options.targetSizeKB && options.targetSizeKB > 0) {
       const searched = await binarySearch(
@@ -131,6 +136,7 @@ export async function compressImage(
         format,
         options.targetSizeKB * 1024,
         onProgress,
+        avifSpeed,
       );
       blob = searched.blob;
       format = searched.actualFormat;
@@ -138,7 +144,7 @@ export async function compressImage(
       webpFellBack = searched.webpFellBack;
       avifErrorDetail = searched.avifErrorDetail;
     } else {
-      const encoded = await encodeWithFallback(canvas, format, requestedQ);
+      const encoded = await encodeWithFallback(canvas, format, requestedQ, avifSpeed);
       blob = encoded.blob;
       format = encoded.actualFormat;
       avifFellBack = encoded.fellBack;
@@ -163,7 +169,7 @@ export async function compressImage(
           actual: measured,
         });
         if (first.action === "retry") {
-          const retryRes = await encodeWithFallback(canvas, format, clamp(first.quality));
+          const retryRes = await encodeWithFallback(canvas, format, clamp(first.quality), avifSpeed);
           const retriedMeasure = await measureEncoded(canvas, w, h, retryRes.blob);
           if (retriedMeasure && retriedMeasure.ssim > measured.ssim) {
             const second = decideQualityGuard({
@@ -534,10 +540,11 @@ async function binarySearch(
   format: ImageFormat,
   targetBytes: number,
   onProgress?: (pct: number) => void,
+  avifSpeed = 6,
 ): Promise<EncodeAttemptResult> {
   if (format === "image/png") {
     onProgress?.(90);
-    return encodeWithFallback(canvas, format, 1);
+    return encodeWithFallback(canvas, format, 1, avifSpeed);
   }
   let lo = 0.01,
     hi = 0.99,
@@ -546,9 +553,12 @@ async function binarySearch(
   let fellBack = false;
   let webpFellBack = false;
   let avifErrorDetail: string | undefined;
+  // Use speed 8 for AVIF search probes to avoid freezing mobile tabs across
+  // repeated WASM encodes, then encode the chosen quality at `avifSpeed`.
+  const probeSpeed = Math.max(avifSpeed, 8);
   for (let i = 0; i < 10; i++) {
     const mid = (lo + hi) / 2;
-    const res = await encodeWithFallback(canvas, activeFormat, mid);
+    const res = await encodeWithFallback(canvas, activeFormat, mid, probeSpeed);
     activeFormat = res.actualFormat;
     fellBack = fellBack || res.fellBack;
     webpFellBack = webpFellBack || res.webpFellBack;
@@ -560,7 +570,7 @@ async function binarySearch(
     } else hi = mid;
     if (hi - lo < 0.004) break;
   }
-  const chosen = best ?? (await encodeWithFallback(canvas, activeFormat, lo));
+  const chosen = best ?? (await encodeWithFallback(canvas, activeFormat, lo, avifSpeed));
   return {
     blob: chosen.blob,
     actualFormat: chosen.actualFormat,
@@ -594,11 +604,12 @@ async function encodeWithFallback(
   c: HTMLCanvasElement | OffscreenCanvas,
   fmt: ImageFormat,
   q: number,
+  avifSpeed = 6,
 ): Promise<EncodeAttemptResult> {
   if (fmt === "image/avif" && !supportsAvifEncode()) {
     let avifError: unknown;
     try {
-      const blob = await encodeAvifWasm(canvasToImageData(c), q);
+      const blob = await encodeAvifWasm(canvasToImageData(c), q, { speed: avifSpeed });
       if (blob.size > 0) {
         return { blob, actualFormat: "image/avif", fellBack: false, webpFellBack: false };
       }

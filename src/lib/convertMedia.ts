@@ -12,6 +12,7 @@
  */
 import { getFFmpeg, ffMountInput, ffHasMT, ffJob, setProgressHandler, ffExec } from "./ffmpeg";
 import { acquireWakeLock } from "./wakeLock";
+import { resolveExecutionProfile } from "./settings";
 import { videoViaWebCodecs } from "./webcodecsVideo";
 import type { EngineWarning, VideoCodec } from "./types";
 
@@ -228,10 +229,24 @@ async function runConvertVideo(
       const crfVal = String(options?.crf ?? (target === "webm" ? 24 : 18));
       const aBitrate = options?.audioBitrate ?? "192k";
       const requestedCodec = options?.codec;
+      const execProfile = resolveExecutionProfile();
+      const ffPreset = execProfile.ffmpegFallbackPreset;
       let codecTag = "";
 
       if (target === "webm") {
-        args.push("-c:v", "libvpx-vp9", "-crf", crfVal, "-b:v", "0");
+        args.push(
+          "-c:v",
+          "libvpx-vp9",
+          "-crf",
+          crfVal,
+          "-b:v",
+          "0",
+          "-speed",
+          ffPreset === "ultrafast" ? "4" : ffPreset === "fast" ? "3" : "2",
+          "-row-mt",
+          "1",
+        );
+        if (ffPreset === "ultrafast") args.push("-deadline", "realtime");
         codecTag = "VP9/Opus";
         if (options?.muteAudio) {
           args.push("-an");
@@ -254,10 +269,21 @@ async function runConvertVideo(
       } else {
         // mp4 / mov / mkv
         if (requestedCodec === "h265") {
-          args.push("-c:v", "libx265", "-crf", crfVal, "-preset", "medium", "-pix_fmt", "yuv420p");
+          args.push("-c:v", "libx265", "-crf", crfVal, "-preset", ffPreset, "-pix_fmt", "yuv420p");
           codecTag = "H.265/AAC";
         } else if (requestedCodec === "vp9" && target === "mkv") {
-          args.push("-c:v", "libvpx-vp9", "-crf", crfVal, "-b:v", "0");
+          args.push(
+            "-c:v",
+            "libvpx-vp9",
+            "-crf",
+            crfVal,
+            "-b:v",
+            "0",
+            "-speed",
+            ffPreset === "ultrafast" ? "4" : "3",
+            "-row-mt",
+            "1",
+          );
           codecTag = "VP9/AAC";
         } else {
           args.push(
@@ -266,7 +292,7 @@ async function runConvertVideo(
             "-crf",
             crfVal,
             "-preset",
-            "medium",
+            ffPreset,
             "-pix_fmt",
             "yuv420p",
           );

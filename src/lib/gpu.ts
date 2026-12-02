@@ -193,6 +193,17 @@ export function resizeViaWebGL(
     });
     if (!gl) return null;
 
+    // Mobile/embedded GPUs frequently cap MAX_TEXTURE_SIZE at 4096 px. Check
+    // both the source bitmap and target dimensions before compiling shaders or
+    // calling texImage2D so oversized mobile photos fall back cleanly to Canvas2D.
+    const maxTex = Number(gl.getParameter(gl.MAX_TEXTURE_SIZE)) || 0;
+    if (
+      maxTex > 0 &&
+      (bitmap.width > maxTex || bitmap.height > maxTex || w > maxTex || h > maxTex)
+    ) {
+      return null;
+    }
+
     const vs = `#version 300 es
       in vec2 pos; out vec2 uv;
       void main() { uv = pos * 0.5 + 0.5; gl_Position = vec4(pos * vec2(1.0, -1.0), 0.0, 1.0); }`;

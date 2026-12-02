@@ -1114,14 +1114,15 @@ async function reencodeToJpeg(
   quality: number,
 ): Promise<Uint8Array> {
   const bitmap = await createImageBitmap(blob);
-  const osc = makeCanvas(w, h);
+  const safe = clampCanvasDimensions(w, h, resolveExecutionProfile().browserProfile);
+  const osc = makeCanvas(safe.width, safe.height);
   try {
     const ctx = get2D(osc, "pdf") as
       | CanvasRenderingContext2D
       | OffscreenCanvasRenderingContext2D;
     ctx.fillStyle = "#ffffff"; // flatten transparency before JPEG
-    ctx.fillRect(0, 0, w, h);
-    ctx.drawImage(bitmap, 0, 0, w, h);
+    ctx.fillRect(0, 0, safe.width, safe.height);
+    ctx.drawImage(bitmap, 0, 0, safe.width, safe.height);
     const out =
       typeof OffscreenCanvas !== "undefined" && osc instanceof OffscreenCanvas
         ? await osc.convertToBlob({ type: "image/jpeg", quality })
