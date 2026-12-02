@@ -142,3 +142,47 @@ Deno.test("stagedQueue: queues multiple selections in FIFO order per route", () 
   assertEquals(img?.file.name, "pic.png");
   assertEquals(store.get(), null);
 });
+
+Deno.test("safari-e2e simulator capabilities: preinstalled WDA, headless flag, and safe timeout margin", () => {
+  return import(pathToFileURL(resolve(process.cwd(), "scripts/safari-e2e.mjs")).href).then(
+    ({ buildSimulatorCapabilities, computeSimulatorSessionTimeoutMs }) => {
+      const preinstalled = buildSimulatorCapabilities({
+        target: "mobile",
+        udid: "SIM-1",
+        deviceName: "iPhone 16",
+        platformVersion: "18.5",
+        initialUrl: "http://127.0.0.1:4173",
+        prebuiltWdaPath: "/tmp/WebDriverAgentRunner-Runner.app",
+        headless: true,
+        usePreinstalledWda: true,
+        wdaLaunchTimeout: 120_000,
+        wdaStartupRetries: 1,
+      });
+      assertEquals(preinstalled["appium:isHeadless"], true);
+      assertEquals(preinstalled["appium:usePreinstalledWDA"], true);
+      assertEquals(preinstalled["appium:prebuiltWDAPath"], "/tmp/WebDriverAgentRunner-Runner.app");
+      assertEquals(preinstalled["appium:usePrebuiltWDA"], undefined);
+      assertEquals(preinstalled["appium:includeSafariInWebviews"], true);
+
+      const prebuilt = buildSimulatorCapabilities({
+        target: "tablet",
+        udid: "SIM-2",
+        derivedDataPath: "/tmp/wda-dd",
+        headless: false,
+        usePrebuiltWda: true,
+      });
+      assertEquals(prebuilt["appium:deviceName"], "iPad");
+      assertEquals(prebuilt["appium:isHeadless"], undefined);
+      assertEquals(prebuilt["appium:usePrebuiltWDA"], true);
+      assertEquals(prebuilt["appium:derivedDataPath"], "/tmp/wda-dd");
+      assertEquals(prebuilt["appium:usePreinstalledWDA"], undefined);
+      assertEquals(prebuilt["appium:prebuiltWDAPath"], undefined);
+
+      // Client POST /session timeout must strictly exceed Appium's WDA retry budget
+      const fastTimeout = computeSimulatorSessionTimeoutMs(120_000, 1, 5_000);
+      assert(fastTimeout > 120_000, "Fast timeout must exceed wdaLaunchTimeout");
+      const fallbackTimeout = computeSimulatorSessionTimeoutMs(180_000, 2, 5_000);
+      assert(fallbackTimeout > 180_000 * 2 + 5_000, "Fallback timeout must exceed WDA retry window");
+    },
+  );
+});
