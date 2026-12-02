@@ -90,6 +90,10 @@ privacy-relevant summary is:
 - **@jsquash/avif** — loaded from `esm.sh` only when AVIF output is requested
   in a browser without native Canvas AVIF encoding. Image pixels stay in this
   tab; nothing is uploaded.
+- **@jsquash/jpeg** and **@jsquash/webp** — loaded from `esm.sh` only when the
+  browser's own canvas encoder cannot produce bytes (some virtualized/restricted
+  WebKit sessions can draw to a canvas but not read it back). The already-decoded
+  pixels are handed to the WASM encoder inside this tab; nothing is uploaded.
 - **onnxruntime-web** — loaded from `cdn.jsdelivr.net` for local AI
   inference.
 - **QPDF WASM** — loaded from `cdn.jsdelivr.net` for AES-256 PDF encryption,

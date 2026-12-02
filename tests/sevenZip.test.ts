@@ -564,3 +564,55 @@ Deno.test("sevenZipWorker: getSevenZipModule clears _modulePromise on fetch fail
     }
   }
 });
+
+Deno.test("sevenZipWorker: rejects pack when an input file is an ancestor directory of another entry without unlinking", async () => {
+  const files = new Map<string, Uint8Array>();
+  const dirs = new Set<string>(["/"]);
+  let unlinkCalledForInput = false;
+
+  const mod = {
+    FS: {
+      mkdir: (p: string) => {
+        if (files.has(p)) throw new Error("EEXIST: file exists");
+        dirs.add(p);
+      },
+      writeFile: (p: string, data: Uint8Array) => {
+        if (dirs.has(p)) throw new Error("EISDIR");
+        files.set(p, new Uint8Array(data));
+      },
+      readFile: (p: string) => files.get(p) ?? new Uint8Array(0),
+      unlink: (p: string) => {
+        if (p === "/in/foo") unlinkCalledForInput = true;
+        files.delete(p);
+      },
+      rmdir: (p: string) => { dirs.delete(p); },
+      readdir: () => [".", ".."],
+      stat: (p: string) => {
+        if (dirs.has(p)) return { mode: 0o040755 };
+        if (files.has(p)) return { mode: 0o100644 };
+        throw new Error("ENOENT");
+      },
+      isDir: (mode: number) => (mode & 0o170000) === 0o040000,
+      isFile: (mode: number) => (mode & 0o170000) === 0o100000,
+    },
+    callMain: () => 0,
+  };
+
+  let errMsg = "";
+  try {
+    await executeSevenZipRequest(mod, {
+      op: "pack",
+      args: ["a", "-t7z", "/out.7z", "foo", "foo/bar.txt"],
+      archivePath: "/out.7z",
+      files: [
+        { name: "foo", data: new TextEncoder().encode("parent-file").buffer },
+        { name: "foo/bar.txt", data: new TextEncoder().encode("nested-file").buffer },
+      ],
+    });
+  } catch (err) {
+    errMsg = String((err as Error).message);
+  }
+
+  assertEquals(/conflict/i.test(errMsg), true);
+  assertEquals(unlinkCalledForInput, false);
+});

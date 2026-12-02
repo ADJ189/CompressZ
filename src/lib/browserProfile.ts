@@ -34,6 +34,7 @@ export interface BrowserProfile {
   shortLabel: string;
   engine: BrowserEngine;
   formFactor: "desktop" | "mobile";
+  deviceClass?: DeviceClass;
   summary: string;
   canvas: {
     maxCanvasDim: number;
@@ -376,6 +377,51 @@ export function getBrowserProfile(id: BrowserProfileId): BrowserProfile {
   return BROWSER_PROFILES[id];
 }
 
+/**
+ * Apply tablet-class throughput and rendering refinements onto a mobile engine
+ * profile without relaxing iOS WebKit's 16 MP / 4096 px safety limits.
+ */
+export function tuneProfileForDeviceClass(
+  profile: BrowserProfile,
+  deviceClass?: DeviceClass,
+): BrowserProfile {
+  if (deviceClass !== "tablet" || profile.formFactor !== "mobile") {
+    return deviceClass ? { ...profile, deviceClass } : profile;
+  }
+
+  const isWebKit = profile.id === "webkit-mobile";
+  return {
+    ...profile,
+    deviceClass: "tablet",
+    canvas: {
+      ...profile.canvas,
+      // iPadOS still shares iOS WebKit's 16 MP backing-store ceiling, whereas
+      // Chromium/Gecko tablets comfortably handle 8K / 67 MP surfaces.
+      maxCanvasDim: isWebKit ? profile.canvas.maxCanvasDim : 8192,
+      maxCanvasPixels: isWebKit ? profile.canvas.maxCanvasPixels : 67_108_864,
+      preferredImageQuality: 82,
+    },
+    media: {
+      ...profile.media,
+      defaultVideoPreset: "fast",
+    },
+    wasm: {
+      ...profile.wasm,
+      maxBatchConcurrency: 2,
+      onnxMaxThreads: profile.id === "chromium-mobile" ? 3 : 2,
+      ocrMaxRenderDpi: 200,
+      pdfMaxRenderScale: isWebKit ? 2.0 : 2.5,
+      maxSevenZipDictMB: 24,
+    },
+    ui: {
+      ...profile.ui,
+      backdropBlurPx: 16,
+      eagerThumbnailCount: 16,
+      thumbnailScale: 0.22,
+    },
+  };
+}
+
 export function resolveBrowserProfile(
   setting: BrowserProfileSetting,
   info?: Pick<PlatformInfo, "engine" | "deviceClass" | "os"> | null,
@@ -383,7 +429,8 @@ export function resolveBrowserProfile(
   if (setting !== "auto" && Object.hasOwn(BROWSER_PROFILES, setting)) {
     return BROWSER_PROFILES[setting];
   }
-  return BROWSER_PROFILES[detectBrowserProfileId(info)];
+  const base = BROWSER_PROFILES[detectBrowserProfileId(info)];
+  return tuneProfileForDeviceClass(base, info?.deviceClass);
 }
 
 /**
@@ -508,11 +555,15 @@ export function resetWasm64SupportForTesting(): void {
  * `document.documentElement` so layout, blur, and interaction CSS can adapt
  * cleanly per browser engine and form factor.
  */
-export function applyBrowserProfileDom(profile: BrowserProfile): void {
+export function applyBrowserProfileDom(
+  profile: BrowserProfile,
+  deviceClass?: DeviceClass,
+): void {
   if (typeof document === "undefined") return;
   const root = document.documentElement;
   root.dataset.browserProfile = profile.id;
   root.dataset.browserEngine = profile.engine.toLowerCase();
   root.dataset.deviceForm = profile.formFactor;
+  root.dataset.deviceClass = deviceClass ?? profile.deviceClass ?? profile.formFactor;
   root.style.setProperty("--chrome-blur", `${profile.ui.backdropBlurPx}px`);
 }

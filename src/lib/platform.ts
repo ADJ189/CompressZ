@@ -80,27 +80,51 @@ function detectEngine(ua: string): BrowserEngine {
   return "Unknown";
 }
 
-function detectDeviceClass(os: OSFamily, ua: string): DeviceClass {
+export interface DeviceClassSignals {
+  uaMobile?: boolean | null;
+  platform?: string;
+  maxTouchPoints?: number;
+}
+
+/**
+ * Pure device-class classifier from OS, UA string, and optional UA-CH / touch
+ * signals. Distinguishes iPadOS (including desktop-UA iPads reporting
+ * `MacIntel` + multi-touch) and Android tablets from phones and desktops.
+ */
+export function classifyDeviceClass(
+  os: OSFamily,
+  ua: string,
+  signals: DeviceClassSignals = {},
+): DeviceClass {
   // Chromium's User-Agent Client Hints report `mobile` as a real boolean
   // flag rather than a UA-string keyword, so it survives both "Request
-  // Desktop Site" (which strips the `Mobile` token from the UA string but
-  // leaves this flag alone) and Chrome's ongoing UA-string reduction. Only
-  // trust it when present; Safari/Firefox don't implement it, so they fall
-  // through to the UA-text heuristic below same as always.
-  const uaData = (navigator as any).userAgentData;
-  if (uaData && typeof uaData.mobile === "boolean") {
-    if (uaData.mobile) return "mobile";
-    // uaData.mobile === false still needs the tablet/desktop split below —
-    // client hints don't distinguish those — so fall through rather than
-    // returning 'desktop' outright (would misclassify an Android tablet
-    // or a phone in desktop-site mode as 'desktop').
-  }
-  const isTablet = /iPad/.test(ua) || (os === "Android" && !/Mobile/.test(ua));
-  if (isTablet) return "tablet";
-  const isMobile =
-    uaData?.mobile ?? (os === "iOS" || (os === "Android" && /Mobile/.test(ua)));
-  if (isMobile) return "mobile";
+  // Desktop Site" and UA reduction. Only phones report `mobile: true`.
+  if (signals.uaMobile === true) return "mobile";
+
+  const isIpadUa = /iPad/.test(ua);
+  const isIpadDesktopUa =
+    os === "iOS" &&
+    !/iPhone|iPod/.test(ua) &&
+    ((signals.platform === "MacIntel" && (signals.maxTouchPoints ?? 0) > 1) ||
+      /Macintosh/.test(ua));
+  const isAndroidTablet = os === "Android" && !/Mobile/.test(ua);
+
+  if (isIpadUa || isIpadDesktopUa || isAndroidTablet) return "tablet";
+  if (os === "iOS" || (os === "Android" && /Mobile/.test(ua))) return "mobile";
   return "desktop";
+}
+
+function detectDeviceClass(
+  os: OSFamily,
+  ua: string,
+  platform: string,
+): DeviceClass {
+  const uaData = (navigator as any).userAgentData;
+  return classifyDeviceClass(os, ua, {
+    uaMobile: typeof uaData?.mobile === "boolean" ? uaData.mobile : null,
+    platform,
+    maxTouchPoints: navigator.maxTouchPoints || 0,
+  });
 }
 
 function detectGpuRenderer(): { renderer: string | null; webgl2: boolean } {
@@ -160,7 +184,7 @@ export function detectPlatform(): PlatformInfo {
   const platform = (navigator as any).platform || "";
   const os = detectOS(ua, platform);
   const engine = detectEngine(ua);
-  const deviceClass = detectDeviceClass(os, ua);
+  const deviceClass = detectDeviceClass(os, ua, platform);
   const { renderer, webgl2 } = detectGpuRenderer();
   const conn = (navigator as any).connection;
 

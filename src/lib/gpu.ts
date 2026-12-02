@@ -55,13 +55,74 @@ export function canvasPathAvailable(): boolean {
   return hasWebGL2() || hasOffscreenCanvas();
 }
 
+let _needsWillReadFrequently2D: boolean | null = null;
+
+/**
+ * Detect browsers (such as hosted macOS VM Safari) where a default 2D canvas
+ * cannot yield pixels back via getImageData/toDataURL while a 2D context
+ * created with `{ willReadFrequently: true }` on an HTMLCanvasElement succeeds.
+ * Cached once per runtime session.
+ */
+export function needsWillReadFrequently2D(): boolean {
+  if (_needsWillReadFrequently2D !== null) return _needsWillReadFrequently2D;
+  if (typeof document === "undefined") {
+    _needsWillReadFrequently2D = false;
+    return false;
+  }
+  try {
+    const c = document.createElement("canvas");
+    c.width = 2;
+    c.height = 2;
+    const ctx = c.getContext("2d");
+    let defaultOk = false;
+    if (ctx) {
+      ctx.fillStyle = "#0b6e4f";
+      ctx.fillRect(0, 0, 2, 2);
+      try {
+        const px = ctx.getImageData(0, 0, 1, 1).data;
+        defaultOk = px[1] > 50 && px[3] === 255;
+      } catch {
+        defaultOk = false;
+      }
+    }
+    c.width = 0;
+    c.height = 0;
+    if (defaultOk) {
+      _needsWillReadFrequently2D = false;
+      return false;
+    }
+    const wc = document.createElement("canvas");
+    wc.width = 2;
+    wc.height = 2;
+    const wctx = wc.getContext("2d", { willReadFrequently: true });
+    let willReadOk = false;
+    if (wctx) {
+      wctx.fillStyle = "#0b6e4f";
+      wctx.fillRect(0, 0, 2, 2);
+      try {
+        const px = wctx.getImageData(0, 0, 1, 1).data;
+        willReadOk = px[1] > 50 && px[3] === 255;
+      } catch {
+        willReadOk = false;
+      }
+    }
+    wc.width = 0;
+    wc.height = 0;
+    _needsWillReadFrequently2D = willReadOk;
+  } catch {
+    _needsWillReadFrequently2D = false;
+  }
+  return _needsWillReadFrequently2D;
+}
+
 export function makeCanvas(
   w: number,
   h: number,
 ): HTMLCanvasElement | OffscreenCanvas {
   const allowOffscreen =
     typeof document === "undefined" ||
-    resolveExecutionProfile().browserProfile.canvas.useOffscreenCanvas;
+    (resolveExecutionProfile().browserProfile.canvas.useOffscreenCanvas &&
+      !needsWillReadFrequently2D());
   if (allowOffscreen && hasOffscreenCanvas()) return new OffscreenCanvas(w, h);
   const c = document.createElement("canvas");
   c.width = w;
@@ -84,11 +145,15 @@ export function get2D(
 ): CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D {
   const gpuOn = getSettings().gpu[engine];
   const useDesync =
-    gpuOn && resolveExecutionProfile().browserProfile.canvas.prefer2DDesynchronized;
-  const ctx = (c as any).getContext(
-    "2d",
-    useDesync ? { desynchronized: true, ...opts } : opts,
-  );
+    gpuOn &&
+    resolveExecutionProfile().browserProfile.canvas.prefer2DDesynchronized &&
+    !needsWillReadFrequently2D();
+  const baseOpts: Record<string, unknown> = needsWillReadFrequently2D()
+    ? { willReadFrequently: true, ...opts }
+    : useDesync
+      ? { desynchronized: true, ...opts }
+      : opts;
+  const ctx = (c as any).getContext("2d", baseOpts);
   if (!ctx) throw new Error("Canvas 2D unavailable");
   return ctx;
 }
@@ -112,18 +177,32 @@ export function resizeViaWebGL(
 ): OffscreenCanvas | HTMLCanvasElement | null {
   if (!getSettings().gpu[engine] || !hasWebGL2()) return null;
 
+  let glCanvas: HTMLCanvasElement | OffscreenCanvas | null = null;
+  let out: HTMLCanvasElement | OffscreenCanvas | null = null;
   let gl: WebGL2RenderingContext | null = null;
   let tex: WebGLTexture | null = null;
   let buf: WebGLBuffer | null = null;
   let prog: WebGLProgram | null = null;
+  const shaders: WebGLShader[] = [];
 
   try {
-    const glCanvas = makeCanvas(w, h);
+    glCanvas = makeCanvas(w, h);
     gl = (glCanvas as any).getContext("webgl2", {
       antialias: false,
       premultipliedAlpha: false,
     });
     if (!gl) return null;
+
+    // Mobile/embedded GPUs frequently cap MAX_TEXTURE_SIZE at 4096 px. Check
+    // both the source bitmap and target dimensions before compiling shaders or
+    // calling texImage2D so oversized mobile photos fall back cleanly to Canvas2D.
+    const maxTex = Number(gl.getParameter(gl.MAX_TEXTURE_SIZE)) || 0;
+    if (
+      maxTex > 0 &&
+      (bitmap.width > maxTex || bitmap.height > maxTex || w > maxTex || h > maxTex)
+    ) {
+      return null;
+    }
 
     const vs = `#version 300 es
       in vec2 pos; out vec2 uv;
@@ -139,11 +218,11 @@ export function resizeViaWebGL(
       [gl.FRAGMENT_SHADER, fs],
     ] as const) {
       const sh = gl.createShader(type)!;
+      shaders.push(sh);
       gl.shaderSource(sh, src);
       gl.compileShader(sh);
       if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
         const log = gl.getShaderInfoLog(sh);
-        gl.deleteShader(sh);
         throw new Error(log ?? "shader compile failed");
       }
       gl.attachShader(prog, sh);
@@ -185,27 +264,35 @@ export function resizeViaWebGL(
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
-    const out = makeCanvas(w, h);
-    const ctx2d = (out as any).getContext("2d") as
-      | CanvasRenderingContext2D
-      | OffscreenCanvasRenderingContext2D
-      | null;
-    if (!ctx2d) return null;
+    out = makeCanvas(w, h);
+    const ctx2d = (out as any).getContext(
+      "2d",
+      needsWillReadFrequently2D() ? { willReadFrequently: true } : undefined,
+    ) as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
+    if (!ctx2d) {
+      out.width = 0;
+      out.height = 0;
+      out = null;
+      return null;
+    }
     if (bg) {
       ctx2d.fillStyle = bg;
       ctx2d.fillRect(0, 0, w, h);
     }
     ctx2d.drawImage(glCanvas as any, 0, 0);
-    return out;
+    const result = out;
+    out = null;
+    return result;
   } catch (e) {
     console.warn("[gpu] WebGL2 resize failed, falling back to Canvas2D:", e);
     return null;
   } finally {
-    // WebGL objects are tied to their (short-lived, GC'd) context, but
-    // free them explicitly rather than waiting on GC pressure — and on
-    // WebKit/mobile profiles immediately release the context itself so batch
-    // jobs never exceed Safari's 8-16 simultaneous WebGL context cap.
+    if (out) {
+      out.width = 0;
+      out.height = 0;
+    }
     if (gl) {
+      for (const sh of shaders) gl.deleteShader(sh);
       if (tex) gl.deleteTexture(tex);
       if (buf) gl.deleteBuffer(buf);
       if (prog) gl.deleteProgram(prog);
@@ -216,6 +303,10 @@ export function resizeViaWebGL(
           /* best-effort context release */
         }
       }
+    }
+    if (glCanvas) {
+      glCanvas.width = 0;
+      glCanvas.height = 0;
     }
   }
 }

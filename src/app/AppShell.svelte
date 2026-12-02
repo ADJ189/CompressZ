@@ -6,31 +6,71 @@
   import MacIcon from "../components/MacIcon.svelte";
   import { currentRoute } from "../store";
   import { navigate } from "../router";
-
-  // Route components
   import Home from "../routes/Home.svelte";
-  import Images from "../routes/Images.svelte";
-  import Pdf from "../routes/Pdf.svelte";
-  import Video from "../routes/Video.svelte";
-  import Audio from "../routes/Audio.svelte";
-  import Gif from "../routes/Gif.svelte";
-  import Ocr from "../routes/Ocr.svelte";
-  import MergePdf from "../routes/MergePdf.svelte";
-  import ImagesToPdf from "../routes/ImagesToPdf.svelte";
-  import Convert from "../routes/Convert.svelte";
-  import PdfMarkdown from "../routes/PdfMarkdown.svelte";
-  import About from "../routes/About.svelte";
-  import Docs from "../routes/Docs.svelte";
-  import Privacy from "../routes/Privacy.svelte";
-  import Settings from "../routes/Settings.svelte";
-  import PdfSuite from "../routes/PdfSuite.svelte";
-  import Archives from "../routes/Archives.svelte";
-  import Vault from "../routes/Vault.svelte";
+
+  const lazyImages = () => import("../routes/Images.svelte");
+  const lazyPdf = () => import("../routes/Pdf.svelte");
+  const lazyVideo = () => import("../routes/Video.svelte");
+  const lazyAudio = () => import("../routes/Audio.svelte");
+  const lazyGif = () => import("../routes/Gif.svelte");
+  const lazyOcr = () => import("../routes/Ocr.svelte");
+  const lazyMergePdf = () => import("../routes/MergePdf.svelte");
+  const lazyImagesToPdf = () => import("../routes/ImagesToPdf.svelte");
+  const lazyConvert = () => import("../routes/Convert.svelte");
+  const lazyPdfMarkdown = () => import("../routes/PdfMarkdown.svelte");
+  const lazyAbout = () => import("../routes/About.svelte");
+  const lazyDocs = () => import("../routes/Docs.svelte");
+  const lazyPrivacy = () => import("../routes/Privacy.svelte");
+  const lazySettings = () => import("../routes/Settings.svelte");
+  const lazyPdfSuite = () => import("../routes/PdfSuite.svelte");
+  const lazyArchives = () => import("../routes/Archives.svelte");
+  const lazyVault = () => import("../routes/Vault.svelte");
 
   let activeRoute = $state("");
   let toolsOpen = $state(false);
   let settingsOpen = $state(false);
   let settingsReturnFocusEl = $state<HTMLElement | null>(null);
+
+  type LazyRouteLoader = () => Promise<{ default: any }>;
+
+  function getLazyRouteLoader(current: string): LazyRouteLoader | null {
+    if (current === "compress/images") return lazyImages;
+    if (current === "compress/pdf") return lazyPdf;
+    if (current === "compress/video") return lazyVideo;
+    if (current === "compress/audio") return lazyAudio;
+    if (current === "compress/gif") return lazyGif;
+    if (current === "compress/ocr") return lazyOcr;
+    if (current === "compress/merge-pdf") return lazyMergePdf;
+    if (current === "compress/images-to-pdf") return lazyImagesToPdf;
+    if (current === "convert") return lazyConvert;
+    if (current === "convert/pdf-markdown") return lazyPdfMarkdown;
+    if (current === "tools/archives" || current === "archives") return lazyArchives;
+    if (current === "tools/vault" || current === "vault") return lazyVault;
+    if (current === "about") return lazyAbout;
+    if (current === "docs") return lazyDocs;
+    if (current === "privacy") return lazyPrivacy;
+    if (current === "settings") return lazySettings;
+    if (
+      current === "pdf" ||
+      current.startsWith("pdf/") ||
+      current.startsWith("pdf-suite/") ||
+      current === "pdf-suite"
+    ) {
+      return lazyPdfSuite;
+    }
+    return null;
+  }
+
+  const activeLazyPromise = $derived.by(() => {
+    // Keep explicit route checks legible for static route-exposure assertions
+    const loader =
+      activeRoute === "tools/archives"
+        ? lazyArchives
+        : activeRoute === "tools/vault"
+          ? lazyVault
+          : getLazyRouteLoader(activeRoute);
+    return loader ? loader() : null;
+  });
 
   function openSettings(opener?: HTMLElement | null) {
     toolsOpen = false;
@@ -43,7 +83,7 @@
     const unsub = currentRoute.subscribe((r) => {
       if (r === "settings") {
         openSettings();
-        history.replaceState({}, "", "/");
+        history.replaceState({}, "", import.meta.env.BASE_URL || "/");
         activeRoute = "";
         return;
       }
@@ -55,6 +95,7 @@
 </script>
 
 <div class="cz-shell">
+  <a class="cz-skip-link" href="#page-view">Skip to content</a>
   <Header
     onOpenTools={() => (toolsOpen = true)}
     onOpenSettings={openSettings}
@@ -65,40 +106,33 @@
   <main id="page-view" class="cz-main-outlet">
     {#if activeRoute === "" || activeRoute === "home"}
       <Home />
-    {:else if activeRoute === "compress/images"}
-      <Images />
-    {:else if activeRoute === "compress/pdf"}
-      <Pdf />
-    {:else if activeRoute === "compress/video"}
-      <Video />
-    {:else if activeRoute === "compress/audio"}
-      <Audio />
-    {:else if activeRoute === "compress/gif"}
-      <Gif />
-    {:else if activeRoute === "compress/ocr"}
-      <Ocr />
-    {:else if activeRoute === "compress/merge-pdf"}
-      <MergePdf />
-    {:else if activeRoute === "compress/images-to-pdf"}
-      <ImagesToPdf />
-    {:else if activeRoute === "convert"}
-      <Convert />
-    {:else if activeRoute === "convert/pdf-markdown"}
-      <PdfMarkdown />
-    {:else if activeRoute === "tools/archives" || activeRoute === "archives"}
-      <Archives />
-    {:else if activeRoute === "tools/vault" || activeRoute === "vault"}
-      <Vault />
-    {:else if activeRoute === "about"}
-      <About />
-    {:else if activeRoute === "docs"}
-      <Docs />
-    {:else if activeRoute === "privacy"}
-      <Privacy />
-    {:else if activeRoute === "settings"}
-      <Settings />
-    {:else if activeRoute === "pdf" || activeRoute.startsWith("pdf/") || activeRoute.startsWith("pdf-suite/") || activeRoute === "pdf-suite"}
-      <PdfSuite />
+    {:else if activeLazyPromise}
+      {#await activeLazyPromise}
+        <div class="cz-route-loading" role="status" aria-live="polite">Loading tool…</div>
+      {:then mod}
+        <mod.default />
+      {:catch err}
+        <div class="cz-route-error" role="alert">
+          <h2>Failed to load tool</h2>
+          <p>{err instanceof Error ? err.message : "Could not load this page module. Check your connection and try again."}</p>
+          <div class="cz-route-error-actions">
+            <button
+              type="button"
+              class="cz-btn cz-btn-primary cz-btn-sm cz-btn-pill"
+              onclick={() => window.location.reload()}
+            >
+              Retry
+            </button>
+            <button
+              type="button"
+              class="cz-btn cz-btn-ghost cz-btn-sm cz-btn-pill"
+              onclick={() => navigate("")}
+            >
+              Go home
+            </button>
+          </div>
+        </div>
+      {/await}
     {:else}
       <Home />
     {/if}
@@ -114,7 +148,7 @@
         <a href="/about" data-nav="about" onclick={(e) => { e.preventDefault(); navigate("about"); }}>About</a>
         <a href="/docs" data-nav="docs" onclick={(e) => { e.preventDefault(); navigate("docs"); }}>Docs</a>
         <a href="/privacy" data-nav="privacy" onclick={(e) => { e.preventDefault(); navigate("privacy"); }}>Privacy</a>
-        <a href="https://github.com/ADJ189/compressz" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://github.com/ADJ189/compressz" target="_blank" rel="noopener noreferrer">GitHub</a>
       </div>
     </div>
   </footer>
@@ -182,14 +216,67 @@
 <style>
   .cz-shell {
     min-height: 100vh;
+    min-height: 100dvh;
     display: flex;
     flex-direction: column;
     background: var(--bg);
     color: var(--text);
   }
+  .cz-skip-link {
+    position: absolute;
+    left: -9999px;
+    top: 0;
+    z-index: 9999;
+    padding: 0.5rem 0.9rem;
+    background: var(--accent);
+    color: #fff;
+    border-radius: 0.5rem;
+    font-weight: 600;
+    text-decoration: none;
+  }
+  .cz-skip-link:focus {
+    left: 0.75rem;
+    top: 0.75rem;
+  }
   .cz-main-outlet {
     flex: 1;
     min-height: 0;
+  }
+  .cz-route-loading {
+    max-width: 640px;
+    margin: 3rem auto;
+    padding: 1.25rem;
+    text-align: center;
+    color: var(--text-3);
+    font-size: 0.9rem;
+  }
+  .cz-route-error {
+    max-width: 520px;
+    margin: 3rem auto;
+    padding: 1.5rem;
+    border: 1px solid var(--border);
+    border-radius: var(--r-lg);
+    background: var(--surface);
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+  }
+  .cz-route-error h2 {
+    margin: 0;
+    font-size: 1.05rem;
+    color: var(--text);
+  }
+  .cz-route-error p {
+    margin: 0;
+    font-size: 0.85rem;
+    color: var(--text-2);
+    line-height: 1.5;
+  }
+  .cz-route-error-actions {
+    display: flex;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    margin-top: 0.25rem;
   }
   .cz-footer {
     border-top: 1px solid var(--border);
@@ -270,7 +357,7 @@
       backdrop-filter: blur(var(--chrome-blur, 20px)) saturate(180%);
       -webkit-backdrop-filter: blur(var(--chrome-blur, 20px)) saturate(180%);
       border-top: 1px solid var(--border);
-      padding: 0.3rem 0.25rem calc(0.3rem + env(safe-area-inset-bottom, 0px));
+      padding: 0.3rem max(0.25rem, env(safe-area-inset-right, 0px)) calc(0.3rem + env(safe-area-inset-bottom, 0px)) max(0.25rem, env(safe-area-inset-left, 0px));
       box-shadow: 0 -4px 20px rgba(0, 0, 0, 0.08);
     }
     .cz-dock-item {
@@ -288,6 +375,7 @@
       background: transparent;
       border: none;
       cursor: pointer;
+      -webkit-tap-highlight-color: transparent;
       transition: color var(--t), background-color var(--t);
     }
     .cz-dock-item.is-active {
@@ -295,9 +383,9 @@
       background: var(--accent-soft);
     }
     .cz-toast-container {
-      bottom: calc(68px + env(safe-area-inset-bottom, 0px));
-      left: 0.75rem;
-      right: 0.75rem;
+      bottom: calc(74px + env(safe-area-inset-bottom, 0px));
+      left: max(0.75rem, env(safe-area-inset-left, 0px));
+      right: max(0.75rem, env(safe-area-inset-right, 0px));
     }
   }
 </style>

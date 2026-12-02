@@ -299,6 +299,9 @@ export async function runHandwritingOcr(
       }
     } catch (err) {
       warnings.push(`Line ${i + 1} extraction failed: ${(err as Error).message}`);
+    } finally {
+      lineCanvas.width = 0;
+      lineCanvas.height = 0;
     }
   }
 

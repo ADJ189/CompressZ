@@ -6,7 +6,7 @@
  */
 import type { ImageFormat, AudioFormat, VideoCodec, PdfLevel } from './types';
 import { detectPlatform, recommend } from './platform';
-import type { EngineRecommendation, PerformanceTier, PlatformInfo } from './platform';
+import type { EngineRecommendation, PerformanceTier, PlatformInfo, DeviceClass } from './platform';
 import type { AiModelTier } from './aiEngine';
 import {
   BROWSER_PROFILE_IDS,
@@ -161,7 +161,15 @@ function applyAutoDefaults(s: AppSettings, isFirstRun: boolean): AppSettings {
       s.gpu.pdf    = rec.gpu.pdf;
       s.gpu.ocr    = rec.gpu.ocr;
       s.gpu.video  = rec.gpu.video;
-      s.engines.video.preset = bp.formFactor === 'mobile' ? bp.media.defaultVideoPreset : rec.videoPreset;
+      // Keep 'fast' on WebCodecs-capable devices so mobile & tablet sessions
+      // take the hardware-accelerated WebCodecs + Mediabunny route instead of
+      // being pushed onto CPU FFmpeg.wasm by an 'ultrafast' preset default.
+      s.engines.video.preset =
+        info.webCodecs && bp.media.webCodecsStrategy !== 'ffmpeg-first'
+          ? 'fast'
+          : bp.formFactor === 'mobile'
+            ? bp.media.defaultVideoPreset
+            : rec.videoPreset;
       s.engines.images.quality = bp.canvas.preferredImageQuality;
     }
   } catch {
@@ -190,6 +198,8 @@ export interface ExecutionProfile {
   /** User-facing Resource Guard profile. */
   resourceMode: ResourceMode;
   modeSource: 'auto' | 'manual';
+  /** Resolved device class (desktop, tablet, or mobile). */
+  deviceClass: DeviceClass;
   /** Active browser optimization profile (Chromium/WebKit/Gecko, Desktop/Mobile). */
   browserProfile: BrowserProfile;
   browserProfileSource: 'auto' | 'manual';
@@ -202,6 +212,8 @@ export interface ExecutionProfile {
   maxDecodedImageDimension: number; // 0 = no extra cap
   ffmpegThreaded: boolean;
   videoPreset: 'ultrafast' | 'fast' | 'medium' | 'slow';
+  /** Preset used if WebCodecs is unavailable/fails and FFmpeg runs as fallback. */
+  ffmpegFallbackPreset: 'ultrafast' | 'fast' | 'medium' | 'slow';
   gpu: EngineRecommendation['gpu'];
   reason: string;
 }
@@ -285,10 +297,21 @@ export function resolveExecutionProfile(
           ? 'webgpu'
           : 'wasm';
 
+  const deviceClass: DeviceClass =
+    info?.deviceClass ??
+    (browserProfile.deviceClass ?? (browserProfile.formFactor === 'mobile' ? 'mobile' : 'desktop'));
+  const ffmpegFallbackPreset: ExecutionProfile['ffmpegFallbackPreset'] =
+    s.engines.video.preset !== 'fast'
+      ? s.engines.video.preset
+      : tier === 'efficient' || (browserProfile.formFactor === 'mobile' && deviceClass !== 'tablet')
+        ? browserProfile.media.defaultVideoPreset
+        : 'fast';
+
   return {
     mode: tier,
     resourceMode: s.resourceMode,
     modeSource: s.resourceMode === 'auto' ? 'auto' : 'manual',
+    deviceClass,
     browserProfile,
     browserProfileSource,
     aiModelTier: s.ai.modelTier !== 'auto' ? s.ai.modelTier : rec.aiModelTier,
@@ -298,6 +321,7 @@ export function resolveExecutionProfile(
     maxDecodedImageDimension,
     ffmpegThreaded: rec.ffmpegThreaded,
     videoPreset: s.engines.video.preset,
+    ffmpegFallbackPreset,
     gpu: rec.gpu,
     reason: rec.reason,
   };

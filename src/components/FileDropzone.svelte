@@ -132,9 +132,22 @@
     cursor: pointer;
     transition: border-color var(--t), background var(--t);
   }
-  .cz-dropzone:hover {
-    border-color: var(--accent);
-    background: var(--accent-soft);
+  @media (hover: hover) and (pointer: fine) {
+    .cz-dropzone:hover {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+    }
+  }
+  @media (max-width: 640px) {
+    .cz-dropzone {
+      padding: 1.5rem 1rem;
+    }
+    .cz-dropzone.is-compact {
+      padding: 0.75rem 1rem;
+    }
+    .cz-btn-pill {
+      min-height: 44px;
+    }
   }
   .cz-dropzone.is-drag-active {
     border-color: var(--accent);
