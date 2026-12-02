@@ -52,6 +52,10 @@ function parseArgs(argv) {
     platformVersion: process.env.SIM_PLATFORM_VERSION || "",
     screenshotDir: process.env.SAFARI_SCREENSHOT_DIR || "test-results/safari",
     allowVmCanvasSkip: process.env.SAFARI_ALLOW_VM_CANVAS_SKIP === "1",
+    prebuiltWdaPath: process.env.PREBUILT_WDA_PATH || "",
+    headless:
+      process.env.SAFARI_SIM_HEADLESS === "1" ||
+      (process.env.CI === "true" && process.env.SAFARI_SIM_HEADLESS !== "0"),
   };
   for (const arg of argv) {
     if (arg.startsWith("--target=")) opts.target = arg.slice(9);
@@ -59,6 +63,9 @@ function parseArgs(argv) {
     else if (arg === "--media=1" || arg === "--media") opts.includeMedia = true;
     else if (arg === "--media=0") opts.includeMedia = false;
     else if (arg === "--allow-vm-canvas-skip") opts.allowVmCanvasSkip = true;
+    else if (arg === "--headless") opts.headless = true;
+    else if (arg === "--no-headless") opts.headless = false;
+    else if (arg.startsWith("--prebuilt-wda=")) opts.prebuiltWdaPath = arg.slice(15);
     else if (arg.startsWith("--url=")) opts.url = arg.slice(6);
     else if (arg.startsWith("--dist=")) opts.dist = arg.slice(7);
     else if (arg.startsWith("--port=")) opts.port = Number(arg.slice(7));
@@ -456,6 +463,61 @@ export async function startExternalBootstrapProxy(upstreamUrlStr, port) {
   };
 }
 
+export function computeSimulatorSessionTimeoutMs(
+  wdaLaunchTimeout,
+  wdaStartupRetries,
+  wdaStartupRetryInterval = 5_000,
+) {
+  return Math.max(180_000, wdaLaunchTimeout * wdaStartupRetries + wdaStartupRetryInterval + 60_000);
+}
+
+export function buildSimulatorCapabilities({
+  target,
+  udid = "",
+  deviceName = "",
+  platformVersion = "",
+  initialUrl = "",
+  derivedDataPath = "",
+  prebuiltWdaPath = "",
+  headless = false,
+  usePreinstalledWda = false,
+  usePrebuiltWda = false,
+  wdaLaunchTimeout = 180_000,
+  wdaStartupRetries = 2,
+  wdaStartupRetryInterval = 5_000,
+} = {}) {
+  const defaultDevice = target === "tablet" ? "iPad" : "iPhone";
+  const caps = {
+    platformName: "iOS",
+    browserName: "Safari",
+    "appium:automationName": "XCUITest",
+    "appium:deviceName": deviceName || defaultDevice,
+    ...(platformVersion ? { "appium:platformVersion": platformVersion } : {}),
+    ...(udid ? { "appium:udid": udid } : {}),
+    ...(initialUrl ? { "appium:safariInitialUrl": initialUrl } : {}),
+    ...(headless ? { "appium:isHeadless": true } : {}),
+    "appium:noReset": true,
+    "appium:autoAcceptAlerts": true,
+    "appium:safariAllowPopups": true,
+    "appium:includeSafariInWebviews": true,
+    "appium:newCommandTimeout": 300,
+    "appium:wdaLaunchTimeout": wdaLaunchTimeout,
+    "appium:wdaConnectionTimeout": 240_000,
+    "appium:wdaStartupRetries": wdaStartupRetries,
+    "appium:wdaStartupRetryInterval": wdaStartupRetryInterval,
+    ...(derivedDataPath ? { "appium:derivedDataPath": derivedDataPath } : {}),
+    "appium:showXcodeLog": true,
+    "appium:webviewConnectTimeout": 60_000,
+  };
+  if (usePreinstalledWda && prebuiltWdaPath) {
+    caps["appium:usePreinstalledWDA"] = true;
+    caps["appium:prebuiltWDAPath"] = prebuiltWdaPath;
+  } else if (usePrebuiltWda) {
+    caps["appium:usePrebuiltWDA"] = true;
+  }
+  return caps;
+}
+
 /** Minimal W3C WebDriver HTTP JSON client compatible with safaridriver & Appium. */
 export class WebDriverClient {
   constructor(baseUrl, target) {
@@ -507,51 +569,114 @@ export class WebDriverClient {
     throw new Error(`WebDriver endpoint ${this.baseUrl} not ready within ${timeoutMs}ms`);
   }
 
-  async createSession({ udid, deviceName, platformVersion, initialUrl } = {}) {
-    const defaultDevice = this.target === "tablet" ? "iPad" : "iPhone";
-    let derivedDataPath = null;
-    if (this.target !== "desktop") {
-      derivedDataPath =
+  async createSession({ udid, deviceName, platformVersion, initialUrl, prebuiltWdaPath = "", headless = false } = {}) {
+    let val = null;
+    if (this.target === "desktop") {
+      val = await this.req(
+        "POST",
+        "/session",
+        {
+          capabilities: {
+            alwaysMatch: {
+              browserName: "safari",
+              "safari:automaticInspection": false,
+            },
+          },
+        },
+        60_000,
+      );
+    } else {
+      const derivedDataPath =
         process.env.WDA_DERIVED_DATA_PATH || join(homedir(), ".cache", "compressz-wda-derived-data");
       mkdirSync(derivedDataPath, { recursive: true, mode: 0o700 });
-    }
-    const alwaysMatch =
-      this.target === "desktop"
-        ? {
-            browserName: "safari",
-            "safari:automaticInspection": false,
-          }
-        : {
-            platformName: "iOS",
-            browserName: "Safari",
-            "appium:automationName": "XCUITest",
-            "appium:deviceName": deviceName || defaultDevice,
-            ...(platformVersion ? { "appium:platformVersion": platformVersion } : {}),
-            ...(udid ? { "appium:udid": udid } : {}),
-            ...(initialUrl ? { "appium:safariInitialUrl": initialUrl } : {}),
-            "appium:noReset": true,
-            "appium:autoAcceptAlerts": true,
-            "appium:safariAllowPopups": true,
-            "appium:newCommandTimeout": 300,
-            "appium:wdaLaunchTimeout": 240_000,
-            "appium:wdaConnectionTimeout": 240_000,
-            "appium:wdaStartupRetries": 3,
-            "appium:wdaStartupRetryInterval": 10_000,
-            "appium:derivedDataPath": derivedDataPath,
-            "appium:showXcodeLog": true,
-            "appium:webviewConnectTimeout": 60_000,
-          };
 
-    const sessionTimeoutMs = this.target === "desktop" ? 60_000 : 300_000;
-    const val = await this.req(
-      "POST",
-      "/session",
-      {
-        capabilities: { alwaysMatch },
-      },
-      sessionTimeoutMs,
-    );
-    this.sessionId = val.sessionId;
+      const hasPrebuilt = Boolean(prebuiltWdaPath && existsSync(prebuiltWdaPath));
+      if (prebuiltWdaPath && !hasPrebuilt) {
+        console.warn(`[safari:${this.target}] Prebuilt WDA not found at ${prebuiltWdaPath}; using Xcode build.`);
+      }
+      const derivedAppPath = join(
+        derivedDataPath,
+        "Build",
+        "Products",
+        "Debug-iphonesimulator",
+        "WebDriverAgentRunner-Runner.app",
+      );
+      const hasDerivedApp = existsSync(derivedAppPath);
+
+      const attempts = hasPrebuilt
+        ? [
+            {
+              label: "preinstalled WDA",
+              usePreinstalledWda: true,
+              usePrebuiltWda: false,
+              wdaLaunchTimeout: 120_000,
+              wdaStartupRetries: 1,
+              wdaStartupRetryInterval: 5_000,
+            },
+            {
+              label: hasDerivedApp ? "prebuilt DerivedData WDA" : "xcodebuild WDA",
+              usePreinstalledWda: false,
+              usePrebuiltWda: hasDerivedApp,
+              wdaLaunchTimeout: 180_000,
+              wdaStartupRetries: 2,
+              wdaStartupRetryInterval: 5_000,
+            },
+          ]
+        : [
+            {
+              label: hasDerivedApp ? "prebuilt DerivedData WDA" : "xcodebuild WDA",
+              usePreinstalledWda: false,
+              usePrebuiltWda: hasDerivedApp,
+              wdaLaunchTimeout: 180_000,
+              wdaStartupRetries: 2,
+              wdaStartupRetryInterval: 5_000,
+            },
+          ];
+
+      let lastErr = null;
+      for (let i = 0; i < attempts.length; i++) {
+        const a = attempts[i];
+        const alwaysMatch = buildSimulatorCapabilities({
+          target: this.target,
+          udid,
+          deviceName,
+          platformVersion,
+          initialUrl,
+          derivedDataPath,
+          prebuiltWdaPath: hasPrebuilt ? prebuiltWdaPath : "",
+          headless,
+          usePreinstalledWda: a.usePreinstalledWda,
+          usePrebuiltWda: a.usePrebuiltWda,
+          wdaLaunchTimeout: a.wdaLaunchTimeout,
+          wdaStartupRetries: a.wdaStartupRetries,
+          wdaStartupRetryInterval: a.wdaStartupRetryInterval,
+        });
+        const sessionTimeoutMs = computeSimulatorSessionTimeoutMs(
+          a.wdaLaunchTimeout,
+          a.wdaStartupRetries,
+          a.wdaStartupRetryInterval,
+        );
+        try {
+          val = await this.req(
+            "POST",
+            "/session",
+            { capabilities: { alwaysMatch } },
+            sessionTimeoutMs,
+          );
+          lastErr = null;
+          break;
+        } catch (err) {
+          lastErr = err;
+          if (i + 1 < attempts.length) {
+            const msg = err instanceof Error ? err.message : String(err);
+            console.warn(`[safari:${this.target}] Session start (${a.label}) failed: ${msg}; retrying fallback...`);
+          }
+        }
+      }
+      if (lastErr) throw lastErr;
+    }
+
+    this.sessionId = val?.sessionId;
     if (!this.sessionId) {
       throw new Error(`WebDriver session creation returned no sessionId: ${JSON.stringify(val)}`);
     }
@@ -1122,6 +1247,8 @@ async function main() {
       deviceName: opts.deviceName,
       platformVersion: opts.platformVersion,
       initialUrl: baseUrl,
+      prebuiltWdaPath: opts.prebuiltWdaPath,
+      headless: opts.headless,
     });
     console.log(`[safari-e2e] Started ${opts.target} session (${wd.sessionId}) at ${opts.webdriver}`);
 
@@ -1156,7 +1283,9 @@ async function main() {
       `[safari-e2e] PASS (${summary.passed} checks in ${((Date.now() - startedAt) / 1000).toFixed(1)}s) -> ${reportPath}`,
     );
   } catch (err) {
-    await wd.screenshot(failureShotPath).catch(() => {});
+    if (wd.sessionId) {
+      await wd.screenshot(failureShotPath).catch(() => {});
+    }
     throw err;
   } finally {
     await wd.deleteSession();
