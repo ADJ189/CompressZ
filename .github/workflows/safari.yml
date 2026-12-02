@@ -254,13 +254,15 @@ jobs:
           path: |
             ~/.appium-ci
             ~/.appium
-          key: appium-xcuitest-${{ runner.os }}-${{ steps.xcode.outputs.version }}
+          key: appium-xcuitest-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('.github/appium/package-lock.json', '.github/workflows/safari.yml') }}
 
       - name: Install Appium & XCUITest (ephemeral)
         if: (!cancelled()) && steps.scope.outputs.run_simulator == 'true' && steps.appium-cache.outputs.cache-hit != 'true'
         run: |
-          npm install --prefix "$HOME/.appium-ci" --no-save appium
-          APPIUM_HOME="$HOME/.appium" "$HOME/.appium-ci/node_modules/.bin/appium" driver install xcuitest
+          mkdir -p "$HOME/.appium-ci"
+          cp .github/appium/package.json .github/appium/package-lock.json "$HOME/.appium-ci/"
+          npm ci --prefix "$HOME/.appium-ci" --ignore-scripts
+          APPIUM_HOME="$HOME/.appium" "$HOME/.appium-ci/node_modules/.bin/appium" driver install xcuitest@13.8.5
 
       - name: Clean stale WDA DerivedData & start Appium server
         if: (!cancelled()) && steps.scope.outputs.run_simulator == 'true'
