@@ -342,7 +342,10 @@
                   browserProfile,
                 );
                 const clampScale = safeDims.clamped
-                  ? safeDims.width / Math.max(1, rawViewport.width)
+                  ? Math.min(
+                      safeDims.width / Math.max(1, rawViewport.width),
+                      safeDims.height / Math.max(1, rawViewport.height),
+                    )
                   : 1;
                 const effectiveDpi = requestedDpi * clampScale;
                 const viewport = safeDims.clamped

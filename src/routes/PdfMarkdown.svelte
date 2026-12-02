@@ -47,6 +47,11 @@
 
   function handleFileSelected(files: File[]) {
     if (files.length > 0) {
+      if (abortController) {
+        abortController.abort();
+        abortController = null;
+      }
+      isProcessing = false;
       const file = files[0];
       selectedFile = file;
       const preload = file.arrayBuffer().then((buf) => new Uint8Array(buf));
@@ -91,6 +96,11 @@
   });
 
   function handleClear() {
+    if (abortController) {
+      abortController.abort();
+      abortController = null;
+    }
+    isProcessing = false;
     selectedFile = null;
     selectedBytesPromise = null;
     bundleResult = null;
@@ -152,8 +162,10 @@
       console.error("[pdfMarkdown] error:", err);
       toast(`Extraction failed: ${(err as Error).message}`, "error");
     } finally {
-      isProcessing = false;
-      abortController = null;
+      if (abortController === controller) {
+        isProcessing = false;
+        abortController = null;
+      }
       await releaseWake();
     }
   }

@@ -257,8 +257,9 @@ import { entryError } from "../lib/engineError";
         value={videoState.preset}
         onchange={(e) => updateStore({ preset: (e.target as HTMLSelectElement).value as any })}
       >
+        <option value="auto">Auto (Device default)</option>
         <option value="ultrafast">Ultrafast</option>
-        <option value="fast">Fast (Recommended)</option>
+        <option value="fast">Fast</option>
         <option value="medium">Medium</option>
         <option value="slow">Slow</option>
       </select>
