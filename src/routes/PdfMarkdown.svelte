@@ -107,10 +107,10 @@
     const controller = new AbortController();
     abortController = controller;
 
+    const targetFile = selectedFile;
+    const preloadedPromise = selectedBytesPromise;
     const releaseWake = await acquireWakeLock();
     try {
-      const targetFile = selectedFile;
-      const preloadedPromise = selectedBytesPromise;
       const res = await runScheduled(
         { kind: "ocr", label: targetFile.name, bytes: targetFile.size },
         async () => {
@@ -138,6 +138,7 @@
         { signal: controller.signal },
       );
 
+      if (selectedFile !== targetFile) return;
       bundleResult = res;
       editableMarkdown = res.markdown;
       activePageIndex = 0;
@@ -147,6 +148,7 @@
         statusMessage = "Cancelled by user";
         return;
       }
+      if (selectedFile !== targetFile) return;
       console.error("[pdfMarkdown] error:", err);
       toast(`Extraction failed: ${(err as Error).message}`, "error");
     } finally {
