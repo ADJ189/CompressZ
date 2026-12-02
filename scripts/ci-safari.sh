@@ -34,25 +34,25 @@ case "$cmd" in
       esac
     elif [[ "${EVENT_NAME:-}" = "push" || "${EVENT_NAME:-}" = "pull_request" ]]; then
       ALL_MSGS=$(printf '%s\n%s\n%s\n%s' "${HEAD_MSG:-}" "${COMMITS_JSON:-}" "${PR_TITLE:-}" "${PR_LABELS:-}" | tr '[:upper:]' '[:lower:]')
-      echo "$ALL_MSGS" | grep -qF '[safari-quick]' && SUITE="quick"
-      echo "$ALL_MSGS" | grep -qF '[safari-media]' && MEDIA="1"
+      [[ "$ALL_MSGS" == *"[safari-quick]"* ]] && SUITE="quick"
+      [[ "$ALL_MSGS" == *"[safari-media]"* ]] && MEDIA="1"
 
       HAS_EXPLICIT_TARGET="false"
-      if echo "$ALL_MSGS" | grep -qE '\[safari-(desktop|mobile|tablet)\]'; then
+      if [[ "$ALL_MSGS" =~ \[safari-(desktop|mobile|tablet)\] ]]; then
         HAS_EXPLICIT_TARGET="true"
       fi
 
-      if echo "$ALL_MSGS" | grep -qE '\[safari\]|\[run-safari\]' || [[ "$HAS_EXPLICIT_TARGET" = "false" ]]; then
+      if [[ "$ALL_MSGS" =~ \[safari\]|\[run-safari\] ]] || [[ "$HAS_EXPLICIT_TARGET" = "false" ]]; then
         RUN_DESKTOP="true"
         RUN_SIMULATOR="true"
         SIM_TARGETS="mobile tablet"
       else
-        echo "$ALL_MSGS" | grep -qF '[safari-desktop]' && RUN_DESKTOP="true"
-        if echo "$ALL_MSGS" | grep -qF '[safari-mobile]'; then
+        [[ "$ALL_MSGS" == *"[safari-desktop]"* ]] && RUN_DESKTOP="true"
+        if [[ "$ALL_MSGS" == *"[safari-mobile]"* ]]; then
           RUN_SIMULATOR="true"
           SIM_TARGETS="mobile"
         fi
-        if echo "$ALL_MSGS" | grep -qF '[safari-tablet]'; then
+        if [[ "$ALL_MSGS" == *"[safari-tablet]"* ]]; then
           RUN_SIMULATOR="true"
           SIM_TARGETS="${SIM_TARGETS:+$SIM_TARGETS }tablet"
         fi
@@ -160,7 +160,11 @@ except subprocess.TimeoutExpired:
       else
         PREFIX="iPad"
       fi
-      SIM_INFO=$(find_sim "$PREFIX")
+      if ! SIM_INFO=$(find_sim "$PREFIX"); then
+        FAILED=1
+        FAILED_TARGETS="$FAILED_TARGETS $TARGET"
+        continue
+      fi
       IFS='|' read -r UDID SIM_NAME SIM_VER <<< "$SIM_INFO"
       echo "Simulator $TARGET: $SIM_NAME (iOS $SIM_VER) -> $UDID"
 

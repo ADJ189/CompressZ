@@ -290,12 +290,14 @@ const FIXED_UPSTREAM_PATHS = new Map(
 
 const SAFE_ASSET_PATH_RE = /^\/assets\/[A-Za-z0-9._/@-]+$/;
 
-function registerDiscoveredAssets(discoveredAssets, currentPath, bodyText, upstreamOrigin) {
+function registerDiscoveredAssets(discoveredAssets, currentPath, bodyText, upstreamOrigin, basePath = "") {
   const baseUrl = new URL(currentPath, upstreamOrigin);
-  // Capture root-relative /assets/... and relative ./chunk.js or url(...) references from upstream HTML/JS/CSS.
+  const appRootUrl = new URL(basePath ? `${basePath}/` : "/", upstreamOrigin);
+  // Capture root-relative /assets/..., relative ./chunk.js, bare assets/..., and url(...) references.
   const patterns = [
     /["'`](\/assets\/[A-Za-z0-9._/@-]+)["'`]/g,
     /["'`](\.\.?\/[A-Za-z0-9._/@-]+)["'`]/g,
+    /["'`](assets\/[A-Za-z0-9._/@-]+)["'`]/g,
     /url\(([^)]+)\)/g,
   ];
   for (const rx of patterns) {
@@ -303,11 +305,15 @@ function registerDiscoveredAssets(discoveredAssets, currentPath, bodyText, upstr
       const rawRef = (match[1] || "").trim().replace(/^["']|["']$/g, "");
       if (!rawRef || rawRef.startsWith("data:") || rawRef.startsWith("blob:")) continue;
       try {
-        const resolved = new URL(rawRef, baseUrl);
+        const resolveFrom = rawRef.startsWith("assets/") ? appRootUrl : baseUrl;
+        const resolved = new URL(rawRef, resolveFrom);
         if (resolved.origin !== upstreamOrigin) continue;
-        const p = resolved.pathname;
-        if (SAFE_ASSET_PATH_RE.test(p) && !p.includes("..")) {
-          discoveredAssets.set(p, p);
+        let relPath = resolved.pathname;
+        if (basePath && (relPath === basePath || relPath.startsWith(`${basePath}/`))) {
+          relPath = relPath.slice(basePath.length) || "/";
+        }
+        if (SAFE_ASSET_PATH_RE.test(relPath) && !relPath.includes("..")) {
+          discoveredAssets.set(relPath, relPath);
         }
       } catch {
         // Ignore unparseable asset strings inside bundled code
@@ -322,6 +328,7 @@ export async function startExternalBootstrapProxy(upstreamUrlStr, port) {
   if ((upstream.protocol !== "http:" && upstream.protocol !== "https:") || !upstream.hostname) {
     throw new Error(`Unsupported --url "${upstreamUrlStr}". Expected http: or https: URL with hostname.`);
   }
+  const basePath = upstream.pathname === "/" ? "" : stripTrailingSlashes(upstream.pathname);
   const hooksBody = Buffer.from(getPageHooksSource(), "utf8");
   const discoveredAssets = new Map();
 
@@ -340,7 +347,7 @@ export async function startExternalBootstrapProxy(upstreamUrlStr, port) {
       res.end("Bad Request");
       return;
     }
-    if (reqUrl.pathname === HOOKS_PATH) {
+    if (reqUrl.pathname === HOOKS_PATH || (basePath && reqUrl.pathname === `${basePath}${HOOKS_PATH}`)) {
       res.writeHead(200, {
         "Content-Type": "text/javascript; charset=utf-8",
         "Cross-Origin-Resource-Policy": "same-origin",
@@ -352,17 +359,31 @@ export async function startExternalBootstrapProxy(upstreamUrlStr, port) {
       return;
     }
 
-    // Lookup exclusively against fixed SPA/public routes or upstream-discovered /assets/ entries.
-    // Never propagate req.url path or query characters into the upstream fetch() URL.
+    // Resolve request path relative to configured basePath, then lookup exclusively against
+    // fixed SPA/public routes or upstream-discovered /assets/ entries.
+    let relPath = reqUrl.pathname;
+    if (basePath) {
+      if (reqUrl.pathname === basePath) {
+        relPath = "/";
+      } else if (reqUrl.pathname.startsWith(`${basePath}/`)) {
+        relPath = reqUrl.pathname.slice(basePath.length);
+      } else {
+        res.writeHead(404);
+        res.end("Not Found");
+        return;
+      }
+    }
+
     const mappedPath =
-      FIXED_UPSTREAM_PATHS.get(reqUrl.pathname) ?? discoveredAssets.get(reqUrl.pathname) ?? null;
+      FIXED_UPSTREAM_PATHS.get(relPath) ?? discoveredAssets.get(relPath) ?? null;
     if (mappedPath === null) {
       res.writeHead(404);
       res.end("Not Found");
       return;
     }
 
-    const safeUpstreamUrl = new URL(mappedPath, upstream.origin);
+    const upstreamPath = basePath ? `${basePath}${mappedPath}` : mappedPath;
+    const safeUpstreamUrl = new URL(upstreamPath, upstream.origin);
     if (safeUpstreamUrl.origin !== upstream.origin) {
       res.writeHead(400);
       res.end("Bad Request");
@@ -409,7 +430,7 @@ export async function startExternalBootstrapProxy(upstreamUrlStr, port) {
         contentType.includes("javascript") ||
         contentType.includes("text/css");
       if (isTextAsset) {
-        registerDiscoveredAssets(discoveredAssets, mappedPath, rawBuf.toString("utf8"), upstream.origin);
+        registerDiscoveredAssets(discoveredAssets, safeUpstreamUrl.pathname, rawBuf.toString("utf8"), upstream.origin, basePath);
       }
       const body = contentType.includes("text/html")
         ? Buffer.from(injectTestHooksBootstrap(rawBuf.toString("utf8")), "utf8")
@@ -429,7 +450,6 @@ export async function startExternalBootstrapProxy(upstreamUrlStr, port) {
   });
   const addr = server.address();
   const actualPort = typeof addr === "object" && addr ? addr.port : port;
-  const basePath = upstream.pathname === "/" ? "" : stripTrailingSlashes(upstream.pathname);
   return {
     url: `http://127.0.0.1:${actualPort}${basePath}`,
     close: () => new Promise((res) => server.close(() => res())),
@@ -1058,9 +1078,6 @@ async function main() {
   const reportPath = join(screenshotDir, `report-${opts.target}.json`);
   const failureShotPath = join(screenshotDir, `failure-${opts.target}.png`);
   const finalShotPath = join(screenshotDir, `final-${opts.target}.png`);
-  rmSync(reportPath, { force: true });
-  rmSync(failureShotPath, { force: true });
-  rmSync(finalShotPath, { force: true });
 
   // Allow CI / local quick check of static server only via --serve-check
   if (process.argv.includes("--serve-check")) {
@@ -1078,6 +1095,10 @@ async function main() {
     }
     return;
   }
+
+  rmSync(reportPath, { force: true });
+  rmSync(failureShotPath, { force: true });
+  rmSync(finalShotPath, { force: true });
 
   let serverHandle = null;
   let baseUrl = "";
