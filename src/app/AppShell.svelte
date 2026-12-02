@@ -27,9 +27,52 @@
   const lazyVault = () => import("../routes/Vault.svelte");
 
   let activeRoute = $state("");
+  let routeRetryNonce = $state(0);
   let toolsOpen = $state(false);
   let settingsOpen = $state(false);
   let settingsReturnFocusEl = $state<HTMLElement | null>(null);
+
+  type LazyRouteLoader = () => Promise<{ default: any }>;
+
+  function getLazyRouteLoader(current: string): LazyRouteLoader | null {
+    if (current === "compress/images") return lazyImages;
+    if (current === "compress/pdf") return lazyPdf;
+    if (current === "compress/video") return lazyVideo;
+    if (current === "compress/audio") return lazyAudio;
+    if (current === "compress/gif") return lazyGif;
+    if (current === "compress/ocr") return lazyOcr;
+    if (current === "compress/merge-pdf") return lazyMergePdf;
+    if (current === "compress/images-to-pdf") return lazyImagesToPdf;
+    if (current === "convert") return lazyConvert;
+    if (current === "convert/pdf-markdown") return lazyPdfMarkdown;
+    if (current === "tools/archives" || current === "archives") return lazyArchives;
+    if (current === "tools/vault" || current === "vault") return lazyVault;
+    if (current === "about") return lazyAbout;
+    if (current === "docs") return lazyDocs;
+    if (current === "privacy") return lazyPrivacy;
+    if (current === "settings") return lazySettings;
+    if (
+      current === "pdf" ||
+      current.startsWith("pdf/") ||
+      current.startsWith("pdf-suite/") ||
+      current === "pdf-suite"
+    ) {
+      return lazyPdfSuite;
+    }
+    return null;
+  }
+
+  const activeLazyPromise = $derived.by(() => {
+    void routeRetryNonce;
+    // Keep explicit route checks legible for static route-exposure assertions
+    const loader =
+      activeRoute === "tools/archives"
+        ? lazyArchives
+        : activeRoute === "tools/vault"
+          ? lazyVault
+          : getLazyRouteLoader(activeRoute);
+    return loader ? loader() : null;
+  });
 
   function openSettings(opener?: HTMLElement | null) {
     toolsOpen = false;
@@ -65,40 +108,33 @@
   <main id="page-view" class="cz-main-outlet">
     {#if activeRoute === "" || activeRoute === "home"}
       <Home />
-    {:else if activeRoute === "compress/images"}
-      {#await lazyImages() then mod}<mod.default />{/await}
-    {:else if activeRoute === "compress/pdf"}
-      {#await lazyPdf() then mod}<mod.default />{/await}
-    {:else if activeRoute === "compress/video"}
-      {#await lazyVideo() then mod}<mod.default />{/await}
-    {:else if activeRoute === "compress/audio"}
-      {#await lazyAudio() then mod}<mod.default />{/await}
-    {:else if activeRoute === "compress/gif"}
-      {#await lazyGif() then mod}<mod.default />{/await}
-    {:else if activeRoute === "compress/ocr"}
-      {#await lazyOcr() then mod}<mod.default />{/await}
-    {:else if activeRoute === "compress/merge-pdf"}
-      {#await lazyMergePdf() then mod}<mod.default />{/await}
-    {:else if activeRoute === "compress/images-to-pdf"}
-      {#await lazyImagesToPdf() then mod}<mod.default />{/await}
-    {:else if activeRoute === "convert"}
-      {#await lazyConvert() then mod}<mod.default />{/await}
-    {:else if activeRoute === "convert/pdf-markdown"}
-      {#await lazyPdfMarkdown() then mod}<mod.default />{/await}
-    {:else if activeRoute === "tools/archives" || activeRoute === "archives"}
-      {#await lazyArchives() then mod}<mod.default />{/await}
-    {:else if activeRoute === "tools/vault" || activeRoute === "vault"}
-      {#await lazyVault() then mod}<mod.default />{/await}
-    {:else if activeRoute === "about"}
-      {#await lazyAbout() then mod}<mod.default />{/await}
-    {:else if activeRoute === "docs"}
-      {#await lazyDocs() then mod}<mod.default />{/await}
-    {:else if activeRoute === "privacy"}
-      {#await lazyPrivacy() then mod}<mod.default />{/await}
-    {:else if activeRoute === "settings"}
-      {#await lazySettings() then mod}<mod.default />{/await}
-    {:else if activeRoute === "pdf" || activeRoute.startsWith("pdf/") || activeRoute.startsWith("pdf-suite/") || activeRoute === "pdf-suite"}
-      {#await lazyPdfSuite() then mod}<mod.default />{/await}
+    {:else if activeLazyPromise}
+      {#await activeLazyPromise}
+        <div class="cz-route-loading" role="status" aria-live="polite">Loading tool…</div>
+      {:then mod}
+        <mod.default />
+      {:catch err}
+        <div class="cz-route-error" role="alert">
+          <h2>Failed to load tool</h2>
+          <p>{err instanceof Error ? err.message : "Could not load this page module. Check your connection and try again."}</p>
+          <div class="cz-route-error-actions">
+            <button
+              type="button"
+              class="cz-btn cz-btn-primary cz-btn-sm cz-btn-pill"
+              onclick={() => (routeRetryNonce += 1)}
+            >
+              Retry
+            </button>
+            <button
+              type="button"
+              class="cz-btn cz-btn-ghost cz-btn-sm cz-btn-pill"
+              onclick={() => window.location.reload()}
+            >
+              Reload page
+            </button>
+          </div>
+        </div>
+      {/await}
     {:else}
       <Home />
     {/if}
@@ -207,6 +243,42 @@
   .cz-main-outlet {
     flex: 1;
     min-height: 0;
+  }
+  .cz-route-loading {
+    max-width: 640px;
+    margin: 3rem auto;
+    padding: 1.25rem;
+    text-align: center;
+    color: var(--text-3);
+    font-size: 0.9rem;
+  }
+  .cz-route-error {
+    max-width: 520px;
+    margin: 3rem auto;
+    padding: 1.5rem;
+    border: 1px solid var(--border);
+    border-radius: var(--r-lg);
+    background: var(--surface);
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+  }
+  .cz-route-error h2 {
+    margin: 0;
+    font-size: 1.05rem;
+    color: var(--text);
+  }
+  .cz-route-error p {
+    margin: 0;
+    font-size: 0.85rem;
+    color: var(--text-2);
+    line-height: 1.5;
+  }
+  .cz-route-error-actions {
+    display: flex;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    margin-top: 0.25rem;
   }
   .cz-footer {
     border-top: 1px solid var(--border);
