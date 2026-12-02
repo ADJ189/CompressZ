@@ -68,16 +68,16 @@ function extractIndirectRefIds(segment) {
   return ids;
 }
 
-function tryDecompressDeflate(slice) {
-  const trimmed =
-    slice.length > 0 && (slice[slice.length - 1] === 0x0a || slice[slice.length - 1] === 0x0d)
+function tryDecompressDeflate(slice, exactLength = false) {
+  const input =
+    !exactLength && slice.length > 0 && (slice[slice.length - 1] === 0x0a || slice[slice.length - 1] === 0x0d)
       ? slice.subarray(0, slice.length - 1)
       : slice;
   try {
-    return inflateSync(trimmed).toString("latin1");
+    return inflateSync(input).toString("latin1");
   } catch {
     try {
-      return inflateRawSync(trimmed).toString("latin1");
+      return inflateRawSync(input).toString("latin1");
     } catch {
       // Not deflate-compressed (e.g. raw ASCII or font stream)
       return null;
@@ -92,7 +92,7 @@ function appendHexDecodedChunks(chunks) {
       const hex = match[1];
       if (!hex || hex.length % 2 !== 0) continue;
       const rawBuf = Buffer.from(hex, "hex");
-      if (hex.toUpperCase().startsWith("FEFF") && rawBuf.length >= 4) {
+      if (hex.toUpperCase().startsWith("FEFF") && rawBuf.length >= 4 && (rawBuf.length - 2) % 2 === 0) {
         const swapped = Buffer.from(rawBuf.subarray(2));
         swapped.swap16();
         decodedHex.push(swapped.toString("utf16le"));
@@ -104,35 +104,113 @@ function appendHexDecodedChunks(chunks) {
   return [...chunks, ...decodedHex].join("\n");
 }
 
-function findNextStreamSlice(bytes, fromIndex, maxEnd = bytes.length) {
+function parseDirectIntegerDictValue(dictText) {
+  const trimmed = dictText.trim();
+  return /^\d+$/.test(trimmed) ? Number(trimmed) : null;
+}
+
+function buildIndirectIntMap(raw) {
+  const intMap = new Map();
+  let pos = 0;
+  while (pos < raw.length) {
+    const objIdx = raw.indexOf("obj", pos);
+    if (objIdx < 0) break;
+    const bodyStart = objIdx + 3;
+    pos = bodyStart;
+    if (bodyStart < raw.length && !isPdfBoundary(raw[bodyStart])) continue;
+    const objNum = parsePrecedingObjGenPair(raw, objIdx);
+    if (objNum === null) continue;
+    const endObjIdx = raw.indexOf("endobj", bodyStart);
+    if (endObjIdx < 0) continue;
+    const val = parseDirectIntegerDictValue(raw.slice(bodyStart, endObjIdx));
+    if (val !== null) intMap.set(objNum, val);
+  }
+  return intMap;
+}
+
+function resolveDeclaredStreamLength(dictText, indirectIntMap) {
+  if (!dictText) return null;
+  const refMatch = dictText.match(/\/Length\s+(\d+)\s+\d+\s+R\b/);
+  if (refMatch) {
+    const resolved = indirectIntMap?.get(Number(refMatch[1]));
+    return resolved !== undefined ? resolved : null;
+  }
+  const directMatch = dictText.match(/\/Length\s+(\d+)\b/);
+  if (directMatch) {
+    const len = Number(directMatch[1]);
+    return Number.isSafeInteger(len) && len >= 0 ? len : null;
+  }
+  return null;
+}
+
+function matchEndStreamAt(bytes, pos, maxEnd) {
+  let p = pos;
+  while (
+    p < maxEnd &&
+    p < pos + 4 &&
+    (bytes[p] === 0x0d || bytes[p] === 0x0a || bytes[p] === 0x20 || bytes[p] === 0x09)
+  ) {
+    p++;
+  }
+  if (p + END_STREAM_TOKEN.length > maxEnd) return -1;
+  if (!bytes.subarray(p, p + END_STREAM_TOKEN.length).equals(END_STREAM_TOKEN)) {
+    return -1;
+  }
+  const after = p + END_STREAM_TOKEN.length;
+  if (after < maxEnd && !isPdfBoundary(String.fromCharCode(bytes[after]))) {
+    return -1;
+  }
+  return after;
+}
+
+function findNextStreamSlice(bytes, fromIndex, maxEnd = bytes.length, dictText = null, indirectIntMap = null) {
   const sIdx = bytes.indexOf(STREAM_TOKEN, fromIndex);
   if (sIdx < 0 || sIdx >= maxEnd) return null;
   let dataStart = sIdx + STREAM_TOKEN.length;
   if (bytes[dataStart] === 0x0d && bytes[dataStart + 1] === 0x0a) dataStart += 2;
   else if (bytes[dataStart] === 0x0a || bytes[dataStart] === 0x0d) dataStart += 1;
+
+  const effectiveDict =
+    dictText !== null
+      ? dictText
+      : bytes.subarray(Math.max(fromIndex, sIdx - 1024), sIdx).toString("latin1");
+  const declaredLen = resolveDeclaredStreamLength(effectiveDict, indirectIntMap);
+  if (declaredLen !== null && dataStart + declaredLen <= maxEnd) {
+    const endPos = dataStart + declaredLen;
+    const tokenEnd = matchEndStreamAt(bytes, endPos, maxEnd);
+    if (tokenEnd >= 0) {
+      return {
+        slice: bytes.subarray(dataStart, endPos),
+        nextPos: tokenEnd,
+        exactLength: true,
+      };
+    }
+  }
+
   const eIdx = bytes.indexOf(END_STREAM_TOKEN, dataStart);
   if (eIdx < 0 || eIdx > maxEnd) return null;
   return {
     slice: bytes.subarray(dataStart, eIdx),
     nextPos: eIdx + END_STREAM_TOKEN.length,
+    exactLength: false,
   };
 }
 
-function decodeStreamChunk(slice) {
+function decodeStreamChunk(slice, exactLength = false) {
   const candidates = [slice.toString("latin1")];
-  const inflated = tryDecompressDeflate(slice);
+  const inflated = tryDecompressDeflate(slice, exactLength);
   if (inflated !== null) candidates.push(inflated);
   return appendHexDecodedChunks(candidates);
 }
 
-function extractObjStmStream(dict, slice) {
+function extractObjStmStream(dict, slice, exactLength = false) {
   if (/\/Filter\b/.test(dict)) {
-    return tryDecompressDeflate(slice);
+    return tryDecompressDeflate(slice, exactLength);
   }
   return slice.toString("latin1");
 }
 
-function unpackObjectStream(dict, slice, objects) {
+function unpackObjectStream(dict, slice, objects, exactLength = false) {
   const nMatch = dict.match(/\/N\s+(\d+)/);
   const firstMatch = dict.match(/\/First\s+(\d+)/);
   if (!nMatch || !firstMatch) return;
@@ -140,7 +218,7 @@ function unpackObjectStream(dict, slice, objects) {
   const first = Number(firstMatch[1]);
   if (!Number.isFinite(n) || !Number.isFinite(first) || n <= 0 || first <= 0) return;
 
-  const decoded = extractObjStmStream(dict, slice);
+  const decoded = extractObjStmStream(dict, slice, exactLength);
   if (decoded === null || first > decoded.length) return;
 
   const headerTokens = decoded.slice(0, first).trim().split(/\s+/);
@@ -171,6 +249,7 @@ function unpackObjectStream(dict, slice, objects) {
 
 function parsePdfObjects(bytes) {
   const raw = bytes.toString("latin1");
+  const indirectIntMap = buildIndirectIntMap(raw);
   const objects = new Map();
   const objStreams = [];
   let pos = 0;
@@ -188,16 +267,16 @@ function parsePdfObjects(bytes) {
     const endObjIdx = raw.indexOf("endobj", bodyStart);
     if (endObjIdx < 0) continue;
     const objRaw = raw.slice(bodyStart, endObjIdx);
-    const foundStream = findNextStreamSlice(bytes, bodyStart, endObjIdx);
-    const streamText = foundStream ? decodeStreamChunk(foundStream.slice) : "";
+    const foundStream = findNextStreamSlice(bytes, bodyStart, endObjIdx, objRaw, indirectIntMap);
+    const streamText = foundStream ? decodeStreamChunk(foundStream.slice, foundStream.exactLength) : "";
     objects.set(objNum, { dict: objRaw, streamText });
     if (foundStream && /\/Type\s*\/ObjStm\b/.test(objRaw)) {
-      objStreams.push({ dict: objRaw, slice: foundStream.slice });
+      objStreams.push({ dict: objRaw, slice: foundStream.slice, exactLength: foundStream.exactLength });
     }
   }
 
   for (const stm of objStreams) {
-    unpackObjectStream(stm.dict, stm.slice, objects);
+    unpackObjectStream(stm.dict, stm.slice, objects, stm.exactLength);
   }
   return objects;
 }
@@ -262,12 +341,14 @@ export function extractPdfPageTexts(bytes) {
 
 /** Extract uncompressed and Flate-decoded stream text from a PDF Buffer for verification. */
 export function extractPdfStreamText(bytes) {
-  const chunks = [bytes.toString("latin1")];
+  const raw = bytes.toString("latin1");
+  const indirectIntMap = buildIndirectIntMap(raw);
+  const chunks = [raw];
   let pos = 0;
   while (pos < bytes.length) {
-    const found = findNextStreamSlice(bytes, pos);
+    const found = findNextStreamSlice(bytes, pos, bytes.length, null, indirectIntMap);
     if (!found) break;
-    const inflated = tryDecompressDeflate(found.slice);
+    const inflated = tryDecompressDeflate(found.slice, found.exactLength);
     if (inflated !== null) chunks.push(inflated);
     pos = found.nextPos;
   }
