@@ -1202,6 +1202,7 @@ async function main() {
   mkdirSync(screenshotDir, { recursive: true });
   const reportPath = join(screenshotDir, `report-${opts.target}.json`);
   const failureShotPath = join(screenshotDir, `failure-${opts.target}.png`);
+  const failureLogPath = join(screenshotDir, `error-${opts.target}.txt`);
   const finalShotPath = join(screenshotDir, `final-${opts.target}.png`);
 
   // Allow CI / local quick check of static server only via --serve-check
@@ -1223,6 +1224,7 @@ async function main() {
 
   rmSync(reportPath, { force: true });
   rmSync(failureShotPath, { force: true });
+  rmSync(failureLogPath, { force: true });
   rmSync(finalShotPath, { force: true });
 
   let serverHandle = null;
@@ -1283,6 +1285,8 @@ async function main() {
       `[safari-e2e] PASS (${summary.passed} checks in ${((Date.now() - startedAt) / 1000).toFixed(1)}s) -> ${reportPath}`,
     );
   } catch (err) {
+    const detail = err instanceof Error ? err.stack || err.message : String(err);
+    writeFileSync(failureLogPath, `${detail}\n`, "utf8");
     if (wd.sessionId) {
       await wd.screenshot(failureShotPath).catch(() => {});
     }
