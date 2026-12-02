@@ -1,6 +1,7 @@
 import { createServer } from "node:http";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { deflateSync } from "node:zlib";
 import { assert, assertEquals } from "./assert.ts";
 import { createStagedFileQueue, type UniversalStagedItem } from "../src/lib/stagedQueue.ts";
 
@@ -100,6 +101,41 @@ Deno.test("safari pdf-inspect: extractPdfPageTexts preserves PDF page-tree /Kids
   assert(synPages[0].includes("FirstHalf") && synPages[0].includes("SecondHalf"));
   assert(synPages[1].includes("PageTwoOnly"));
   assert(extractPdfStreamText(syntheticPdf).includes("PageTwoOnly"));
+
+  // Verify PDF 1.5+ /Type /ObjStm compressed page trees (emitted by pdf-lib's default save())
+  const objStmEntries = [
+    [1, "<< /Type /Catalog /Pages 2 0 R >>"],
+    [2, "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>"],
+    [3, "<< /Type /Page /Parent 2 0 R /Contents 5 0 R >>"],
+    [4, "<< /Type /Page /Parent 2 0 R /Contents 6 0 R >>"],
+  ];
+  let objHdr = "";
+  let objBody = "";
+  for (const [id, body] of objStmEntries) {
+    objHdr += `${id} ${objBody.length} `;
+    objBody += `${body} `;
+  }
+  const compressedObjStm = deflateSync(Buffer.from(objHdr + objBody, "latin1"));
+  const objStmPdf = Buffer.concat([
+    Buffer.from(
+      "%PDF-1.7\n" +
+        "5 0 obj\n<< /Length 28 >>\nstream\nBT (Keep Alpha Page 1) Tj ET\nendstream\nendobj\n" +
+        "6 0 obj\n<< /Length 28 >>\nstream\nBT (Keep Omega Page 3) Tj ET\nendstream\nendobj\n" +
+        `7 0 obj\n<< /Type /ObjStm /N 4 /First ${objHdr.length} /Filter /FlateDecode /Length ${compressedObjStm.length} >>\nstream\n`,
+      "latin1",
+    ),
+    compressedObjStm,
+    Buffer.from(
+      "\nendstream\nendobj\n" +
+        "8 0 obj\n<< /Type /XRef /Root 1 0 R /Size 9 /Length 0 >>\nstream\n\nendstream\nendobj\n" +
+        "startxref\n0\n%%EOF\n",
+      "latin1",
+    ),
+  ]);
+  const objStmPages = extractPdfPageTexts(objStmPdf);
+  assertEquals(objStmPages.length, 2);
+  assert(objStmPages[0].includes("Keep Alpha Page 1"));
+  assert(objStmPages[1].includes("Keep Omega Page 3"));
 });
 
 Deno.test("stagedQueue: queues multiple selections in FIFO order per route", () => {
