@@ -165,24 +165,32 @@ except subprocess.TimeoutExpired:
     }
 
     TARGET_APPIUM_PID=""
+    APPIUM_OWNED=0
     stop_target_appium() {
+      local force_ports="${1:-0}"
       if [[ -n "${TARGET_APPIUM_PID:-}" ]]; then
         kill "$TARGET_APPIUM_PID" 2>/dev/null || true
         wait "$TARGET_APPIUM_PID" 2>/dev/null || true
         TARGET_APPIUM_PID=""
       fi
-      local appium_pids
-      appium_pids=$(lsof -ti :4723 2>/dev/null || true)
-      if [[ -n "$appium_pids" ]]; then
-        kill -9 $appium_pids 2>/dev/null || true
-      fi
-      local wda_pids
-      wda_pids=$(lsof -ti :8100 2>/dev/null || true)
-      if [[ -n "$wda_pids" ]]; then
-        kill -9 $wda_pids 2>/dev/null || true
+      if [[ "$force_ports" = "1" ]] || [[ "${APPIUM_MANAGED:-0}" = "1" ]] || [[ "${APPIUM_OWNED:-0}" = "1" ]]; then
+        local appium_pids
+        appium_pids=$(lsof -ti :4723 2>/dev/null || true)
+        if [[ -n "$appium_pids" ]]; then
+          kill -9 $appium_pids 2>/dev/null || true
+        fi
+        local wda_pids
+        wda_pids=$(lsof -ti :8100 2>/dev/null || true)
+        if [[ -n "$wda_pids" ]]; then
+          kill -9 $wda_pids 2>/dev/null || true
+        fi
+        APPIUM_OWNED=0
       fi
     }
-    trap stop_target_appium EXIT
+    cleanup_on_exit() {
+      stop_target_appium 0
+    }
+    trap cleanup_on_exit EXIT
 
     start_target_appium() {
       local target="$1"
@@ -194,7 +202,9 @@ except subprocess.TimeoutExpired:
         echo "Error: APPIUM_BIN not found and no external Appium running on 127.0.0.1:4723" >&2
         return 1
       fi
-      stop_target_appium
+      APPIUM_OWNED=1
+      stop_target_appium 1
+      APPIUM_OWNED=1
       {
         echo ""
         echo "=== Appium session start: $target ($sim_name / $udid) ==="

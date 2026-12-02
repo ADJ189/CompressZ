@@ -297,12 +297,19 @@ const FIXED_UPSTREAM_PATHS = new Map(
 
 const SAFE_ASSET_PATH_RE = /^\/assets\/[A-Za-z0-9._/@-]+$/;
 
+function escapeRegExp(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 function registerDiscoveredAssets(discoveredAssets, currentPath, bodyText, upstreamOrigin, basePath = "") {
   const baseUrl = new URL(currentPath, upstreamOrigin);
   const appRootUrl = new URL(basePath ? `${basePath}/` : "/", upstreamOrigin);
-  // Capture root-relative /assets/..., relative ./chunk.js, bare assets/..., and url(...) references.
+  // Capture base-prefixed/root-relative /assets/..., relative ./chunk.js, bare assets/..., and url(...) references.
+  const rootAssetRx = basePath
+    ? new RegExp(`["'\`](${escapeRegExp(basePath)}\\/assets\\/[A-Za-z0-9._/@-]+)["'\`]`, "g")
+    : /["'`](\/assets\/[A-Za-z0-9._/@-]+)["'`]/g;
   const patterns = [
-    /["'`](\/assets\/[A-Za-z0-9._/@-]+)["'`]/g,
+    rootAssetRx,
     /["'`](\.\.?\/[A-Za-z0-9._/@-]+)["'`]/g,
     /["'`](assets\/[A-Za-z0-9._/@-]+)["'`]/g,
     /url\(([^)]+)\)/g,
@@ -316,7 +323,8 @@ function registerDiscoveredAssets(discoveredAssets, currentPath, bodyText, upstr
         const resolved = new URL(rawRef, resolveFrom);
         if (resolved.origin !== upstreamOrigin) continue;
         let relPath = resolved.pathname;
-        if (basePath && (relPath === basePath || relPath.startsWith(`${basePath}/`))) {
+        if (basePath) {
+          if (relPath !== basePath && !relPath.startsWith(`${basePath}/`)) continue;
           relPath = relPath.slice(basePath.length) || "/";
         }
         if (SAFE_ASSET_PATH_RE.test(relPath) && !relPath.includes("..")) {
@@ -588,6 +596,7 @@ export class WebDriverClient {
     } else {
       const derivedDataPath =
         process.env.WDA_DERIVED_DATA_PATH || join(homedir(), ".cache", "compressz-wda-derived-data");
+      const cleanDerivedDataPath = `${resolve(derivedDataPath)}-fresh`;
       mkdirSync(derivedDataPath, { recursive: true, mode: 0o700 });
 
       const hasPrebuilt = Boolean(prebuiltWdaPath && existsSync(prebuiltWdaPath));
@@ -603,46 +612,56 @@ export class WebDriverClient {
       );
       const hasDerivedApp = existsSync(derivedAppPath);
 
-      const attempts = hasPrebuilt
-        ? [
-            {
-              label: "preinstalled WDA",
-              usePreinstalledWda: true,
-              usePrebuiltWda: false,
-              wdaLaunchTimeout: 120_000,
-              wdaStartupRetries: 1,
-              wdaStartupRetryInterval: 5_000,
-            },
-            {
-              label: hasDerivedApp ? "prebuilt DerivedData WDA" : "xcodebuild WDA",
-              usePreinstalledWda: false,
-              usePrebuiltWda: hasDerivedApp,
-              wdaLaunchTimeout: 180_000,
-              wdaStartupRetries: 2,
-              wdaStartupRetryInterval: 5_000,
-            },
-          ]
-        : [
-            {
-              label: hasDerivedApp ? "prebuilt DerivedData WDA" : "xcodebuild WDA",
-              usePreinstalledWda: false,
-              usePrebuiltWda: hasDerivedApp,
-              wdaLaunchTimeout: 180_000,
-              wdaStartupRetries: 2,
-              wdaStartupRetryInterval: 5_000,
-            },
-          ];
+      const attempts = [];
+      if (hasPrebuilt) {
+        attempts.push({
+          label: "preinstalled WDA",
+          usePreinstalledWda: true,
+          usePrebuiltWda: false,
+          derivedDataPath,
+          cleanDerivedData: false,
+          wdaLaunchTimeout: 120_000,
+          wdaStartupRetries: 1,
+          wdaStartupRetryInterval: 5_000,
+        });
+      }
+      if (hasDerivedApp) {
+        attempts.push({
+          label: "prebuilt DerivedData WDA",
+          usePreinstalledWda: false,
+          usePrebuiltWda: true,
+          derivedDataPath,
+          cleanDerivedData: false,
+          wdaLaunchTimeout: 180_000,
+          wdaStartupRetries: 2,
+          wdaStartupRetryInterval: 5_000,
+        });
+      }
+      attempts.push({
+        label: "xcodebuild WDA",
+        usePreinstalledWda: false,
+        usePrebuiltWda: false,
+        derivedDataPath: cleanDerivedDataPath,
+        cleanDerivedData: true,
+        wdaLaunchTimeout: 180_000,
+        wdaStartupRetries: 2,
+        wdaStartupRetryInterval: 5_000,
+      });
 
       let lastErr = null;
       for (let i = 0; i < attempts.length; i++) {
         const a = attempts[i];
+        if (a.cleanDerivedData) {
+          rmSync(a.derivedDataPath, { recursive: true, force: true });
+          mkdirSync(a.derivedDataPath, { recursive: true, mode: 0o700 });
+        }
         const alwaysMatch = buildSimulatorCapabilities({
           target: this.target,
           udid,
           deviceName,
           platformVersion,
           initialUrl,
-          derivedDataPath,
+          derivedDataPath: a.derivedDataPath,
           prebuiltWdaPath: hasPrebuilt ? prebuiltWdaPath : "",
           headless,
           usePreinstalledWda: a.usePreinstalledWda,
