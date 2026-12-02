@@ -6,7 +6,7 @@
 
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { extractPdfStreamText } from "./pdf-inspect.mjs";
+import { extractPdfPageTexts, extractPdfStreamText } from "./pdf-inspect.mjs";
 
 const CDN_TIMEOUT = 120_000;
 const FFMPEG_TIMEOUT = 180_000;
@@ -541,38 +541,51 @@ async function runSafariPlatformAudit(ctx) {
   await wd.screenshot(join(screenshotDir, `home-${target}.png`));
 
   // Canvas preflight. Every canvas-based tool in the app needs 2D pixel
-  // readback (the SSIM guard's getImageData) and canvas encode (toBlob /
-  // toDataURL / convertToBlob). A session that can create a 2D context but
-  // cannot read or encode its pixels — a hosted macOS VM's Safari can — would
-  // otherwise fail every queue 120s later with a card error that looks like an
-  // app bug. Fail here in milliseconds, naming the capability matrix, unless
-  // --allow-vm-canvas-skip is enabled for desktop CI so non-canvas suites
-  // and downstream simulator targets can still run.
-  if (!caps.canvas2d || !caps.getImageDataOk || !caps.pngDataUrlOk || !caps.jpegToBlobOk) {
+  // readback (the SSIM guard's getImageData + PNG export). Separate that from
+  // JPEG toBlob support so readback-dependent checks (like PNG / AVIF WASM)
+  // still run when getImageData + PNG work, while JPEG-encoding checks skip
+  // or fail specifically when jpegToBlobOk is false.
+  const readbackBroken = !caps.canvas2d || !caps.getImageDataOk || !caps.pngDataUrlOk;
+  const jpegEncodeBroken = !caps.jpegToBlobOk;
+
+  if (readbackBroken || jpegEncodeBroken) {
     const diagSummary =
-      `Environment cannot read or encode 2D canvas pixels: ` +
+      `Environment canvas capability deficit: ` +
       `canvas2d=${caps.canvas2d} getImageData=${caps.getImageDataOk} ` +
       `pngToDataURL=${caps.pngDataUrlOk} jpegToBlob=${caps.jpegToBlobOk} ` +
       `offscreenJpeg=${caps.offscreenJpegBlobOk} willReadFrequently=${caps.willReadFrequentlyOk} ` +
       `attachedDom=${caps.attachedDomOk} webgl2ReadPixels=${caps.webgl2ReadPixelsOk}. ` +
       `Full dump: capabilities-${target}.json`;
-    if (ctx.allowVmCanvasSkip && target === "desktop" && caps.canvas2d) {
+
+    if (readbackBroken) {
+      if (ctx.allowVmCanvasSkip && target === "desktop" && caps.canvas2d) {
+        const msg =
+          `${diagSummary} Skipping 2D-canvas-readback checks on hosted desktop VM ` +
+          `and continuing non-canvas desktop suites.`;
+        console.warn(`[safari:${target}] WARNING: ${msg}`);
+        if (process.env.GITHUB_ACTIONS === "true") {
+          console.log(`::warning title=Hosted macOS VM Safari 2D Canvas Defect::${msg}`);
+        }
+        return { checks: 1, caps, canvasReadbackBroken: true, jpegEncodeBroken };
+      }
+      throw new Error(
+        `${diagSummary} A plain detached 16x16 canvas cannot yield pixels in this browser session, ` +
+          `so canvas readback would fail; this is a runtime/browser defect, not a CompressZ regression.`,
+      );
+    }
+
+    if (ctx.allowVmCanvasSkip && target === "desktop") {
       const msg =
-        `${diagSummary} Skipping 2D-canvas-readback checks on hosted desktop VM ` +
-        `and continuing non-canvas desktop suites.`;
+        `${diagSummary} Skipping JPEG toBlob checks on hosted desktop VM while keeping readback-dependent checks active.`;
       console.warn(`[safari:${target}] WARNING: ${msg}`);
       if (process.env.GITHUB_ACTIONS === "true") {
-        console.log(`::warning title=Hosted macOS VM Safari 2D Canvas Defect::${msg}`);
+        console.log(`::warning title=Hosted macOS VM Safari JPEG toBlob Defect::${msg}`);
       }
-      return { checks: 1, caps, canvasReadbackBroken: true };
     }
-    throw new Error(
-      `${diagSummary} A plain detached 16x16 canvas cannot yield pixels in this browser session, ` +
-        `so every canvas export would be empty; this is a runtime/browser defect, not a CompressZ regression.`,
-    );
+    return { checks: 1, caps, canvasReadbackBroken: false, jpegEncodeBroken: true };
   }
 
-  return { checks: 1, caps, canvasReadbackBroken: false };
+  return { checks: 1, caps, canvasReadbackBroken: false, jpegEncodeBroken: false };
 }
 
 async function runSmokeSuite(ctx) {
@@ -699,42 +712,53 @@ async function runCoreToolsSuite(ctx) {
     skipCanvasCheck(ctx, "Images batch ZIP (4 files)");
   } else {
     // 1. Images: WebP compression (or honest JPEG fallback if runner lacks WebP canvas encode) + byte verification
-    // The audit preflight already rejects a canvas-dead session; re-assert here so
-    // a run that skips the audit still fails with the capability, not a timeout.
-    assert(
-      ctx.capabilities?.jpegToBlobOk !== false,
-      "Safari cannot encode 2D canvas pixels (jpegToBlob=false); image compression cannot produce a file in this session",
-    );
-    const webpDl = await compressAndDownload(wd, baseUrl, "/compress/images", [
-      { name: "photo-a.png", type: "image/png", data: fixtures.pngPhoto },
-      { name: "photo-b.jpg", type: "image/jpeg", data: fixtures.jpgPhoto },
-    ]);
-    if (ctx.capabilities?.webpCanvasEncode !== false) {
-      assert(webpDl.filename.endsWith("-compressed.webp"), `Unexpected filename: ${webpDl.filename}`);
-      assert(webpDl.bytes.subarray(0, 4).toString("latin1") === "RIFF", "Expected RIFF header");
-      assert(webpDl.bytes.subarray(8, 12).toString("latin1") === "WEBP", "Expected WEBP header");
+    const needsJpegFallback = ctx.capabilities?.webpCanvasEncode === false;
+    if (needsJpegFallback && ctx.jpegEncodeBroken) {
+      if (ctx.allowVmCanvasSkip && ctx.target === "desktop") {
+        skipCanvasCheck(ctx, "Images JPEG fallback compression (jpegToBlob=false)");
+      } else {
+        throw new Error(
+          "Safari lacks both WebP canvas encode and JPEG toBlob (jpegToBlob=false); image compression cannot produce a native fallback file in this session",
+        );
+      }
     } else {
-      assert(webpDl.filename.endsWith("-compressed.jpg"), `Unexpected fallback filename: ${webpDl.filename}`);
-      assert(webpDl.bytes[0] === 0xff && webpDl.bytes[1] === 0xd8, "Expected JPEG SOI header");
+      const webpDl = await compressAndDownload(wd, baseUrl, "/compress/images", [
+        { name: "photo-a.png", type: "image/png", data: fixtures.pngPhoto },
+        { name: "photo-b.jpg", type: "image/jpeg", data: fixtures.jpgPhoto },
+      ]);
+      if (!needsJpegFallback) {
+        assert(webpDl.filename.endsWith("-compressed.webp"), `Unexpected filename: ${webpDl.filename}`);
+        assert(webpDl.bytes.subarray(0, 4).toString("latin1") === "RIFF", "Expected RIFF header");
+        assert(webpDl.bytes.subarray(8, 12).toString("latin1") === "WEBP", "Expected WEBP header");
+      } else {
+        assert(webpDl.filename.endsWith("-compressed.jpg"), `Unexpected fallback filename: ${webpDl.filename}`);
+        assert(webpDl.bytes[0] === 0xff && webpDl.bytes[1] === 0xd8, "Expected JPEG SOI header");
+      }
+      checks++;
     }
-    checks++;
 
     // 2. Batch ZIP (4 images) + toast throttling
-    await wd.goto(`${baseUrl}/compress/images`);
-    await stageFiles(wd, "#dz-mount input[type='file']", [
-      { name: "photo.png", type: "image/png", data: fixtures.pngPhoto },
-      { name: "photo.jpg", type: "image/jpeg", data: fixtures.jpgPhoto },
-      { name: "clip-1.png", type: "image/png", data: fixtures.pngPhoto },
-      { name: "clip-2.jpg", type: "image/jpeg", data: fixtures.jpgPhoto },
-    ]);
-    await clickButton(wd, "Compress all", { exact: true });
-    await waitForText(wd, ".cz-queue-done", "4 ready", CDN_TIMEOUT);
-    const toastCount = await wd.execute(() => document.querySelectorAll("#toast .toast-item").length);
-    assert(toastCount <= 3, `Toast flooded viewport: ${toastCount} toasts`);
-    const zipDl = await triggerAndReadDownload(wd, () => clickSelector(wd, ".cz-queue-toolbar .cz-btn-download-all"));
-    assert(zipDl.filename === "images-compressed.zip", `Expected images-compressed.zip, got ${zipDl.filename}`);
-    assert(zipDl.bytes.subarray(0, 4).toString("latin1") === "PK\x03\x04", "Expected ZIP magic header");
-    checks++;
+    if (needsJpegFallback && ctx.jpegEncodeBroken) {
+      if (ctx.allowVmCanvasSkip && ctx.target === "desktop") {
+        skipCanvasCheck(ctx, "Images batch ZIP (4 files, jpegToBlob=false)");
+      }
+    } else {
+      await wd.goto(`${baseUrl}/compress/images`);
+      await stageFiles(wd, "#dz-mount input[type='file']", [
+        { name: "photo.png", type: "image/png", data: fixtures.pngPhoto },
+        { name: "photo.jpg", type: "image/jpeg", data: fixtures.jpgPhoto },
+        { name: "clip-1.png", type: "image/png", data: fixtures.pngPhoto },
+        { name: "clip-2.jpg", type: "image/jpeg", data: fixtures.jpgPhoto },
+      ]);
+      await clickButton(wd, "Compress all", { exact: true });
+      await waitForText(wd, ".cz-queue-done", "4 ready", CDN_TIMEOUT);
+      const toastCount = await wd.execute(() => document.querySelectorAll("#toast .toast-item").length);
+      assert(toastCount <= 3, `Toast flooded viewport: ${toastCount} toasts`);
+      const zipDl = await triggerAndReadDownload(wd, () => clickSelector(wd, ".cz-queue-toolbar .cz-btn-download-all"));
+      assert(zipDl.filename === "images-compressed.zip", `Expected images-compressed.zip, got ${zipDl.filename}`);
+      assert(zipDl.bytes.subarray(0, 4).toString("latin1") === "PK\x03\x04", "Expected ZIP magic header");
+      checks++;
+    }
   }
 
   // 3. Archives: ZIP creation
@@ -889,8 +913,13 @@ async function runPdfSuite(ctx) {
     /\/Count\s+2\b/.test(remPdfText) && !/\/Count\s+3\b/.test(remPdfText),
     "Remove pages PDF must contain exactly 2 pages",
   );
-  assert(remPdfText.includes("Keep Alpha Page 1"), "Remove pages PDF missing original page 1");
-  assert(remPdfText.includes("Keep Omega Page 3"), "Remove pages PDF missing original page 3");
+  const remPageTexts = extractPdfPageTexts(remDl.bytes);
+  assert(
+    remPageTexts.length === 2,
+    `Remove pages PDF page tree must have 2 pages, got ${remPageTexts.length}`,
+  );
+  assert(remPageTexts[0].includes("Keep Alpha Page 1"), "Remove pages output page 1 missing 'Keep Alpha Page 1'");
+  assert(remPageTexts[1].includes("Keep Omega Page 3"), "Remove pages output page 2 missing 'Keep Omega Page 3'");
   assert(!remPdfText.includes("Delete Secret Page 2"), "Remove pages PDF still contains removed page 2");
   checks++;
 
@@ -1044,6 +1073,7 @@ export async function runAllSafariSuites({
     screenshotDir,
     capabilities: null,
     canvasReadbackBroken: false,
+    jpegEncodeBroken: false,
     skippedCanvasChecks: [],
   };
 
@@ -1052,6 +1082,7 @@ export async function runAllSafariSuites({
   passed += audit.checks;
   ctx.capabilities = audit.caps;
   ctx.canvasReadbackBroken = Boolean(audit.canvasReadbackBroken);
+  ctx.jpegEncodeBroken = Boolean(audit.jpegEncodeBroken);
 
   const browserImgs = ctx.canvasReadbackBroken
     ? { png: fixtures.pngPhoto, jpg: fixtures.jpgPhoto }
