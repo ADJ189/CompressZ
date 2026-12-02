@@ -152,8 +152,81 @@ except subprocess.TimeoutExpired:
 " "$udid"
     }
 
+    resolve_appium_bin() {
+      if [[ -n "${APPIUM_BIN:-}" ]] && [[ -x "${APPIUM_BIN}" ]]; then
+        echo "$APPIUM_BIN"
+        return 0
+      fi
+      if [[ -x "$HOME/.appium-ci/node_modules/.bin/appium" ]]; then
+        echo "$HOME/.appium-ci/node_modules/.bin/appium"
+        return 0
+      fi
+      command -v appium 2>/dev/null || true
+    }
+
+    TARGET_APPIUM_PID=""
+    stop_target_appium() {
+      if [[ -n "${TARGET_APPIUM_PID:-}" ]]; then
+        kill "$TARGET_APPIUM_PID" 2>/dev/null || true
+        wait "$TARGET_APPIUM_PID" 2>/dev/null || true
+        TARGET_APPIUM_PID=""
+      fi
+      local appium_pids
+      appium_pids=$(lsof -ti :4723 2>/dev/null || true)
+      if [[ -n "$appium_pids" ]]; then
+        kill -9 $appium_pids 2>/dev/null || true
+      fi
+      local wda_pids
+      wda_pids=$(lsof -ti :8100 2>/dev/null || true)
+      if [[ -n "$wda_pids" ]]; then
+        kill -9 $wda_pids 2>/dev/null || true
+      fi
+    }
+    trap stop_target_appium EXIT
+
+    start_target_appium() {
+      local target="$1"
+      local sim_name="$2"
+      local udid="$3"
+      local bin
+      bin=$(resolve_appium_bin)
+      if [[ -z "$bin" ]]; then
+        echo "Error: APPIUM_BIN not found and no external Appium running on 127.0.0.1:4723" >&2
+        return 1
+      fi
+      stop_target_appium
+      {
+        echo ""
+        echo "=== Appium session start: $target ($sim_name / $udid) ==="
+      } >> appium.log
+      if [[ -n "${APPIUM_HOME:-}" ]]; then
+        nohup env APPIUM_HOME="$APPIUM_HOME" "$bin" --port 4723 --log-level info >> appium.log 2>&1 < /dev/null &
+      else
+        nohup "$bin" --port 4723 --log-level info >> appium.log 2>&1 < /dev/null &
+      fi
+      TARGET_APPIUM_PID="$!"
+      python3 -c "
+import time, urllib.request, sys
+deadline = time.time() + 30
+while time.time() < deadline:
+    try:
+        with urllib.request.urlopen('http://127.0.0.1:4723/status', timeout=2) as r:
+            if r.status == 200:
+                sys.exit(0)
+    except Exception:
+        time.sleep(0.4)
+sys.stderr.write('Appium did not become ready on 127.0.0.1:4723 within 30s\n')
+sys.exit(1)
+"
+    }
+
+    external_appium_ready() {
+      curl -fsS --max-time 2 http://127.0.0.1:4723/status >/dev/null 2>&1
+    }
+
     FAILED=0
     FAILED_TARGETS=""
+    : > appium.log || true
     for TARGET in ${TARGETS:-}; do
       if [[ "$TARGET" = "mobile" ]]; then
         PREFIX="iPhone"
@@ -168,18 +241,41 @@ except subprocess.TimeoutExpired:
       IFS='|' read -r UDID SIM_NAME SIM_VER <<< "$SIM_INFO"
       echo "Simulator $TARGET: $SIM_NAME (iOS $SIM_VER) -> $UDID"
 
+      MANAGED_THIS_TARGET=0
+      if [[ "${APPIUM_MANAGED:-0}" = "1" ]] || ! external_appium_ready; then
+        if start_target_appium "$TARGET" "$SIM_NAME" "$UDID"; then
+          MANAGED_THIS_TARGET=1
+        else
+          FAILED=1
+          FAILED_TARGETS="$FAILED_TARGETS $TARGET"
+          stop_target_appium
+          continue
+        fi
+      fi
+
+      xcrun simctl shutdown "$UDID" 2>/dev/null || true
+
+      E2E_ARGS=(
+        "--target=$TARGET"
+        "--suite=${SUITE:-full}"
+        "--media=${MEDIA:-0}"
+        "--dist=dist"
+        "--webdriver=http://127.0.0.1:4723"
+        "--udid=$UDID"
+        "--device-name=$SIM_NAME"
+        "--platform-version=$SIM_VER"
+        "--screenshot-dir=test-results/safari"
+      )
+      if [[ -n "${PREBUILT_WDA_PATH:-}" ]]; then
+        E2E_ARGS+=("--prebuilt-wda=$PREBUILT_WDA_PATH")
+      fi
+      if [[ "${SAFARI_SIM_HEADLESS:-}" = "1" ]] || [[ "${CI:-}" = "true" && "${SAFARI_SIM_HEADLESS:-}" != "0" ]]; then
+        E2E_ARGS+=("--headless")
+      fi
+
       STATUS=0
       if boot_sim_with_timeout "$UDID"; then
-        node scripts/safari-e2e.mjs \
-          --target="$TARGET" \
-          --suite="$SUITE" \
-          --media="$MEDIA" \
-          --dist=dist \
-          --webdriver=http://127.0.0.1:4723 \
-          --udid="$UDID" \
-          --device-name="$SIM_NAME" \
-          --platform-version="$SIM_VER" \
-          --screenshot-dir=test-results/safari || STATUS=$?
+        node scripts/safari-e2e.mjs "${E2E_ARGS[@]}" || STATUS=$?
       else
         STATUS=1
       fi
@@ -188,6 +284,9 @@ except subprocess.TimeoutExpired:
         FAILED="$STATUS"
         FAILED_TARGETS="$FAILED_TARGETS $TARGET"
         xcrun simctl io "$UDID" screenshot "test-results/safari/os-fallback-${TARGET}.png" || true
+      fi
+      if [[ "$MANAGED_THIS_TARGET" = "1" ]]; then
+        stop_target_appium
       fi
       xcrun simctl shutdown "$UDID" || true
     done
