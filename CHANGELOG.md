@@ -10,6 +10,14 @@ The suffix is dropped on the release that ships it (`1.12.0`).
 
 ## [Unreleased]
 
+### Changed & Fixed
+
+- **Mobile & Tablet WebUI, Codec & Memory Optimization (`platform.ts`, `browserProfile.ts`, `settings.ts`, `compressVideo.ts`, `convertMedia.ts`, `avifEncode.ts`, `compressImage.ts`, `gpu.ts`, `aiEngine.ts`, `Ocr.svelte`, `SignaturePad.svelte`, `PdfCanvasEditor.svelte`, `Navigation.svelte`, `SettingsDialog.svelte`, `ToolsDialog.svelte`)**:
+  - Fixed iPadOS desktop-UA and Android tablet classification in `classifyDeviceClass()` (`platform.ts`) and added tablet-tuned execution budgets in `tuneProfileForDeviceClass()` (`browserProfile.ts`) while preserving iOS WebKit's 4096 px / 16 MP canvas ceiling.
+  - Fixed first-run mobile/tablet `settings.ts` video preset seeding so WebCodecs-capable devices stay eligible for the Mediabunny hardware fast path (`"fast"`) while using `ffmpegFallbackPreset` (`"ultrafast"` on phones, with VP9/AV1 `-row-mt 1`) only when falling back to FFmpeg.wasm.
+  - Guarded WebGL2 `MAX_TEXTURE_SIZE` before uploading oversized phone photos (`gpu.ts`), aligned `aiEngine.ts` with `execProfile.aiBackendPreference` (skipping mobile WebGPU probes in `auto` mode), clamped OCR and MediaRecorder canvases via `clampCanvasDimensions()`, sped up mobile/binary-search AVIF WASM encoding (`speed: 8`), and released temporary handwriting/heuristic canvases cleanly.
+  - Upgraded WebUI for phones, tablets, and landscape viewports: added `viewport-fit=cover`, `100dvh` shell/editor heights, `16px` touch inputs/selects to eliminate iOS auto-zoom, `>= 40–44px` coarse-pointer touch targets, fine-pointer-gated hover & dialog search focus, non-clipping tablet tabbar scrolling, horizontal mobile thumbnail strip in `PdfCanvasEditor.svelte`, Pointer-Event DPR-scaled `SignaturePad.svelte` with responsive breakpoints, and Playwright tablet/landscape e2e coverage in `e2e/smoke.spec.ts`.
+
 ### Fixed
 
 - **macOS runner Safari E2E, SonarCloud shell hygiene & canvas reliability (`.github/workflows/safari.yml`, `scripts/ci-safari.sh`, `scripts/safari-e2e.mjs`, `scripts/safari/suites.mjs`, `src/lib/gpu.ts`, `src/lib/canvasEncode.ts`)**:
