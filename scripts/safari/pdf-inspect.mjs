@@ -125,9 +125,54 @@ function decodeStreamChunk(slice) {
   return appendHexDecodedChunks(candidates);
 }
 
+function extractObjStmStream(dict, slice) {
+  if (/\/Filter\b/.test(dict)) {
+    return tryDecompressDeflate(slice);
+  }
+  return slice.toString("latin1");
+}
+
+function unpackObjectStream(dict, slice, objects) {
+  const nMatch = dict.match(/\/N\s+(\d+)/);
+  const firstMatch = dict.match(/\/First\s+(\d+)/);
+  if (!nMatch || !firstMatch) return;
+  const n = Number(nMatch[1]);
+  const first = Number(firstMatch[1]);
+  if (!Number.isFinite(n) || !Number.isFinite(first) || n <= 0 || first <= 0) return;
+
+  const decoded = extractObjStmStream(dict, slice);
+  if (decoded === null || first > decoded.length) return;
+
+  const headerTokens = decoded.slice(0, first).trim().split(/\s+/);
+  if (headerTokens.length < n * 2) return;
+
+  const entries = [];
+  for (let i = 0; i < n; i++) {
+    const objNum = Number(headerTokens[i * 2]);
+    const relOff = Number(headerTokens[i * 2 + 1]);
+    if (!Number.isFinite(objNum) || !Number.isFinite(relOff) || relOff < 0) continue;
+    const absStart = first + relOff;
+    if (absStart >= decoded.length) continue;
+    entries.push({ objNum, absStart });
+  }
+  if (entries.length === 0) return;
+
+  entries.sort((a, b) => a.absStart - b.absStart);
+  for (let i = 0; i < entries.length; i++) {
+    const start = entries[i].absStart;
+    const end = i + 1 < entries.length ? entries[i + 1].absStart : decoded.length;
+    if (end <= start) continue;
+    objects.set(entries[i].objNum, {
+      dict: decoded.slice(start, end),
+      streamText: "",
+    });
+  }
+}
+
 function parsePdfObjects(bytes) {
   const raw = bytes.toString("latin1");
   const objects = new Map();
+  const objStreams = [];
   let pos = 0;
 
   while (pos < raw.length) {
@@ -146,6 +191,13 @@ function parsePdfObjects(bytes) {
     const foundStream = findNextStreamSlice(bytes, bodyStart, endObjIdx);
     const streamText = foundStream ? decodeStreamChunk(foundStream.slice) : "";
     objects.set(objNum, { dict: objRaw, streamText });
+    if (foundStream && /\/Type\s*\/ObjStm\b/.test(objRaw)) {
+      objStreams.push({ dict: objRaw, slice: foundStream.slice });
+    }
+  }
+
+  for (const stm of objStreams) {
+    unpackObjectStream(stm.dict, stm.slice, objects);
   }
   return objects;
 }
@@ -157,9 +209,10 @@ export function extractPdfPageTexts(bytes) {
 
   // Locate Root catalog -> Pages root object number, or fall back to first /Type /Pages object
   let pagesRootId = null;
-  const rootMatch = raw.match(/\/Root\s+(\d+)\s+\d+\s+R/);
-  if (rootMatch) {
-    const catalog = objects.get(Number(rootMatch[1]));
+  const rootMatches = Array.from(raw.matchAll(/\/Root\s+(\d+)\s+\d+\s+R/g));
+  const lastRoot = rootMatches.length > 0 ? rootMatches[rootMatches.length - 1] : null;
+  if (lastRoot) {
+    const catalog = objects.get(Number(lastRoot[1]));
     const pagesMatch = catalog?.dict.match(/\/Pages\s+(\d+)\s+\d+\s+R/);
     if (pagesMatch) pagesRootId = Number(pagesMatch[1]);
   }
