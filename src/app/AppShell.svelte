@@ -27,7 +27,6 @@
   const lazyVault = () => import("../routes/Vault.svelte");
 
   let activeRoute = $state("");
-  let routeRetryNonce = $state(0);
   let toolsOpen = $state(false);
   let settingsOpen = $state(false);
   let settingsReturnFocusEl = $state<HTMLElement | null>(null);
@@ -63,7 +62,6 @@
   }
 
   const activeLazyPromise = $derived.by(() => {
-    void routeRetryNonce;
     // Keep explicit route checks legible for static route-exposure assertions
     const loader =
       activeRoute === "tools/archives"
@@ -121,16 +119,16 @@
             <button
               type="button"
               class="cz-btn cz-btn-primary cz-btn-sm cz-btn-pill"
-              onclick={() => (routeRetryNonce += 1)}
+              onclick={() => window.location.reload()}
             >
               Retry
             </button>
             <button
               type="button"
               class="cz-btn cz-btn-ghost cz-btn-sm cz-btn-pill"
-              onclick={() => window.location.reload()}
+              onclick={() => navigate("")}
             >
-              Reload page
+              Go home
             </button>
           </div>
         </div>

@@ -15,9 +15,12 @@
   let selectedCategory = $state("all");
   let searchInputEl = $state<HTMLInputElement | undefined>(undefined);
   let dialogEl = $state<HTMLElement | undefined>(undefined);
+  let previousFocusEl: HTMLElement | null = null;
 
   $effect(() => {
     if (open) {
+      previousFocusEl =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
       void tick().then(() => {
         if (window.matchMedia?.("(pointer: fine)")?.matches) {
           searchInputEl?.focus();
@@ -25,6 +28,12 @@
           dialogEl?.focus?.();
         }
       });
+    } else if (previousFocusEl) {
+      const target = previousFocusEl;
+      previousFocusEl = null;
+      if (target.isConnected) {
+        void tick().then(() => target.focus?.());
+      }
     }
   });
 
