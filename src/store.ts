@@ -107,7 +107,7 @@ export interface VideoState {
   bitrate: number;
   targetSizeMB: number;
   codec: VideoCodec;
-  preset: "ultrafast" | "fast" | "medium" | "slow";
+  preset: "auto" | "ultrafast" | "fast" | "medium" | "slow";
   maxWidth: number;
   fps: number;
   tenBit: boolean;
@@ -126,7 +126,7 @@ export const videoStore = createStore<VideoState>({
   bitrate: 2000,
   targetSizeMB: 10,
   codec: engineDefaults.video.codec,
-  preset: engineDefaults.video.preset,
+  preset: engineDefaults.video.preset === "fast" ? "auto" : engineDefaults.video.preset,
   maxWidth: 0,
   fps: 0,
   tenBit: false,
@@ -250,33 +250,16 @@ export const pdfMarkdownStore = createStore<PdfMarkdownState>({
   editedMarkdown: "",
 });
 
-// ── Universal Staged File Store ───────────────────────────────
-export interface UniversalStagedItem {
-  file: File;
-  actionId?: string;
-  sourceHub?: string;
-  targetRoute?: string;
-}
-export const stagedUniversalFile = createStore<UniversalStagedItem | null>(null);
+import {
+  createStagedFileQueue,
+  type UniversalStagedItem,
+} from "./lib/stagedQueue";
+export type { UniversalStagedItem } from "./lib/stagedQueue";
 
-/**
- * Retrieve and consume the staged universal file (clears the store after reading).
- * If routePrefix is provided, returns and clears the item only when the staged target
- * matches the calling page's route.
- */
-export function consumeStagedUniversalFile(routePrefix?: string): UniversalStagedItem | null {
-  const item = stagedUniversalFile.get();
-  if (!item) return null;
-  if (routePrefix && item.targetRoute) {
-    const normTarget = item.targetRoute.replace(/^\//, "").split("?")[0];
-    const normPrefix = routePrefix.replace(/^\//, "").split("?")[0];
-    if (!normTarget.startsWith(normPrefix) && !normPrefix.startsWith(normTarget)) {
-      return null;
-    }
-  }
-  stagedUniversalFile.set(null);
-  return item;
-}
+// ── Universal Staged File Store ───────────────────────────────
+const { store: stagedUniversalFile, consume: consumeStagedUniversalFile } =
+  createStagedFileQueue(createStore<UniversalStagedItem | null>(null));
+export { stagedUniversalFile, consumeStagedUniversalFile };
 
 if (typeof window !== "undefined") {
   (window as unknown as { __CZ_STAGED_FILE__?: typeof stagedUniversalFile }).__CZ_STAGED_FILE__ = stagedUniversalFile;
@@ -398,7 +381,7 @@ export function syncEngineSettingsToStores(): void {
     ...s,
     crfQuality: current.video.crfQuality,
     codec: current.video.codec,
-    preset: current.video.preset,
+    preset: current.video.preset === "fast" ? "auto" : current.video.preset,
   }));
   pdfStore.update((s) => ({
     ...s,

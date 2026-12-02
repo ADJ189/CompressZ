@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import FileDropzone from "../components/FileDropzone.svelte";
   import FileQueue from "../components/FileQueue.svelte";
-  import { pdfStore, type PdfState, consumeStagedUniversalFile, currentRoute } from "../store";
+  import { pdfStore, type PdfState, consumeStagedUniversalFile, currentRoute, stagedUniversalFile } from "../store";
   import { compressPdf } from "../lib/compressPdf";
   import { pdfOptions } from "../lib/options";
   import { runScheduled } from "../lib/resourceManager";
@@ -52,12 +52,20 @@ import { entryError } from "../lib/engineError";
   });
 
   $effect(() => {
-    const unsub = currentRoute.subscribe((r) => {
+    const unsubRoute = currentRoute.subscribe((r) => {
       if (r === "compress/pdf") {
         applyStagedFile();
       }
     });
-    return unsub;
+    const unsubStaged = stagedUniversalFile.subscribe((item) => {
+      if (item && currentRoute.get() === "compress/pdf") {
+        applyStagedFile();
+      }
+    });
+    return () => {
+      unsubRoute();
+      unsubStaged();
+    };
   });
 
   async function compressSingle(entry: FileEntry, notify = true): Promise<boolean> {

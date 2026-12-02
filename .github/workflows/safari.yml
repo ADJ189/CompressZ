@@ -1,0 +1,368 @@
+name: Safari (macOS & iOS)
+
+on:
+  workflow_dispatch:
+    inputs:
+      targets:
+        description: "Safari targets to run"
+        required: true
+        default: "all"
+        type: choice
+        options:
+          - all
+          - desktop
+          - mobile
+          - tablet
+      suite:
+        description: "Test suite scope"
+        required: true
+        default: "full"
+        type: choice
+        options:
+          - full
+          - quick
+      include_media:
+        description: "Run heavy 30 MB FFmpeg.wasm audio/GIF media tests"
+        required: true
+        default: false
+        type: boolean
+      runner:
+        description: "macOS GitHub runner image"
+        required: true
+        default: "macos-15"
+        type: choice
+        options:
+          - macos-15
+          - macos-latest
+          - macos-26
+          - macos-15-intel
+  push:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: >-
+    ${{ (github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && (
+        contains(github.event.head_commit.message, '[safari]') ||
+        contains(github.event.head_commit.message, '[run-safari]') ||
+        contains(github.event.head_commit.message, '[safari-desktop]') ||
+        contains(github.event.head_commit.message, '[safari-mobile]') ||
+        contains(github.event.head_commit.message, '[safari-tablet]') ||
+        contains(github.event.head_commit.message, '[safari-quick]') ||
+        contains(github.event.head_commit.message, '[safari-media]') ||
+        contains(github.event.head_commit.message, '[safari-latest]') ||
+        contains(github.event.head_commit.message, '[safari-intel]') ||
+        contains(toJSON(github.event.commits.*.message), '[safari]') ||
+        contains(toJSON(github.event.commits.*.message), '[run-safari]') ||
+        contains(toJSON(github.event.commits.*.message), '[safari-desktop]') ||
+        contains(toJSON(github.event.commits.*.message), '[safari-mobile]') ||
+        contains(toJSON(github.event.commits.*.message), '[safari-tablet]') ||
+        contains(toJSON(github.event.commits.*.message), '[safari-quick]') ||
+        contains(toJSON(github.event.commits.*.message), '[safari-media]') ||
+        contains(toJSON(github.event.commits.*.message), '[safari-latest]') ||
+        contains(toJSON(github.event.commits.*.message), '[safari-intel]')
+      ))
+    ) && format('safari-{0}', github.ref) || format('safari-{0}-skip-{1}', github.ref, github.run_id) }}
+  cancel-in-progress: true
+
+jobs:
+  # Build static dist/ once on cheap Ubuntu (1x cost) instead of running npm ci + Vite on macOS (10x cost).
+  build-dist:
+    name: Build dist bundle
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && (
+        contains(github.event.head_commit.message, '[safari]') ||
+        contains(github.event.head_commit.message, '[run-safari]') ||
+        contains(github.event.head_commit.message, '[safari-desktop]') ||
+        contains(github.event.head_commit.message, '[safari-mobile]') ||
+        contains(github.event.head_commit.message, '[safari-tablet]') ||
+        contains(github.event.head_commit.message, '[safari-quick]') ||
+        contains(github.event.head_commit.message, '[safari-media]') ||
+        contains(github.event.head_commit.message, '[safari-latest]') ||
+        contains(github.event.head_commit.message, '[safari-intel]') ||
+        contains(toJSON(github.event.commits.*.message), '[safari]') ||
+        contains(toJSON(github.event.commits.*.message), '[run-safari]') ||
+        contains(toJSON(github.event.commits.*.message), '[safari-desktop]') ||
+        contains(toJSON(github.event.commits.*.message), '[safari-mobile]') ||
+        contains(toJSON(github.event.commits.*.message), '[safari-tablet]') ||
+        contains(toJSON(github.event.commits.*.message), '[safari-quick]') ||
+        contains(toJSON(github.event.commits.*.message), '[safari-media]') ||
+        contains(toJSON(github.event.commits.*.message), '[safari-latest]') ||
+        contains(toJSON(github.event.commits.*.message), '[safari-intel]')
+      ))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      macos_runner: ${{ steps.runner.outputs.macos_runner }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Resolve macOS runner
+        id: runner
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_RUNNER: ${{ inputs.runner || '' }}
+          HEAD_MSG: ${{ github.event.head_commit.message || '' }}
+          COMMITS_JSON: ${{ toJSON(github.event.commits.*.message) }}
+        run: |
+          RUNNER="macos-15"
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_RUNNER" ]; then
+            RUNNER="$INPUT_RUNNER"
+          else
+            ALL_MSGS=$(printf '%s\n%s' "$HEAD_MSG" "$COMMITS_JSON" | tr '[:upper:]' '[:lower:]')
+            if echo "$ALL_MSGS" | grep -qF '[safari-intel]'; then
+              RUNNER="macos-15-intel"
+            elif echo "$ALL_MSGS" | grep -qF '[safari-latest]'; then
+              RUNNER="macos-latest"
+            fi
+          fi
+          echo "macos_runner=$RUNNER" >> "$GITHUB_OUTPUT"
+          echo "Selected macOS runner: $RUNNER"
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Build
+        run: npm run build
+
+      - name: Upload built dist
+        uses: actions/upload-artifact@v7
+        with:
+          name: safari-dist
+          path: dist/
+          retention-days: 1
+
+  # Run all requested Safari targets sequentially on a single macOS VM to avoid 2x macOS queue contention.
+  safari-macos:
+    name: Real Safari (${{ needs.build-dist.outputs.macos_runner || 'macos-15' }} · Desktop & Simulators)
+    needs: build-dist
+    if: >-
+      !cancelled() &&
+      needs.build-dist.result == 'success'
+    runs-on: ${{ needs.build-dist.outputs.macos_runner || 'macos-15' }}
+    timeout-minutes: 35
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Download built dist
+        uses: actions/download-artifact@v8
+        with:
+          name: safari-dist
+          path: dist
+
+      - name: Resolve test scope
+        id: scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TARGETS: ${{ inputs.targets || '' }}
+          INPUT_SUITE: ${{ inputs.suite || '' }}
+          INPUT_MEDIA: ${{ inputs.include_media || '' }}
+          HEAD_MSG: ${{ github.event.head_commit.message || '' }}
+          COMMITS_JSON: ${{ toJSON(github.event.commits.*.message) }}
+        run: bash scripts/ci-safari.sh scope
+
+      - name: Enable & start safaridriver
+        if: steps.scope.outputs.run_desktop == 'true'
+        run: |
+          # Safari on a hosted macOS VM can allocate a 2D-canvas ImageBuffer that
+          # cannot be read back or encoded: getImageData throws InvalidStateError,
+          # toDataURL returns "data:,", toBlob yields null. Write the WebKit
+          # preferences across Safari's domain, sandboxed container plist,
+          # NSGlobalDomain, and system GlobalPreferences, then flush cfprefsd.
+          SAFARI_CONTAINER_PLIST="$HOME/Library/Containers/com.apple.Safari/Data/Library/Preferences/com.apple.Safari"
+          for domain in com.apple.Safari "$SAFARI_CONTAINER_PLIST"; do
+            if [ "$domain" = "$SAFARI_CONTAINER_PLIST" ]; then
+              mkdir -p "$(dirname "$domain")" 2>/dev/null || true
+            fi
+            defaults write "$domain" IncludeDevelopMenu -bool true 2>/dev/null || true
+            defaults write "$domain" WebKitDeveloperExtrasEnabledPreferenceKey -bool true 2>/dev/null || true
+            defaults write "$domain" WebKitPreferences.developerExtrasEnabled -bool true 2>/dev/null || true
+            defaults write "$domain" WebKitExperimentalUseGPUProcessForCanvasRenderingEnabled -bool false 2>/dev/null || true
+            defaults write "$domain" WebKitUseGPUProcessForCanvasRenderingEnabled -bool false 2>/dev/null || true
+            defaults write "$domain" WebKitPreferences.useGPUProcessForCanvasRenderingEnabled -bool false 2>/dev/null || true
+            defaults write "$domain" WebKitExperimentalUseGPUProcessForDOMRenderingEnabled -bool false 2>/dev/null || true
+          done
+          defaults write -g WebKitExperimentalUseGPUProcessForCanvasRenderingEnabled -bool false 2>/dev/null || true
+          defaults write -g WebKitUseGPUProcessForCanvasRenderingEnabled -bool false 2>/dev/null || true
+          sudo defaults write /Library/Preferences/.GlobalPreferences.plist WebKitExperimentalUseGPUProcessForCanvasRenderingEnabled -bool false 2>/dev/null || true
+          sudo defaults write /Library/Preferences/.GlobalPreferences.plist WebKitUseGPUProcessForCanvasRenderingEnabled -bool false 2>/dev/null || true
+          killall Safari 2>/dev/null || true
+          killall cfprefsd 2>/dev/null || true
+          caffeinate -u -t 2 2>/dev/null || true
+          sudo safaridriver --enable
+          safaridriver --version
+          nohup safaridriver --port 4444 > safaridriver.log 2>&1 < /dev/null &
+          echo "SAFARIDRIVER_PID=$!" >> "$GITHUB_ENV"
+
+      - name: Run Desktop Safari tests
+        id: desktop-test
+        if: steps.scope.outputs.run_desktop == 'true'
+        continue-on-error: true
+        env:
+          SAFARI_ALLOW_VM_CANVAS_SKIP: "1"
+        run: |
+          node scripts/safari-e2e.mjs \
+            --target=desktop \
+            --suite="${{ steps.scope.outputs.suite }}" \
+            --media="${{ steps.scope.outputs.media }}" \
+            --dist=dist \
+            --webdriver=http://127.0.0.1:4444 \
+            --screenshot-dir=test-results/safari \
+            --allow-vm-canvas-skip
+
+      - name: Print safaridriver log on failure
+        if: steps.desktop-test.outcome == 'failure'
+        run: |
+          if [ -f safaridriver.log ]; then
+            echo "=== safaridriver.log (tail) ==="
+            tail -n 80 safaridriver.log || true
+          fi
+
+      - name: Stop safaridriver
+        if: always() && steps.scope.outputs.run_desktop == 'true'
+        run: |
+          if [ -n "${SAFARIDRIVER_PID:-}" ]; then
+            kill "$SAFARIDRIVER_PID" 2>/dev/null || true
+          fi
+
+      - name: Ensure active Xcode & detect version
+        id: xcode
+        if: (!cancelled()) && steps.scope.outputs.run_simulator == 'true'
+        run: bash scripts/ci-safari.sh xcode
+
+      - name: Cache Appium & XCUITest driver
+        uses: actions/cache@v6
+        id: appium-cache
+        if: (!cancelled()) && steps.scope.outputs.run_simulator == 'true'
+        with:
+          path: |
+            ~/.appium-ci
+            ~/.appium
+            ~/.cache/compressz-prebuilt-wda
+            ~/.cache/compressz-wda-derived-data
+          key: appium-xcuitest-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('.github/appium/package-lock.json', '.github/workflows/safari.yml') }}
+
+      - name: Install Appium & XCUITest (ephemeral)
+        if: (!cancelled()) && steps.scope.outputs.run_simulator == 'true' && steps.appium-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$HOME/.appium-ci"
+          cp .github/appium/package.json .github/appium/package-lock.json "$HOME/.appium-ci/"
+          npm ci --prefix "$HOME/.appium-ci" --ignore-scripts
+          APPIUM_HOME="$HOME/.appium" "$HOME/.appium-ci/node_modules/.bin/appium" driver install xcuitest@13.8.5
+
+      - name: Prepare prebuilt WebDriverAgent (WDA)
+        if: (!cancelled()) && steps.scope.outputs.run_simulator == 'true'
+        run: |
+          rm -rf "$HOME/Library/Developer/Xcode/DerivedData/WebDriverAgent-"*
+          xcrun simctl list > /dev/null
+          APPIUM_BIN="$HOME/.appium-ci/node_modules/.bin/appium"
+          WDA_CACHE_DIR="$HOME/.cache/compressz-prebuilt-wda"
+          WDA_DERIVED_DIR="$HOME/.cache/compressz-wda-derived-data"
+
+          find_wda_app() {
+            local dir="$1"
+            [ -d "$dir" ] || return 0
+            find "$dir" -maxdepth 4 -name "WebDriverAgentRunner-Runner.app" -type d | head -n 1 || true
+          }
+
+          PREBUILT_WDA=$(find_wda_app "$WDA_CACHE_DIR")
+          if [ -z "$PREBUILT_WDA" ]; then
+            PREBUILT_WDA=$(find_wda_app "$WDA_DERIVED_DIR/Build/Products")
+          fi
+
+          if [ -z "$PREBUILT_WDA" ]; then
+            echo "Downloading prebuilt simulator WDA..."
+            rm -rf "$WDA_CACHE_DIR"
+            mkdir -p "$(dirname "$WDA_CACHE_DIR")"
+            if APPIUM_HOME="$HOME/.appium" "$APPIUM_BIN" driver run xcuitest download-wda -- \
+              --platform=ios --kind=sim --outdir="$WDA_CACHE_DIR"; then
+              PREBUILT_WDA=$(find_wda_app "$WDA_CACHE_DIR")
+            else
+              rm -rf "$WDA_CACHE_DIR"
+            fi
+          fi
+
+          if [ -z "$PREBUILT_WDA" ]; then
+            echo "Prebuilt download unavailable; building WDA once for iOS Simulator..."
+            rm -rf "$WDA_DERIVED_DIR"
+            WDA_PROJ="$HOME/.appium/node_modules/appium-xcuitest-driver/node_modules/appium-webdriveragent/WebDriverAgent.xcodeproj"
+            if xcodebuild build-for-testing \
+              -project "$WDA_PROJ" \
+              -scheme WebDriverAgentRunner \
+              -destination "generic/platform=iOS Simulator" \
+              -derivedDataPath "$WDA_DERIVED_DIR" \
+              COMPILER_INDEX_STORE_ENABLE=NO \
+              GCC_TREAT_WARNINGS_AS_ERRORS=0; then
+              PREBUILT_WDA=$(find_wda_app "$WDA_DERIVED_DIR/Build/Products")
+            else
+              rm -rf "$WDA_DERIVED_DIR"
+            fi
+          fi
+
+          if [ -n "$PREBUILT_WDA" ]; then
+            echo "Prepared prebuilt WDA: $PREBUILT_WDA"
+            echo "PREBUILT_WDA_PATH=$PREBUILT_WDA" >> "$GITHUB_ENV"
+          else
+            echo "::warning::Could not prepare prebuilt WDA; Appium will build WDA at session start."
+          fi
+          echo "APPIUM_BIN=$APPIUM_BIN" >> "$GITHUB_ENV"
+          echo "APPIUM_HOME=$HOME/.appium" >> "$GITHUB_ENV"
+
+      - name: Run iPhone & iPad Simulator Safari tests
+        id: simulator-test
+        if: (!cancelled()) && steps.scope.outputs.run_simulator == 'true'
+        continue-on-error: true
+        env:
+          SUITE: ${{ steps.scope.outputs.suite }}
+          MEDIA: ${{ steps.scope.outputs.media }}
+          TARGETS: ${{ steps.scope.outputs.sim_targets }}
+          APPIUM_MANAGED: "1"
+          SAFARI_SIM_HEADLESS: "1"
+        run: bash scripts/ci-safari.sh simulators
+
+      - name: Cleanup stray Appium processes
+        if: always() && steps.scope.outputs.run_simulator == 'true'
+        run: |
+          APPIUM_PIDS=$(lsof -ti :4723 2>/dev/null || true)
+          if [ -n "$APPIUM_PIDS" ]; then
+            kill -9 $APPIUM_PIDS 2>/dev/null || true
+          fi
+          WDA_PIDS=$(lsof -ti :8100 2>/dev/null || true)
+          if [ -n "$WDA_PIDS" ]; then
+            kill -9 $WDA_PIDS 2>/dev/null || true
+          fi
+
+      - name: Upload Safari artifacts
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: safari-results
+          path: |
+            test-results/safari/
+            safaridriver.log
+            appium.log
+          retention-days: 7
+
+      - name: Enforce Safari suite results
+        if: (!cancelled())
+        run: |
+          if [ "${{ steps.desktop-test.outcome }}" = "failure" ] || [ "${{ steps.simulator-test.outcome }}" = "failure" ]; then
+            echo "Safari test failure detected (desktop=${{ steps.desktop-test.outcome }}, simulator=${{ steps.simulator-test.outcome }})"
+            exit 1
+          fi

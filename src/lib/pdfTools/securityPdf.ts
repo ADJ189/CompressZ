@@ -82,7 +82,10 @@ export function buildQpdfEncryptionArgs(
   const userPass = options.userPassword || "";
   let ownerPass = options.ownerPassword;
   if (!ownerPass) {
-    ownerPass = userPass ? generateSecureOwnerPassword() : "owner";
+    if (!userPass) {
+      throw new Error("Please specify at least a user password or owner password.");
+    }
+    ownerPass = generateSecureOwnerPassword();
   }
   
   // Default to 256-bit AES (PDF 2.0 V=5, R=6)

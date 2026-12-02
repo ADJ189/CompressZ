@@ -25,4 +25,28 @@ Deno.test("settings: resolveExecutionProfile honors resourceMode overrides", () 
   const maxProfile = resolveExecutionProfile(s);
   assertEquals(maxProfile.maxConcurrentImages, 3);
   assertEquals(maxProfile.maxDecodedImageDimension, 0);
+  assertEquals(maxProfile.ffmpegFallbackPreset, "fast");
+
+  // Phone profiles keep video.preset = "fast" (WebCodecs-eligible) while
+  // routing FFmpeg fallbacks to "ultrafast".
+  const phoneProfile = resolveExecutionProfile(defaultSettings(), {
+    deviceClass: "mobile",
+    os: "Android",
+    engine: "Blink",
+    cores: 4,
+    memoryGB: 4,
+    touch: true,
+    gpuRenderer: null,
+    webgl2: true,
+    webgpu: false,
+    offscreenCanvas: true,
+    webCodecs: true,
+    crossOriginIsolated: false,
+    connection: "4g",
+    saveData: false,
+    reducedMotion: false,
+    tier: "balanced",
+  });
+  assertEquals(phoneProfile.videoPreset, "fast");
+  assertEquals(phoneProfile.ffmpegFallbackPreset, "ultrafast");
 });

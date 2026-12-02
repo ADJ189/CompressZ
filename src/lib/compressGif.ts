@@ -35,6 +35,13 @@ async function runCompressGif(
 
     try {
       if (options.gifToVideo) {
+        const videoFilters: string[] = [];
+        if (options.fps) videoFilters.push(`fps=${options.fps}`);
+        if (options.maxWidth) {
+          videoFilters.push(`scale='trunc(min(${options.maxWidth},iw)/2)*2':-2:flags=lanczos`);
+        } else {
+          videoFilters.push("scale=trunc(iw/2)*2:trunc(ih/2)*2");
+        }
         await ffExec(
           ff,
           [
@@ -47,7 +54,7 @@ async function runCompressGif(
             "-crf",
             "33",
             "-vf",
-            "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+            videoFilters.join(","),
             "-an",
             "-loop",
             "0",

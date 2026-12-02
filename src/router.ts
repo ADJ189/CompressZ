@@ -77,8 +77,14 @@ export function init() {
       e.altKey
     )
       return;
-    const href = (el as HTMLAnchorElement).href;
-    if (href && new URL(href, location.href).origin !== location.origin) return;
+    const href = (el as HTMLAnchorElement).getAttribute("href");
+    if (href) {
+      try {
+        if (new URL(href, location.href).origin !== location.origin) return;
+      } catch {
+        return;
+      }
+    }
     e.preventDefault();
     navigate(el.dataset.nav ?? "");
   });

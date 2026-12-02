@@ -22,7 +22,7 @@
   <section class="cz-content-section">
     <h2 class="cz-content-heading">CompressZ & CompressF</h2>
     <p>
-      CompressZ is a fork of <a href="https://github.com/ADJ189/CompressF" target="_blank" rel="noopener">CompressF</a>,
+      CompressZ is a fork of <a href="https://github.com/ADJ189/CompressF" target="_blank" rel="noopener noreferrer">CompressF</a>,
       ADJ's browser-native compression tool. CompressF is maintained as a format-focused sister site,
       while CompressZ provides a comprehensive local workbench: Svelte 5 reactive interface, high-fidelity
       PDF to Markdown extraction, dual-mode OCR (printed and English handwriting), WebCodecs + Mediabunny
@@ -65,7 +65,7 @@
     <p>
       CompressZ is built upon open-source foundations including PDF.js, pdf-lib, FFmpeg.wasm,
       Mediabunny, Tesseract.js, PaddleOCR, Transformers.js, and Svelte. Full licenses and
-      attributions are recorded in <a href="https://github.com/ADJ189/compressz/blob/main/CREDITS.md" target="_blank" rel="noopener">CREDITS.md</a>.
+      attributions are recorded in <a href="https://github.com/ADJ189/compressz/blob/main/CREDITS.md" target="_blank" rel="noopener noreferrer">CREDITS.md</a>.
     </p>
   </section>
 </div>

@@ -153,9 +153,14 @@ function encodeInWorker(
 export async function encodeAvifWasm(
   imageData: ImageData,
   qualityUnit: number,
+  options?: { speed?: number },
 ): Promise<Blob> {
   const cqLevel = avifCqLevelFromUnit(qualityUnit);
-  const speed = 6;
+  const rawSpeed = options?.speed;
+  const speed =
+    typeof rawSpeed === "number" && Number.isFinite(rawSpeed)
+      ? Math.max(0, Math.min(10, Math.round(rawSpeed)))
+      : AVIF_DEFAULT_OPTIONS.speed;
 
   if (_encoderOverrideForTesting) {
     const buffer = await _encoderOverrideForTesting(imageData, { cqLevel, speed });

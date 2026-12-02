@@ -24,6 +24,8 @@ import { openPdfDocument } from "./pdfLibs";
 import { runPrintedOcr, type OcrLanguage } from "./ocrEngines";
 import { runHandwritingOcr } from "./ocrHandwriting";
 import { writeZip, type ZipEntryIn } from "./zip";
+import { clampCanvasDimensions } from "./browserProfile";
+import { resolveExecutionProfile } from "./settings";
 
 export type PdfMarkdownProfile = "auto" | "printed" | "handwriting" | "mixed";
 export type ExportMode = "standalone-md" | "bundle-zip";
@@ -111,12 +113,7 @@ export async function computeSha256(bytes: Uint8Array): Promise<string> {
     const hashArr = Array.from(new Uint8Array(hashBuf));
     return hashArr.map((b) => b.toString(16).padStart(2, "0")).join("");
   }
-  // Simple fallback for environments without crypto.subtle
-  let hash = 0;
-  for (let i = 0; i < bytes.length; i++) {
-    hash = (hash * 31 + bytes[i]) >>> 0;
-  }
-  return hash.toString(16).padStart(64, "0");
+  return "unavailable";
 }
 
 interface RawTextItem {
@@ -692,14 +689,23 @@ export async function convertPdfToMarkdown(
         let pageEngine: "native" | "tesseract" | "trocr" = "native";
         let pageConfidence = 100;
 
-        // Render page canvas for visuals or OCR
-        if (!isNative || includeVisuals) {
+        // Render page canvas only when OCR needs pixels or when exporting a visual bundle
+        const emitVisualAssets = includeVisuals && exportMode === "bundle-zip";
+        if (!isNative || emitVisualAssets) {
+          const browserProfile = resolveExecutionProfile().browserProfile;
+          const safeDims = clampCanvasDimensions(viewport.width, viewport.height, browserProfile);
+          const widthRatio = viewport.width > 0 ? safeDims.width / viewport.width : 1;
+          const heightRatio = viewport.height > 0 ? safeDims.height / viewport.height : 1;
+          const renderScale = safeDims.clamped
+            ? (dpi / 72) * Math.min(widthRatio, heightRatio)
+            : dpi / 72;
+          const clampedViewport = safeDims.clamped ? page.getViewport({ scale: renderScale }) : viewport;
           pageCanvas = document.createElement("canvas");
-          pageCanvas.width = viewport.width;
-          pageCanvas.height = viewport.height;
+          pageCanvas.width = Math.round(clampedViewport.width);
+          pageCanvas.height = Math.round(clampedViewport.height);
           const ctx = pageCanvas.getContext("2d");
           if (ctx) {
-            await page.render({ canvasContext: ctx, viewport }).promise;
+            await page.render({ canvasContext: ctx, viewport: clampedViewport }).promise;
           }
         }
 
@@ -749,7 +755,7 @@ export async function convertPdfToMarkdown(
         }
 
         // Store visual preview
-        if (pageCanvas && includeVisuals) {
+        if (pageCanvas && emitVisualAssets) {
           const previewPngPath = `assets/pages/page-${String(pageNum).padStart(4, "0")}.png`;
           const blob = await new Promise<Blob | null>((res) => pageCanvas!.toBlob(res, "image/png"));
           if (blob) {
