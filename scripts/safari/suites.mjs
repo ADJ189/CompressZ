@@ -713,12 +713,24 @@ async function runCoreToolsSuite(ctx) {
   } else {
     // 1. Images: WebP compression (or honest JPEG fallback if runner lacks WebP canvas encode) + byte verification
     const needsJpegFallback = ctx.capabilities?.webpCanvasEncode === false;
+    let wasmJpegAvailable = true;
     if (needsJpegFallback && ctx.jpegEncodeBroken) {
+      wasmJpegAvailable = await wd.executeAsync(async () => {
+        try {
+          const mod = await import("https://esm.sh/@jsquash/jpeg@1.6.0");
+          return typeof mod?.encode === "function";
+        } catch {
+          return false;
+        }
+      });
+    }
+
+    if (needsJpegFallback && ctx.jpegEncodeBroken && !wasmJpegAvailable) {
       if (ctx.allowVmCanvasSkip && ctx.target === "desktop") {
-        skipCanvasCheck(ctx, "Images JPEG fallback compression (jpegToBlob=false)");
+        skipCanvasCheck(ctx, "Images JPEG fallback compression (jpegToBlob=false, WASM JPEG unavailable)");
       } else {
         throw new Error(
-          "Safari lacks both WebP canvas encode and JPEG toBlob (jpegToBlob=false); image compression cannot produce a native fallback file in this session",
+          "Safari lacks WebP canvas encode, JPEG toBlob (jpegToBlob=false), and WASM JPEG fallback; image compression cannot produce a fallback file in this session",
         );
       }
     } else {
@@ -738,9 +750,9 @@ async function runCoreToolsSuite(ctx) {
     }
 
     // 2. Batch ZIP (4 images) + toast throttling
-    if (needsJpegFallback && ctx.jpegEncodeBroken) {
+    if (needsJpegFallback && ctx.jpegEncodeBroken && !wasmJpegAvailable) {
       if (ctx.allowVmCanvasSkip && ctx.target === "desktop") {
-        skipCanvasCheck(ctx, "Images batch ZIP (4 files, jpegToBlob=false)");
+        skipCanvasCheck(ctx, "Images batch ZIP (4 files, jpegToBlob=false, WASM JPEG unavailable)");
       }
     } else {
       await wd.goto(`${baseUrl}/compress/images`);
