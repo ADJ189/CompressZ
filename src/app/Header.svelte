@@ -172,23 +172,24 @@
   }
   @media (max-width: 680px) {
     .cz-header {
-      padding: 0 0.75rem;
+      padding: 0 max(0.75rem, env(safe-area-inset-right, 0px)) 0 max(0.75rem, env(safe-area-inset-left, 0px));
     }
     .cz-hdr-upload :global(.cz-universal-label),
     .cz-hdr-upload :global(.cz-universal-hint) {
       display: none;
     }
     .cz-hdr-upload :global(.cz-universal-upload-btn) {
-      width: 38px;
-      height: 38px;
-      min-height: 38px;
+      width: 42px;
+      height: 42px;
+      min-height: 42px;
       padding: 0;
       justify-content: center;
       border-radius: var(--r-sm);
     }
     .cz-hdr-btn {
-      width: 38px;
-      height: 38px;
+      width: 42px;
+      height: 42px;
+      -webkit-tap-highlight-color: transparent;
     }
     .cz-hdr-github {
       display: none;

@@ -39,7 +39,7 @@
 
   onMount(() => {
     if (rootEl) {
-      mountWorkbench(rootEl);
+      return mountWorkbench(rootEl);
     }
   });
 
@@ -300,10 +300,6 @@
 </script>
 
 <div class="home-wrap page-enter cz-workbench" bind:this={rootEl}>
-  <!-- Progressive-enhancement queue and settings links -->
-  <div class="cz-wb-panel__head cz-wb-quick-settings">
-    <button type="button" data-nav="settings" onclick={(e) => handleNav("settings", e)}>Settings</button>
-  </div>
   <div id="wb-queue" style="display: none;">Idle — nothing is being processed</div>
 
   <div class="home-hero">
@@ -513,6 +509,11 @@
       </a>
     </div>
   </div>
+
+  <!-- Progressive-enhancement settings quick link -->
+  <div class="cz-wb-panel__head cz-wb-quick-settings">
+    <button type="button" data-nav="settings" onclick={(e) => handleNav("settings", e)}>Settings</button>
+  </div>
 </div>
 
 <style>
@@ -548,15 +549,22 @@
     color: #fff;
   }
   .cz-wb-quick-settings {
-    position: fixed;
-    bottom: 8px;
-    right: 8px;
-    z-index: 10;
-    opacity: 0.05;
+    display: flex;
+    justify-content: flex-end;
+    margin: -1.5rem 0 0;
   }
-  @media (max-width: 768px) {
-    .cz-wb-quick-settings {
-      bottom: calc(68px + env(safe-area-inset-bottom, 0px));
-    }
+  .cz-wb-quick-settings button {
+    background: transparent;
+    border: none;
+    padding: 0.25rem 0.5rem;
+    font-size: 0.78rem;
+    color: var(--text-3);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    cursor: pointer;
+  }
+  .cz-wb-quick-settings button:hover,
+  .cz-wb-quick-settings button:focus-visible {
+    color: var(--accent);
   }
 </style>

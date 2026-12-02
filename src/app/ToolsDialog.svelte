@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from "svelte";
   import { navigate } from "../router";
   import UniversalUpload from "../components/UniversalUpload.svelte";
   import MacIcon from "../components/MacIcon.svelte";
@@ -12,6 +13,29 @@
 
   let searchQuery = $state("");
   let selectedCategory = $state("all");
+  let searchInputEl = $state<HTMLInputElement | undefined>(undefined);
+  let dialogEl = $state<HTMLElement | undefined>(undefined);
+  let previousFocusEl: HTMLElement | null = null;
+
+  $effect(() => {
+    if (open) {
+      previousFocusEl =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      void tick().then(() => {
+        if (window.matchMedia?.("(pointer: fine)")?.matches) {
+          searchInputEl?.focus();
+        } else {
+          dialogEl?.focus?.();
+        }
+      });
+    } else if (previousFocusEl) {
+      const target = previousFocusEl;
+      previousFocusEl = null;
+      if (target.isConnected) {
+        void tick().then(() => target.focus?.());
+      }
+    }
+  });
 
   interface ToolItem {
     route: string;
@@ -148,10 +172,12 @@
 {#if open}
   <div class="cz-dialog-backdrop" onclick={onClose} role="presentation"></div>
   <div
+    bind:this={dialogEl}
     class="cz-dialog"
     role="dialog"
     aria-modal="true"
     aria-labelledby="tools-dialog-title"
+    tabindex="-1"
   >
     <!-- macOS Native Sheet Window Header -->
     <div class="cz-dialog-header">
@@ -223,13 +249,13 @@
         <span class="cz-search-icon" aria-hidden="true">
           <MacIcon name="search" size={14} />
         </span>
-        <!-- svelte-ignore a11y_autofocus -->
         <input
+          bind:this={searchInputEl}
           type="search"
-          placeholder="Search tools... (⌘K)"
+          aria-label="Search tools"
+          placeholder="Search tools..."
           bind:value={searchQuery}
           class="cz-dialog-input"
-          autofocus
         />
         {#if searchQuery}
           <button
@@ -245,7 +271,7 @@
     </div>
 
     <!-- Tool Cards Body -->
-    <div class="cz-dialog-body" role="list">
+    <div class="cz-dialog-body">
       {#if filteredCategories.length === 0}
         <div class="cz-empty-state">
           <span class="cz-empty-icon">
@@ -777,10 +803,10 @@
       padding: 0.85rem 1rem;
     }
     .cz-mac-close-btn {
-      width: 36px;
-      height: 36px;
-      min-width: 36px;
-      min-height: 36px;
+      width: 42px;
+      height: 42px;
+      min-width: 42px;
+      min-height: 42px;
     }
     .cz-dialog-universal-upload :global(.cz-universal-pill-shortcut) {
       display: none;

@@ -78,13 +78,32 @@
     }
   });
 
+  function normalizeTargetRouteForConsumer(route: string): string {
+    const clean = route.replace(/^\/+/, "");
+    const [pathPart, queryPart] = clean.split("?");
+    let consumerPath = pathPart;
+    if (
+      pathPart === "pdf" ||
+      pathPart.startsWith("pdf/") ||
+      pathPart === "pdf-suite" ||
+      pathPart.startsWith("pdf-suite/")
+    ) {
+      consumerPath = "pdf";
+    } else if (pathPart === "archives") {
+      consumerPath = "tools/archives";
+    } else if (pathPart === "vault") {
+      consumerPath = "tools/vault";
+    }
+    return queryPart ? `${consumerPath}?${queryPart}` : consumerPath;
+  }
+
   function handleSelectAction(action: FileAction) {
     if (!file) return;
     stagedUniversalFile.set({
       file,
       actionId: action.id,
       sourceHub: action.hub,
-      targetRoute: action.route,
+      targetRoute: normalizeTargetRouteForConsumer(action.route),
     });
     onActionSelected?.(action);
     onClose();
@@ -98,7 +117,7 @@
       file,
       actionId: target.id,
       sourceHub: target.hub,
-      targetRoute: target.route,
+      targetRoute: normalizeTargetRouteForConsumer(target.route),
     });
     onActionSelected?.({
       id: target.id,

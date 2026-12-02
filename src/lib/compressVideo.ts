@@ -17,6 +17,7 @@ import {
 import { acquireWakeLock } from "./wakeLock";
 import { get2D } from "./gpu";
 import { resolveExecutionProfile } from "./settings";
+import { clampCanvasDimensions } from "./browserProfile";
 import { buildFfmpegScaleFilter, getVideoMeta, planVideoSize } from "./videoMeta";
 import { videoViaWebCodecs } from "./webcodecsVideo";
 
@@ -165,6 +166,14 @@ async function videoViaFFmpeg(
     !!(opts.targetSizeKB && opts.targetSizeKB > 0) || !!opts.videoBitrate;
   let targetBitrateK = 0;
 
+  const defaultAudioBitrateK = codec === "vp8" || codec === "vp9" ? 96 : 128;
+  const effectiveAudioBitrateK =
+    typeof opts.audioBitrate === "number" &&
+    Number.isFinite(opts.audioBitrate) &&
+    opts.audioBitrate > 0
+      ? Math.round(opts.audioBitrate)
+      : defaultAudioBitrateK;
+
   if (opts.targetSizeKB && opts.targetSizeKB > 0) {
     // FIX 1: use actual duration instead of hardcoded 60
     const dur = Math.max(1, meta.duration);
@@ -183,14 +192,13 @@ async function videoViaFFmpeg(
     // reserve for all of them, not just one. Only probe the source when we
     // actually need the count (passthrough doesn't need it either, since
     // its reservation is always 0).
-    const perTrackAudioK = codec === "vp8" || codec === "vp9" ? 96 : 128;
     const audioTrackCount = opts.audioPassthrough
       ? 0
       : await probeAudioTrackCount(ff, inN);
     const audioBitrateK =
       opts.audioPassthrough || audioTrackCount === 0
         ? 0
-        : perTrackAudioK * (audioTrackMode === "all" ? audioTrackCount : 1);
+        : effectiveAudioBitrateK * (audioTrackMode === "all" ? audioTrackCount : 1);
     const overheadK = Math.round(totalBitrateK * 0.02); // ~2% container/muxing overhead
     targetBitrateK = Math.max(32, totalBitrateK - audioBitrateK - overheadK);
   } else if (opts.videoBitrate) {
@@ -214,13 +222,25 @@ async function videoViaFFmpeg(
     else vArgs.push("-crf", String(crf));
   }
 
-  const preset = opts.videoPreset ?? "fast";
+  const execProfile = resolveExecutionProfile();
+  const preset = opts.videoPreset ?? execProfile.ffmpegFallbackPreset;
   if (codec === "h264" || codec === "h265") vArgs.push("-preset", preset);
-  else if (codec === "vp9")
+  else if (codec === "vp9") {
     vArgs.push(
       "-speed",
       preset === "slow" ? "1" : preset === "fast" ? "3" : preset === "ultrafast" ? "4" : "2",
+      "-row-mt",
+      "1",
     );
+    if (preset === "ultrafast") vArgs.push("-deadline", "realtime");
+  } else if (codec === "av1") {
+    vArgs.push(
+      "-cpu-used",
+      preset === "slow" ? "4" : preset === "medium" ? "5" : preset === "fast" ? "6" : "8",
+      "-row-mt",
+      "1",
+    );
+  }
 
   const scaleFilter = buildFfmpegScaleFilter(planned);
   if (scaleFilter) vArgs.push("-vf", scaleFilter);
@@ -280,12 +300,13 @@ async function videoViaFFmpeg(
     // (TrueHD, DTS, DTS-HD, etc.) intact while the video re-encodes.
     audioArgs.push("-c:a", "copy");
   } else {
+    const ab = `${effectiveAudioBitrateK}k`;
     // WebM (vp8/vp9) can only legally carry Opus/Vorbis audio — AAC in a
     // WebM container is invalid and can fail muxing or produce an
     // unplayable file. Only mp4/mkv containers get AAC.
     if (codec === "vp8" || codec === "vp9")
-      audioArgs.push("-c:a", "libopus", "-b:a", "96k");
-    else audioArgs.push("-c:a", "aac", "-b:a", "128k");
+      audioArgs.push("-c:a", "libopus", "-b:a", ab);
+    else audioArgs.push("-c:a", "aac", "-b:a", ab);
     if (opts.audioDownmixStereo) audioArgs.push("-ac", "2");
   }
 
@@ -363,17 +384,28 @@ async function videoViaMediaRecorder(
     : (opts.videoBitrate ?? 1_500_000);
 
   const size = planVideoSize(ow, oh, opts.maxWidth);
-  const w = size.width;
-  const h = size.height;
+  const execProfile = resolveExecutionProfile();
+  const profile = execProfile.browserProfile;
+  // Clamp MediaRecorder canvas to the browser's safe pixel ceiling (e.g. 4096 px /
+  // 16 MP on iOS WebKit) while keeping even dimensions for 4:2:0 encoders.
+  const safeSize = clampCanvasDimensions(size.width, size.height, profile);
+  const w = Math.max(2, Math.floor(safeSize.width / 2) * 2);
+  const h = Math.max(2, Math.floor(safeSize.height / 2) * 2);
 
   if (typeof MediaRecorder === "undefined") {
     throw new Error("MediaRecorder is not supported in this browser");
   }
-  const profile = resolveExecutionProfile().browserProfile;
+  const codecPreferredMimes: string[] =
+    opts.videoCodec === "vp8"
+      ? ["video/webm;codecs=vp8", "video/webm"]
+      : opts.videoCodec === "vp9"
+        ? ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"]
+        : ["video/mp4", "video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"];
+  const mimeCandidates = Array.from(
+    new Set([...codecPreferredMimes, ...profile.media.mediaRecorderMimeOrder, "video/mp4", "video/webm"]),
+  );
   const mimeType =
-    profile.media.mediaRecorderMimeOrder.find((t) =>
-      MediaRecorder.isTypeSupported(t),
-    ) ?? "video/webm";
+    mimeCandidates.find((t) => MediaRecorder.isTypeSupported(t)) ?? "video/webm";
 
   const url = URL.createObjectURL(file);
   let urlRevoked = false;
@@ -425,6 +457,7 @@ async function videoViaMediaRecorder(
   // FIX 2: merge canvas video stream with audio track from the video element
   let videoStream: MediaStream | null = null;
   let combinedStream: MediaStream | null = null;
+  let audioCaptureLost = false;
   let rec: MediaRecorder | null = null;
   let playbackTimer: any = null;
   const clearPlaybackTimer = () => {
@@ -445,6 +478,9 @@ async function videoViaMediaRecorder(
         captureStream?: () => MediaStream;
         mozCaptureStream?: () => MediaStream;
       };
+      const hasCaptureApi =
+        typeof streamable.captureStream === "function" ||
+        typeof streamable.mozCaptureStream === "function";
       const vidStream =
         streamable.captureStream?.() ??
         streamable.mozCaptureStream?.() ??
@@ -455,9 +491,11 @@ async function videoViaMediaRecorder(
           ...videoStream.getVideoTracks(),
           ...audioTracks,
         ]);
+      } else if (!hasCaptureApi) {
+        audioCaptureLost = true;
       }
     } catch {
-      /**/
+      audioCaptureLost = true;
     }
 
     let recorderError: Error | null = null;
@@ -579,11 +617,16 @@ async function videoViaMediaRecorder(
     rec.stop();
     await new Promise<void>((resolve, reject) => {
       if (!rec) return resolve();
+      const stopTimer = setTimeout(() => {
+        reject(new Error("MediaRecorder timed out waiting for stop event"));
+      }, 5_000);
       rec.onstop = () => {
+        clearTimeout(stopTimer);
         if (recorderError) reject(recorderError);
         else resolve();
       };
       rec.onerror = (e: any) => {
+        clearTimeout(stopTimer);
         reject(
           e?.error instanceof Error
             ? e.error
@@ -602,9 +645,13 @@ async function videoViaMediaRecorder(
     }
     try {
       vid.pause();
+      vid.removeAttribute("src");
+      vid.load();
     } catch {
       /**/
     }
+    canvas.width = 0;
+    canvas.height = 0;
     try {
       combinedStream?.getTracks()?.forEach((track) => track.stop());
       videoStream?.getTracks()?.forEach((track) => track.stop());
@@ -620,6 +667,16 @@ async function videoViaMediaRecorder(
 
   const blob = new Blob(chunks, { type: mimeType });
   onProgress?.(100);
+  const mrWarnings: EngineWarning[] = [];
+  if (audioCaptureLost) {
+    mrWarnings.push({
+      code: "mediarecorder-audio-unavailable",
+      engine: "video",
+      severity: "warn",
+      message:
+        "This browser does not support capturing audio during MediaRecorder fallback; output may be video-only.",
+    });
+  }
   return {
     blob,
     originalSize: file.size,
@@ -629,6 +686,7 @@ async function videoViaMediaRecorder(
     width: w,
     height: h,
     duration,
+    ...(mrWarnings.length > 0 ? { warnings: mrWarnings } : {}),
   };
 }
 

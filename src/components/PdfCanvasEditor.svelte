@@ -12,14 +12,21 @@
 
   interface Props {
     pdfBytes: Uint8Array;
+    initialTool?: Tool;
+    onRedactionAdded?: (region: RedactionRegion) => void;
     onExport: (modifiedBytes: Uint8Array) => void;
   }
 
-  let { pdfBytes, onExport }: Props = $props();
+  let { pdfBytes, initialTool = "select", onRedactionAdded, onExport }: Props = $props();
 
   type Tool = "select" | "text" | "ink" | "highlighter" | "stamp" | "redact";
 
   let activeTool = $state<Tool>("select");
+  $effect(() => {
+    activeTool = initialTool;
+  });
+  let isExporting = $state<boolean>(false);
+  let editorError = $state<string | null>(null);
   let currentPage = $state<number>(1);
   let totalPages = $state<number>(1);
   let zoomLevel = $state<number>(1.0);
@@ -75,7 +82,7 @@
     }
     const maxWidth = Math.max(80, canvasWidthPx - pad * 2);
     const popW = Math.min(idealW, maxWidth);
-    const popH = maxWidth < idealW ? 82 : 44;
+    const popH = maxWidth < idealW ? 90 : 48;
     const maxLeft = Math.max(pad, canvasWidthPx - popW - pad);
     const maxTop = Math.max(pad, canvasHeightPx - popH - pad);
     const left = rawLeft > maxLeft ? rawLeft - popW : rawLeft;
@@ -210,12 +217,54 @@
       const ann: Annotation = {
         id: `ann-${Date.now()}`,
         type: "redact",
-        x: x - 60,
-        y: y - 12,
+        x: Math.max(0, x - 60),
+        y: Math.max(0, y - 12),
         width: 120,
         height: 24,
       };
       addAnnotation(ann);
+      if (onRedactionAdded && pdfDocInstance) {
+        void (async () => {
+          try {
+            const pg = await pdfDocInstance.getPage(currentPage);
+            const vp = pg.getViewport({ scale: 1 });
+            let bbox: { x: number; y: number; width: number; height: number };
+            if (typeof vp.convertToPdfPoint === "function") {
+              const p1 = vp.convertToPdfPoint(ann.x, ann.y);
+              const p2 = vp.convertToPdfPoint(ann.x + ann.width, ann.y);
+              const p3 = vp.convertToPdfPoint(ann.x, ann.y + ann.height);
+              const p4 = vp.convertToPdfPoint(ann.x + ann.width, ann.y + ann.height);
+              const xs = [p1[0], p2[0], p3[0], p4[0]];
+              const ys = [p1[1], p2[1], p3[1], p4[1]];
+              const minX = Math.min(...xs);
+              const maxX = Math.max(...xs);
+              const minY = Math.min(...ys);
+              const maxY = Math.max(...ys);
+              bbox = { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
+            } else {
+              bbox = transformVisualRectToPdf(
+                ann.x,
+                ann.y,
+                ann.width,
+                ann.height,
+                vp.width,
+                vp.height,
+                pg.rotate || 0,
+              );
+            }
+            onRedactionAdded({
+              pageIndex: currentPage - 1,
+              x: bbox.x,
+              y: bbox.y,
+              width: bbox.width,
+              height: bbox.height,
+              reason: "[REDACTED]",
+            });
+          } catch {
+            // Keep local annotation even if live page metadata lookup fails
+          }
+        })();
+      }
     }
   }
 
@@ -318,8 +367,12 @@
   }
 
   async function handleExportPdf() {
-    const { PDFDocument, rgb, degrees, StandardFonts } = await getPdfLib();
-    const pdfDoc = await PDFDocument.load(pdfBytes, { ignoreEncryption: true });
+    if (isExporting) return;
+    isExporting = true;
+    editorError = null;
+    try {
+      const { PDFDocument, rgb, degrees, StandardFonts } = await getPdfLib();
+      const pdfDoc = await PDFDocument.load(pdfBytes, { ignoreEncryption: true });
 
     let font: any = null;
     let coverageFont: any = null;
@@ -424,14 +477,19 @@
 
     let modified = await pdfDoc.save();
 
-    // If true redactions exist, apply irreversible raster burn-in to sanitize document
-    if (trueRedactionRegions.length > 0) {
-      modified = await applyTrueRedaction(modified, {
-        regions: trueRedactionRegions,
-      });
-    }
+      // If true redactions exist, apply irreversible raster burn-in to sanitize document
+      if (trueRedactionRegions.length > 0) {
+        modified = await applyTrueRedaction(modified, {
+          regions: trueRedactionRegions,
+        });
+      }
 
-    onExport(modified);
+      onExport(modified);
+    } catch (err) {
+      editorError = err instanceof Error ? err.message : "Failed to export annotated PDF";
+    } finally {
+      isExporting = false;
+    }
   }
 
   let activeDocSeq = 0;
@@ -466,18 +524,27 @@
       for (let i = 1; i <= Math.min(totalPages, 20); i++) {
         if (mySeq !== activeDocSeq) break;
         const p = await doc.getPage(i);
-        if (mySeq !== activeDocSeq) break;
-        const vp = p.getViewport({ scale: 0.2 });
-        const thumbCanvas = document.createElement("canvas");
-        thumbCanvas.width = Math.round(vp.width);
-        thumbCanvas.height = Math.round(vp.height);
-        const tctx = thumbCanvas.getContext("2d")!;
-        await p.render({ canvasContext: tctx, viewport: vp }).promise;
-        if (mySeq !== activeDocSeq) break;
-        pageThumbnails[i] = thumbCanvas.toDataURL("image/jpeg", 0.65);
+        try {
+          if (mySeq !== activeDocSeq) break;
+          const vp = p.getViewport({ scale: 0.2 });
+          const thumbCanvas = document.createElement("canvas");
+          thumbCanvas.width = Math.round(vp.width);
+          thumbCanvas.height = Math.round(vp.height);
+          try {
+            const tctx = thumbCanvas.getContext("2d")!;
+            await p.render({ canvasContext: tctx, viewport: vp }).promise;
+            if (mySeq !== activeDocSeq) break;
+            pageThumbnails[i] = thumbCanvas.toDataURL("image/jpeg", 0.65);
+          } finally {
+            thumbCanvas.width = 0;
+            thumbCanvas.height = 0;
+          }
+        } finally {
+          p.cleanup?.();
+        }
       }
     } catch (err) {
-      console.error("Studio document load error:", err);
+      editorError = err instanceof Error ? err.message : "Failed to load PDF in Studio";
     }
   }
 
@@ -578,6 +645,7 @@
       <button
         type="button"
         class="cz-zoom-btn"
+        aria-label="Zoom out"
         disabled={zoomLevel <= 0.6}
         onclick={() => (zoomLevel = Math.max(0.5, zoomLevel - 0.2))}
       >
@@ -587,6 +655,7 @@
       <button
         type="button"
         class="cz-zoom-btn"
+        aria-label="Zoom in"
         disabled={zoomLevel >= 2.0}
         onclick={() => (zoomLevel = Math.min(2.0, zoomLevel + 0.2))}
       >
@@ -597,11 +666,15 @@
     <button
       type="button"
       class="cz-btn cz-btn-primary cz-btn-sm"
+      disabled={isExporting}
       onclick={handleExportPdf}
     >
-      💾 Save & Export PDF
+      {isExporting ? "Exporting..." : "💾 Save & Export PDF"}
     </button>
   </div>
+  {#if editorError}
+    <div class="cz-studio-error" role="alert">{editorError}</div>
+  {/if}
 
   <div class="cz-studio-workspace">
     <!-- Left Zen Vertical Thumbnail Bar -->
@@ -699,6 +772,7 @@
     display: flex;
     flex-direction: column;
     height: 82vh;
+    height: 82dvh;
     background: var(--bg);
     border: 1px solid var(--border);
     border-radius: var(--r);
@@ -919,6 +993,7 @@
   .cz-sig-modal-backdrop {
     position: fixed;
     inset: 0;
+    padding: 0.75rem;
     background: rgba(0, 0, 0, 0.5);
     backdrop-filter: blur(4px);
     display: flex;
@@ -927,10 +1002,36 @@
     z-index: 1000;
   }
 
+  @media (pointer: coarse) {
+    .cz-inline-text-input {
+      font-size: 16px;
+    }
+    .cz-studio-btn,
+    .cz-zoom-btn {
+      min-height: 36px;
+    }
+  }
+
   @media (max-width: 640px) {
+    .cz-studio-workspace {
+      flex-direction: column-reverse;
+    }
+
     .cz-studio-thumbnails {
-      width: 72px;
-      padding: 0.5rem 0.35rem;
+      width: 100%;
+      height: 86px;
+      flex-direction: row;
+      overflow-x: auto;
+      overflow-y: hidden;
+      border-right: none;
+      border-top: 1px solid var(--border);
+      padding: 0.45rem 0.6rem;
+      gap: 0.5rem;
+    }
+
+    .cz-studio-thumb-card {
+      width: 52px;
+      flex-shrink: 0;
     }
 
     .cz-studio-canvas-wrap {

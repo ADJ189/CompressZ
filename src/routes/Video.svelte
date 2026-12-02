@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import FileDropzone from "../components/FileDropzone.svelte";
   import FileQueue from "../components/FileQueue.svelte";
-  import { videoStore, type VideoState, consumeStagedUniversalFile, currentRoute } from "../store";
+  import { videoStore, type VideoState, consumeStagedUniversalFile, currentRoute, stagedUniversalFile } from "../store";
   import { compressVideo } from "../lib/compressVideo";
   import { videoOptions, videoQualityFromCrf, videoCrfFromQuality } from "../lib/options";
   import { runScheduled } from "../lib/resourceManager";
@@ -53,12 +53,20 @@ import { entryError } from "../lib/engineError";
   });
 
   $effect(() => {
-    const unsub = currentRoute.subscribe((r) => {
+    const unsubRoute = currentRoute.subscribe((r) => {
       if (r === "compress/video") {
         applyStagedFile();
       }
     });
-    return unsub;
+    const unsubStaged = stagedUniversalFile.subscribe((item) => {
+      if (item && currentRoute.get() === "compress/video") {
+        applyStagedFile();
+      }
+    });
+    return () => {
+      unsubRoute();
+      unsubStaged();
+    };
   });
 
   async function compressSingle(entry: FileEntry, notify = true): Promise<boolean> {
@@ -249,8 +257,9 @@ import { entryError } from "../lib/engineError";
         value={videoState.preset}
         onchange={(e) => updateStore({ preset: (e.target as HTMLSelectElement).value as any })}
       >
+        <option value="auto">Auto (Device default)</option>
         <option value="ultrafast">Ultrafast</option>
-        <option value="fast">Fast (Recommended)</option>
+        <option value="fast">Fast</option>
         <option value="medium">Medium</option>
         <option value="slow">Slow</option>
       </select>

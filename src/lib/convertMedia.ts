@@ -12,8 +12,9 @@
  */
 import { getFFmpeg, ffMountInput, ffHasMT, ffJob, setProgressHandler, ffExec } from "./ffmpeg";
 import { acquireWakeLock } from "./wakeLock";
+import { resolveExecutionProfile } from "./settings";
 import { videoViaWebCodecs } from "./webcodecsVideo";
-import type { VideoCodec } from "./types";
+import type { EngineWarning, VideoCodec } from "./types";
 
 export type VideoContainer = "mp4" | "webm" | "mov" | "mkv" | "avi" | "gif";
 
@@ -60,6 +61,7 @@ export interface ConvertResult {
   originalSize: number;
   convertedSize: number;
   format: string;
+  warnings?: EngineWarning[];
 }
 
 export async function convertVideo(
@@ -81,6 +83,7 @@ export async function convertVideo(
     (Number.isFinite(parsedAudioBitrateKbps) && parsedAudioBitrateKbps > 0);
 
   const releaseWake = await acquireWakeLock();
+  let webcodecsFallbackWarning: EngineWarning | null = null;
   try {
     // Fast path via WebCodecs + Mediabunny for simple MP4/WebM requests
     const canTryWebCodecs =
@@ -118,15 +121,32 @@ export async function convertVideo(
               originalSize: file.size,
               convertedSize: native.compressedSize,
               format: native.format,
+              ...(native.warnings ? { warnings: native.warnings } : {}),
             };
           }
-        } catch {
-          // Fall back cleanly to FFmpeg.wasm below
+          webcodecsFallbackWarning = {
+            code: "webcodecs-fallback",
+            engine: "video",
+            severity: "info",
+            message: "WebCodecs fast path unavailable for this stream; converted with FFmpeg.wasm instead.",
+          };
+        } catch (err) {
+          webcodecsFallbackWarning = {
+            code: "webcodecs-fallback",
+            engine: "video",
+            severity: "warn",
+            message: "WebCodecs conversion failed; fell back to FFmpeg.wasm.",
+            detail: err instanceof Error ? err.message : String(err),
+          };
         }
       }
     }
 
-    return await ffJob(() => runConvertVideo(file, target, options, onProgress));
+    const res = await ffJob(() => runConvertVideo(file, target, options, onProgress));
+    if (webcodecsFallbackWarning) {
+      res.warnings = [...(res.warnings ?? []), webcodecsFallbackWarning];
+    }
+    return res;
   } finally {
     await releaseWake();
   }
@@ -187,11 +207,12 @@ async function runConvertVideo(
       outN = `cvout.${target}`;
       const args: string[] = ["-i", inN];
 
-      // Video filters: scaling and fps
+      // Video filters: scaling (always produce even width & height for yuv420p) and fps
       const vf: string[] = [];
-      if (options?.resolution === "1080p") vf.push("scale=-2:'min(1080,ih)'");
-      else if (options?.resolution === "720p") vf.push("scale=-2:'min(720,ih)'");
-      else if (options?.resolution === "480p") vf.push("scale=-2:'min(480,ih)'");
+      if (options?.resolution === "1080p") vf.push("scale=-2:'trunc(min(1080,ih)/2)*2'");
+      else if (options?.resolution === "720p") vf.push("scale=-2:'trunc(min(720,ih)/2)*2'");
+      else if (options?.resolution === "480p") vf.push("scale=-2:'trunc(min(480,ih)/2)*2'");
+      else if (target !== "webm") vf.push("pad=ceil(iw/2)*2:ceil(ih/2)*2");
 
       if (options?.fps && options.fps > 0) {
         args.push("-r", String(options.fps));
@@ -208,10 +229,24 @@ async function runConvertVideo(
       const crfVal = String(options?.crf ?? (target === "webm" ? 24 : 18));
       const aBitrate = options?.audioBitrate ?? "192k";
       const requestedCodec = options?.codec;
+      const execProfile = resolveExecutionProfile();
+      const ffPreset = execProfile.ffmpegFallbackPreset;
       let codecTag = "";
 
       if (target === "webm") {
-        args.push("-c:v", "libvpx-vp9", "-crf", crfVal, "-b:v", "0");
+        args.push(
+          "-c:v",
+          "libvpx-vp9",
+          "-crf",
+          crfVal,
+          "-b:v",
+          "0",
+          "-speed",
+          ffPreset === "ultrafast" ? "4" : ffPreset === "fast" ? "3" : "2",
+          "-row-mt",
+          "1",
+        );
+        if (ffPreset === "ultrafast") args.push("-deadline", "realtime");
         codecTag = "VP9/Opus";
         if (options?.muteAudio) {
           args.push("-an");
@@ -234,10 +269,21 @@ async function runConvertVideo(
       } else {
         // mp4 / mov / mkv
         if (requestedCodec === "h265") {
-          args.push("-c:v", "libx265", "-crf", crfVal, "-preset", "medium", "-pix_fmt", "yuv420p");
+          args.push("-c:v", "libx265", "-crf", crfVal, "-preset", ffPreset, "-pix_fmt", "yuv420p");
           codecTag = "H.265/AAC";
         } else if (requestedCodec === "vp9" && target === "mkv") {
-          args.push("-c:v", "libvpx-vp9", "-crf", crfVal, "-b:v", "0");
+          args.push(
+            "-c:v",
+            "libvpx-vp9",
+            "-crf",
+            crfVal,
+            "-b:v",
+            "0",
+            "-speed",
+            ffPreset === "ultrafast" ? "4" : "3",
+            "-row-mt",
+            "1",
+          );
           codecTag = "VP9/AAC";
         } else {
           args.push(
@@ -246,7 +292,7 @@ async function runConvertVideo(
             "-crf",
             crfVal,
             "-preset",
-            "medium",
+            ffPreset,
             "-pix_fmt",
             "yuv420p",
           );

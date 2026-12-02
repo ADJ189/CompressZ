@@ -1,5 +1,5 @@
 <script lang="ts">
-  const appVersion = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "1.15.7";
+  const appVersion = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "1.15.8";
 
   import {
     getSettings,
@@ -211,6 +211,7 @@
           pdf: { ...s.engines.pdf, ...(patch.engines.pdf ?? {}) },
           video: { ...s.engines.video, ...(patch.engines.video ?? {}) },
           audio: { ...s.engines.audio, ...(patch.engines.audio ?? {}) },
+          ocr: { ...s.engines.ocr, ...(patch.engines.ocr ?? {}) },
         };
         syncEngineSettingsToStores();
       }
@@ -1439,14 +1440,14 @@
       border: none;
     }
     .cz-dialog-header {
-      padding: 0.8rem 1rem;
+      padding: calc(0.8rem + env(safe-area-inset-top, 0px)) max(1rem, env(safe-area-inset-right, 0px)) 0.8rem max(1rem, env(safe-area-inset-left, 0px));
     }
     .cz-dialog-sub {
       display: none;
     }
     .cz-dialog-close {
-      width: 38px;
-      height: 38px;
+      width: 42px;
+      height: 42px;
       display: flex;
       align-items: center;
       justify-content: center;
@@ -1517,7 +1518,7 @@
     }
     .cz-segmented-item {
       width: 100%;
-      min-height: 36px;
+      min-height: 40px;
       padding: 0.35rem 0.45rem;
       display: inline-flex;
       align-items: center;
@@ -1552,6 +1553,16 @@
     .cz-btn {
       width: 100%;
       min-height: 40px;
+    }
+  }
+
+  @media (max-height: 580px) and (min-width: 681px) {
+    .cz-settings-dialog {
+      max-height: 94dvh;
+    }
+    .cz-settings-body {
+      min-height: 0;
+      max-height: calc(94dvh - 72px);
     }
   }
 </style>

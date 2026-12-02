@@ -117,7 +117,7 @@ export interface VideoOptionState {
   bitrate: number;
   targetSizeMB: number;
   codec: VideoCodec;
-  preset: "ultrafast" | "fast" | "medium" | "slow";
+  preset: "auto" | "ultrafast" | "fast" | "medium" | "slow";
   maxWidth?: number;
   fps?: number;
   tenBit?: boolean;
@@ -132,7 +132,7 @@ export interface VideoOptionState {
 export function videoOptions(state: VideoOptionState): CompressOptions {
   const options: CompressOptions = {
     videoCodec: state.codec,
-    videoPreset: state.preset,
+    ...(state.preset !== "auto" ? { videoPreset: state.preset } : {}),
   };
 
   if (state.mode === "crf") {
