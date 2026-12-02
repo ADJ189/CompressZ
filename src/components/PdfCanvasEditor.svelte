@@ -228,15 +228,30 @@
           try {
             const pg = await pdfDocInstance.getPage(currentPage);
             const vp = pg.getViewport({ scale: 1 });
-            const bbox = transformVisualRectToPdf(
-              ann.x,
-              ann.y,
-              ann.width,
-              ann.height,
-              vp.width,
-              vp.height,
-              pg.rotate || 0,
-            );
+            let bbox: { x: number; y: number; width: number; height: number };
+            if (typeof vp.convertToPdfPoint === "function") {
+              const p1 = vp.convertToPdfPoint(ann.x, ann.y);
+              const p2 = vp.convertToPdfPoint(ann.x + ann.width, ann.y);
+              const p3 = vp.convertToPdfPoint(ann.x, ann.y + ann.height);
+              const p4 = vp.convertToPdfPoint(ann.x + ann.width, ann.y + ann.height);
+              const xs = [p1[0], p2[0], p3[0], p4[0]];
+              const ys = [p1[1], p2[1], p3[1], p4[1]];
+              const minX = Math.min(...xs);
+              const maxX = Math.max(...xs);
+              const minY = Math.min(...ys);
+              const maxY = Math.max(...ys);
+              bbox = { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
+            } else {
+              bbox = transformVisualRectToPdf(
+                ann.x,
+                ann.y,
+                ann.width,
+                ann.height,
+                vp.width,
+                vp.height,
+                pg.rotate || 0,
+              );
+            }
             onRedactionAdded({
               pageIndex: currentPage - 1,
               x: bbox.x,
