@@ -327,5 +327,9 @@ test.describe("PDF Suite workstation", () => {
     );
     expect(bytes.subarray(0, 4).toString("latin1")).toBe("%PDF");
     expect(download.suggestedFilename()).toMatch(/-protected\.pdf$/);
+    const pdfRaw = bytes.toString("latin1");
+    expect(pdfRaw).toMatch(/\/V\s+5\b/);
+    expect(pdfRaw).toMatch(/\/R\s+6\b/);
+    expect(pdfRaw).toMatch(/\/Length\s+256\b/);
   });
 });
