@@ -118,12 +118,18 @@ export interface ZipEntryIn {
  * Sanitize a ZIP entry path to prevent directory traversal or absolute path injection.
  */
 export function sanitizeZipPath(raw: string): string {
-  let safe = raw.replace(/^[a-zA-Z]:[\\/]/, "").replace(/^[\\/]+/, "");
-  safe = safe
-    .split(/[\\/]/)
-    .filter((part) => part !== ".." && part !== "." && part.length > 0)
-    .join("/");
-  return safe || "file";
+  let prev = raw;
+  for (;;) {
+    let next = prev.replace(/^[a-zA-Z]:[\\/]/, "").replace(/^[\\/]+/, "");
+    next = next
+      .split(/[\\/]/)
+      .filter((part) => part !== ".." && part !== "." && part.length > 0)
+      .join("/");
+    if (next === prev) {
+      return next || "file";
+    }
+    prev = next;
+  }
 }
 
 /**

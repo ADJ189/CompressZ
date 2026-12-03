@@ -63,6 +63,7 @@ export interface Par2FileVerification {
   totalSlices: number;
   intactSlices: number;
   damagedSlices: number[];
+  needsTruncation?: boolean;
 }
 
 export interface Par2VerifyReport {
@@ -79,12 +80,14 @@ export interface Par2RepairedFile {
   name: string;
   data: Uint8Array;
   repairedSlices: number;
+  action?: "intact" | "repaired" | "recreated" | "truncated";
 }
 
 const MAX_PAR2_PACKETS = 100_000;
 const MAX_PAR2_SLICE_SIZE = 16 * 1024 * 1024;
 const MAX_PAR2_SLICES = 32_768;
 const MAX_PAR2_TOTAL_BYTES = 256 * 1024 * 1024;
+const MAX_PAR2_MATRIX_WORKSPACE_BYTES = 64 * 1024 * 1024;
 
 // ── Cleanroom RFC 1321 MD5 (PAR2 packet/slice spec requirement only) ────────
 
@@ -251,13 +254,18 @@ function concatArrays(parts: Uint8Array[]): Uint8Array {
 }
 
 function sanitizePar2Filename(raw: string): string {
-  const clean = raw
-    .replace(/^[a-zA-Z]:[\\/]/, "")
-    .replace(/^[\\/]+/, "")
-    .split(/[\\/]/)
-    .filter((p) => p !== ".." && p !== "." && p.length > 0)
-    .join("/");
-  return clean || "file";
+  let prev = raw;
+  for (;;) {
+    let next = prev.replace(/^[a-zA-Z]:[\\/]/, "").replace(/^[\\/]+/, "");
+    next = next
+      .split(/[\\/]/)
+      .filter((p) => p !== ".." && p !== "." && p.length > 0)
+      .join("/");
+    if (next === prev) {
+      return next || "file";
+    }
+    prev = next;
+  }
 }
 
 function chooseSliceSize(totalBytes: number, requestedBlockSize?: number): number {
@@ -313,8 +321,14 @@ export async function createPar2(
   const totalBytes = files.reduce((sum, f) => sum + f.data.length, 0);
   const sliceSize = chooseSliceSize(totalBytes, opts.blockSize);
 
+  const seenNames = new Set<string>();
   let plannedSliceCount = 0;
   for (const f of files) {
+    const cleanName = sanitizePar2Filename(f.name);
+    if (seenNames.has(cleanName)) {
+      throw new Error(`Duplicate PAR2 protected filename after path sanitization: "${cleanName}".`);
+    }
+    seenNames.add(cleanName);
     if (f.data.length > 0) {
       plannedSliceCount += Math.ceil(f.data.length / sliceSize);
     }
@@ -717,12 +731,18 @@ function verifyParsedSet(
 } {
   let totalDataSlices = 0;
   let totalExpectedBytes = 0;
+  const emptyMd5 = md5(new Uint8Array(0));
 
   for (const fileIdHex of set.recoverableIds) {
     const desc = set.fileDescMap.get(fileIdHex);
     const ifsc = set.ifscMap.get(fileIdHex);
     if (!desc || !ifsc) {
       throw new Error("PAR2 set is missing FileDesc or IFSC metadata for a protected file.");
+    }
+    if (desc.length === 0 && !bytesEqual(desc.md5Full, emptyMd5)) {
+      throw new Error(
+        `PAR2 FileDesc has invalid MD5 checksum for empty file "${desc.name}".`,
+      );
     }
     const expectedSlices = desc.length === 0 ? 0 : Math.ceil(desc.length / set.sliceSize);
     if (ifsc.length !== expectedSlices) {
@@ -774,9 +794,8 @@ function verifyParsedSet(
       continue;
     }
 
-    const sliceLimitBytes = totalSlices * set.sliceSize;
     const slices = sliceFile(
-      match.data.length > sliceLimitBytes ? match.data.subarray(0, sliceLimitBytes) : match.data,
+      match.data.length > desc.length ? match.data.subarray(0, desc.length) : match.data,
       set.sliceSize,
     );
     const damagedSlices: number[] = [];
@@ -795,10 +814,14 @@ function verifyParsedSet(
     }
 
     const lengthMatches = match.data.length === desc.length;
-    const fullHashMatches =
-      lengthMatches && damagedSlices.length === 0 && bytesEqual(md5(match.data), desc.md5Full);
+    const prefixMatches =
+      match.data.length >= desc.length &&
+      damagedSlices.length === 0 &&
+      bytesEqual(md5(match.data.subarray(0, desc.length)), desc.md5Full);
+    const fullHashMatches = lengthMatches && prefixMatches;
+    const needsTruncation = !lengthMatches && prefixMatches;
 
-    if (!fullHashMatches && damagedSlices.length === 0 && totalSlices > 0) {
+    if (!fullHashMatches && !needsTruncation && damagedSlices.length === 0 && totalSlices > 0) {
       damagedSlices.push(totalSlices - 1);
     }
 
@@ -811,10 +834,11 @@ function verifyParsedSet(
       name: desc.name,
       expectedLength: desc.length,
       actualLength: match.data.length,
-      status: damagedSlices.length === 0 && lengthMatches ? "intact" : "damaged",
+      status: fullHashMatches ? "intact" : "damaged",
       totalSlices,
       intactSlices: totalSlices - damagedSlices.length,
       damagedSlices,
+      ...(needsTruncation ? { needsTruncation: true } : {}),
     });
   }
 
@@ -823,6 +847,18 @@ function verifyParsedSet(
   if (missingOrDamagedSlices > set.recoveryMap.size) {
     canRepair = false;
   } else if (missingOrDamagedSlices > 0) {
+    const missingCount = missingOrDamagedSlices;
+    const recoveryCount = set.recoveryMap.size;
+    const estimatedWorkspaceBytes =
+      missingCount * missingCount * 10 +
+      missingCount * 2 +
+      missingCount * set.sliceSize +
+      recoveryCount * 8;
+    if (estimatedWorkspaceBytes > MAX_PAR2_MATRIX_WORKSPACE_BYTES) {
+      throw new Error(
+        `PAR2 recovery matrix workspace (${Math.round(estimatedWorkspaceBytes / (1024 * 1024))} MiB) exceeds ${Math.round(MAX_PAR2_MATRIX_WORKSPACE_BYTES / (1024 * 1024))} MiB limit for ${missingCount} missing slices.`,
+      );
+    }
     const bases = generatePar2Bases(totalDataSlices);
     const recExponents = [...set.recoveryMap.keys()].sort((a, b) => a - b);
     canRepair = selectIndependentPar2Rows(bases, missingCols, recExponents) !== null;
@@ -884,6 +920,7 @@ export async function repairWithPar2(
     startIdx: number;
     count: number;
     damagedCount: number;
+    action: NonNullable<Par2RepairedFile["action"]>;
   }> = [];
 
   for (let i = 0; i < set.recoverableIds.length; i++) {
@@ -891,10 +928,9 @@ export async function repairWithPar2(
     const desc = set.fileDescMap.get(fileIdHex)!;
     const fReport = report.files[i];
     const match = assignments.get(fileIdHex);
-    const sliceLimitBytes = fReport.totalSlices * set.sliceSize;
     const existingSlices = match
       ? sliceFile(
-          match.data.length > sliceLimitBytes ? match.data.subarray(0, sliceLimitBytes) : match.data,
+          match.data.length > desc.length ? match.data.subarray(0, desc.length) : match.data,
           set.sliceSize,
         )
       : [];
@@ -907,6 +943,15 @@ export async function repairWithPar2(
       allSlices.push(ok ? existingSlices[s] : new Uint8Array(set.sliceSize));
     }
 
+    const action: NonNullable<Par2RepairedFile["action"]> =
+      fReport.status === "missing"
+        ? "recreated"
+        : fReport.needsTruncation
+          ? "truncated"
+          : fReport.damagedSlices.length > 0
+            ? "repaired"
+            : "intact";
+
     fileSlicesRanges.push({
       name: desc.name,
       expectedLength: desc.length,
@@ -914,6 +959,7 @@ export async function repairWithPar2(
       startIdx,
       count: fReport.totalSlices,
       damagedCount: fReport.damagedSlices.length,
+      action,
     });
   }
 
@@ -950,6 +996,7 @@ export async function repairWithPar2(
       name: range.name,
       data: rebuilt,
       repairedSlices: range.damagedCount,
+      action: range.action,
     });
   }
 

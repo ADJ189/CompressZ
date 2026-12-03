@@ -896,7 +896,7 @@ async function readAndDecodeFecStripe(
   nextOffset += bodyLen;
   const stripeRes = decodeFecStripeBody(bodyBytes, desc.rawLen, desc.shardLen, parityShardsCount);
   repairedBytes += stripeRes.repairedBytes;
-  repairedStripes += stripeRes.repairedStripes;
+  repairedStripes = Math.max(repairedStripes, stripeRes.repairedStripes);
 
   return {
     frameBytes: stripeRes.frameBytes,

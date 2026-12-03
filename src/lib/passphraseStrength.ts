@@ -43,39 +43,94 @@ function hasSequentialRun(pw: string): boolean {
   return false;
 }
 
+const MAX_EXACT_PREFIX_LEN = 1024;
+const MAX_PATTERN_SCAN_LEN = 256;
+const MAX_BLOCK_UNIT_LEN = 64;
+
+function shortestExactPeriod(s: string): number {
+  const n = s.length;
+  if (n < 2) return n;
+  const lps = new Uint16Array(n);
+  let j = 0;
+  for (let i = 1; i < n; i++) {
+    while (j > 0 && s[i] !== s[j]) j = lps[j - 1];
+    if (s[i] === s[j]) j++;
+    lps[i] = j;
+  }
+  const period = n - lps[n - 1];
+  return period <= Math.floor(n / 2) ? period : n;
+}
+
 function detectRepeatedTokenPattern(
   pw: string,
 ): { base: string; repeats: number } | null {
   if (pw.length < 2) return null;
 
-  // 1. Exact periodic repetition (e.g. "Ab1!Ab1!Ab1!" or "abcabcab")
-  const maxPeriod = Math.floor(pw.length / 2);
-  for (let p = 1; p <= maxPeriod; p++) {
-    let matches = true;
-    for (let i = p; i < pw.length; i++) {
-      if (pw[i] !== pw[i % p]) {
-        matches = false;
+  // 1a. Fast O(n) exact period-1 check (e.g. very long repeated single character)
+  const firstCh = pw[0];
+  let allSame = true;
+  for (let i = 1; i < pw.length; i++) {
+    if (pw[i] !== firstCh) {
+      allSame = false;
+      break;
+    }
+  }
+  if (allSame) {
+    return { base: firstCh, repeats: pw.length };
+  }
+
+  // 1b. Linear-time exact periodic repetition via KMP prefix table on bounded prefix
+  const exactPrefix = pw.length > MAX_EXACT_PREFIX_LEN ? pw.slice(0, MAX_EXACT_PREFIX_LEN) : pw;
+  const period = shortestExactPeriod(exactPrefix);
+  if (period < exactPrefix.length) {
+    let exactMatch = true;
+    for (let i = exactPrefix.length; i < pw.length; i++) {
+      if (pw[i] !== pw[i % period]) {
+        exactMatch = false;
         break;
       }
     }
-    if (matches) {
-      return { base: pw.slice(0, p), repeats: pw.length / p };
+    if (exactMatch) {
+      return { base: pw.slice(0, period), repeats: pw.length / period };
     }
   }
 
+  const sample = pw.length > MAX_PATTERN_SCAN_LEN ? pw.slice(0, MAX_PATTERN_SCAN_LEN) : pw;
+
   // 2. Separator-joined identical tokens (e.g. "dog-dog-dog-dog")
-  const tokens = pw.split(/[\s\-_]+/).filter(Boolean);
+  const tokens = sample.split(/[\s\-_]+/).filter(Boolean);
   if (tokens.length >= 2 && new Set(tokens.map((t) => t.toLowerCase())).size === 1) {
     return { base: tokens[0], repeats: tokens.length };
   }
 
-  // 3. Dominant consecutive repeated substring covering >= 70% of the passphrase
-  const repeatedMatch = /(.{3,})\1+/.exec(pw);
-  if (repeatedMatch && repeatedMatch[0].length >= Math.ceil(pw.length * 0.7)) {
-    const unit = repeatedMatch[1];
-    const repeats = Math.floor(repeatedMatch[0].length / unit.length);
-    const extra = pw.slice(0, repeatedMatch.index) + pw.slice(repeatedMatch.index + repeatedMatch[0].length);
-    return { base: extra ? `${unit}${extra}` : unit, repeats };
+  // 3. Dominant consecutive repeated substring (shortest unit period first, zero regex backtracking)
+  const minCovered = Math.ceil(sample.length * 0.7);
+  const maxUnit = Math.min(Math.floor(sample.length / 2), MAX_BLOCK_UNIT_LEN);
+  for (let unitLen = 1; unitLen <= maxUnit; unitLen++) {
+    for (let start = 0; start <= sample.length - unitLen * 2; start++) {
+      let repeats = 1;
+      let pos = start + unitLen;
+      while (pos + unitLen <= sample.length) {
+        let matches = true;
+        for (let k = 0; k < unitLen; k++) {
+          if (sample[pos + k] !== sample[start + k]) {
+            matches = false;
+            break;
+          }
+        }
+        if (!matches) break;
+        repeats++;
+        pos += unitLen;
+      }
+      if (repeats >= 2 && repeats * unitLen >= minCovered) {
+        const rawUnit = sample.slice(start, start + unitLen);
+        const unitPeriod = shortestExactPeriod(rawUnit);
+        const unit = unitPeriod < rawUnit.length ? rawUnit.slice(0, unitPeriod) : rawUnit;
+        const normalizedRepeats = Math.floor((repeats * unitLen) / unit.length);
+        const extra = sample.slice(0, start) + sample.slice(start + repeats * unitLen);
+        return { base: extra ? `${unit}${extra}` : unit, repeats: normalizedRepeats };
+      }
+    }
   }
 
   return null;
