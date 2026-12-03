@@ -1,7 +1,7 @@
 /**
  * qpdfWasm.ts — Singleton loader for QPDF WebAssembly.
  *
- * Provides cryptographic PDF encryption (AES-256/128), decryption,
+ * Provides PDF 2.0 AES-256 (R=6) encryption, legacy PDF decryption,
  * xref reconstruction, linearization, and corruption repair.
  * Lazy loaded on demand using version-locked audited ESM and WASM assets.
  */
@@ -266,7 +266,7 @@ export async function runQpdfCommand(
       console.log = (...data: unknown[]) => {
         stdout += data.map((d) => String(d)).join(" ") + "\n";
       };
-      exitCode = qpdf.callMain(args);
+      exitCode = qpdf.callMain([...args]);
     } catch (err: any) {
       exitCode = err?.status ?? 1;
     } finally {
@@ -283,13 +283,13 @@ export async function runQpdfCommand(
     const outputFiles: { name: string; data: Uint8Array }[] = [];
     const outTarget = args[args.length - 1];
 
-    try {
-      if (qpdf.FS.analyzePath(outTarget).exists) {
+    if (typeof outTarget === "string" && outTarget.length > 0 && !outTarget.startsWith("-")) {
+      try {
         const data = qpdf.FS.readFile(outTarget);
         outputFiles.push({ name: outTarget, data });
+      } catch {
+        // Target might not have been written if error occurred
       }
-    } catch {
-      // Target might not have been written if error occurred
     }
 
     // Cleanup virtual files

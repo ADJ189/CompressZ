@@ -16,7 +16,6 @@ interface QpdfModuleLike {
     writeFile: (name: string, data: Uint8Array) => void;
     readFile: (name: string) => Uint8Array;
     unlink: (name: string) => void;
-    analyzePath: (name: string) => { exists: boolean };
   };
   callMain: (args: string[]) => number;
   print?: (text: string) => void;
@@ -131,7 +130,7 @@ if (
         // eslint-disable-next-line no-console -- capture qpdf diagnostics
         console.log = (...d: unknown[]) => { stdout += `${d.map(String).join(" ")}\n`; };
         console.error = (...d: unknown[]) => { stderr += `${d.map(String).join(" ")}\n`; };
-        exitCode = qpdf.callMain(args);
+        exitCode = qpdf.callMain([...args]);
       } catch (err) {
         exitCode = (err as { status?: number })?.status ?? 1;
       } finally {
@@ -146,15 +145,15 @@ if (
 
       const outputFiles: Array<{ name: string; data: ArrayBuffer }> = [];
       const outTarget = args[args.length - 1];
-      try {
-        if (qpdf.FS.analyzePath(outTarget).exists) {
+      if (typeof outTarget === "string" && outTarget.length > 0 && !outTarget.startsWith("-")) {
+        try {
           const raw = qpdf.FS.readFile(outTarget);
           const copy = new Uint8Array(raw.byteLength);
           copy.set(raw);
           outputFiles.push({ name: outTarget, data: copy.buffer });
+        } catch {
+          // output not written
         }
-      } catch {
-        // output not written
       }
 
       for (const f of inputFiles) {

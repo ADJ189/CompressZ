@@ -10,7 +10,7 @@
  * Bounded streaming chunking (64 KiB segments) to minimize heap pressure on low-memory devices.
  */
 
-import { writeZip, readZip, streamZip, type ZipEntryIn } from "./zip";
+import { writeZip, readZip, streamZip, sanitizeZipPath, resolveUniqueZipPath, type ZipEntryIn } from "./zip";
 import { writeTar, readTar, streamTar, type TarEntry } from "./tar";
 import { packSevenZip, extractSevenZip, type SevenZipPreset } from "./sevenZip";
 import type { EngineWarning } from "./types";
@@ -204,6 +204,21 @@ function assertGzipWithinLimit(bytes: Uint8Array): void {
 }
 
 /**
+ * Build a standard `sha256sum`-compatible UTF-8 checksum manifest (`<hex>  <path>\n`).
+ */
+export async function buildSha256Manifest(files: ArchiveFile[]): Promise<Uint8Array> {
+  const used = new Set<string>();
+  const lines: string[] = [];
+  for (const f of files) {
+    const cleanPath = resolveUniqueZipPath(f.name, used);
+    const digest = await crypto.subtle.digest("SHA-256", f.data as BufferSource);
+    const hex = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+    lines.push(`${hex}  ${cleanPath}`);
+  }
+  return new TextEncoder().encode(`${lines.join("\n")}\n`);
+}
+
+/**
  * Bundles multiple files into a chosen archive format.
  */
 export async function createArchive(
@@ -211,21 +226,30 @@ export async function createArchive(
   format: ArchiveFormat = "zip",
   bundleBaseName: string = "archive",
   onProgress?: (ratio: number, message: string) => void,
-  options?: { sevenZipPreset?: SevenZipPreset; password?: string },
+  options?: { sevenZipPreset?: SevenZipPreset; password?: string; includeChecksums?: boolean },
 ): Promise<ArchiveResult> {
   if (files.length === 0) {
     throw new Error("Cannot create archive: no files provided.");
   }
 
+  let effectiveFiles = files;
+  if (options?.includeChecksums && format !== "gz") {
+    onProgress?.(0.1, "Computing SHA-256 manifest...");
+    const manifestData = await buildSha256Manifest(files);
+    const existing = new Set(files.map((f) => sanitizeZipPath(f.name)));
+    const manifestName = resolveUniqueZipPath("CHECKSUMS.sha256", existing);
+    effectiveFiles = [...files, { name: manifestName, data: manifestData }];
+  }
+
   if (format === "7z") {
-    return await packSevenZip(files, bundleBaseName, {
+    return await packSevenZip(effectiveFiles, bundleBaseName, {
       preset: options?.sevenZipPreset,
       password: options?.password,
       onProgress,
     });
   }
 
-  const uncompressedBytes = files.reduce((acc, f) => acc + f.data.length, 0);
+  const uncompressedBytes = effectiveFiles.reduce((acc, f) => acc + f.data.length, 0);
 
   let outputBytes: Uint8Array;
   let filename: string;
@@ -234,7 +258,7 @@ export async function createArchive(
   switch (format) {
     case "zip": {
       onProgress?.(0.2, "Packing ZIP archive...");
-      const zipEntries: ZipEntryIn[] = files.map((f) => ({
+      const zipEntries: ZipEntryIn[] = effectiveFiles.map((f) => ({
         name: f.name,
         data: f.data,
       }));
@@ -245,7 +269,7 @@ export async function createArchive(
     }
     case "tar.gz": {
       onProgress?.(0.2, "Building POSIX tarball...");
-      const tarEntries: TarEntry[] = files.map((f) => ({
+      const tarEntries: TarEntry[] = effectiveFiles.map((f) => ({
         name: f.name,
         data: f.data,
       }));
@@ -261,7 +285,7 @@ export async function createArchive(
     case "gz": {
       if (files.length > 1) {
         // Multi-file Gzip automatically converts to tar.gz
-        return createArchive(files, "tar.gz", bundleBaseName, onProgress);
+        return createArchive(files, "tar.gz", bundleBaseName, onProgress, options);
       }
       onProgress?.(0.3, "Streaming single-file Gzip...");
       outputBytes = await streamCompressBytes(files[0].data, "gzip", (p) =>
@@ -273,7 +297,7 @@ export async function createArchive(
     }
     case "tar": {
       onProgress?.(0.5, "Packaging uncompressed tarball...");
-      const tarEntries: TarEntry[] = files.map((f) => ({
+      const tarEntries: TarEntry[] = effectiveFiles.map((f) => ({
         name: f.name,
         data: f.data,
       }));
