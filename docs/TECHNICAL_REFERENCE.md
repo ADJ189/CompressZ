@@ -30,8 +30,8 @@ Unified operational reference synthesized from `docs/` policies, implemented `do
 | **PDF Suite** | Compress, split, merge, watermark, crop, forms, redact, protect, repair | QPDF WASM, `pdf-lib`, PDF.js (`blob:` worker) | Same-origin `blob:` Worker / Virtual FS | 1.0 GiB / task |
 | **Office** | Bidirectional PDF <-> DOCX/XLSX/PPTX | Native OOXML streaming, LibreOffice WASM | Worker / Isolated WASM | 1.0 GiB / task |
 | **OCR** | Printed text, math/Greek, English handwriting | Tesseract.js 5, Transformers.js (TrOCR) | Worker / WebGPU | 1.0 GiB / task |
-| **Archive** | Multi-file `.zip` (Zip64), `.7z`, `.tar`, `.tar.gz`, `.gz` | `CompressionStream` / `DecompressionStream`, `zip.ts` (Zip64), `tar.ts`, lazy CDN `7z-wasm` | Same-origin Worker (`sevenZipWorker.ts`) / OPFS stream | Zip64 >4 GiB (`streamZip`); `.7z` 128–256 MB capped |
-| **Vault** | Zero-knowledge file encryption/decryption (`CZ25` / chunked `CZ25S`) | WebCrypto AES-256-GCM + PBKDF2-SHA256 | Main thread async WebCrypto | 4 MiB chunks via `showSaveFilePicker` |
+| **Archive** | Multi-file `.zip` (Zip64), `.7z` (AES-256), `.tar`, `.tar.gz`, `.gz`, `CHECKSUMS.sha256`, `.par2` recovery | `CompressionStream` / `DecompressionStream`, `zip.ts` (Zip64), `tar.ts`, lazy CDN `7z-wasm`, `par2.ts` | Same-origin Workers (`sevenZipWorker.ts`, `recoveryWorker.ts`) / OPFS stream | Zip64 >4 GiB (`streamZip`); `.7z` 128–256 MB capped |
+| **Vault** | Zero-knowledge file encryption/decryption (`CZ26` / legacy `CZ25` & `CZ25S`) | Argon2id + HKDF-SHA512 + WebCrypto AES-256-GCM / XChaCha20-Poly1305 + optional `GF(2^8)` RS FEC | Async WebCrypto / Argon2id | 4 MiB chunks via `showSaveFilePicker` / OPFS |
 
 ### 2.2 Cross-Browser Worker Isolation & Image/SVG (`avifEncode.ts`, `avifWorker.ts`, `compressImage.ts`, `qualityGuard.ts`, `imageDecode.ts`, `optimizeSvg.ts`)
 
@@ -77,7 +77,8 @@ Unified operational reference synthesized from `docs/` policies, implemented `do
   - `readTar()` resets `pendingName = null` on skipped non-regular entries (e.g., symlinks) so GNU long-names cannot bleed onto subsequent files.
   - Verifies non-empty header checksums (unsigned or signed sum; empty checksum tolerated for historic/synthetic fixtures), charges GNU `L` and PAX `x`/`g` metadata payloads to `maxTotalBytes`, truncates UTF-8 filenames on character boundaries, and rejects negative or `> Number.MAX_SAFE_INTEGER` octal fields.
 - **GZIP / Streaming (`archives.ts`)**: Enforces `MAX_DECOMPRESSED_BYTES = 256 MiB` (checked via `gzipUncompressedSize()` and streaming read cap) and settles `writer.write()` on source errors in `streamCompressBytes()` to prevent unhandled rejections.
-- **WebCrypto Vault (`fileEncryption.ts`)**: PBKDF2 key derivation + AES-256-GCM encryption/decryption with unique IVs and authentication tag verification.
+- **Vault (`fileEncryption.ts`)**: `CZ26` v1 uses Argon2id (RFC 9106, 64 MiB desktop / 19 MiB mobile, bounded on decode against OOM), HKDF-SHA512 per-chunk subkeys, AES-256-GCM or XChaCha20-Poly1305, optional anonymized filename metadata, and optional striped `GF(2^8)` Reed-Solomon FEC (`reedSolomon.ts`); retains full decryption compatibility with legacy `CZ25` / `CZ25S`.
+- **PAR2 Recovery (`par2.ts`, `recoveryWorker.ts`)**: Cleanroom Apache-2.0 `GF(2^16)` PAR2 create/verify/repair engine interoperable with desktop PAR2 tools.
 
 ### 2.6 Markdown Preview (`markdownPreview.ts`)
 
