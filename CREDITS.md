@@ -73,6 +73,14 @@ FFmpeg's own are triggered by using it as a dynamically-loaded library.
 |---|---|---|---|
 | **Svelte 5** | Reactive UI framework powering application shell, routes, and UI components | MIT | https://github.com/sveltejs/svelte |
 
+## Cryptography & Data Recovery
+
+| Project | What it does here | License | Link |
+|---|---|---|---|
+| **@noble/hashes** | Audited pure-TypeScript Argon2id (RFC 9106), HKDF-SHA512, and SHA-256/SHA-512 primitives for CZ26 Vault key derivation and FEC verification | MIT | https://github.com/paulmillr/noble-hashes |
+| **@noble/ciphers** | Audited pure-TypeScript XChaCha20-Poly1305 authenticated encryption for CZ26 Vault | MIT | https://github.com/paulmillr/noble-ciphers |
+| **Cleanroom PAR2 & Reed-Solomon (`par2.ts`, `reedSolomon.ts`)** | Pure-TypeScript GF(2^8) embedded Vault FEC and GF(2^16) PAR2 create/verify/repair engine | Apache 2.0 | In-repo (`src/lib/`) |
+
 ## Build & Test Tooling
 
 | Project | What it does here | License | Link |

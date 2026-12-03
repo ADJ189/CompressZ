@@ -142,12 +142,14 @@ src/styles/workbench.css   scoped utility styles (`.cz-*`)
 src/lib/                   pure framework-independent TypeScript engines
   pdfTools/                modular PDF suite utilities (split, organize, crop, watermark, forms, redact, security, repair)
   conversions/             multi-format conversions (pdfToWord, pdfToExcel, pdfToPpt, excelToPdf, libreOfficeWasm, common)
-  archives.ts              multi-file archive packing & unpacking (.tar.gz, .tgz, .tar, .zip, .7z)
+  archives.ts              multi-file archive packing & unpacking (.tar.gz, .tgz, .tar, .zip, .7z, CHECKSUMS.sha256)
   sevenZip.ts / sevenZipWorker.ts  lazy CDN 7z-wasm bridge & worker execution
+  reedSolomon.ts / par2.ts / recoveryWorker.ts  GF(2^8)/GF(2^16) Reed-Solomon FEC & PAR2 create/verify/repair
   opfsStream.ts / wakeLock.ts      OPFS/picker disk streaming & Screen Wake Lock guard
   tar.ts                   bounded streaming UStar TAR writer & reader with traversal guards
   fileRouter.ts            binary magic signature detection & routing
-  fileEncryption.ts        hardware-accelerated WebCrypto AES-256-GCM vault encryption (CZ25/CZ25S)
+  fileEncryption.ts        CZ26 (Argon2id + HKDF-SHA512 + AES-256-GCM / XChaCha20-Poly1305 + RS FEC) & legacy CZ25/CZ25S decrypt
+  passphraseStrength.ts    client-side passphrase entropy & strength evaluator
   qpdfWasm.ts / qpdfWorker.ts      isolated QPDF WebAssembly execution bridge & worker
   engineError.ts           typed EngineError diagnostic reports & bounded logging
   warnings.ts              EngineWarning deduplication & merge helpers
@@ -194,7 +196,9 @@ tests/                     test suite (verified 100% passing)
   settings.test.ts         default settings and profile resolution tests
   zip.test.ts              ZIP path traversal and round-trip tests
   archives.test.ts         TAR/GZIP round-trip, malformed-header and bomb limits
-  securityAndRepair.test.ts PDF encryption args, xref salvage, MP4 honesty
+  securityAndRepair.test.ts PDF 2.0 AES-256 args, CZ26/CZ25 vault, xref salvage, MP4 honesty
+  recovery.test.ts         GF(2^8)/GF(2^16) Reed-Solomon FEC & PAR2 create/verify/repair tests
+  passphraseStrength.test.ts client-side passphrase strength & entropy scoring tests
   searchablePdf.test.ts    raster-to-point coordinate math and coverage
   engineError.test.ts      engine error classification, logs, and diagnostics
   privacy-parity.test.ts   storage-key / CDN-host parity with PRIVACY.md
@@ -226,8 +230,8 @@ Heavy runtime engines (FFmpeg.wasm, PDF.js, pdf-lib, Tesseract.js,
 PaddleOCR/Paddle.js, mammoth.js, html2canvas, heic2any) are **not** npm
 dependencies. They are dynamically loaded from CDNs at first use, inside the
 relevant `lib/*.ts` file, so the initial bundle stays small. Real npm
-dependencies are intentionally minimal: `@huggingface/transformers`, `svelte`,
-plus build/test tooling. React, `@types/react`, and `animejs` have been
+dependencies are intentionally minimal: `@huggingface/transformers`, `@noble/hashes`,
+`@noble/ciphers`, `@sentry/svelte`, `svelte`, plus build/test tooling. React, `@types/react`, and `animejs` have been
 completely removed.
 
 ## Engine truths (do not overstate these)

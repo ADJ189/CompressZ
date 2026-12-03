@@ -8,6 +8,20 @@ close to ready) with a trailing counter, e.g. `1.12.0-b1`, `1.12.0-b2`.
 The suffix is dropped on the release that ships it (`1.12.0`).
 
 
+## [Unreleased]
+
+### Security, Cryptography & Data Recovery
+
+- **256-Bit-Only Encryption Hardening (`securityPdf.ts`, `PdfSuite.svelte`, `ToolsDialog.svelte`, `ToolsMegaMenu.svelte`, `sevenZip.ts`)**:
+  - Removed all 128-bit (`aes-128`, `keyLength: 128`) and deprecated R5 (`aes-256-r5`, `--force-R5`) encryption options from PDF Protect. All new PDF password protections unconditionally enforce ISO 32000-2 PDF 2.0 AES-256 (`V=5, R=6`), auto-migrating saved `cz-pdfsuite-profile` preferences while keeping `unlockPdf()` compatible with legacy encrypted PDFs.
+  - Enforced newline/null control-character validation on 7-Zip AES-256 passwords (`-mhe=on` encrypted headers).
+- **Future-Proof `CZ26` Encrypted Vault (`fileEncryption.ts`, `Vault.svelte`, `passphraseStrength.ts`, `PassphraseMeter.svelte`)**:
+  - Upgraded Vault encryption to the versioned `CZ26` wire format featuring **Argon2id** (RFC 9106 memory-hard KDF, device-adaptive 64 MiB desktop / 19 MiB mobile with OOM decode caps), **HKDF-SHA512** per-chunk key/nonce separation, selectable **AES-256-GCM** (WebCrypto) or **XChaCha20-Poly1305** (`@noble/ciphers`, 192-bit nonce), optional **encrypted filename anonymity** (`vault-<hex>.cz26`), and optional **embedded striped `GF(2^8)` Reed-Solomon Forward Error Correction + SHA-256 shard digests** (`5%` / `10%` / `20%`) that auto-heal corrupted vaults prior to AEAD verification. Full backward-compatible decryption for legacy `.cz25` (`CZ25` / `CZ25S`) vaults is preserved.
+  - Added a client-side passphrase strength & entropy meter (`evaluatePassphraseStrength` / `PassphraseMeter.svelte`) shared across Vault, PDF Protect, and 7-Zip Archive encryption.
+- **PAR2 Data Recovery & Archive Checksum Manifests (`reedSolomon.ts`, `par2.ts`, `recoveryWorker.ts`, `archives.ts`, `Archives.svelte`, `fileRouter.ts`)**:
+  - Added cleanroom Apache-2.0 `GF(2^8)` and `GF(2^16)` Reed-Solomon erasure coding and a full **PAR2 (Parity Archive 2.0)** create, verify, and repair engine running in a same-origin `'self'` module Web Worker (`recoveryWorker.ts`).
+  - Added optional `CHECKSUMS.sha256` manifest generation and optional `.par2` recovery file generation (`Off / 5% / 10% / 20%`) in Archives & PDF Protect, plus a **Verify & Repair (.par2)** workbench tab and Universal Upload routing for `.cz26` and `.par2` files.
+
 ## [1.15.8] - 2026-12-02
 
 ### Security & Dependencies
