@@ -24,12 +24,18 @@ export interface ReadTarOptions {
  * attacker-controlled, and a caller may write them back to disk.
  */
 export function sanitizeTarPath(raw: string): string {
-  let safe = raw.replace(/^[a-zA-Z]:[\\/]/, "").replace(/^[\\/]+/, "");
-  safe = safe
-    .split(/[\\/]/)
-    .filter((part) => part !== ".." && part !== "." && part.length > 0)
-    .join("/");
-  return safe || "file";
+  let prev = raw;
+  for (;;) {
+    let next = prev.replace(/^[a-zA-Z]:[\\/]/, "").replace(/^[\\/]+/, "");
+    next = next
+      .split(/[\\/]/)
+      .filter((part) => part !== ".." && part !== "." && part.length > 0)
+      .join("/");
+    if (next === prev) {
+      return next || "file";
+    }
+    prev = next;
+  }
 }
 
 function writeString(buf: Uint8Array, offset: number, str: string, length: number): void {

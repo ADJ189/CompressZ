@@ -31,9 +31,11 @@ GitHub.
 
 All compression, conversion, PDF Suite & Studio operations (splitting, permanent cropping,
 watermarking, signing, AcroForm filling, true redaction with 300-DPI raster stream purge,
-AES-256 password protection, and corrupt file recovery), two-way Office document conversions,
-PDF to Markdown extraction, OCR (printed and English handwriting recognition), and local-AI
-operations run entirely inside your browser using WebAssembly, the Canvas API, and Web platform
+PDF 2.0 AES-256 R=6 password protection, and corrupt file recovery), two-way Office document conversions,
+PDF to Markdown extraction, OCR (printed and English handwriting recognition), Encrypted Vault
+(`CZ26` Argon2id + AES-256-GCM / XChaCha20-Poly1305 + optional Reed-Solomon parity & hidden filenames),
+multi-file archives with optional `CHECKSUMS.sha256` / `.par2` recovery, and local-AI
+operations run entirely inside your browser using WebAssembly, WebCrypto, the Canvas API, and Web platform
 APIs. Your files are read from your device into browser memory (RAM), processed locally,
 and the output is written back to your device. For large streaming jobs (such as
 chunked Vault encryption/decryption or streaming archive downloads when

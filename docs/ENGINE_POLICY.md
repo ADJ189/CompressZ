@@ -14,8 +14,8 @@ This document specifies the technical architecture, operational boundaries, and 
 | **PDF Suite & Studio** | Splitting, merging, watermarking, redaction, AcroForms, repair | QPDF WASM, pdf-lib, PDF.js (same-origin `blob:` worker) | Same-origin `blob:` Worker / Virtual FS | 1.0 GiB per task |
 | **Office Conversion** | Two-way conversions (PDF ↔ Word, Excel, PPTX) | Native OOXML streaming, LibreOffice WASM | Web Worker / Isolated WASM | 1.0 GiB per task |
 | **OCR Engine** | Printed text extraction, CJK character recognition, handwriting | Tesseract.js, PaddleOCR ONNX, Transformers.js | Web Worker / WebGPU | 1.0 GiB per task |
-| **Archive Engine** | Multi-file packaging, ZIP (Zip64), `.7z`, TAR & GZIP extraction | Native `CompressionStream`/`DecompressionStream`, `zip.ts` (Zip64), `tar.ts`, lazy CDN `7z-wasm` | Worker (`sevenZipWorker.ts`) / OPFS stream | Zip64 >4 GiB (`streamZip`); `.7z` 128–256 MB capped |
-| **Vault Engine** | Zero-knowledge file encryption/decryption (`CZ25` / chunked `CZ25S`) | WebCrypto AES-256-GCM + PBKDF2-SHA256 | Main thread async WebCrypto | 4 MiB chunks via `showSaveFilePicker` |
+| **Archive Engine** | Multi-file packaging, ZIP (Zip64), `.7z` (AES-256 + `-mhe=on`), TAR & GZIP, `CHECKSUMS.sha256`, PAR2 verify/repair | Native `CompressionStream`/`DecompressionStream`, `zip.ts` (Zip64), `tar.ts`, lazy CDN `7z-wasm`, `par2.ts` | Worker (`sevenZipWorker.ts` / `recoveryWorker.ts`) / OPFS stream | Zip64 >4 GiB (`streamZip`); `.7z` 128–256 MB capped |
+| **Vault Engine** | Zero-knowledge file encryption/decryption (`CZ26` / legacy `CZ25` & `CZ25S`) | Argon2id + HKDF-SHA512 + WebCrypto AES-256-GCM / XChaCha20-Poly1305 + optional `GF(2^8)` RS FEC | Main thread async WebCrypto / Argon2id | 4 MiB chunks via `showSaveFilePicker` / OPFS |
 
 ---
 
@@ -36,7 +36,7 @@ This document specifies the technical architecture, operational boundaries, and 
 - **Passthrough & Cleanup**: Passthrough mode (`audioPassthrough`) remuxes the audio track directly (`-map 0:a -c:a copy`) without re-encoding, keeping compatible source containers or falling back to `.mka`; temporary virtual FS input/output files are deleted immediately after output is read.
 
 ### 2.4 PDF Suite & Studio Engine
-- **QPDF WASM**: Provides AES-256 password protection, linearized web optimization, and object recovery for corrupt documents inside an emulated memory virtual file system.
+- **QPDF WASM**: Provides ISO 32000-2 PDF 2.0 AES-256 (V=5, R=6) password protection, legacy PDF decryption, linearized web optimization, and object recovery for corrupt documents inside an emulated memory virtual file system.
 - **Content Stream Parsers**: PDF content stream tokens and text arrays (`TJ`/`Tj`) are parsed with guaranteed forward progress. Array delimiters (`[`, `]`) and nested strings (`(`, `)`) are bounded to prevent infinite parser loops.
 - **True Redaction**: Redacted page regions are permanently excised from the underlying PDF content streams; visual overlays are accompanied by a 300-DPI raster purge to prevent text extraction from obscured layers.
 

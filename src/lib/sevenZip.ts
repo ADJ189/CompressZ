@@ -89,6 +89,10 @@ export function sevenZipArgsForPack(
     "-spd",
   ];
   if (password) {
+    if (/[\r\n\0]/.test(password)) {
+      throw new Error("7-Zip password cannot contain newline or null control characters.");
+    }
+    // 7z (-t7z) uses 256-bit AES (7zAES + SHA-256) exclusively; -mhe=on encrypts headers & filenames.
     args.push(`-p${password}`, "-mhe=on");
   }
   args.push("-y", "--", archiveName, ...entryNames);

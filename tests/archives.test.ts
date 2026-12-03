@@ -7,6 +7,8 @@ import { writeTar, readTar, streamTar, sanitizeTarPath } from "../src/lib/tar.ts
 import {
   createArchive,
   extractArchive,
+  buildSha256Manifest,
+  buildSha256ManifestFromBlobs,
   streamCreateArchive,
   streamCompressBytes,
   streamDecompressBytes,
@@ -424,4 +426,137 @@ Deno.test("tar & archives: streamTar rejects invalid chunkSize before emitting a
     sinkErr = err;
   }
   assertEquals((sinkErr as Error)?.message, "Simulated tar.gz sink abort");
+});
+
+Deno.test("archives: includeChecksums embeds verifiable CHECKSUMS.sha256 manifest in ZIP and TAR archives", async () => {
+  const enc = new TextEncoder();
+  const alphaBytes = enc.encode("Alpha payload");
+  const files = [
+    { name: "alpha.txt", data: alphaBytes },
+    { name: "nested/beta.bin", data: new Uint8Array([1, 2, 3, 4, 5]) },
+  ];
+
+  // Independent SHA-256 digest of "Alpha payload" computed directly via WebCrypto
+  const alphaDigest = await crypto.subtle.digest("SHA-256", alphaBytes as BufferSource);
+  const expectedAlphaHex = Array.from(new Uint8Array(alphaDigest), (b) =>
+    b.toString(16).padStart(2, "0"),
+  ).join("");
+
+  const manifestBytes = await buildSha256Manifest(files);
+  const manifestText = new TextDecoder().decode(manifestBytes);
+  assertEquals(manifestText.includes(`${expectedAlphaHex}  alpha.txt`), true);
+  assertEquals(/^[0-9a-f]{64} {2}nested\/beta\.bin$/m.test(manifestText), true);
+
+  const zipArchive = await createArchive(files, "zip", "bundle", undefined, {
+    includeChecksums: true,
+  });
+  const unpackedZip = await extractArchive(zipArchive.data, zipArchive.filename);
+  const zipChecksum = unpackedZip.find((e) => e.name === "CHECKSUMS.sha256");
+  assertEquals(zipChecksum !== undefined, true);
+  assertEquals(new TextDecoder().decode(zipChecksum!.data), manifestText);
+
+  const tarArchive = await createArchive(files, "tar", "bundle", undefined, {
+    includeChecksums: true,
+  });
+  const unpackedTar = await extractArchive(tarArchive.data, tarArchive.filename);
+  const tarChecksum = unpackedTar.find((e) => e.name === "CHECKSUMS.sha256");
+  assertEquals(tarChecksum !== undefined, true);
+  assertEquals(new TextDecoder().decode(tarChecksum!.data), manifestText);
+  assertEquals(
+    unpackedTar.some(
+      (e) => e.name === "alpha.txt" && new TextDecoder().decode(e.data) === "Alpha payload",
+    ),
+    true,
+  );
+});
+
+Deno.test("archives: TAR path planning aligns collisions and 100-byte limits with manifests and streaming", async () => {
+  const enc = new TextEncoder();
+  const longA = `${"a".repeat(98)}_one.txt`;
+  const longB = `${"a".repeat(98)}_two.txt`;
+  const files = [
+    { name: longA, data: enc.encode("first long") },
+    { name: longB, data: enc.encode("second long") },
+    { name: "CHECKSUMS.sha256", data: enc.encode("user checksum 1") },
+    { name: "CHECKSUMS.sha256", data: enc.encode("user checksum 2") },
+  ];
+
+  const tarArchive = await createArchive(files, "tar", "longs", undefined, {
+    includeChecksums: true,
+  });
+  const unpacked = await extractArchive(tarArchive.data, tarArchive.filename);
+  assertEquals(unpacked.length, 5);
+  const manifestEntry = unpacked.find((e) => e.name === "CHECKSUMS (3).sha256");
+  assertEquals(manifestEntry !== undefined, true);
+  const manifestLines = new TextDecoder().decode(manifestEntry!.data).trim().split("\n");
+  assertEquals(manifestLines.length, 4);
+  const entryNames = unpacked.filter((e) => e.name !== "CHECKSUMS (3).sha256").map((e) => e.name);
+  for (let i = 0; i < 4; i++) {
+    assertEquals(manifestLines[i].endsWith(`  ${entryNames[i]}`), true);
+  }
+
+  // Streaming TAR applies the exact same path plan and GNU checksum escaping
+  const specialFiles = [
+    { name: "line\nbreak.txt", file: new Blob(["newline payload"]) },
+    { name: "line\rreturn.txt", file: new Blob(["cr payload"]) },
+    { name: "CHECKSUMS.sha256", file: new Blob(["user manifest"]) },
+  ];
+  const { manifestData, entryPaths, manifestPath } = await buildSha256ManifestFromBlobs(
+    specialFiles,
+    { format: "tar.gz" },
+  );
+  assertEquals(manifestPath, "CHECKSUMS (2).sha256");
+  const streamedText = new TextDecoder().decode(manifestData);
+  assertEquals(/^\\[0-9a-f]{64} {2}line\\nbreak\.txt$/m.test(streamedText), true);
+  assertEquals(/^\\[0-9a-f]{64} {2}line\\rreturn\.txt$/m.test(streamedText), true);
+  assertEquals(/^[0-9a-f]{64} {2}CHECKSUMS\.sha256$/m.test(streamedText), true);
+
+  const tgzChunks: Uint8Array[] = [];
+  await streamCreateArchive(
+    [
+      ...specialFiles.map((f, i) => ({ name: entryPaths[i], file: f.file })),
+      { name: manifestPath, file: new Blob([manifestData as unknown as BlobPart]) },
+    ],
+    "tar.gz",
+    async (c) => {
+      tgzChunks.push(new Uint8Array(c));
+    },
+  );
+  const tgzBytes = new Uint8Array(tgzChunks.reduce((s, c) => s + c.length, 0));
+  let pos = 0;
+  for (const c of tgzChunks) {
+    tgzBytes.set(c, pos);
+    pos += c.length;
+  }
+  const unpackedStream = await extractArchive(tgzBytes, "stream.tar.gz");
+  assertEquals(unpackedStream.length, 4);
+  for (let i = 0; i < specialFiles.length; i++) {
+    const extracted = unpackedStream.find((e) => e.name === entryPaths[i]);
+    assertEquals(extracted !== undefined, true, `Missing payload entry ${entryPaths[i]}`);
+    assertEquals(
+      extracted!.data,
+      new Uint8Array(await specialFiles[i].file.arrayBuffer()),
+    );
+  }
+  const unpackedManifest = unpackedStream.find((e) => e.name === manifestPath);
+  assertEquals(unpackedManifest !== undefined, true);
+  assertEquals(unpackedManifest!.data, manifestData);
+
+  // Idempotent canonicalization: "../C:/nested.txt" and "nested.txt" must collide cleanly
+  assertEquals(sanitizeTarPath("../C:/nested.txt"), "nested.txt");
+  const driveTar = await createArchive(
+    [
+      { name: "../C:/nested.txt", data: enc.encode("first") },
+      { name: "nested.txt", data: enc.encode("second") },
+    ],
+    "tar",
+    "drive",
+    undefined,
+    { includeChecksums: true },
+  );
+  const unpackedDrive = await extractArchive(driveTar.data, driveTar.filename);
+  assertEquals(
+    unpackedDrive.map((e) => e.name),
+    ["nested.txt", "nested (2).txt", "CHECKSUMS.sha256"],
+  );
 });

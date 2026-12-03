@@ -36,8 +36,12 @@ import {
   decryptFileAesGcm,
   encryptStreamAesGcm,
   decryptStreamAesGcm,
+  encryptVaultV2,
+  decryptVault,
   isCz25StreamHeader,
+  isCz26Header,
   MAX_AUTO_LEGACY_COLLISION_BYTES,
+  type VaultDecryptMetadata,
 } from "../src/lib/fileEncryption.ts";
 
 Deno.test("securityPdf: buildQpdfEncryptionArgs compiles AES-256 arguments and permission flags", () => {
@@ -62,32 +66,32 @@ Deno.test("securityPdf: buildQpdfEncryptionArgs compiles AES-256 arguments and p
   assertEquals(args.slice(-2), ["in.pdf", "out.pdf"]);
 });
 
-Deno.test("securityPdf: buildQpdfEncryptionArgs enforces --use-aes=y for 128-bit encryption", () => {
-  const options: ProtectPdfOptions = {
+Deno.test("securityPdf: buildQpdfEncryptionArgs unconditionally enforces PDF 2.0 AES-256 (R=6) without legacy flags", () => {
+  const legacyAttempt = {
     userPassword: "user123",
+    standard: "aes-128",
     keyLength: 128,
-  };
+  } as unknown as ProtectPdfOptions;
 
-  const args = buildQpdfEncryptionArgs(options, "in.pdf", "out.pdf");
-  assertEquals(args.includes("--encrypt"), true);
-  assertEquals(args.includes("128"), true);
-  assertEquals(args.includes("--use-aes=y"), true);
-});
+  const argsFromLegacy = buildQpdfEncryptionArgs(legacyAttempt, "in.pdf", "out.pdf");
+  assertEquals(argsFromLegacy.includes("--encrypt"), true);
+  assertEquals(argsFromLegacy.includes("256"), true);
+  assertEquals(argsFromLegacy.includes("128"), false);
+  assertEquals(argsFromLegacy.includes("--use-aes=y"), false);
+  assertEquals(argsFromLegacy.includes("--force-R5"), false);
 
-Deno.test("securityPdf: buildQpdfEncryptionArgs adds --force-R5 and generates distinct owner password when omitted", () => {
-  const options: ProtectPdfOptions = {
+  const r5Attempt = {
     userPassword: "secretUserPass",
     standard: "aes-256-r5",
-  };
+  } as unknown as ProtectPdfOptions;
 
-  const args = buildQpdfEncryptionArgs(options, "in.pdf", "out.pdf");
-  assertEquals(args.includes("--encrypt"), true);
-  assertEquals(args.includes("256"), true);
-  assertEquals(args.includes("--force-R5"), true);
-  
+  const argsFromR5 = buildQpdfEncryptionArgs(r5Attempt, "in.pdf", "out.pdf");
+  assertEquals(argsFromR5.includes("256"), true);
+  assertEquals(argsFromR5.includes("--force-R5"), false);
+
   // Owner password must NOT match user password when user only supplies userPassword
-  const userIdx = args.indexOf("secretUserPass");
-  const ownerPass = args[userIdx + 1];
+  const userIdx = argsFromR5.indexOf("secretUserPass");
+  const ownerPass = argsFromR5[userIdx + 1];
   assertEquals(ownerPass !== "secretUserPass", true);
   assertEquals(ownerPass.length > 8, true);
 });
@@ -138,6 +142,205 @@ Deno.test("fileEncryption: encryptStreamAesGcm and decryptStreamAesGcm round-tri
     authErr = String((err as Error).message);
   }
   assertEquals(/failed|incorrect|corrupted/i.test(authErr), true);
+});
+
+Deno.test("fileEncryption: CZ26 Argon2id round-trips AES-256-GCM and XChaCha20-Poly1305 with encrypted filename metadata", async () => {
+  const fastArgon = { t: 1, mKiB: 1024, p: 1 };
+  const payload = "Future-proof CZ26 Argon2id + HKDF-SHA512 vault payload! 🔐 ".repeat(6);
+  const input = new Blob([payload], { type: "text/plain" });
+  const password = "Correct-Horse-Battery-Staple-2026!";
+
+  for (const cipher of ["aes-256-gcm", "xchacha20-poly1305"] as const) {
+    const encrypted = await encryptVaultV2(input, password, {
+      cipher,
+      chunkSize: 64,
+      originalName: "top-secret-report.txt",
+      originalMime: "text/plain",
+      anonymizeFilename: true,
+      argon2Params: fastArgon,
+    });
+    const encBytes = new Uint8Array(await encrypted.arrayBuffer());
+    assertEquals(isCz26Header(encBytes), true);
+
+    let meta: VaultDecryptMetadata | undefined;
+    const decrypted = await decryptVault(encrypted, password, {
+      onMetadataResolved: (m) => {
+        meta = m;
+      },
+    });
+    assertEquals(await decrypted.text(), payload);
+    assertEquals(meta?.format, "cz26");
+    assertEquals(meta?.cipher, cipher);
+    assertEquals(meta?.restoredName, "top-secret-report.txt");
+    assertEquals(meta?.anonymizedFilename, true);
+  }
+});
+
+Deno.test("fileEncryption: CZ26 embedded Reed-Solomon FEC heals corrupted ciphertext and header bytes before AEAD verify", async () => {
+  const fastArgon = { t: 1, mKiB: 1024, p: 1 };
+  const payloadBytes = new Uint8Array(4096);
+  for (let i = 0; i < payloadBytes.length; i++) {
+    payloadBytes[i] = (i * 41 + 9) & 0xff;
+  }
+  const password = "Resilient-Vault-FEC-2026!";
+
+  const encrypted = await encryptVaultV2(new Blob([payloadBytes]), password, {
+    cipher: "xchacha20-poly1305",
+    chunkSize: 1024,
+    fecRedundancyPct: 10,
+    originalName: "ledger.bin",
+    argon2Params: fastArgon,
+  });
+
+  const origBytes = new Uint8Array(await encrypted.arrayBuffer());
+  const metaShardLen = new DataView(origBytes.buffer).getUint32(268, false);
+  const totalShards = 22; // 20 data shards + 2 parity shards (10% FEC)
+  const chunk0Offset = 264 + 36 + totalShards * metaShardLen + totalShards * 32;
+  const chunk0DataShard0 = chunk0Offset + 36;
+
+  // 1. Header-only corruption: 1 byte in header copy 0
+  const headerCorrupted = new Uint8Array(origBytes);
+  headerCorrupted[10] ^= 0xff;
+  let headerMeta: VaultDecryptMetadata | undefined;
+  const headerDec = await decryptVault(new Blob([headerCorrupted]), password, {
+    onMetadataResolved: (m) => {
+      headerMeta = m;
+    },
+  });
+  assertEquals(new Uint8Array(await headerDec.arrayBuffer()), payloadBytes);
+  assertEquals(headerMeta?.fecRepairedBytes, 1);
+  assertEquals(headerMeta?.fecRepairedStripes, 1);
+
+  // 2. Data-shard-only corruption: flip 2 bytes directly inside chunk 0's data shard 0
+  const dataCorrupted = new Uint8Array(origBytes);
+  dataCorrupted[chunk0DataShard0] ^= 0x55;
+  dataCorrupted[chunk0DataShard0 + 1] ^= 0xaa;
+  let dataMeta: VaultDecryptMetadata | undefined;
+  const dataDec = await decryptVault(new Blob([dataCorrupted]), password, {
+    onMetadataResolved: (m) => {
+      dataMeta = m;
+    },
+  });
+  assertEquals(new Uint8Array(await dataDec.arrayBuffer()), payloadBytes);
+  assertEquals(dataMeta?.fecRepairedBytes, 2);
+  assertEquals(dataMeta?.fecRepairedStripes, 1);
+
+  // 3. Combined header + data-shard corruption: repair counters reflect both independently
+  const combinedCorrupted = new Uint8Array(origBytes);
+  combinedCorrupted[10] ^= 0xff;
+  combinedCorrupted[chunk0DataShard0] ^= 0x55;
+  combinedCorrupted[chunk0DataShard0 + 1] ^= 0xaa;
+  let combinedMeta: VaultDecryptMetadata | undefined;
+  const combinedDec = await decryptVault(new Blob([combinedCorrupted]), password, {
+    onMetadataResolved: (m) => {
+      combinedMeta = m;
+    },
+  });
+  assertEquals(new Uint8Array(await combinedDec.arrayBuffer()), payloadBytes);
+  assertEquals(combinedMeta?.fecRepairedBytes, 3);
+  assertEquals(combinedMeta?.fecRepairedStripes, 2);
+
+  // 4. All 3 raw header copies have damaged magic at different byte offsets -> majority-vote recovery
+  const allMagicDamaged = new Uint8Array(origBytes);
+  allMagicDamaged[0] ^= 0xff; // copy 0 byte 0
+  allMagicDamaged[88 + 1] ^= 0xff; // copy 1 byte 1
+  allMagicDamaged[176 + 2] ^= 0xff; // copy 2 byte 2
+  const recoveredAllMagic = await decryptVault(new Blob([allMagicDamaged]), password);
+  assertEquals(new Uint8Array(await recoveredAllMagic.arrayBuffer()), payloadBytes);
+});
+
+Deno.test("fileEncryption: CZ26 rejects header tampering, OOM Argon2 parameters, oversized metadata, and decrypts legacy CZ25/CZ25S", async () => {
+  const fastArgon = { t: 1, mKiB: 1024, p: 1 };
+  const encrypted = await encryptVaultV2(new Blob(["integrity check"]), "StrongPass!2026", {
+    cipher: "aes-256-gcm",
+    argon2Params: fastArgon,
+  });
+  const tampered = new Uint8Array(await encrypted.arrayBuffer());
+  // Flip cipher byte without FEC enabled -> AAD authentication must reject
+  tampered[5] = 0x02;
+  let aadFailed = false;
+  try {
+    await decryptVault(new Blob([tampered]), "StrongPass!2026");
+  } catch {
+    aadFailed = true;
+  }
+  assertEquals(aadFailed, true);
+
+  // Malicious Argon2 memory cost > 256 MiB must reject immediately without invoking key derivation
+  const oomHeader = new Uint8Array(await encrypted.arrayBuffer());
+  new DataView(oomHeader.buffer).setUint32(12, 1024 * 1024, false); // 1 GiB
+  let oomErrorMessage = "";
+  const oomProgressStatuses: string[] = [];
+  try {
+    await decryptVault(new Blob([oomHeader]), "StrongPass!2026", {
+      onProgress: (_ratio, status) => {
+        if (status) oomProgressStatuses.push(status);
+      },
+    });
+  } catch (err) {
+    oomErrorMessage = String((err as Error).message);
+  }
+  assertEquals(
+    /Unsupported or unsafe Argon2id parameters.*m=1048576 KiB/i.test(oomErrorMessage),
+    true,
+  );
+  assertEquals(
+    oomProgressStatuses.some((s) => /Deriving 256-bit key/i.test(s)),
+    false,
+  );
+
+  // Oversized metadata (> MAX_META_CIPHER_BYTES = 65536) must reject before key derivation or sink writes
+  let sinkCalled = false;
+  let metaOversizedErr = "";
+  const metaProgressStatuses: string[] = [];
+  try {
+    await encryptVaultV2(new Blob(["x"]), "StrongPass!2026", {
+      argon2Params: fastArgon,
+      originalName: "n".repeat(70_000),
+      onProgress: (_ratio, status) => {
+        if (status) metaProgressStatuses.push(status);
+      },
+      sink: async () => {
+        sinkCalled = true;
+      },
+    });
+  } catch (err) {
+    metaOversizedErr = String((err as Error).message);
+  }
+  assertEquals(sinkCalled, false);
+  assertEquals(/metadata envelope length/i.test(metaOversizedErr), true);
+  assertEquals(
+    metaProgressStatuses.some((s) => /Deriving 256-bit key/i.test(s)),
+    false,
+  );
+
+  // Mutating caller argon2Params inside onProgress must not corrupt header/key agreement
+  const mutableParams = { t: 1, mKiB: 1024, p: 1 };
+  const snapEnc = await encryptVaultV2(new Blob(["snapshot check"]), "StrongPass!2026", {
+    argon2Params: mutableParams,
+    onProgress: () => {
+      mutableParams.mKiB = 2048;
+    },
+  });
+  let snapMeta: VaultDecryptMetadata | undefined;
+  const snapPlain = await decryptVault(snapEnc, "StrongPass!2026", {
+    onMetadataResolved: (m) => {
+      snapMeta = m;
+    },
+  });
+  assertEquals(await snapPlain.text(), "snapshot check");
+  assertEquals(snapMeta?.argon2Params?.mKiB, 1024);
+
+  // Legacy CZ25S decrypt through unified decryptVault
+  const legacyBlob = await encryptStreamAesGcm(new Blob(["legacy cz25s data"]), "LegacyPass#2026");
+  let legacyMeta: VaultDecryptMetadata | undefined;
+  const legacyPlain = await decryptVault(legacyBlob, "LegacyPass#2026", {
+    onMetadataResolved: (m) => {
+      legacyMeta = m;
+    },
+  });
+  assertEquals(await legacyPlain.text(), "legacy cz25s data");
+  assertEquals(legacyMeta?.format, "cz25s");
 });
 
 Deno.test("repairPdf: salvagePdfObjects locates objects and buildSyntheticXrefTrailer creates valid table", () => {
