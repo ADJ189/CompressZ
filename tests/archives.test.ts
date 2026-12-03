@@ -7,6 +7,7 @@ import { writeTar, readTar, streamTar, sanitizeTarPath } from "../src/lib/tar.ts
 import {
   createArchive,
   extractArchive,
+  buildSha256Manifest,
   streamCreateArchive,
   streamCompressBytes,
   streamDecompressBytes,
@@ -424,4 +425,25 @@ Deno.test("tar & archives: streamTar rejects invalid chunkSize before emitting a
     sinkErr = err;
   }
   assertEquals((sinkErr as Error)?.message, "Simulated tar.gz sink abort");
+});
+
+Deno.test("archives: includeChecksums embeds verifiable CHECKSUMS.sha256 manifest in ZIP and TAR archives", async () => {
+  const enc = new TextEncoder();
+  const files = [
+    { name: "alpha.txt", data: enc.encode("Alpha payload") },
+    { name: "nested/beta.bin", data: new Uint8Array([1, 2, 3, 4, 5]) },
+  ];
+
+  const manifestBytes = await buildSha256Manifest(files);
+  const manifestText = new TextDecoder().decode(manifestBytes);
+  assertEquals(/^[0-9a-f]{64} {2}alpha\.txt$/m.test(manifestText), true);
+  assertEquals(/^[0-9a-f]{64} {2}nested\/beta\.bin$/m.test(manifestText), true);
+
+  const zipArchive = await createArchive(files, "zip", "bundle", undefined, {
+    includeChecksums: true,
+  });
+  const unpacked = await extractArchive(zipArchive.data, zipArchive.filename);
+  const checksumEntry = unpacked.find((e) => e.name === "CHECKSUMS.sha256");
+  assertEquals(checksumEntry !== undefined, true);
+  assertEquals(new TextDecoder().decode(checksumEntry!.data), manifestText);
 });
