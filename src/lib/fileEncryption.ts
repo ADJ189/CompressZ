@@ -181,6 +181,35 @@ async function deriveLegacyAes256Key(
   );
 }
 
+function resolveStreamChunkSize(
+  requestedChunkSize: number | undefined,
+  total: number,
+  formatLabel: "CZ25S" | "CZ26",
+): number {
+  const rawChunkSize = requestedChunkSize ?? DEFAULT_VAULT_CHUNK_BYTES;
+  if (typeof rawChunkSize !== "number" || !Number.isFinite(rawChunkSize)) {
+    throw new Error("Invalid vault chunk size: must be a finite number.");
+  }
+  const chunkSize = Math.min(
+    MAX_VAULT_CHUNK_BYTES,
+    Math.max(MIN_VAULT_CHUNK_BYTES, Math.floor(rawChunkSize)),
+  );
+  const frameCount = total === 0 ? 1 : Math.ceil(total / chunkSize);
+  if (frameCount > MAX_STREAM_FRAME_COUNT) {
+    throw new Error(`Input exceeds maximum ${formatLabel} stream frame count.`);
+  }
+  return chunkSize;
+}
+
+function buildVaultFrameHead(plainLen: number, isFinal: boolean, cipherLen: number): Uint8Array {
+  const frameHead = new Uint8Array(9);
+  const dv = new DataView(frameHead.buffer);
+  dv.setUint32(0, plainLen >>> 0, false);
+  frameHead[4] = isFinal ? 1 : 0;
+  dv.setUint32(5, cipherLen >>> 0, false);
+  return frameHead;
+}
+
 /**
  * Legacy CZ25S stream-encrypt helper (retained for backwards-compatibility tests).
  */
@@ -196,19 +225,8 @@ export async function encryptStreamAesGcm(
   if (!passphrase) {
     throw new Error("Password cannot be empty.");
   }
-  const rawChunkSize = opts.chunkSize ?? DEFAULT_VAULT_CHUNK_BYTES;
-  if (typeof rawChunkSize !== "number" || !Number.isFinite(rawChunkSize)) {
-    throw new Error("Invalid vault chunk size: must be a finite number.");
-  }
-  const chunkSize = Math.min(
-    MAX_VAULT_CHUNK_BYTES,
-    Math.max(MIN_VAULT_CHUNK_BYTES, Math.floor(rawChunkSize)),
-  );
   const total = input.size;
-  const frameCount = total === 0 ? 1 : Math.ceil(total / chunkSize);
-  if (frameCount > MAX_STREAM_FRAME_COUNT) {
-    throw new Error("Input exceeds maximum CZ25S stream frame count.");
-  }
+  const chunkSize = resolveStreamChunkSize(opts.chunkSize, total, "CZ25S");
 
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const baseIv = crypto.getRandomValues(new Uint8Array(12));
@@ -243,11 +261,7 @@ export async function encryptStreamAesGcm(
       plain as BufferSource,
     );
     const cipherBytes = new Uint8Array(cipherBuf);
-    const frameHead = new Uint8Array(9);
-    const dv = new DataView(frameHead.buffer);
-    dv.setUint32(0, plain.byteLength >>> 0, false);
-    frameHead[4] = isFinal ? 1 : 0;
-    dv.setUint32(5, cipherBytes.byteLength >>> 0, false);
+    const frameHead = buildVaultFrameHead(plain.byteLength, isFinal, cipherBytes.byteLength);
 
     await emit(frameHead);
     await emit(cipherBytes);
@@ -615,6 +629,37 @@ function deriveSubkeyAndNonce(
   };
 }
 
+async function aeadCrypt(
+  mode: "encrypt" | "decrypt",
+  cipher: VaultCipher,
+  keyBytes: Uint8Array,
+  nonce: Uint8Array,
+  payload: Uint8Array,
+  aad: Uint8Array,
+): Promise<Uint8Array> {
+  if (cipher === "xchacha20-poly1305") {
+    const instance = xchacha20poly1305(keyBytes, nonce, aad);
+    return mode === "encrypt" ? instance.encrypt(payload) : instance.decrypt(payload);
+  }
+  const cryptoKey = await crypto.subtle.importKey(
+    "raw",
+    keyBytes as BufferSource,
+    { name: "AES-GCM" },
+    false,
+    [mode],
+  );
+  const params: AesGcmParams = {
+    name: "AES-GCM",
+    iv: nonce as BufferSource,
+    additionalData: aad as BufferSource,
+  };
+  const buf =
+    mode === "encrypt"
+      ? await crypto.subtle.encrypt(params, cryptoKey, payload as BufferSource)
+      : await crypto.subtle.decrypt(params, cryptoKey, payload as BufferSource);
+  return new Uint8Array(buf);
+}
+
 async function aeadEncrypt(
   cipher: VaultCipher,
   keyBytes: Uint8Array,
@@ -622,22 +667,7 @@ async function aeadEncrypt(
   plain: Uint8Array,
   aad: Uint8Array,
 ): Promise<Uint8Array> {
-  if (cipher === "xchacha20-poly1305") {
-    return xchacha20poly1305(keyBytes, nonce, aad).encrypt(plain);
-  }
-  const cryptoKey = await crypto.subtle.importKey(
-    "raw",
-    keyBytes as BufferSource,
-    { name: "AES-GCM" },
-    false,
-    ["encrypt"],
-  );
-  const buf = await crypto.subtle.encrypt(
-    { name: "AES-GCM", iv: nonce as BufferSource, additionalData: aad as BufferSource },
-    cryptoKey,
-    plain as BufferSource,
-  );
-  return new Uint8Array(buf);
+  return await aeadCrypt("encrypt", cipher, keyBytes, nonce, plain, aad);
 }
 
 async function aeadDecrypt(
@@ -647,22 +677,7 @@ async function aeadDecrypt(
   ciphertext: Uint8Array,
   aad: Uint8Array,
 ): Promise<Uint8Array> {
-  if (cipher === "xchacha20-poly1305") {
-    return xchacha20poly1305(keyBytes, nonce, aad).decrypt(ciphertext);
-  }
-  const cryptoKey = await crypto.subtle.importKey(
-    "raw",
-    keyBytes as BufferSource,
-    { name: "AES-GCM" },
-    false,
-    ["decrypt"],
-  );
-  const buf = await crypto.subtle.decrypt(
-    { name: "AES-GCM", iv: nonce as BufferSource, additionalData: aad as BufferSource },
-    cryptoKey,
-    ciphertext as BufferSource,
-  );
-  return new Uint8Array(buf);
+  return await aeadCrypt("decrypt", cipher, keyBytes, nonce, ciphertext, aad);
 }
 
 function wrapWithCrc32Slot(payload: Uint8Array): Uint8Array {
@@ -769,6 +784,17 @@ function decodeFecStripePrefix(
   return { rawLen, shardLen, repairedBytes: recovered.repairedBytes };
 }
 
+function assembleDataShards(shards: Uint8Array[], shardLen: number, rawLen: number): Uint8Array {
+  const assembled = new Uint8Array(rawLen);
+  let pos = 0;
+  for (let i = 0; i < CZ26_FEC_DATA_SHARDS && pos < rawLen; i++) {
+    const take = Math.min(shardLen, rawLen - pos);
+    assembled.set(shards[i].subarray(0, take), pos);
+    pos += take;
+  }
+  return assembled;
+}
+
 function decodeFecStripeBody(
   bodyBytes: Uint8Array,
   rawLen: number,
@@ -798,14 +824,11 @@ function decodeFecStripeBody(
   }
 
   if (corruptedDataShards === 0) {
-    const assembled = new Uint8Array(rawLen);
-    let pos = 0;
-    for (let i = 0; i < CZ26_FEC_DATA_SHARDS && pos < rawLen; i++) {
-      const take = Math.min(shardLen, rawLen - pos);
-      assembled.set(shards[i].subarray(0, take), pos);
-      pos += take;
-    }
-    return { frameBytes: assembled, repairedBytes: 0, repairedStripes: 0 };
+    return {
+      frameBytes: assembleDataShards(shards, shardLen, rawLen),
+      repairedBytes: 0,
+      repairedStripes: 0,
+    };
   }
 
   const recoveredShards = rsDecodeGf8(shards, present, CZ26_FEC_DATA_SHARDS);
@@ -818,18 +841,68 @@ function decodeFecStripeBody(
     }
   }
 
-  const assembled = new Uint8Array(rawLen);
-  let pos = 0;
-  for (let i = 0; i < CZ26_FEC_DATA_SHARDS && pos < rawLen; i++) {
-    const take = Math.min(shardLen, rawLen - pos);
-    assembled.set(recoveredShards[i].subarray(0, take), pos);
-    pos += take;
-  }
-
   return {
-    frameBytes: assembled,
+    frameBytes: assembleDataShards(recoveredShards, shardLen, rawLen),
     repairedBytes: Math.max(1, repairedBytes),
     repairedStripes: 1,
+  };
+}
+
+function deriveCz26ChunkParams(
+  header: Uint8Array,
+  masterKey: Uint8Array,
+  baseNonce: Uint8Array,
+  nonceLen: number,
+  chunkIndex: number,
+  isFinal: boolean,
+): { key: Uint8Array; nonce: Uint8Array; aad: Uint8Array } {
+  const chunkIndexBytes = buildUint32BE(chunkIndex);
+  const info = concatU8(TEXT_ENCODER.encode("compressz-cz26-chunk-v1:"), chunkIndexBytes);
+  const { key, nonce } = deriveSubkeyAndNonce(masterKey, baseNonce, info, nonceLen);
+  const aad = concatU8(header, chunkIndexBytes, new Uint8Array([isFinal ? 1 : 0]));
+  return { key, nonce, aad };
+}
+
+async function readAndDecodeFecStripe(
+  input: Blob,
+  offset: number,
+  parityShardsCount: number,
+  label: string,
+): Promise<{
+  frameBytes: Uint8Array;
+  nextOffset: number;
+  repairedBytes: number;
+  repairedStripes: number;
+}> {
+  if (offset + CZ26_STRIPE_HEADER_TOTAL_BYTES > input.size) {
+    throw new Error(`Decryption failed: truncated ${label} descriptor.`);
+  }
+  const descBytes = new Uint8Array(
+    await input.slice(offset, offset + CZ26_STRIPE_HEADER_TOTAL_BYTES).arrayBuffer(),
+  );
+  let nextOffset = offset + CZ26_STRIPE_HEADER_TOTAL_BYTES;
+  const desc = decodeFecStripePrefix(descBytes);
+  let repairedBytes = desc.repairedBytes;
+  let repairedStripes = desc.repairedBytes > 0 ? 1 : 0;
+
+  const totalShards = CZ26_FEC_DATA_SHARDS + parityShardsCount;
+  const bodyLen = totalShards * desc.shardLen + totalShards * 32;
+  if (nextOffset + bodyLen > input.size) {
+    throw new Error(`Decryption failed: truncated ${label} stripe.`);
+  }
+  const bodyBytes = new Uint8Array(
+    await input.slice(nextOffset, nextOffset + bodyLen).arrayBuffer(),
+  );
+  nextOffset += bodyLen;
+  const stripeRes = decodeFecStripeBody(bodyBytes, desc.rawLen, desc.shardLen, parityShardsCount);
+  repairedBytes += stripeRes.repairedBytes;
+  repairedStripes += stripeRes.repairedStripes;
+
+  return {
+    frameBytes: stripeRes.frameBytes,
+    nextOffset,
+    repairedBytes,
+    repairedStripes,
   };
 }
 
@@ -851,20 +924,8 @@ export async function encryptVaultV2(
   const cipherId = cipher === "xchacha20-poly1305" ? CZ26_CIPHER_XCHACHA20 : CZ26_CIPHER_AES_GCM;
   const nonceLen = cipher === "xchacha20-poly1305" ? 24 : 12;
 
-  const rawChunkSize = opts.chunkSize ?? DEFAULT_VAULT_CHUNK_BYTES;
-  if (typeof rawChunkSize !== "number" || !Number.isFinite(rawChunkSize)) {
-    throw new Error("Invalid vault chunk size: must be a finite number.");
-  }
-  const chunkSize = Math.min(
-    MAX_VAULT_CHUNK_BYTES,
-    Math.max(MIN_VAULT_CHUNK_BYTES, Math.floor(rawChunkSize)),
-  );
-
   const total = input.size;
-  const frameCount = total === 0 ? 1 : Math.ceil(total / chunkSize);
-  if (frameCount > MAX_STREAM_FRAME_COUNT) {
-    throw new Error("Input exceeds maximum CZ26 stream frame count.");
-  }
+  const chunkSize = resolveStreamChunkSize(opts.chunkSize, total, "CZ26");
 
   const argon2Params = opts.argon2Params ?? resolveDefaultVaultArgon2Params();
   validateArgon2Params(argon2Params);
@@ -940,21 +1001,17 @@ export async function encryptVaultV2(
     const end = Math.min(total, offset + chunkSize);
     const isFinal = end >= total;
     const plain = new Uint8Array(await input.slice(offset, end).arrayBuffer());
-    const info = concatU8(TEXT_ENCODER.encode("compressz-cz26-chunk-v1:"), buildUint32BE(chunkIndex));
-    const { key: chunkKey, nonce: chunkNonce } = deriveSubkeyAndNonce(
+    const { key: chunkKey, nonce: chunkNonce, aad } = deriveCz26ChunkParams(
+      header,
       masterKey,
       baseNonce,
-      info,
       nonceLen,
+      chunkIndex,
+      isFinal,
     );
-    const aad = concatU8(header, buildUint32BE(chunkIndex), new Uint8Array([isFinal ? 1 : 0]));
     const cipherBytes = await aeadEncrypt(cipher, chunkKey, chunkNonce, plain, aad);
 
-    const frameHead = new Uint8Array(9);
-    const fdv = new DataView(frameHead.buffer);
-    fdv.setUint32(0, plain.byteLength >>> 0, false);
-    frameHead[4] = isFinal ? 1 : 0;
-    fdv.setUint32(5, cipherBytes.byteLength >>> 0, false);
+    const frameHead = buildVaultFrameHead(plain.byteLength, isFinal, cipherBytes.byteLength);
 
     if (fecEnabled) {
       const fullFrame = concatU8(frameHead, cipherBytes);
@@ -1085,28 +1142,14 @@ async function decryptCz26Vault(
   try {
     let metaCipherBytes: Uint8Array;
     if (fecEnabled) {
-      if (offset + CZ26_STRIPE_HEADER_TOTAL_BYTES > input.size) {
-        throw new Error("Decryption failed: truncated CZ26 FEC metadata descriptor.");
-      }
-      const descBytes = new Uint8Array(
-        await input.slice(offset, offset + CZ26_STRIPE_HEADER_TOTAL_BYTES).arrayBuffer(),
+      const stripeRes = await readAndDecodeFecStripe(
+        input,
+        offset,
+        parityShardsCount,
+        "CZ26 FEC metadata",
       );
-      offset += CZ26_STRIPE_HEADER_TOTAL_BYTES;
-      const desc = decodeFecStripePrefix(descBytes);
-      fecRepairedBytes += desc.repairedBytes;
-      if (desc.repairedBytes > 0) fecRepairedStripes++;
-
-      const totalShards = CZ26_FEC_DATA_SHARDS + parityShardsCount;
-      const bodyLen = totalShards * desc.shardLen + totalShards * 32;
-      if (offset + bodyLen > input.size) {
-        throw new Error("Decryption failed: truncated CZ26 FEC metadata stripe.");
-      }
-      const bodyBytes = new Uint8Array(
-        await input.slice(offset, offset + bodyLen).arrayBuffer(),
-      );
-      offset += bodyLen;
-      const stripeRes = decodeFecStripeBody(bodyBytes, desc.rawLen, desc.shardLen, parityShardsCount);
       metaCipherBytes = stripeRes.frameBytes;
+      offset = stripeRes.nextOffset;
       fecRepairedBytes += stripeRes.repairedBytes;
       fecRepairedStripes += stripeRes.repairedStripes;
     } else {
@@ -1165,32 +1208,13 @@ async function decryptCz26Vault(
       let cipherBytes: Uint8Array;
 
       if (fecEnabled) {
-        if (offset + CZ26_STRIPE_HEADER_TOTAL_BYTES > input.size) {
-          throw new Error("Decryption failed: truncated FEC chunk descriptor.");
-        }
-        const descBytes = new Uint8Array(
-          await input.slice(offset, offset + CZ26_STRIPE_HEADER_TOTAL_BYTES).arrayBuffer(),
-        );
-        offset += CZ26_STRIPE_HEADER_TOTAL_BYTES;
-        const desc = decodeFecStripePrefix(descBytes);
-        fecRepairedBytes += desc.repairedBytes;
-        if (desc.repairedBytes > 0) fecRepairedStripes++;
-
-        const totalShards = CZ26_FEC_DATA_SHARDS + parityShardsCount;
-        const bodyLen = totalShards * desc.shardLen + totalShards * 32;
-        if (offset + bodyLen > input.size) {
-          throw new Error("Decryption failed: truncated FEC chunk stripe.");
-        }
-        const bodyBytes = new Uint8Array(
-          await input.slice(offset, offset + bodyLen).arrayBuffer(),
-        );
-        offset += bodyLen;
-        const stripeRes = decodeFecStripeBody(
-          bodyBytes,
-          desc.rawLen,
-          desc.shardLen,
+        const stripeRes = await readAndDecodeFecStripe(
+          input,
+          offset,
           parityShardsCount,
+          "FEC chunk",
         );
+        offset = stripeRes.nextOffset;
         fecRepairedBytes += stripeRes.repairedBytes;
         fecRepairedStripes += stripeRes.repairedStripes;
 
@@ -1232,14 +1256,14 @@ async function decryptCz26Vault(
       }
 
       const isFinal = isFinalFlag === 1;
-      const info = concatU8(TEXT_ENCODER.encode("compressz-cz26-chunk-v1:"), buildUint32BE(chunkIndex));
-      const { key: chunkKey, nonce: chunkNonce } = deriveSubkeyAndNonce(
+      const { key: chunkKey, nonce: chunkNonce, aad } = deriveCz26ChunkParams(
+        header,
         masterKey,
         baseNonce,
-        info,
         nonceLen,
+        chunkIndex,
+        isFinal,
       );
-      const aad = concatU8(header, buildUint32BE(chunkIndex), new Uint8Array([isFinal ? 1 : 0]));
 
       let plain: Uint8Array;
       try {
