@@ -3,15 +3,20 @@
   import HubHeader from "../components/HubHeader.svelte";
   import FileDropzone from "../components/FileDropzone.svelte";
   import ProgressStatus from "../components/ProgressStatus.svelte";
+  import PassphraseMeter from "../components/PassphraseMeter.svelte";
   import MacIcon from "../components/MacIcon.svelte";
   import {
-    encryptFileAesGcm,
-    decryptFileAesGcm,
-    encryptStreamAesGcm,
-    decryptStreamAesGcm,
+    encryptVaultV2,
+    decryptVault,
     isCz25StreamHeader,
+    isCz26Header,
     MAX_AUTO_LEGACY_COLLISION_BYTES,
+    type VaultCipher,
+    type VaultFecRedundancy,
+    type VaultDecryptMetadata,
   } from "../lib/fileEncryption";
+  import { createPar2Async } from "../lib/recoveryWorker";
+  import type { Par2RedundancyPct } from "../lib/par2";
   import {
     saveBlobViaPickerOrDownload,
     stageProducerToTempBlob,
@@ -29,12 +34,11 @@
   import { toast } from "../toast";
 
   const ARCHIVE_HUB_TOOLS = [
-    { id: "tools/archives", name: "Archives & 7-Zip", icon: "archive", desc: "ZIP, 7z, TAR & GZIP" },
-    { id: "tools/vault", name: "Encrypted Vault", icon: "security", desc: "AES-256-GCM lock" },
+    { id: "tools/archives", name: "Archives & 7-Zip", icon: "archive", desc: "ZIP, 7z, TAR, SHA-256 & PAR2" },
+    { id: "tools/vault", name: "Encrypted Vault", icon: "security", desc: "Argon2id + 256-bit CZ26" },
   ];
 
-  // Encryption switches to CZ25S 4 MiB chunked streaming above 16 MiB; CZ25S files always
-  // decrypt in chunks, while 16 MiB also controls staged disk output for legacy CZ25 files.
+  // Encryption uses CZ26 chunked streaming (4 MiB chunks); files > 16 MiB stream via disk/OPFS.
   const STREAMING_THRESHOLD = 16 * 1024 * 1024;
 
   let mode = $state<"encrypt" | "decrypt">("encrypt");
@@ -42,6 +46,10 @@
   let passphrase = $state("");
   let confirmPassphrase = $state("");
   let showPassphrase = $state(false);
+  let cipher = $state<VaultCipher>("aes-256-gcm");
+  let fecRedundancyPct = $state<VaultFecRedundancy>(0);
+  let anonymizeFilename = $state(false);
+  let generatePar2Sidecar = $state(false);
   let forceStreamToDisk = $state(false);
 
   let isBusy = $state(false);
@@ -50,6 +58,7 @@
   let progress = $state(0);
   let statusMessage = $state("");
   let errorMsg = $state<string | null>(null);
+  let repairNotice = $state<string | null>(null);
   let canRetryLegacy = $state(false);
   let resultInfo = $state<{
     filename: string;
@@ -58,6 +67,8 @@
     blob: Blob | null;
     streamed?: boolean;
     cleanup?: () => Promise<void>;
+    par2Blob?: Blob;
+    par2Filename?: string;
   } | null>(null);
 
   let inspectSeq = 0;
@@ -92,6 +103,7 @@
     isInspecting = false;
     mode = next;
     errorMsg = null;
+    repairNotice = null;
     canRetryLegacy = false;
     clearResultInfo();
     if (focusTab) {
@@ -120,22 +132,31 @@
     targetFile = file;
     isInspecting = true;
     errorMsg = null;
+    repairNotice = null;
     canRetryLegacy = false;
     clearResultInfo();
     try {
-      const head = new Uint8Array(await file.slice(0, 5).arrayBuffer());
+      const head = new Uint8Array(await file.slice(0, Math.min(264, file.size)).arrayBuffer());
       if (mySeq !== inspectSeq || targetFile !== file || mode !== modeAtStart || isBusy) {
         return;
       }
-      const magic = new TextDecoder().decode(head);
-      if (magic.startsWith("CZ25") || file.name.toLowerCase().endsWith(".cz25")) {
+      const magic = new TextDecoder().decode(head.subarray(0, 5));
+      const isBackupCz26 =
+        head.length >= 264 &&
+        (isCz26Header(head.subarray(88, 92)) || isCz26Header(head.subarray(176, 180)));
+      if (
+        isCz26Header(head) ||
+        isBackupCz26 ||
+        magic.startsWith("CZ25") ||
+        /\.(cz26|cz25)$/i.test(file.name)
+      ) {
         mode = "decrypt";
       }
     } catch {
       if (mySeq !== inspectSeq || targetFile !== file || mode !== modeAtStart || isBusy) {
         return;
       }
-      if (file.name.toLowerCase().endsWith(".cz25")) {
+      if (/\.(cz26|cz25)$/i.test(file.name)) {
         mode = "decrypt";
       }
     } finally {
@@ -201,12 +222,18 @@
     };
   });
 
-  function decryptedName(name: string): string {
-    if (/\.cz25$/i.test(name)) {
-      const stripped = name.replace(/\.cz25$/i, "");
+  function decryptedName(name: string, restoredName?: string): string {
+    if (restoredName) return restoredName;
+    if (/\.(cz26|cz25)$/i.test(name)) {
+      const stripped = name.replace(/\.(cz26|cz25)$/i, "");
       return stripped || "unlocked-file";
     }
     return `decrypted-${name}`;
+  }
+
+  function randomVaultSlug(): string {
+    const bytes = crypto.getRandomValues(new Uint8Array(6));
+    return `vault-${Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")}.cz26`;
   }
 
   async function handleRun(forceLegacyRetry = false) {
@@ -216,6 +243,10 @@
     const snapshotMode = mode;
     const snapshotPassphrase = passphrase;
     const snapshotConfirm = confirmPassphrase;
+    const snapshotCipher = cipher;
+    const snapshotFec = fecRedundancyPct;
+    const snapshotAnon = anonymizeFilename;
+    const snapshotPar2 = generatePar2Sidecar;
     const snapshotStream = forceStreamToDisk;
 
     if (!snapshotPassphrase) {
@@ -231,8 +262,11 @@
     isBusy = true;
     progress = 0.05;
     statusMessage =
-      snapshotMode === "encrypt" ? "Deriving AES-256 key (PBKDF2)..." : "Verifying passphrase...";
+      snapshotMode === "encrypt"
+        ? "Deriving 256-bit master key (Argon2id)..."
+        : "Deriving key & authenticating vault...";
     errorMsg = null;
+    repairNotice = null;
     canRetryLegacy = false;
     clearResultInfo();
 
@@ -241,7 +275,12 @@
     let wasAmbiguousLargeDecrypt = false;
     try {
       if (snapshotMode === "encrypt") {
-        const outName = `${snapshotFile.name}.cz25`;
+        const outName = snapshotAnon ? randomVaultSlug() : `${snapshotFile.name}.cz26`;
+        const cipherLabel =
+          snapshotCipher === "xchacha20-poly1305" ? "XChaCha20-Poly1305" : "AES-256-GCM";
+        const fecLabel = snapshotFec > 0 ? ` + ${snapshotFec}% Reed-Solomon FEC` : "";
+        const anonLabel = snapshotAnon ? " · Hidden Filename" : "";
+        const formatNote = `CZ26 (Argon2id + ${cipherLabel}${fecLabel}${anonLabel})`;
         const useChunkedStream = snapshotStream || snapshotFile.size > STREAMING_THRESHOLD;
 
         // Open save picker immediately on user click before awaiting wake lock or scheduler admission.
@@ -257,11 +296,16 @@
             { kind: "vault", label: outName, bytes: snapshotFile.size },
             async () =>
               await writeProducerToPickerHandle(picker, async (writeChunk) => {
-                await encryptStreamAesGcm(snapshotFile, snapshotPassphrase, {
-                  onProgress: (r) => {
+                await encryptVaultV2(snapshotFile, snapshotPassphrase, {
+                  cipher: snapshotCipher,
+                  fecRedundancyPct: snapshotFec,
+                  originalName: snapshotFile.name,
+                  originalMime: snapshotFile.type,
+                  anonymizeFilename: snapshotAnon,
+                  onProgress: (r, msg) => {
                     if (!isCurrentOp()) return;
                     progress = r;
-                    statusMessage = `Encrypting chunks (${Math.round(r * 100)}%)...`;
+                    if (msg) statusMessage = msg;
                   },
                   sink: writeChunk,
                 });
@@ -271,7 +315,7 @@
           resultInfo = {
             filename: outName,
             bytes: bytesWritten,
-            formatNote: "CZ25S Stream (4 MiB authenticated GCM chunks)",
+            formatNote,
             blob: null,
           };
           toast(`Encrypted ${outName}`, "success");
@@ -280,11 +324,16 @@
             { kind: "vault", label: outName, bytes: snapshotFile.size },
             async () =>
               await stageProducerToTempBlob(async (writeChunk) => {
-                await encryptStreamAesGcm(snapshotFile, snapshotPassphrase, {
-                  onProgress: (r) => {
+                await encryptVaultV2(snapshotFile, snapshotPassphrase, {
+                  cipher: snapshotCipher,
+                  fecRedundancyPct: snapshotFec,
+                  originalName: snapshotFile.name,
+                  originalMime: snapshotFile.type,
+                  anonymizeFilename: snapshotAnon,
+                  onProgress: (r, msg) => {
                     if (!isCurrentOp()) return;
                     progress = r;
-                    statusMessage = `Encrypting chunks (${Math.round(r * 100)}%)...`;
+                    if (msg) statusMessage = msg;
                   },
                   sink: writeChunk,
                 });
@@ -297,7 +346,7 @@
           resultInfo = {
             filename: outName,
             bytes: staged.bytes,
-            formatNote: "CZ25S Stream (4 MiB authenticated GCM chunks)",
+            formatNote,
             blob: staged.blob,
             streamed: true,
             cleanup: staged.cleanup,
@@ -306,55 +355,78 @@
         } else {
           const outBlob = await runScheduled(
             { kind: "vault", label: outName, bytes: snapshotFile.size },
-            async () => {
-              const raw = new Uint8Array(await snapshotFile.arrayBuffer());
-              if (isCurrentOp()) {
-                progress = 0.35;
-                statusMessage = "Encrypting with AES-256-GCM...";
-              }
-              const cipher = await encryptFileAesGcm(raw, snapshotPassphrase);
-              if (isCurrentOp()) progress = 1;
-              return new Blob([cipher as unknown as BlobPart], { type: "application/octet-stream" });
-            },
+            async () =>
+              await encryptVaultV2(snapshotFile, snapshotPassphrase, {
+                cipher: snapshotCipher,
+                fecRedundancyPct: snapshotFec,
+                originalName: snapshotFile.name,
+                originalMime: snapshotFile.type,
+                anonymizeFilename: snapshotAnon,
+                onProgress: (r, msg) => {
+                  if (!isCurrentOp()) return;
+                  progress = r;
+                  if (msg) statusMessage = msg;
+                },
+              }),
           );
           if (!isCurrentOp()) return;
+
+          let par2Blob: Blob | undefined;
+          let par2Filename: string | undefined;
+          if (snapshotPar2 && outBlob.size <= 64 * 1024 * 1024) {
+            statusMessage = "Generating .par2 recovery parity...";
+            const encBytes = new Uint8Array(await outBlob.arrayBuffer());
+            const par2Res = await createPar2Async([{ name: outName, data: encBytes }], {
+              redundancyPct: (snapshotFec > 0 ? snapshotFec : 10) as Par2RedundancyPct,
+            });
+            par2Blob = new Blob([par2Res.combinedPar2 as unknown as BlobPart], {
+              type: "application/octet-stream",
+            });
+            par2Filename = `${outName}.par2`;
+          }
+
           resultInfo = {
             filename: outName,
             bytes: outBlob.size,
-            formatNote: "CZ25 Standard Vault",
+            formatNote,
             blob: outBlob,
+            par2Blob,
+            par2Filename,
           };
           toast(`Encrypted ${outName}`, "success");
         }
       } else {
-        const outName = decryptedName(snapshotFile.name);
         releaseWake = await acquireWakeLock();
         const headBytes = new Uint8Array(
-          await snapshotFile.slice(0, Math.min(8, snapshotFile.size)).arrayBuffer(),
+          await snapshotFile.slice(0, Math.min(264, snapshotFile.size)).arrayBuffer(),
         );
-        const isStream = isCz25StreamHeader(headBytes, snapshotFile.size);
+        const isCz26 =
+          isCz26Header(headBytes) ||
+          (headBytes.length >= 264 &&
+            (isCz26Header(headBytes.subarray(88, 92)) ||
+              isCz26Header(headBytes.subarray(176, 180))));
+        const isCz25Stream = !isCz26 && isCz25StreamHeader(headBytes, snapshotFile.size);
         wasAmbiguousLargeDecrypt =
           !forceLegacyRetry &&
-          isStream &&
+          isCz25Stream &&
           snapshotFile.size > MAX_AUTO_LEGACY_COLLISION_BYTES;
 
-        if (isStream || snapshotStream || snapshotFile.size > STREAMING_THRESHOLD) {
-          let authenticatedFormat: "cz25s" | "cz25" | null = null;
-          // Stage decrypted chunks in temporary storage until the full stream (and final frame)
-          // authenticates cleanly; expose user-triggered Save action only after verification.
+        const metaBox: { value: VaultDecryptMetadata | null } = { value: null };
+        if (snapshotStream || snapshotFile.size > STREAMING_THRESHOLD) {
           const staged = await runScheduled(
-            { kind: "vault", label: outName, bytes: snapshotFile.size },
+            { kind: "vault", label: snapshotFile.name, bytes: snapshotFile.size },
             async () =>
               await stageProducerToTempBlob(async (writeChunk) => {
-                await decryptStreamAesGcm(snapshotFile, snapshotPassphrase, {
+                await decryptVault(snapshotFile, snapshotPassphrase, {
                   forceLegacy: forceLegacyRetry,
-                  onFormatResolved: (fmt) => {
-                    authenticatedFormat = fmt;
+                  onMetadataResolved: (m) => {
+                    metaBox.value = m;
                   },
-                  onProgress: (r) => {
+                  onProgress: (r, msg) => {
                     if (!isCurrentOp()) return;
                     progress = r;
-                    statusMessage = `Decrypting & authenticating (${Math.round(r * 100)}%)...`;
+                    if (msg) statusMessage = msg;
+                    else statusMessage = `Decrypting & authenticating (${Math.round(r * 100)}%)...`;
                   },
                   sink: writeChunk,
                 });
@@ -364,43 +436,76 @@
             await staged.cleanup().catch(() => {});
             return;
           }
-          const resolvedFormat = authenticatedFormat;
+          const meta = metaBox.value;
+          const outName = decryptedName(snapshotFile.name, meta?.restoredName);
+          const repaired = meta?.fecRepairedBytes ?? 0;
+          if (repaired > 0) {
+            repairNotice = `Reed-Solomon FEC automatically repaired ${repaired} corrupted byte(s) across ${meta?.fecRepairedStripes ?? 1} stripe(s) before decryption.`;
+          }
+          const cipherLabel =
+            meta?.cipher === "xchacha20-poly1305" ? "XChaCha20-Poly1305" : "AES-256-GCM";
+          const note =
+            meta?.format === "cz26"
+              ? `CZ26 (${cipherLabel}) Verified`
+              : meta?.format === "cz25s"
+                ? "CZ25S Verified & Unlocked"
+                : "CZ25 Unlocked";
           resultInfo = {
             filename: outName,
             bytes: staged.bytes,
-            formatNote:
-              resolvedFormat === "cz25s"
-                ? "CZ25S Verified & Unlocked"
-                : resolvedFormat === "cz25"
-                  ? "CZ25 Unlocked"
-                  : "AES-256-GCM Tag Verified",
+            formatNote: note,
             blob: staged.blob,
             streamed: true,
             cleanup: staged.cleanup,
           };
-          toast(`Decrypted ${outName}`, "success");
+          toast(
+            repaired > 0
+              ? `Repaired ${repaired} bytes via FEC and decrypted ${outName}`
+              : `Decrypted ${outName}`,
+            repaired > 0 ? "warn" : "success",
+          );
         } else {
           const outBlob = await runScheduled(
-            { kind: "vault", label: outName, bytes: snapshotFile.size },
-            async () => {
-              const raw = new Uint8Array(await snapshotFile.arrayBuffer());
-              if (isCurrentOp()) {
-                progress = 0.4;
-                statusMessage = "Authenticating & decrypting...";
-              }
-              const plain = await decryptFileAesGcm(raw, snapshotPassphrase);
-              if (isCurrentOp()) progress = 1;
-              return new Blob([plain as unknown as BlobPart], { type: "application/octet-stream" });
-            },
+            { kind: "vault", label: snapshotFile.name, bytes: snapshotFile.size },
+            async () =>
+              await decryptVault(snapshotFile, snapshotPassphrase, {
+                forceLegacy: forceLegacyRetry,
+                onMetadataResolved: (m) => {
+                  metaBox.value = m;
+                },
+                onProgress: (r, msg) => {
+                  if (!isCurrentOp()) return;
+                  progress = r;
+                  if (msg) statusMessage = msg;
+                },
+              }),
           );
           if (!isCurrentOp()) return;
+          const meta = metaBox.value;
+          const outName = decryptedName(snapshotFile.name, meta?.restoredName);
+          const repaired = meta?.fecRepairedBytes ?? 0;
+          if (repaired > 0) {
+            repairNotice = `Reed-Solomon FEC automatically repaired ${repaired} corrupted byte(s) across ${meta?.fecRepairedStripes ?? 1} stripe(s) before decryption.`;
+          }
+          const cipherLabel =
+            meta?.cipher === "xchacha20-poly1305" ? "XChaCha20-Poly1305" : "AES-256-GCM";
           resultInfo = {
             filename: outName,
             bytes: outBlob.size,
-            formatNote: "AES-256-GCM Tag Verified",
+            formatNote:
+              meta?.format === "cz26"
+                ? `CZ26 (${cipherLabel}) Verified`
+                : meta?.format === "cz25s"
+                  ? "CZ25S Verified & Unlocked"
+                  : "CZ25 Unlocked",
             blob: outBlob,
           };
-          toast(`Decrypted ${outName}`, "success");
+          toast(
+            repaired > 0
+              ? `Repaired ${repaired} bytes via FEC and decrypted ${outName}`
+              : `Decrypted ${outName}`,
+            repaired > 0 ? "warn" : "success",
+          );
         }
       }
     } catch (err) {
@@ -449,8 +554,8 @@
 
 <div class="tool-wrap cz-tool-view">
   <HubHeader
-    title="Encrypted Vault (AES-256-GCM)"
-    description="Zero-knowledge client-side file encryption using native WebCrypto AES-256-GCM and PBKDF2-SHA256. Never loses passphrases to a server — keep your passphrase safe."
+    title="Encrypted Vault (256-Bit CZ26)"
+    description="Zero-knowledge client-side encryption using Argon2id (RFC 9106), HKDF-SHA512, and AES-256-GCM or XChaCha20-Poly1305 with optional Reed-Solomon self-healing parity."
     icon="security"
     tools={ARCHIVE_HUB_TOOLS}
     activeToolId="tools/vault"
@@ -471,7 +576,7 @@
       onclick={() => selectMode("encrypt")}
       onkeydown={handleTabKeydown}
     >
-      Encrypt (.cz25)
+      Encrypt (.cz26)
     </button>
     <button
       bind:this={decryptTabEl}
@@ -486,7 +591,7 @@
       onclick={() => selectMode("decrypt")}
       onkeydown={handleTabKeydown}
     >
-      Decrypt (.cz25)
+      Decrypt (.cz26 / .cz25)
     </button>
   </div>
 
@@ -497,25 +602,30 @@
     class="cz-vault-tabpanel"
   >
   <div class="cz-tool-settings-bar">
-    <div class="cz-setting-item">
-      <label class="cz-setting-label" for="vault-pw">Passphrase</label>
-      <div class="cz-pw-row">
-        <input
-          id="vault-pw"
-          type={showPassphrase ? "text" : "password"}
-          class="cz-input"
-          bind:value={passphrase}
-          placeholder="Strong passphrase"
-          autocomplete={mode === "encrypt" ? "new-password" : "current-password"}
-        />
-        <button
-          type="button"
-          class="cz-btn cz-btn-ghost cz-btn-sm"
-          onclick={() => (showPassphrase = !showPassphrase)}
-        >
-          {showPassphrase ? "Hide" : "Show"}
-        </button>
+    <div class="cz-setting-item cz-setting-pw-col">
+      <div class="cz-setting-item">
+        <label class="cz-setting-label" for="vault-pw">Passphrase</label>
+        <div class="cz-pw-row">
+          <input
+            id="vault-pw"
+            type={showPassphrase ? "text" : "password"}
+            class="cz-input"
+            bind:value={passphrase}
+            placeholder="Strong passphrase"
+            autocomplete={mode === "encrypt" ? "new-password" : "current-password"}
+          />
+          <button
+            type="button"
+            class="cz-btn cz-btn-ghost cz-btn-sm"
+            onclick={() => (showPassphrase = !showPassphrase)}
+          >
+            {showPassphrase ? "Hide" : "Show"}
+          </button>
+        </div>
       </div>
+      {#if mode === "encrypt"}
+        <PassphraseMeter {passphrase} />
+      {/if}
     </div>
 
     {#if mode === "encrypt"}
@@ -530,19 +640,47 @@
           autocomplete="new-password"
         />
       </div>
+
+      <div class="cz-setting-item">
+        <label class="cz-setting-label" for="vault-cipher">256-Bit Cipher</label>
+        <select id="vault-cipher" class="cz-select" bind:value={cipher} disabled={isBusy}>
+          <option value="aes-256-gcm">AES-256-GCM (Hardware WebCrypto)</option>
+          <option value="xchacha20-poly1305">XChaCha20-Poly1305 (192-bit Nonce)</option>
+        </select>
+      </div>
+
+      <div class="cz-setting-item">
+        <label class="cz-setting-label" for="vault-fec">Embedded Recovery (Reed-Solomon)</label>
+        <select id="vault-fec" class="cz-select" bind:value={fecRedundancyPct} disabled={isBusy}>
+          <option value={0}>Off (Minimum overhead)</option>
+          <option value={5}>5% Parity (Heals up to 1 shard/chunk)</option>
+          <option value={10}>10% Parity (Heals up to 2 shards/chunk)</option>
+          <option value={20}>20% Parity (Archival resilience)</option>
+        </select>
+      </div>
+
+      <label class="cz-checkbox-label">
+        <input id="vault-anon-name" type="checkbox" bind:checked={anonymizeFilename} disabled={isBusy} />
+        <span>Hide original filename (emit randomized <code>.cz26</code> name, restore on unlock)</span>
+      </label>
+
+      <label class="cz-checkbox-label">
+        <input id="vault-par2" type="checkbox" bind:checked={generatePar2Sidecar} disabled={isBusy} />
+        <span>Also generate standalone <code>.par2</code> recovery file</span>
+      </label>
     {/if}
 
     <label class="cz-checkbox-label">
       <input type="checkbox" bind:checked={forceStreamToDisk} disabled={isBusy} />
-      <span>Stream encryption &amp; output saving to disk (auto &gt;16 MiB; CZ25S always decrypts in chunks)</span>
+      <span>Stream encryption &amp; output saving to disk (auto &gt;16 MiB)</span>
     </label>
   </div>
 
   <FileDropzone
-    accept={mode === "decrypt" ? ".cz25,*/*" : "*/*"}
+    accept={mode === "decrypt" ? ".cz26,.cz25,*/*" : "*/*"}
     icon={mode === "encrypt" ? "🔒" : "🔓"}
-    title={mode === "encrypt" ? "Drop any file to lock with AES-256-GCM" : "Drop a .cz25 vault file to unlock"}
-    subtitle="Encryptions over 16 MiB switch to 4 MiB CZ25S chunks; CZ25S always decrypts in chunks (16 MiB controls staged saving for legacy files)"
+    title={mode === "encrypt" ? "Drop any file to lock with Argon2id + 256-bit AEAD" : "Drop a .cz26 or .cz25 vault file to unlock"}
+    subtitle="CZ26 uses 4 MiB HKDF-separated chunks, Argon2id key derivation, and optional Reed-Solomon FEC; legacy CZ25/CZ25S vaults remain unlockable."
     multiple={false}
     hasFiles={targetFile !== null}
     onFiles={(files) => {
@@ -616,6 +754,12 @@
     </div>
   {/if}
 
+  {#if repairNotice}
+    <div class="cz-warn-box" role="status">
+      <strong>Data recovery applied:</strong> {repairNotice}
+    </div>
+  {/if}
+
   {#if resultInfo}
     <div class="cz-vault-result">
       <div>
@@ -624,26 +768,37 @@
           {formatBytes(resultInfo.bytes)} · {resultInfo.formatNote}
         </div>
       </div>
-      {#if resultInfo.blob && resultInfo.streamed}
-        <button
-          type="button"
-          class="cz-btn cz-btn-primary"
-          disabled={isSaving}
-          onclick={handleSaveResult}
-        >
-          <MacIcon name="download" size={14} /> {isSaving ? "Saving..." : `Save ${resultInfo.filename}`}
-        </button>
-      {:else if resultInfo.blob}
-        <button
-          type="button"
-          class="cz-btn cz-btn-primary"
-          onclick={() => resultInfo?.blob && triggerBlobDownload(resultInfo.blob, resultInfo.filename)}
-        >
-          <MacIcon name="download" size={14} /> Download {resultInfo.filename}
-        </button>
-      {:else}
-        <span class="cz-badge">Saved cleanly</span>
-      {/if}
+      <div class="cz-vault-actions">
+        {#if resultInfo.blob && resultInfo.streamed}
+          <button
+            type="button"
+            class="cz-btn cz-btn-primary"
+            disabled={isSaving}
+            onclick={handleSaveResult}
+          >
+            <MacIcon name="download" size={14} /> {isSaving ? "Saving..." : `Save ${resultInfo.filename}`}
+          </button>
+        {:else if resultInfo.blob}
+          <button
+            type="button"
+            class="cz-btn cz-btn-primary"
+            onclick={() => resultInfo?.blob && triggerBlobDownload(resultInfo.blob, resultInfo.filename)}
+          >
+            <MacIcon name="download" size={14} /> Download {resultInfo.filename}
+          </button>
+        {:else}
+          <span class="cz-badge">Saved cleanly</span>
+        {/if}
+        {#if resultInfo.par2Blob && resultInfo.par2Filename}
+          <button
+            type="button"
+            class="cz-btn cz-btn-secondary"
+            onclick={() => resultInfo?.par2Blob && resultInfo?.par2Filename && triggerBlobDownload(resultInfo.par2Blob, resultInfo.par2Filename)}
+          >
+            <MacIcon name="download" size={14} /> Download {resultInfo.par2Filename}
+          </button>
+        {/if}
+      </div>
     </div>
   {/if}
   </div>
@@ -702,6 +857,28 @@
     display: flex;
     align-items: center;
     gap: 0.55rem;
+  }
+  .cz-setting-pw-col {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.2rem;
+  }
+  .cz-select {
+    padding: 0.42rem 0.72rem;
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    background: var(--surface2);
+    color: var(--text);
+    font-size: 0.84rem;
+    max-width: 100%;
+  }
+  .cz-warn-box {
+    padding: 0.85rem 1rem;
+    border-radius: var(--r-sm);
+    background: rgba(217, 119, 6, 0.1);
+    border: 1px solid rgba(217, 119, 6, 0.35);
+    color: var(--text);
+    font-size: 0.86rem;
   }
   .cz-setting-label {
     font-size: 0.85rem;

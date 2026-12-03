@@ -104,7 +104,7 @@
           </tr>
           <tr>
             <td><strong>PDF Suite & Studio</strong></td>
-            <td>True redaction (300 DPI raster purge), AES-256</td>
+            <td>True redaction (300 DPI raster purge), PDF 2.0 AES-256 (R=6) + optional .par2</td>
             <td>150 MB / interactive AcroForms</td>
             <td>pdf-lib + QPDF WASM + Canvas Studio</td>
           </tr>
@@ -128,15 +128,15 @@
           </tr>
           <tr>
             <td><strong>Archives &amp; 7-Zip</strong></td>
-            <td>32-bit WASM heap for .7z; classic ZIP 4 GiB cap</td>
-            <td>Zip64 + streamZip/Tar &gt;4 GiB; .7z dict-capped</td>
-            <td>zip.ts (Zip64), CompressionStream, lazy CDN 7z-wasm</td>
+            <td>32-bit WASM heap for .7z (AES-256 + encrypted headers); classic ZIP 4 GiB cap</td>
+            <td>Zip64 + streamZip/Tar &gt;4 GiB; optional SHA-256 manifest &amp; PAR2 verify/repair</td>
+            <td>zip.ts (Zip64), CompressionStream, lazy CDN 7z-wasm, par2.ts</td>
           </tr>
           <tr>
             <td><strong>Encrypted Vault</strong></td>
             <td>Heap limit if buffered whole</td>
-            <td>Unlimited via 4 MiB chunked CZ25S stream when save picker or OPFS is available; in-memory fallback is heap-bound</td>
-            <td>WebCrypto AES-256-GCM + PBKDF2-SHA256</td>
+            <td>Unlimited via 4 MiB chunked CZ26 stream (OPFS/save picker); optional Reed-Solomon FEC</td>
+            <td>Argon2id + HKDF-SHA512 + AES-256-GCM / XChaCha20-Poly1305</td>
           </tr>
           <tr>
             <td><strong>Multi-threading</strong></td>

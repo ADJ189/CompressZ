@@ -34,7 +34,9 @@
   <section class="cz-content-section">
     <h2 class="cz-content-heading">2. Local-First Processing Architecture &amp; OPFS Scratch Storage</h2>
     <p>
-      File compression, format conversions, OCR, and PDF to Markdown generation run via WebAssembly
+      File compression, format conversions, PDF 2.0 AES-256 protection, Encrypted Vault (Argon2id +
+      AES-256-GCM / XChaCha20-Poly1305), PAR2 / Reed-Solomon data recovery, OCR, and PDF to Markdown
+      generation run via WebAssembly, WebCrypto,
       and browser platform APIs (WebCodecs, OffscreenCanvas, WebGPU). For large streaming operations
       (such as chunked Vault jobs and streaming archive downloads when <code>showSaveFilePicker</code>
       is unavailable), CompressZ stores temporary output bytes as scratch data in the browser's Origin
