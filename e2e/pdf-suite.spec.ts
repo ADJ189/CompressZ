@@ -306,4 +306,26 @@ test.describe("PDF Suite workstation", () => {
     expect(pdfText).toContain("Keep Omega Page 3");
     expect(pdfText).not.toContain("Delete Secret Page 2");
   });
+
+  test("PDF Protect enforces PDF 2.0 AES-256 (R=6) only without 128-bit or R5 options", async ({ page }) => {
+    test.setTimeout(CDN_TIMEOUT);
+    await page.goto("/pdf/protect");
+    await upload(page, fixtures.pdf);
+    await expect(page.locator(".cz-suite-file-bar")).toBeVisible({ timeout: CDN_TIMEOUT });
+
+    await page.locator(".cz-advanced-drawer-toggle").click();
+    const encSelect = page.locator("#pdf-enc-standard");
+    await expect(encSelect).toBeVisible();
+    await expect(encSelect.locator('option[value="aes-256-r6"]')).toBeAttached();
+    await expect(encSelect.locator('option[value="aes-128"]')).toHaveCount(0);
+    await expect(encSelect.locator('option[value="aes-256-r5"]')).toHaveCount(0);
+
+    await page.locator("#user-pass").fill("PdfStrongPass!2026");
+    await expect(page.getByText(/Strong|Very Strong/i)).toBeVisible();
+    const { download, bytes } = await triggerDownload(page, () =>
+      page.getByRole("button", { name: "Encrypt Document" }).click(),
+    );
+    expect(bytes.subarray(0, 4).toString("latin1")).toBe("%PDF");
+    expect(download.suggestedFilename()).toMatch(/-protected\.pdf$/);
+  });
 });
