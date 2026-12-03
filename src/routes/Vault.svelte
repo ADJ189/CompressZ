@@ -9,7 +9,7 @@
     encryptVaultV2,
     decryptVault,
     isCz25StreamHeader,
-    isCz26Header,
+    isCz26OrRecoverableHeader,
     MAX_AUTO_LEGACY_COLLISION_BYTES,
     type VaultCipher,
     type VaultFecRedundancy,
@@ -141,12 +141,8 @@
         return;
       }
       const magic = new TextDecoder().decode(head.subarray(0, 5));
-      const isBackupCz26 =
-        head.length >= 264 &&
-        (isCz26Header(head.subarray(88, 92)) || isCz26Header(head.subarray(176, 180)));
       if (
-        isCz26Header(head) ||
-        isBackupCz26 ||
+        isCz26OrRecoverableHeader(head) ||
         magic.startsWith("CZ25") ||
         /\.(cz26|cz25)$/i.test(file.name)
       ) {
@@ -190,6 +186,7 @@
         mode = staged.actionId === "encrypt-vault" ? "encrypt" : "decrypt";
         targetFile = staged.file;
         errorMsg = null;
+        repairNotice = null;
         canRetryLegacy = false;
         clearResultInfo();
       } else {
@@ -318,7 +315,14 @@
             formatNote,
             blob: null,
           };
-          toast(`Encrypted ${outName}`, "success");
+          if (snapshotPar2) {
+            toast(
+              `Encrypted ${outName} — .par2 sidecar skipped for streamed encryption`,
+              "warn",
+            );
+          } else {
+            toast(`Encrypted ${outName}`, "success");
+          }
         } else if (useChunkedStream) {
           const staged = await runScheduled(
             { kind: "vault", label: outName, bytes: snapshotFile.size },
@@ -351,7 +355,14 @@
             streamed: true,
             cleanup: staged.cleanup,
           };
-          toast(`Encrypted ${outName}`, "success");
+          if (snapshotPar2) {
+            toast(
+              `Encrypted ${outName} — .par2 sidecar skipped for streamed encryption`,
+              "warn",
+            );
+          } else {
+            toast(`Encrypted ${outName}`, "success");
+          }
         } else {
           const outBlob = await runScheduled(
             { kind: "vault", label: outName, bytes: snapshotFile.size },
@@ -373,16 +384,26 @@
 
           let par2Blob: Blob | undefined;
           let par2Filename: string | undefined;
+          let par2Warning: string | undefined;
           if (snapshotPar2 && outBlob.size <= 64 * 1024 * 1024) {
-            statusMessage = "Generating .par2 recovery parity...";
-            const encBytes = new Uint8Array(await outBlob.arrayBuffer());
-            const par2Res = await createPar2Async([{ name: outName, data: encBytes }], {
-              redundancyPct: (snapshotFec > 0 ? snapshotFec : 10) as Par2RedundancyPct,
-            });
-            par2Blob = new Blob([par2Res.combinedPar2 as unknown as BlobPart], {
-              type: "application/octet-stream",
-            });
-            par2Filename = `${outName}.par2`;
+            try {
+              statusMessage = "Generating .par2 recovery parity...";
+              const encBytes = new Uint8Array(await outBlob.arrayBuffer());
+              const par2Res = await createPar2Async([{ name: outName, data: encBytes }], {
+                redundancyPct: (snapshotFec > 0 ? snapshotFec : 10) as Par2RedundancyPct,
+              });
+              par2Blob = new Blob([par2Res.combinedPar2 as unknown as BlobPart], {
+                type: "application/octet-stream",
+              });
+              par2Filename = `${outName}.par2`;
+            } catch (par2Err) {
+              par2Blob = undefined;
+              par2Filename = undefined;
+              const msg = par2Err instanceof Error ? par2Err.message : String(par2Err);
+              par2Warning = `Encrypted ${outName}, but .par2 sidecar generation failed: ${msg}`;
+            }
+          } else if (snapshotPar2) {
+            par2Warning = `Encrypted ${outName} — .par2 sidecar skipped (output exceeds 64 MiB limit)`;
           }
 
           resultInfo = {
@@ -393,18 +414,18 @@
             par2Blob,
             par2Filename,
           };
-          toast(`Encrypted ${outName}`, "success");
+          if (par2Warning) {
+            toast(par2Warning, "warn");
+          } else {
+            toast(`Encrypted ${outName}`, "success");
+          }
         }
       } else {
         releaseWake = await acquireWakeLock();
         const headBytes = new Uint8Array(
           await snapshotFile.slice(0, Math.min(264, snapshotFile.size)).arrayBuffer(),
         );
-        const isCz26 =
-          isCz26Header(headBytes) ||
-          (headBytes.length >= 264 &&
-            (isCz26Header(headBytes.subarray(88, 92)) ||
-              isCz26Header(headBytes.subarray(176, 180))));
+        const isCz26 = isCz26OrRecoverableHeader(headBytes);
         const isCz25Stream = !isCz26 && isCz25StreamHeader(headBytes, snapshotFile.size);
         wasAmbiguousLargeDecrypt =
           !forceLegacyRetry &&
@@ -708,6 +729,7 @@
               canRetryLegacy = false;
               clearResultInfo();
               errorMsg = null;
+              repairNotice = null;
             }}
           >
             Clear

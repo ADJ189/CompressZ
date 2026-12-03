@@ -9,7 +9,7 @@
   import {
     createArchive,
     extractArchive,
-    buildSha256Manifest,
+    buildSha256ManifestFromBlobs,
     streamCreateArchive,
     type ArchiveFile,
     type ArchiveFormat,
@@ -48,6 +48,8 @@
 
   const ARCHIVE_EXT_RE = /\.(zip|7z|tar|tar\.gz|tgz|gz)$/i;
   const STREAMING_THRESHOLD_BYTES = 64 * 1024 * 1024;
+  const CHECKSUM_STREAM_CAP_BYTES = 256 * 1024 * 1024;
+  const PAR2_MEMORY_CAP_BYTES = 64 * 1024 * 1024;
 
   type ArchiveMode = "pack" | "extract" | "recover";
 
@@ -73,6 +75,7 @@
   let recoverTargetFiles = $state<File[]>([]);
   let recoverReport = $state<Par2VerifyReport | null>(null);
   let repairedOutputs = $state<Par2RepairedFile[]>([]);
+  let recoverSelectionEpoch = 0;
 
   let isBusy = $state(false);
   let progress = $state(0);
@@ -93,6 +96,25 @@
   const supportsDiskStream = $derived(
     format === "zip" || format === "tar" || format === "tar.gz",
   );
+  const willStreamPack = $derived(
+    supportsDiskStream && (streamDirectToDisk || totalPackBytes >= STREAMING_THRESHOLD_BYTES),
+  );
+  const checksumOmittedInStream = $derived(
+    format !== "gz" &&
+      includeChecksums &&
+      willStreamPack &&
+      totalPackBytes > CHECKSUM_STREAM_CAP_BYTES,
+  );
+  const par2UnavailableReason = $derived.by(() => {
+    if (format === "gz" || par2Redundancy === 0) return null;
+    if (willStreamPack) {
+      return "PAR2 sidecar cannot be generated when streaming directly to disk or when queued input is 64 MiB or larger.";
+    }
+    if (format === "7z" && totalPackBytes > PAR2_MEMORY_CAP_BYTES) {
+      return "PAR2 sidecar will be omitted if the compressed .7z archive exceeds 64 MiB.";
+    }
+    return null;
+  });
   const opfsReady = $state({ available: false });
 
   function isArchivesRoute(route: string | null | undefined): boolean {
@@ -326,23 +348,34 @@
       releaseWake = await acquireWakeLock();
       if (useStreaming && (selectedFormat === "zip" || selectedFormat === "tar" || selectedFormat === "tar.gz")) {
         const streamFormat = selectedFormat;
+        const streamWarnings: EngineWarning[] = [];
         const result = await runScheduled(
           { kind: "archive", label: filename, bytes: totalBytesSnapshot },
           async () => {
-            const items = filesSnapshot.map((f) => ({ name: f.name, file: f }));
-            if (selectedIncludeChecksums && totalBytesSnapshot <= 256 * 1024 * 1024) {
-              statusMessage = "Computing SHA-256 manifest...";
-              const rawEntries: ArchiveFile[] = [];
-              for (const f of filesSnapshot) {
-                rawEntries.push({ name: f.name, data: new Uint8Array(await f.arrayBuffer()) });
+            let items = filesSnapshot.map((f) => ({ name: f.name, file: f as Blob }));
+            if (selectedIncludeChecksums) {
+              if (totalBytesSnapshot <= CHECKSUM_STREAM_CAP_BYTES) {
+                statusMessage = "Computing SHA-256 manifest...";
+                const { manifestData, entryPaths, manifestPath } =
+                  await buildSha256ManifestFromBlobs(items, { format: streamFormat });
+                if (streamFormat === "tar" || streamFormat === "tar.gz") {
+                  items = items.map((it, i) => ({ ...it, name: entryPaths[i] }));
+                }
+                items.push({
+                  name: manifestPath,
+                  file: new File([manifestData as unknown as BlobPart], manifestPath, {
+                    type: "text/plain",
+                  }),
+                });
+              } else {
+                streamWarnings.push({
+                  code: "checksums-omitted",
+                  engine: "archives",
+                  severity: "warn",
+                  message:
+                    "CHECKSUMS.sha256 manifest was omitted because queued files exceed the 256 MiB streaming checksum limit.",
+                });
               }
-              const manifest = await buildSha256Manifest(rawEntries);
-              items.push({
-                name: "CHECKSUMS.sha256",
-                file: new File([manifest as unknown as BlobPart], "CHECKSUMS.sha256", {
-                  type: "text/plain",
-                }),
-              });
             }
             let totalOut = 0;
             const saved = await saveStreamOrBlob(
@@ -364,6 +397,16 @@
           },
         );
 
+        if (selectedPar2Redundancy > 0) {
+          streamWarnings.push({
+            code: "par2-omitted",
+            engine: "par2",
+            severity: "warn",
+            message:
+              "PAR2 recovery sidecar was omitted because streamed archives write directly without buffering the full output.",
+          });
+        }
+        warnings = streamWarnings;
         packedOutput = {
           filename,
           uncompressedBytes: totalBytesSnapshot,
@@ -371,12 +414,16 @@
           blob: null,
           savedDirectly: true,
         };
-        toast(
-          result.method === "picker"
-            ? `Streamed ${filename} directly to disk`
-            : `Created ${filename}`,
-          "success",
-        );
+        if (streamWarnings.length > 0) {
+          toast(streamWarnings[0].message, "warn");
+        } else {
+          toast(
+            result.method === "picker"
+              ? `Streamed ${filename} directly to disk`
+              : `Created ${filename}`,
+            "success",
+          );
+        }
       } else {
         const res = await runScheduled(
           { kind: "archive", label: filename, bytes: totalBytesSnapshot },
@@ -408,33 +455,57 @@
           },
         );
 
-        warnings = res.warnings ?? [];
+        const nextWarnings: EngineWarning[] = [...(res.warnings ?? [])];
         const blob = new Blob([res.data as unknown as BlobPart], { type: res.mimeType });
-        let par2Blob: Blob | undefined;
-        let par2Filename: string | undefined;
-        if (
-          (selectedPar2Redundancy === 5 || selectedPar2Redundancy === 10 || selectedPar2Redundancy === 20) &&
-          res.data.byteLength <= 64 * 1024 * 1024
-        ) {
-          statusMessage = `Generating ${selectedPar2Redundancy}% PAR2 recovery data...`;
-          const par2Res = await createPar2Async(
-            [{ name: res.filename, data: res.data }],
-            { redundancyPct: selectedPar2Redundancy },
-          );
-          par2Blob = new Blob([par2Res.combinedPar2 as unknown as BlobPart], {
-            type: "application/octet-stream",
-          });
-          par2Filename = `${res.filename}.par2`;
-        }
+        // Assign the created archive immediately so a PAR2 sidecar failure never discards it.
         packedOutput = {
           filename: res.filename,
           uncompressedBytes: res.uncompressedBytes,
           compressedBytes: res.compressedBytes,
           blob,
           savedDirectly: false,
-          par2Blob,
-          par2Filename,
         };
+
+        if (selectedPar2Redundancy === 5 || selectedPar2Redundancy === 10 || selectedPar2Redundancy === 20) {
+          if (res.data.byteLength <= PAR2_MEMORY_CAP_BYTES) {
+            try {
+              statusMessage = `Generating ${selectedPar2Redundancy}% PAR2 recovery data...`;
+              const par2Res = await runScheduled(
+                { kind: "archive", label: `${res.filename}.par2`, bytes: res.data.byteLength },
+                async () =>
+                  await createPar2Async(
+                    [{ name: res.filename, data: res.data }],
+                    { redundancyPct: selectedPar2Redundancy },
+                  ),
+              );
+              const par2Blob = new Blob([par2Res.combinedPar2 as unknown as BlobPart], {
+                type: "application/octet-stream",
+              });
+              packedOutput = {
+                ...packedOutput,
+                par2Blob,
+                par2Filename: `${res.filename}.par2`,
+              };
+            } catch (par2Err) {
+              const par2Msg = par2Err instanceof Error ? par2Err.message : String(par2Err);
+              nextWarnings.push({
+                code: "par2-failed",
+                engine: "par2",
+                severity: "warn",
+                message: `Created ${res.filename}, but PAR2 sidecar generation failed (sidecar omitted): ${par2Msg}`,
+              });
+            }
+          } else {
+            nextWarnings.push({
+              code: "par2-omitted",
+              engine: "par2",
+              severity: "warn",
+              message: `PAR2 sidecar was omitted because ${res.filename} exceeds the 64 MiB in-memory PAR2 limit.`,
+            });
+          }
+        }
+
+        warnings = nextWarnings;
         if (warnings.length > 0) {
           toast(warnings[0].message, "warn");
         } else {
@@ -524,12 +595,9 @@
   }
 
   async function addRecoverFiles(incoming: File[]) {
-    if (isBusy) return;
-    errorMsg = null;
-    recoverReport = null;
-    repairedOutputs = [];
-    const nextPar2 = [...recoverPar2Files];
-    const nextTargets = [...recoverTargetFiles];
+    if (isBusy || incoming.length === 0) return;
+    const epochAtStart = recoverSelectionEpoch;
+    const classified: Array<{ file: File; isPar2: boolean }> = [];
     for (const f of incoming) {
       let isPar2 = /\.par2$/i.test(f.name);
       if (!isPar2 && f.size >= 8) {
@@ -540,6 +608,17 @@
           // fallback to extension check
         }
       }
+      classified.push({ file: f, isPar2 });
+    }
+    if (isBusy || epochAtStart !== recoverSelectionEpoch) return;
+
+    recoverSelectionEpoch++;
+    errorMsg = null;
+    recoverReport = null;
+    repairedOutputs = [];
+    const nextPar2 = [...recoverPar2Files];
+    const nextTargets = [...recoverTargetFiles];
+    for (const { file: f, isPar2 } of classified) {
       if (isPar2) {
         if (!nextPar2.some((p) => p.name === f.name && p.size === f.size)) nextPar2.push(f);
       } else {
@@ -552,6 +631,13 @@
 
   async function handlePar2Verify() {
     if (recoverPar2Files.length === 0 || isBusy) return;
+    const epochAtStart = recoverSelectionEpoch;
+    const par2Snapshot = [...recoverPar2Files];
+    const targetsSnapshot = [...recoverTargetFiles];
+    const totalJobBytes =
+      par2Snapshot.reduce((sum, f) => sum + f.size, 0) +
+      targetsSnapshot.reduce((sum, f) => sum + f.size, 0);
+
     isBusy = true;
     progress = 0.2;
     statusMessage = "Verifying PAR2 slice hashes & CRC-32...";
@@ -560,13 +646,13 @@
     repairedOutputs = [];
     try {
       const report = await runScheduled(
-        { kind: "archive", label: recoverPar2Files[0].name, bytes: recoverPar2Files[0].size },
+        { kind: "archive", label: par2Snapshot[0].name, bytes: totalJobBytes },
         async () => {
           const par2Bufs = await Promise.all(
-            recoverPar2Files.map(async (f) => new Uint8Array(await f.arrayBuffer())),
+            par2Snapshot.map(async (f) => new Uint8Array(await f.arrayBuffer())),
           );
           const targets = await Promise.all(
-            recoverTargetFiles.map(async (f) => ({
+            targetsSnapshot.map(async (f) => ({
               name: f.name,
               data: new Uint8Array(await f.arrayBuffer()),
             })),
@@ -574,23 +660,47 @@
           return await verifyPar2Async(par2Bufs, targets);
         },
       );
+      if (
+        epochAtStart !== recoverSelectionEpoch ||
+        recoverPar2Files.length !== par2Snapshot.length ||
+        recoverTargetFiles.length !== targetsSnapshot.length ||
+        par2Snapshot.some((f, i) => recoverPar2Files[i] !== f) ||
+        targetsSnapshot.some((f, i) => recoverTargetFiles[i] !== f)
+      ) {
+        return;
+      }
       recoverReport = report;
       progress = 1;
       statusMessage = "PAR2 verification complete.";
-      if (report.missingOrDamagedSlices === 0) {
+      const allIntact = report.files.every((f) => f.status === "intact");
+      const missingEmptyCount = report.files.filter(
+        (f) => f.status === "missing" && f.expectedLength === 0,
+      ).length;
+      if (allIntact) {
         toast("All PAR2-protected files are 100% intact", "success");
+      } else if (report.missingOrDamagedSlices === 0 && missingEmptyCount > 0) {
+        toast(
+          `${missingEmptyCount} empty protected file(s) missing (0 damaged slices — use Repair to recreate)`,
+          "warn",
+        );
       } else if (report.canRepair) {
         toast(
           `${report.missingOrDamagedSlices} damaged slice(s) detected — repairable with ${report.availableRecoverySlices} recovery slice(s)`,
           "warn",
         );
-      } else {
+      } else if (report.missingOrDamagedSlices > report.availableRecoverySlices) {
         toast(
           `Damage exceeds available recovery slices (${report.missingOrDamagedSlices} > ${report.availableRecoverySlices})`,
           "error",
         );
+      } else {
+        toast(
+          `Available recovery slices (${report.availableRecoverySlices}) cannot solve the damaged slice matrix`,
+          "error",
+        );
       }
     } catch (err) {
+      if (epochAtStart !== recoverSelectionEpoch) return;
       const failure = entryError(err, "PAR2 verification failed");
       errorMsg = failure.error;
       toast(failure.error, "error", undefined, { log: failure.errorLog });
@@ -601,6 +711,12 @@
 
   async function handlePar2Repair() {
     if (recoverPar2Files.length === 0 || isBusy) return;
+    const par2Snapshot = [...recoverPar2Files];
+    const targetsSnapshot = [...recoverTargetFiles];
+    const totalJobBytes =
+      par2Snapshot.reduce((sum, f) => sum + f.size, 0) +
+      targetsSnapshot.reduce((sum, f) => sum + f.size, 0);
+
     isBusy = true;
     progress = 0.1;
     statusMessage = "Running GF(2^16) Reed-Solomon repair...";
@@ -609,13 +725,13 @@
     const releaseWake = await acquireWakeLock();
     try {
       const repaired = await runScheduled(
-        { kind: "archive", label: recoverPar2Files[0].name, bytes: recoverPar2Files[0].size },
+        { kind: "archive", label: par2Snapshot[0].name, bytes: totalJobBytes },
         async () => {
           const par2Bufs = await Promise.all(
-            recoverPar2Files.map(async (f) => new Uint8Array(await f.arrayBuffer())),
+            par2Snapshot.map(async (f) => new Uint8Array(await f.arrayBuffer())),
           );
           const targets = await Promise.all(
-            recoverTargetFiles.map(async (f) => ({
+            targetsSnapshot.map(async (f) => ({
               name: f.name,
               data: new Uint8Array(await f.arrayBuffer()),
             })),
@@ -785,6 +901,17 @@
         </div>
       {/if}
     </div>
+
+    {#if checksumOmittedInStream}
+      <p class="cz-engine-note" role="status">
+        <strong>Note:</strong> <code>CHECKSUMS.sha256</code> manifest will be omitted in streaming mode because queued files exceed 256 MiB.
+      </p>
+    {/if}
+    {#if par2UnavailableReason}
+      <p class="cz-engine-note" role="status">
+        <strong>Note:</strong> {par2UnavailableReason}
+      </p>
+    {/if}
 
     {#if format === "7z"}
       <p class="cz-engine-note">
@@ -1046,6 +1173,7 @@
               class="cz-btn cz-btn-ghost cz-btn-sm"
               disabled={isBusy}
               onclick={() => {
+                recoverSelectionEpoch++;
                 recoverPar2Files = [];
                 recoverTargetFiles = [];
                 recoverReport = null;
@@ -1065,7 +1193,7 @@
             <button
               type="button"
               class="cz-btn cz-btn-primary"
-              disabled={isBusy || recoverPar2Files.length === 0 || recoverTargetFiles.length === 0}
+              disabled={isBusy || recoverPar2Files.length === 0}
               onclick={handlePar2Repair}
             >
               Repair Damaged Files
@@ -1096,7 +1224,17 @@
               <span>Slice size: {formatBytes(recoverReport.sliceSize)}</span>
               <span>Damaged/missing slices: {recoverReport.missingOrDamagedSlices} / {recoverReport.totalDataSlices}</span>
               <span>Recovery slices available: {recoverReport.availableRecoverySlices}</span>
-              <strong>{recoverReport.canRepair ? "Repairable" : "Insufficient recovery slices"}</strong>
+              <strong>
+                {#if recoverReport.files.every((f) => f.status === "intact")}
+                  All files intact
+                {:else if recoverReport.canRepair}
+                  Repairable
+                {:else if recoverReport.missingOrDamagedSlices > recoverReport.availableRecoverySlices}
+                  Insufficient recovery slices
+                {:else}
+                  Singular recovery matrix (cannot repair)
+                {/if}
+              </strong>
             </div>
             <ul class="cz-arch-file-list">
               {#each recoverReport.files as rf (rf.name)}
