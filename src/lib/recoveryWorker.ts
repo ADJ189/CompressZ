@@ -68,6 +68,21 @@ function copyToBuffer(bytes: Uint8Array): ArrayBuffer {
   return copy.buffer;
 }
 
+function toTransferableBuffer(bytes: Uint8Array, transferred: Set<ArrayBuffer>): ArrayBuffer {
+  if (
+    bytes.buffer instanceof ArrayBuffer &&
+    bytes.byteOffset === 0 &&
+    bytes.byteLength === bytes.buffer.byteLength &&
+    !transferred.has(bytes.buffer)
+  ) {
+    transferred.add(bytes.buffer);
+    return bytes.buffer;
+  }
+  const copy = copyToBuffer(bytes);
+  transferred.add(copy);
+  return copy;
+}
+
 if (
   typeof self !== "undefined" &&
   typeof (self as unknown as { document?: unknown }).document === "undefined"
@@ -87,9 +102,10 @@ if (
             self.postMessage({ id: req.id, ok: true, kind: "progress", ratio, message });
           },
         });
-        const indexPar2 = copyToBuffer(res.indexPar2);
-        const volumePar2 = copyToBuffer(res.volumePar2);
-        const combinedPar2 = copyToBuffer(res.combinedPar2);
+        const transferred = new Set<ArrayBuffer>();
+        const indexPar2 = toTransferableBuffer(res.indexPar2, transferred);
+        const volumePar2 = toTransferableBuffer(res.volumePar2, transferred);
+        const combinedPar2 = toTransferableBuffer(res.combinedPar2, transferred);
         self.postMessage(
           {
             id: req.id,
@@ -126,9 +142,10 @@ if (
             self.postMessage({ id: req.id, ok: true, kind: "progress", ratio, message });
           },
         });
+        const transferred = new Set<ArrayBuffer>();
         const files = repaired.map((f) => ({
           name: f.name,
-          data: copyToBuffer(f.data),
+          data: toTransferableBuffer(f.data, transferred),
           repairedSlices: f.repairedSlices,
         }));
         self.postMessage(

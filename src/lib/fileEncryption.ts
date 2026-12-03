@@ -927,8 +927,24 @@ export async function encryptVaultV2(
   const total = input.size;
   const chunkSize = resolveStreamChunkSize(opts.chunkSize, total, "CZ26");
 
-  const argon2Params = opts.argon2Params ?? resolveDefaultVaultArgon2Params();
+  const rawArgon2Params = opts.argon2Params ?? resolveDefaultVaultArgon2Params();
+  const argon2Params: VaultArgon2Params = {
+    t: rawArgon2Params.t,
+    mKiB: rawArgon2Params.mKiB,
+    p: rawArgon2Params.p,
+  };
   validateArgon2Params(argon2Params);
+
+  const metaJson = JSON.stringify({
+    name: sanitizeRestoredFilename(opts.originalName),
+    type: typeof opts.originalMime === "string" && opts.originalMime ? opts.originalMime : undefined,
+    anonymized: Boolean(opts.anonymizeFilename),
+  });
+  const metaPlain = TEXT_ENCODER.encode(metaJson);
+  const metaCipherLen = metaPlain.length + 16;
+  if (metaCipherLen < 16 || metaCipherLen > MAX_META_CIPHER_BYTES) {
+    throw new Error("Invalid CZ26 metadata envelope length.");
+  }
 
   const fecRedundancyPct: VaultFecRedundancy = opts.fecRedundancyPct ?? 0;
   const fecLevel = fecLevelFromPct(fecRedundancyPct);
@@ -945,15 +961,7 @@ export async function encryptVaultV2(
   opts.onProgress?.(0.05, `Deriving 256-bit key (Argon2id ${Math.round(argon2Params.mKiB / 1024)} MiB)...`);
   const masterKey = await deriveMasterKeyArgon2id(passphrase, salt, argon2Params);
 
-  const metaJson = JSON.stringify({
-    name: sanitizeRestoredFilename(opts.originalName),
-    type: typeof opts.originalMime === "string" && opts.originalMime ? opts.originalMime : undefined,
-    anonymized: Boolean(opts.anonymizeFilename),
-  });
-  const metaPlain = TEXT_ENCODER.encode(metaJson);
-
   // Build 84-byte fixed header; fill metaCipherLen after encrypting metadata with header[0..80] or fixed length
-  const metaCipherLen = metaPlain.length + 16;
   const header = new Uint8Array(CZ26_FIXED_HEADER_BYTES);
   const hdv = new DataView(header.buffer);
   header.set(CZ26_MAGIC, 0);
@@ -1033,38 +1041,67 @@ export async function encryptVaultV2(
   return new Blob(collected, { type: "application/octet-stream" });
 }
 
+interface ResolvedCz26Header {
+  header: Uint8Array;
+  headerEndOffset: number;
+  fecRepairedBytes: number;
+}
+
+function resolveCz26FecHeader(probe: Uint8Array): ResolvedCz26Header | null {
+  if (probe.length < CZ26_FEC_HEADER_TOTAL_BYTES) return null;
+  const recovered = recoverTripleSlot(probe, CZ26_FIXED_HEADER_BYTES);
+  if (!recovered) return null;
+  const h = recovered.payload;
+  const flags = h[7];
+  const fecEnabled = (flags & CZ26_FLAG_FEC) !== 0;
+  const fecLevel = (flags & CZ26_FLAG_FEC_MASK) >>> CZ26_FLAG_FEC_SHIFT;
+  if (
+    !isCz26Header(h) ||
+    h[4] !== CZ26_VERSION ||
+    (h[5] !== CZ26_CIPHER_AES_GCM && h[5] !== CZ26_CIPHER_XCHACHA20) ||
+    h[6] !== CZ26_KDF_ARGON2ID ||
+    (flags & ~0x0f) !== 0 ||
+    !fecEnabled ||
+    parityCountFromFecLevel(fecLevel) === 0
+  ) {
+    return null;
+  }
+  return {
+    header: h,
+    headerEndOffset: CZ26_FEC_HEADER_TOTAL_BYTES,
+    fecRepairedBytes: recovered.repairedBytes,
+  };
+}
+
+function resolveCz26HeaderFromProbe(probe: Uint8Array): ResolvedCz26Header | null {
+  const fecHeader = resolveCz26FecHeader(probe);
+  if (fecHeader) {
+    return fecHeader;
+  }
+  if (probe.length >= CZ26_FIXED_HEADER_BYTES && isCz26Header(probe)) {
+    return {
+      header: new Uint8Array(probe.subarray(0, CZ26_FIXED_HEADER_BYTES)),
+      headerEndOffset: CZ26_FIXED_HEADER_BYTES,
+      fecRepairedBytes: 0,
+    };
+  }
+  return null;
+}
+
+export function isCz26OrRecoverableHeader(probe: Uint8Array): boolean {
+  return isCz26Header(probe) || resolveCz26FecHeader(probe) !== null;
+}
+
 async function tryRecoverCz26Header(
   input: Blob,
-): Promise<{ header: Uint8Array; headerEndOffset: number; fecRepairedBytes: number }> {
+): Promise<ResolvedCz26Header> {
   const probeSize = Math.min(input.size, CZ26_FEC_HEADER_TOTAL_BYTES);
   const probe = new Uint8Array(await input.slice(0, probeSize).arrayBuffer());
-
-  if (probe.length >= CZ26_FEC_HEADER_TOTAL_BYTES) {
-    const recovered = recoverTripleSlot(probe, CZ26_FIXED_HEADER_BYTES);
-    if (
-      recovered &&
-      isCz26Header(recovered.payload) &&
-      recovered.payload[4] === CZ26_VERSION &&
-      (recovered.payload[7] & CZ26_FLAG_FEC) !== 0
-    ) {
-      return {
-        header: recovered.payload,
-        headerEndOffset: CZ26_FEC_HEADER_TOTAL_BYTES,
-        fecRepairedBytes: recovered.repairedBytes,
-      };
-    }
-  }
-
-  if (probe.length < CZ26_FIXED_HEADER_BYTES || !isCz26Header(probe)) {
+  const resolved = resolveCz26HeaderFromProbe(probe);
+  if (!resolved) {
     throw new Error("Invalid file header: not a CompressZ CZ26 vault.");
   }
-
-  const header = probe.subarray(0, CZ26_FIXED_HEADER_BYTES);
-  return {
-    header: new Uint8Array(header),
-    headerEndOffset: CZ26_FIXED_HEADER_BYTES,
-    fecRepairedBytes: 0,
-  };
+  return resolved;
 }
 
 async function decryptCz26Vault(
@@ -1334,13 +1371,8 @@ export async function decryptVault(
   const probeLen = Math.min(input.size, CZ26_FEC_HEADER_TOTAL_BYTES);
   const head = new Uint8Array(await input.slice(0, probeLen).arrayBuffer());
 
-  // Check if CZ26 (including damaged slot 0 where backup slot 1 or 2 carries CZ26 magic)
-  const isCz26Backup =
-    head.length >= CZ26_FEC_HEADER_TOTAL_BYTES &&
-    (isCz26Header(head.subarray(CZ26_HEADER_SLOT_BYTES, CZ26_HEADER_SLOT_BYTES + 4)) ||
-      isCz26Header(head.subarray(CZ26_HEADER_SLOT_BYTES * 2, CZ26_HEADER_SLOT_BYTES * 2 + 4)));
-
-  if (!opts.forceLegacy && (isCz26Header(head) || isCz26Backup)) {
+  const resolvedHeader = resolveCz26HeaderFromProbe(head);
+  if (!opts.forceLegacy && (isCz26Header(head) || resolvedHeader !== null)) {
     return await decryptCz26Vault(input, passphrase, opts);
   }
 

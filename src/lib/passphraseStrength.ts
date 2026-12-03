@@ -43,6 +43,44 @@ function hasSequentialRun(pw: string): boolean {
   return false;
 }
 
+function detectRepeatedTokenPattern(
+  pw: string,
+): { base: string; repeats: number } | null {
+  if (pw.length < 2) return null;
+
+  // 1. Exact periodic repetition (e.g. "Ab1!Ab1!Ab1!" or "abcabcab")
+  const maxPeriod = Math.floor(pw.length / 2);
+  for (let p = 1; p <= maxPeriod; p++) {
+    let matches = true;
+    for (let i = p; i < pw.length; i++) {
+      if (pw[i] !== pw[i % p]) {
+        matches = false;
+        break;
+      }
+    }
+    if (matches) {
+      return { base: pw.slice(0, p), repeats: pw.length / p };
+    }
+  }
+
+  // 2. Separator-joined identical tokens (e.g. "dog-dog-dog-dog")
+  const tokens = pw.split(/[\s\-_]+/).filter(Boolean);
+  if (tokens.length >= 2 && new Set(tokens.map((t) => t.toLowerCase())).size === 1) {
+    return { base: tokens[0], repeats: tokens.length };
+  }
+
+  // 3. Dominant consecutive repeated substring covering >= 70% of the passphrase
+  const repeatedMatch = /(.{3,})\1+/.exec(pw);
+  if (repeatedMatch && repeatedMatch[0].length >= Math.ceil(pw.length * 0.7)) {
+    const unit = repeatedMatch[1];
+    const repeats = Math.floor(repeatedMatch[0].length / unit.length);
+    const extra = pw.slice(0, repeatedMatch.index) + pw.slice(repeatedMatch.index + repeatedMatch[0].length);
+    return { base: extra ? `${unit}${extra}` : unit, repeats };
+  }
+
+  return null;
+}
+
 export function evaluatePassphraseStrength(passphrase: string): PassphraseStrengthResult {
   if (!passphrase) {
     return {
@@ -67,13 +105,28 @@ export function evaluatePassphraseStrength(passphrase: string): PassphraseStreng
   if (hasSpaceOrDash) poolSize += 3;
   if (poolSize === 0) poolSize = 26;
 
-  // Penalize repeated characters by counting unique characters for effective length
+  // Penalize repeated-token patterns from their base pattern + repetition count,
+  // keeping nonrepeated inputs on the standard effective-length path.
   const uniqueChars = new Set(passphrase).size;
-  const effectiveLen = Math.min(
-    passphrase.length,
-    uniqueChars * 1.6 + Math.min(passphrase.length, 6) * 0.4,
-  );
-  let entropyBits = Math.round(effectiveLen * Math.log2(poolSize));
+  const repeatedPattern = detectRepeatedTokenPattern(passphrase);
+  let entropyBits: number;
+  if (repeatedPattern) {
+    const base = repeatedPattern.base;
+    const baseUnique = new Set(base).size;
+    const baseEffectiveLen = Math.min(
+      base.length,
+      baseUnique * 1.6 + Math.min(base.length, 6) * 0.4,
+    );
+    entropyBits = Math.round(
+      baseEffectiveLen * Math.log2(poolSize) + Math.log2(Math.max(1, repeatedPattern.repeats)),
+    );
+  } else {
+    const effectiveLen = Math.min(
+      passphrase.length,
+      uniqueChars * 1.6 + Math.min(passphrase.length, 6) * 0.4,
+    );
+    entropyBits = Math.round(effectiveLen * Math.log2(poolSize));
+  }
 
   const lower = passphrase.toLowerCase();
   const hints: string[] = [];
@@ -89,7 +142,10 @@ export function evaluatePassphraseStrength(passphrase: string): PassphraseStreng
     entropyBits = Math.max(8, entropyBits - 14);
     hints.push("Avoid sequential runs like 'abcd' or '1234'.");
   }
-  if (uniqueChars <= Math.max(3, Math.floor(passphrase.length / 3))) {
+  if (repeatedPattern) {
+    hints.push("Avoid repeating the same word or pattern multiple times.");
+  }
+  if (!repeatedPattern && uniqueChars <= Math.max(3, Math.floor(passphrase.length / 3))) {
     entropyBits = Math.max(8, Math.round(entropyBits * 0.65));
     hints.push("Reduce repeated characters for stronger key resistance.");
   }

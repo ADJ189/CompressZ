@@ -10,8 +10,9 @@
  * Bounded streaming chunking (64 KiB segments) to minimize heap pressure on low-memory devices.
  */
 
-import { writeZip, readZip, streamZip, sanitizeZipPath, resolveUniqueZipPath, type ZipEntryIn } from "./zip";
-import { writeTar, readTar, streamTar, type TarEntry } from "./tar";
+import { sha256 } from "@noble/hashes/sha2.js";
+import { writeZip, readZip, streamZip, resolveUniqueZipPath, type ZipEntryIn } from "./zip";
+import { writeTar, readTar, streamTar, sanitizeTarPath, type TarEntry } from "./tar";
 import { packSevenZip, extractSevenZip, type SevenZipPreset } from "./sevenZip";
 import type { EngineWarning } from "./types";
 
@@ -203,19 +204,170 @@ function assertGzipWithinLimit(bytes: Uint8Array): void {
   }
 }
 
+const TEXT_ENCODER = new TextEncoder();
+const TAR_NAME_MAX_BYTES = 100;
+const STREAM_HASH_CHUNK_BYTES = 2 * 1024 * 1024;
+
+function utf8ByteLength(str: string): number {
+  return TEXT_ENCODER.encode(str).length;
+}
+
+function truncateUtf8ToBytes(str: string, maxBytes: number): string {
+  if (maxBytes <= 0) return "";
+  const encoded = TEXT_ENCODER.encode(str);
+  if (encoded.length <= maxBytes) return str;
+  let end = maxBytes;
+  while (end > 0 && (encoded[end] & 0xc0) === 0x80) end--;
+  return new TextDecoder().decode(encoded.subarray(0, end));
+}
+
+/**
+ * Resolves a collision-free TAR entry path fitting within the 100-byte UStar name field.
+ */
+export function resolveUniqueTarPath(name: string, usedNames: Set<string>): string {
+  const safeName = sanitizeTarPath(name);
+  let candidate = sanitizeTarPath(truncateUtf8ToBytes(safeName, TAR_NAME_MAX_BYTES));
+  if (!usedNames.has(candidate)) {
+    usedNames.add(candidate);
+    return candidate;
+  }
+
+  const slash = safeName.lastIndexOf("/");
+  const dot = safeName.lastIndexOf(".");
+  const hasExt = dot > slash;
+  let base = hasExt ? safeName.slice(0, dot) : safeName;
+  let ext = hasExt ? safeName.slice(dot) : "";
+  if (utf8ByteLength(ext) > TAR_NAME_MAX_BYTES - 12) {
+    base = safeName;
+    ext = "";
+  }
+
+  let n = 2;
+  for (;;) {
+    const suffix = ` (${n})${ext}`;
+    const maxBaseBytes = TAR_NAME_MAX_BYTES - utf8ByteLength(suffix);
+    const trimmedBase = truncateUtf8ToBytes(base, maxBaseBytes).replace(/\/+$/, "");
+    candidate = sanitizeTarPath(`${trimmedBase}${suffix}`);
+    if (utf8ByteLength(candidate) > TAR_NAME_MAX_BYTES) {
+      candidate = sanitizeTarPath(truncateUtf8ToBytes(candidate, TAR_NAME_MAX_BYTES));
+    }
+    if (!usedNames.has(candidate)) {
+      usedNames.add(candidate);
+      return candidate;
+    }
+    n++;
+  }
+}
+
+export interface PlannedArchivePaths {
+  entryPaths: string[];
+  manifestPath?: string;
+}
+
+/**
+ * Computes deterministic, collision-free entry paths (and optional manifest path)
+ * matching the target archive format's filename constraints.
+ */
+export function planArchivePaths(
+  names: readonly string[],
+  format: ArchiveFormat = "zip",
+  options?: { includeManifest?: boolean; manifestName?: string },
+): PlannedArchivePaths {
+  const isTar = format === "tar" || format === "tar.gz";
+  const resolvePath = isTar ? resolveUniqueTarPath : resolveUniqueZipPath;
+  const used = new Set<string>();
+  const entryPaths = names.map((name) => resolvePath(name, used));
+  if (!options?.includeManifest) {
+    return { entryPaths };
+  }
+  const manifestPath = resolvePath(options.manifestName ?? "CHECKSUMS.sha256", used);
+  return { entryPaths, manifestPath };
+}
+
+function escapeGnuChecksumPath(path: string): { escaped: string; needsPrefix: boolean } {
+  let needsPrefix = false;
+  let escaped = "";
+  for (let i = 0; i < path.length; i++) {
+    const ch = path[i];
+    if (ch === "\\") {
+      escaped += "\\\\";
+      needsPrefix = true;
+    } else if (ch === "\n") {
+      escaped += "\\n";
+      needsPrefix = true;
+    } else if (ch === "\r") {
+      escaped += "\\r";
+      needsPrefix = true;
+    } else {
+      escaped += ch;
+    }
+  }
+  return { escaped, needsPrefix };
+}
+
+function formatSha256ManifestLine(hex: string, cleanPath: string): string {
+  const { escaped, needsPrefix } = escapeGnuChecksumPath(cleanPath);
+  return `${needsPrefix ? "\\" : ""}${hex}  ${escaped}`;
+}
+
+function bytesToHex(bytes: Uint8Array): string {
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 /**
  * Build a standard `sha256sum`-compatible UTF-8 checksum manifest (`<hex>  <path>\n`).
  */
-export async function buildSha256Manifest(files: ArchiveFile[]): Promise<Uint8Array> {
-  const used = new Set<string>();
+export async function buildSha256Manifest(
+  files: ArchiveFile[],
+  options?: { format?: ArchiveFormat; plannedPaths?: readonly string[] },
+): Promise<Uint8Array> {
+  const paths =
+    options?.plannedPaths ??
+    planArchivePaths(
+      files.map((f) => f.name),
+      options?.format ?? "zip",
+    ).entryPaths;
   const lines: string[] = [];
-  for (const f of files) {
-    const cleanPath = resolveUniqueZipPath(f.name, used);
-    const digest = await crypto.subtle.digest("SHA-256", f.data as BufferSource);
-    const hex = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
-    lines.push(`${hex}  ${cleanPath}`);
+  for (let i = 0; i < files.length; i++) {
+    const cleanPath = paths[i];
+    const digest = await crypto.subtle.digest("SHA-256", files[i].data as BufferSource);
+    const hex = bytesToHex(new Uint8Array(digest));
+    lines.push(formatSha256ManifestLine(hex, cleanPath));
   }
-  return new TextEncoder().encode(`${lines.join("\n")}\n`);
+  return TEXT_ENCODER.encode(`${lines.join("\n")}\n`);
+}
+
+/**
+ * Stream-hash Blob/File inputs in bounded chunks so checksumming does not retain
+ * full file buffers in memory before archive streaming begins.
+ */
+export async function buildSha256ManifestFromBlobs(
+  items: ReadonlyArray<{ name: string; file: Blob }>,
+  options?: { format?: ArchiveFormat },
+): Promise<{ manifestData: Uint8Array; entryPaths: string[]; manifestPath: string }> {
+  const plan = planArchivePaths(
+    items.map((it) => it.name),
+    options?.format ?? "zip",
+    { includeManifest: true },
+  );
+  const lines: string[] = [];
+  for (let i = 0; i < items.length; i++) {
+    const blob = items[i].file;
+    const hasher = sha256.create();
+    for (let off = 0; off < blob.size; off += STREAM_HASH_CHUNK_BYTES) {
+      const chunk = new Uint8Array(
+        await blob.slice(off, Math.min(blob.size, off + STREAM_HASH_CHUNK_BYTES)).arrayBuffer(),
+      );
+      hasher.update(chunk);
+    }
+    const hex = bytesToHex(hasher.digest());
+    lines.push(formatSha256ManifestLine(hex, plan.entryPaths[i]));
+  }
+  return {
+    manifestData: TEXT_ENCODER.encode(`${lines.join("\n")}\n`),
+    entryPaths: plan.entryPaths,
+    manifestPath: plan.manifestPath!,
+  };
 }
 
 /**
@@ -232,13 +384,28 @@ export async function createArchive(
     throw new Error("Cannot create archive: no files provided.");
   }
 
-  let effectiveFiles = files;
-  if (options?.includeChecksums && format !== "gz") {
+  const isTarFormat = format === "tar" || format === "tar.gz";
+  const includeManifest = Boolean(options?.includeChecksums && format !== "gz");
+  const plan =
+    format === "gz"
+      ? null
+      : planArchivePaths(
+          files.map((f) => f.name),
+          format,
+          { includeManifest },
+        );
+
+  let effectiveFiles = isTarFormat
+    ? files.map((f, i) => ({ name: plan!.entryPaths[i], data: f.data }))
+    : files;
+
+  if (includeManifest && plan) {
     onProgress?.(0.1, "Computing SHA-256 manifest...");
-    const manifestData = await buildSha256Manifest(files);
-    const existing = new Set(files.map((f) => sanitizeZipPath(f.name)));
-    const manifestName = resolveUniqueZipPath("CHECKSUMS.sha256", existing);
-    effectiveFiles = [...files, { name: manifestName, data: manifestData }];
+    const manifestData = await buildSha256Manifest(files, {
+      format,
+      plannedPaths: plan.entryPaths,
+    });
+    effectiveFiles = [...effectiveFiles, { name: plan.manifestPath!, data: manifestData }];
   }
 
   if (format === "7z") {
@@ -471,9 +638,15 @@ export async function streamCreateArchive(
     return { totalBytes: res.totalBytes, isZip64: res.isZip64 };
   }
 
+  const tarPlan = planArchivePaths(
+    items.map((it) => it.name),
+    format,
+  );
+  const plannedTarItems = items.map((it, i) => ({ ...it, name: tarPlan.entryPaths[i] }));
+
   if (format === "tar") {
     opts.onProgress?.(0.05, "Streaming POSIX TAR archive...");
-    const totalBytes = await streamTar(items, sink, {
+    const totalBytes = await streamTar(plannedTarItems, sink, {
       onProgress: (r) => opts.onProgress?.(r, `Packing TAR: ${Math.round(r * 100)}%`),
     });
     return { totalBytes };
@@ -490,7 +663,7 @@ export async function streamCreateArchive(
   const writePromise = (async () => {
     try {
       await streamTar(
-        items,
+        plannedTarItems,
         async (chunk) => {
           await writer.write(chunk as unknown as BufferSource);
         },

@@ -10,7 +10,13 @@
  */
 
 import { computeCrc32 } from "./wasmMath";
-import { generatePar2Bases, gf16MulAddSlice, gf16Pow, rsRecoverGf16 } from "./reedSolomon";
+import {
+  generatePar2Bases,
+  gf16MulAddSlice,
+  gf16Pow,
+  rsRecoverGf16,
+  selectIndependentPar2Rows,
+} from "./reedSolomon";
 
 const PAR2_MAGIC = new TextEncoder().encode("PAR2\0PKT");
 const PKT_TYPE_MAIN = "PAR 2.0\0Main\0\0\0\0";
@@ -78,6 +84,7 @@ export interface Par2RepairedFile {
 const MAX_PAR2_PACKETS = 100_000;
 const MAX_PAR2_SLICE_SIZE = 16 * 1024 * 1024;
 const MAX_PAR2_SLICES = 32_768;
+const MAX_PAR2_TOTAL_BYTES = 256 * 1024 * 1024;
 
 // ── Cleanroom RFC 1321 MD5 (PAR2 packet/slice spec requirement only) ────────
 
@@ -97,22 +104,19 @@ const MD5_K = (() => {
 })();
 
 export function md5(input: Uint8Array): Uint8Array {
-  const bitLen = input.length * 8;
-  const paddedLen = (((input.length + 8) >>> 6) + 1) << 6;
-  const msg = new Uint8Array(paddedLen);
-  msg.set(input, 0);
-  msg[input.length] = 0x80;
-  const dv = new DataView(msg.buffer);
-  dv.setUint32(paddedLen - 8, bitLen >>> 0, true);
-  dv.setUint32(paddedLen - 4, Math.floor(bitLen / 0x100000000) >>> 0, true);
+  // Enforce safe bit-length bound and process blocks incrementally to avoid
+  // signed 32-bit shift overflow and full-input padding copies near 2 GiB.
+  if (input.length > Math.floor(Number.MAX_SAFE_INTEGER / 8)) {
+    throw new Error("Input exceeds maximum safe MD5 byte length.");
+  }
 
   let a0 = 0x67452301;
   let b0 = 0xefcdab89;
   let c0 = 0x98badcfe;
   let d0 = 0x10325476;
+  const m = new Uint32Array(16);
 
-  for (let offset = 0; offset < paddedLen; offset += 64) {
-    const m = new Uint32Array(16);
+  const processBlock = (dv: DataView, offset: number) => {
     for (let j = 0; j < 16; j++) {
       m[j] = dv.getUint32(offset + j * 4, true);
     }
@@ -153,6 +157,27 @@ export function md5(input: Uint8Array): Uint8Array {
     b0 = (b0 + b) >>> 0;
     c0 = (c0 + c) >>> 0;
     d0 = (d0 + d) >>> 0;
+  };
+
+  const len = input.length;
+  const fullBlocksEnd = len - (len % 64);
+  if (fullBlocksEnd > 0) {
+    const inputDv = new DataView(input.buffer, input.byteOffset, fullBlocksEnd);
+    for (let offset = 0; offset < fullBlocksEnd; offset += 64) {
+      processBlock(inputDv, offset);
+    }
+  }
+
+  const rem = len - fullBlocksEnd;
+  const tail = new Uint8Array(rem < 56 ? 64 : 128);
+  tail.set(input.subarray(fullBlocksEnd), 0);
+  tail[rem] = 0x80;
+  const bitLen = len * 8;
+  const tailDv = new DataView(tail.buffer);
+  tailDv.setUint32(tail.length - 8, bitLen >>> 0, true);
+  tailDv.setUint32(tail.length - 4, Math.floor(bitLen / 0x100000000) >>> 0, true);
+  for (let offset = 0; offset < tail.length; offset += 64) {
+    processBlock(tailDv, offset);
   }
 
   const out = new Uint8Array(16);
@@ -267,6 +292,13 @@ function sliceFile(data: Uint8Array, sliceSize: number): Uint8Array[] {
   return slices;
 }
 
+function compareFileIdsLE(a: Uint8Array, b: Uint8Array): number {
+  for (let i = 15; i >= 0; i--) {
+    if (a[i] !== b[i]) return a[i] - b[i];
+  }
+  return 0;
+}
+
 /**
  * Create PAR2 index + recovery parity packets for one or more files.
  */
@@ -280,6 +312,24 @@ export async function createPar2(
   const redundancyPct = opts.redundancyPct ?? 10;
   const totalBytes = files.reduce((sum, f) => sum + f.data.length, 0);
   const sliceSize = chooseSliceSize(totalBytes, opts.blockSize);
+
+  let plannedSliceCount = 0;
+  for (const f of files) {
+    if (f.data.length > 0) {
+      plannedSliceCount += Math.ceil(f.data.length / sliceSize);
+    }
+  }
+  if (plannedSliceCount === 0) {
+    throw new Error("Cannot create PAR2 parity for empty zero-byte files.");
+  }
+  if (plannedSliceCount > MAX_PAR2_SLICES) {
+    throw new Error(`Input exceeds PAR2 maximum of ${MAX_PAR2_SLICES} slices.`);
+  }
+  if (plannedSliceCount * sliceSize > MAX_PAR2_TOTAL_BYTES) {
+    throw new Error(
+      `Input exceeds PAR2 maximum padded allocation of ${Math.round(MAX_PAR2_TOTAL_BYTES / (1024 * 1024))} MiB.`,
+    );
+  }
 
   const fileDescriptors: Array<{
     name: string;
@@ -316,22 +366,10 @@ export async function createPar2(
     });
   }
 
-  if (dataSliceCount === 0) {
-    throw new Error("Cannot create PAR2 parity for empty zero-byte files.");
-  }
-  if (dataSliceCount > MAX_PAR2_SLICES) {
-    throw new Error(`Input exceeds PAR2 maximum of ${MAX_PAR2_SLICES} slices.`);
-  }
-
-  // Sort FileIDs lexicographically as required by the PAR2 Main packet specification
-  const sortedFileIds = fileDescriptors
-    .map((fd) => fd.fileId)
-    .sort((a, b) => {
-      for (let i = 0; i < 16; i++) {
-        if (a[i] !== b[i]) return a[i] - b[i];
-      }
-      return 0;
-    });
+  // Sort file descriptors once by FileID (16-byte little-endian integer order per PAR2 Main spec)
+  // so Main, FileDesc/IFSC index, allDataSlices, and repair share the exact same sequence.
+  fileDescriptors.sort((a, b) => compareFileIdsLE(a.fileId, b.fileId));
+  const sortedFileIds = fileDescriptors.map((fd) => fd.fileId);
 
   // Main body: sliceSize(8) + recoverableFileCount(4) + fileIds(16*N)
   const mainBody = new Uint8Array(12 + sortedFileIds.length * 16);
@@ -398,8 +436,8 @@ export async function createPar2(
     opts.onProgress?.((exp + 1) / recoverySliceCount, `Generating PAR2 recovery slice ${exp + 1}/${recoverySliceCount}...`);
   }
 
-  // Include Main + Creator in volume file for standalone recovery tool compatibility
-  const volumePar2 = concatArrays([...volumeParts, mainPkt, creatorPkt]);
+  // Include full index metadata (Main, FileDesc, IFSC, Creator) in volume file for standalone recovery
+  const volumePar2 = concatArrays([...volumeParts, indexPar2]);
   const combinedPar2 = concatArrays([indexPar2, ...volumeParts]);
 
   return {
@@ -424,17 +462,20 @@ function classifyPacketType(typeRaw: string): Par2ParsedPacket["type"] {
 
 /**
  * Parse and integrity-check all PAR2 packets in a `.par2` buffer.
+ * Packets with valid framing whose MD5 body check fails are skipped so intact
+ * recovery slices in the same volume remain usable.
  */
 export function parsePar2Packets(bytes: Uint8Array): Par2ParsedPacket[] {
   if (bytes.length < 64) {
     throw new Error("Invalid PAR2 file: smaller than 64-byte packet header.");
   }
   const packets: Par2ParsedPacket[] = [];
+  let scannedPackets = 0;
   let offset = 0;
   const decoder = new TextDecoder("latin1");
 
   while (offset < bytes.length) {
-    if (packets.length >= MAX_PAR2_PACKETS) {
+    if (scannedPackets >= MAX_PAR2_PACKETS) {
       throw new Error("PAR2 archive exceeds maximum packet limit.");
     }
     if (offset + 64 > bytes.length) {
@@ -448,11 +489,13 @@ export function parsePar2Packets(bytes: Uint8Array): Par2ParsedPacket[] {
     if (pktLen < 64 || pktLen % 4 !== 0 || offset + pktLen > bytes.length) {
       throw new Error("Invalid or truncated PAR2 packet length.");
     }
+    scannedPackets++;
 
     const expectedHash = bytes.subarray(offset + 16, offset + 32);
     const actualHash = md5(bytes.subarray(offset + 32, offset + pktLen));
     if (!bytesEqual(expectedHash, actualHash)) {
-      throw new Error("Corrupted PAR2 packet failed MD5 integrity check.");
+      offset += pktLen;
+      continue;
     }
 
     const setId = new Uint8Array(bytes.subarray(offset + 32, offset + 48));
@@ -499,8 +542,13 @@ function parseRecoverySet(par2Buffers: Uint8Array[]): ParsedSet {
     const pkts = parsePar2Packets(buf);
     for (const pkt of pkts) {
       const pktSetHex = toHex(pkt.setId);
-      if (!setIdHex) setIdHex = pktSetHex;
-      else if (pktSetHex !== setIdHex) continue;
+      if (!setIdHex) {
+        setIdHex = pktSetHex;
+      } else if (pktSetHex !== setIdHex) {
+        throw new Error(
+          `Mixed PAR2 recovery sets detected (${setIdHex.slice(0, 12)} vs ${pktSetHex.slice(0, 12)}). Provide .par2 files from a single recovery set.`,
+        );
+      }
 
       if (pkt.type === "Main") {
         if (pkt.body.length < 12) throw new Error("Malformed PAR2 Main packet.");
@@ -566,6 +614,13 @@ function parseRecoverySet(par2Buffers: Uint8Array[]): ParsedSet {
     throw new Error("PAR2 archive is missing a valid Main packet.");
   }
 
+  // Validate recovery slice row lengths against Main's sliceSize after gathering all packets
+  for (const [exp, row] of recoveryMap.entries()) {
+    if (row.length !== sliceSize) {
+      recoveryMap.delete(exp);
+    }
+  }
+
   return {
     setIdHex,
     sliceSize,
@@ -576,30 +631,92 @@ function parseRecoverySet(par2Buffers: Uint8Array[]): ParsedSet {
   };
 }
 
-function findMatchingTargetFile(
-  desc: { name: string },
-  targets: Par2InputFile[],
-): Par2InputFile | undefined {
-  const cleanTarget = desc.name.toLowerCase();
-  const baseTarget = cleanTarget.split("/").pop() ?? cleanTarget;
-  return (
-    targets.find((t) => sanitizePar2Filename(t.name).toLowerCase() === cleanTarget) ??
-    targets.find((t) => (t.name.split(/[\\/]/).pop() ?? t.name).toLowerCase() === baseTarget) ??
-    (targets.length === 1 ? targets[0] : undefined)
+function assignTargetFiles(
+  recoverableIds: readonly string[],
+  fileDescMap: ParsedSet["fileDescMap"],
+  targets: readonly Par2InputFile[],
+): Map<string, Par2InputFile> {
+  const assignments = new Map<string, Par2InputFile>();
+  const assignedTargetIndices = new Set<number>();
+
+  const sanitizedTargets = targets.map((t, idx) => {
+    const sanitized = sanitizePar2Filename(t.name);
+    const base = sanitized.split("/").pop() ?? sanitized;
+    return {
+      idx,
+      file: t,
+      sanitized,
+      sanitizedLower: sanitized.toLowerCase(),
+      base,
+      baseLower: base.toLowerCase(),
+    };
+  });
+
+  // Pass 1: exact sanitized path match
+  for (const id of recoverableIds) {
+    const desc = fileDescMap.get(id)!;
+    const exact = sanitizedTargets.find(
+      (t) => !assignedTargetIndices.has(t.idx) && t.sanitized === desc.name,
+    );
+    if (exact) {
+      assignments.set(id, exact.file);
+      assignedTargetIndices.add(exact.idx);
+    }
+  }
+
+  // Unique fallback passes (only assign when both descriptor and target map uniquely)
+  const runUniqueFallback = (
+    descKey: (name: string) => string,
+    targetKey: (t: (typeof sanitizedTargets)[number]) => string,
+  ) => {
+    const unassignedIds = recoverableIds.filter((id) => !assignments.has(id));
+    const descKeyCounts = new Map<string, number>();
+    for (const id of unassignedIds) {
+      const k = descKey(fileDescMap.get(id)!.name);
+      descKeyCounts.set(k, (descKeyCounts.get(k) ?? 0) + 1);
+    }
+    for (const id of unassignedIds) {
+      const k = descKey(fileDescMap.get(id)!.name);
+      if (descKeyCounts.get(k) !== 1) continue;
+      const matches = sanitizedTargets.filter(
+        (t) => !assignedTargetIndices.has(t.idx) && targetKey(t) === k,
+      );
+      if (matches.length === 1) {
+        assignments.set(id, matches[0].file);
+        assignedTargetIndices.add(matches[0].idx);
+      }
+    }
+  };
+
+  runUniqueFallback(
+    (name) => name.toLowerCase(),
+    (t) => t.sanitizedLower,
   );
+  runUniqueFallback(
+    (name) => name.split("/").pop() ?? name,
+    (t) => t.base,
+  );
+  runUniqueFallback(
+    (name) => (name.split("/").pop() ?? name).toLowerCase(),
+    (t) => t.baseLower,
+  );
+
+  if (recoverableIds.length === 1 && targets.length === 1 && assignments.size === 0) {
+    assignments.set(recoverableIds[0], targets[0]);
+  }
+
+  return assignments;
 }
 
-/**
- * Verify target files against PAR2 index & IFSC slice hashes.
- */
-export async function verifyPar2(
-  par2Buffers: Uint8Array[],
+function verifyParsedSet(
+  set: ParsedSet,
   targetFiles: Par2InputFile[],
-): Promise<Par2VerifyReport> {
-  const set = parseRecoverySet(par2Buffers);
-  const files: Par2FileVerification[] = [];
+): {
+  report: Par2VerifyReport;
+  assignments: Map<string, Par2InputFile>;
+} {
   let totalDataSlices = 0;
-  let missingOrDamagedSlices = 0;
+  let totalExpectedBytes = 0;
 
   for (const fileIdHex of set.recoverableIds) {
     const desc = set.fileDescMap.get(fileIdHex);
@@ -607,13 +724,44 @@ export async function verifyPar2(
     if (!desc || !ifsc) {
       throw new Error("PAR2 set is missing FileDesc or IFSC metadata for a protected file.");
     }
+    const expectedSlices = desc.length === 0 ? 0 : Math.ceil(desc.length / set.sliceSize);
+    if (ifsc.length !== expectedSlices) {
+      throw new Error(
+        `PAR2 IFSC slice count (${ifsc.length}) does not match FileDesc length (${desc.length}) and slice size (${set.sliceSize}) for "${desc.name}".`,
+      );
+    }
+    totalDataSlices += expectedSlices;
+    totalExpectedBytes += desc.length;
+    if (totalDataSlices > MAX_PAR2_SLICES) {
+      throw new Error(`PAR2 set exceeds maximum of ${MAX_PAR2_SLICES} slices.`);
+    }
+    if (
+      totalExpectedBytes > MAX_PAR2_TOTAL_BYTES ||
+      totalDataSlices * set.sliceSize > MAX_PAR2_TOTAL_BYTES
+    ) {
+      throw new Error(
+        `PAR2 protected payload exceeds ${Math.round(MAX_PAR2_TOTAL_BYTES / (1024 * 1024))} MiB browser memory budget.`,
+      );
+    }
+  }
 
+  const assignments = assignTargetFiles(set.recoverableIds, set.fileDescMap, targetFiles);
+  const files: Par2FileVerification[] = [];
+  const missingCols: number[] = [];
+  let sliceOffset = 0;
+
+  for (const fileIdHex of set.recoverableIds) {
+    const desc = set.fileDescMap.get(fileIdHex)!;
+    const ifsc = set.ifscMap.get(fileIdHex)!;
     const totalSlices = ifsc.length;
-    totalDataSlices += totalSlices;
-    const match = findMatchingTargetFile(desc, targetFiles);
+    const match = assignments.get(fileIdHex);
 
     if (!match) {
-      missingOrDamagedSlices += totalSlices;
+      const damagedSlices = Array.from({ length: totalSlices }, (_, i) => i);
+      for (let s = 0; s < totalSlices; s++) {
+        missingCols.push(sliceOffset + s);
+      }
+      sliceOffset += totalSlices;
       files.push({
         name: desc.name,
         expectedLength: desc.length,
@@ -621,12 +769,16 @@ export async function verifyPar2(
         status: "missing",
         totalSlices,
         intactSlices: 0,
-        damagedSlices: Array.from({ length: totalSlices }, (_, i) => i),
+        damagedSlices,
       });
       continue;
     }
 
-    const slices = sliceFile(match.data, set.sliceSize);
+    const sliceLimitBytes = totalSlices * set.sliceSize;
+    const slices = sliceFile(
+      match.data.length > sliceLimitBytes ? match.data.subarray(0, sliceLimitBytes) : match.data,
+      set.sliceSize,
+    );
     const damagedSlices: number[] = [];
     for (let s = 0; s < totalSlices; s++) {
       const candidate = slices[s];
@@ -650,7 +802,11 @@ export async function verifyPar2(
       damagedSlices.push(totalSlices - 1);
     }
 
-    missingOrDamagedSlices += damagedSlices.length;
+    for (const s of damagedSlices) {
+      missingCols.push(sliceOffset + s);
+    }
+    sliceOffset += totalSlices;
+
     files.push({
       name: desc.name,
       expectedLength: desc.length,
@@ -662,15 +818,39 @@ export async function verifyPar2(
     });
   }
 
+  const missingOrDamagedSlices = missingCols.length;
+  let canRepair = true;
+  if (missingOrDamagedSlices > set.recoveryMap.size) {
+    canRepair = false;
+  } else if (missingOrDamagedSlices > 0) {
+    const bases = generatePar2Bases(totalDataSlices);
+    const recExponents = [...set.recoveryMap.keys()].sort((a, b) => a - b);
+    canRepair = selectIndependentPar2Rows(bases, missingCols, recExponents) !== null;
+  }
+
   return {
-    setIdHex: set.setIdHex,
-    sliceSize: set.sliceSize,
-    totalDataSlices,
-    availableRecoverySlices: set.recoveryMap.size,
-    missingOrDamagedSlices,
-    canRepair: missingOrDamagedSlices <= set.recoveryMap.size,
-    files,
+    report: {
+      setIdHex: set.setIdHex,
+      sliceSize: set.sliceSize,
+      totalDataSlices,
+      availableRecoverySlices: set.recoveryMap.size,
+      missingOrDamagedSlices,
+      canRepair,
+      files,
+    },
+    assignments,
   };
+}
+
+/**
+ * Verify target files against PAR2 index & IFSC slice hashes.
+ */
+export async function verifyPar2(
+  par2Buffers: Uint8Array[],
+  targetFiles: Par2InputFile[],
+): Promise<Par2VerifyReport> {
+  const set = parseRecoverySet(par2Buffers);
+  return verifyParsedSet(set, targetFiles).report;
 }
 
 /**
@@ -682,11 +862,16 @@ export async function repairWithPar2(
   opts: { onProgress?: (ratio: number, message: string) => void } = {},
 ): Promise<Par2RepairedFile[]> {
   const set = parseRecoverySet(par2Buffers);
-  const report = await verifyPar2(par2Buffers, targetFiles);
+  const { report, assignments } = verifyParsedSet(set, targetFiles);
 
-  if (report.missingOrDamagedSlices > report.availableRecoverySlices) {
+  if (!report.canRepair) {
+    if (report.missingOrDamagedSlices > report.availableRecoverySlices) {
+      throw new Error(
+        `Cannot repair: ${report.missingOrDamagedSlices} damaged/missing slices exceed ${report.availableRecoverySlices} available PAR2 recovery slices.`,
+      );
+    }
     throw new Error(
-      `Cannot repair: ${report.missingOrDamagedSlices} damaged/missing slices exceed ${report.availableRecoverySlices} available PAR2 recovery slices.`,
+      "Cannot repair: available PAR2 recovery slices do not form a linearly independent recovery matrix.",
     );
   }
 
@@ -705,8 +890,14 @@ export async function repairWithPar2(
     const fileIdHex = set.recoverableIds[i];
     const desc = set.fileDescMap.get(fileIdHex)!;
     const fReport = report.files[i];
-    const match = findMatchingTargetFile(desc, targetFiles);
-    const existingSlices = match ? sliceFile(match.data, set.sliceSize) : [];
+    const match = assignments.get(fileIdHex);
+    const sliceLimitBytes = fReport.totalSlices * set.sliceSize;
+    const existingSlices = match
+      ? sliceFile(
+          match.data.length > sliceLimitBytes ? match.data.subarray(0, sliceLimitBytes) : match.data,
+          set.sliceSize,
+        )
+      : [];
     const damagedSet = new Set(fReport.damagedSlices);
     const startIdx = allSlices.length;
 
@@ -733,14 +924,7 @@ export async function repairWithPar2(
     const bases = generatePar2Bases(allSlices.length);
     const recEntries = [...set.recoveryMap.entries()].sort((a, b) => a[0] - b[0]);
     const recExponents = recEntries.map(([exp]) => exp);
-    const recSlices = recEntries.map(([, buf]) => {
-      if (buf.length < set.sliceSize) {
-        const padded = new Uint8Array(set.sliceSize);
-        padded.set(buf, 0);
-        return padded;
-      }
-      return buf.subarray(0, set.sliceSize);
-    });
+    const recSlices = recEntries.map(([, buf]) => buf);
 
     recoveredAll = rsRecoverGf16(allSlices, present, bases, recSlices, recExponents);
   }

@@ -352,6 +352,63 @@ function invertMatrixGf16(matrix: Uint16Array[], size: number): Uint16Array[] | 
 }
 
 /**
+ * Incrementally selects `missingCols.length` linearly independent recovery row
+ * indices from `recoveryExponents` over GF(2^16), or returns `null` if the
+ * available rows do not span full rank.
+ */
+export function selectIndependentPar2Rows(
+  bases: ArrayLike<number>,
+  missingCols: readonly number[],
+  recoveryExponents: readonly number[],
+): number[] | null {
+  const missingCount = missingCols.length;
+  if (missingCount === 0) return [];
+  if (recoveryExponents.length < missingCount) return null;
+
+  const pivotRows: (Uint16Array | null)[] = new Array(missingCount).fill(null);
+  const chosenIndices: number[] = [];
+
+  for (let recIdx = 0; recIdx < recoveryExponents.length; recIdx++) {
+    const exp = recoveryExponents[recIdx];
+    const row = new Uint16Array(missingCount);
+    for (let c = 0; c < missingCount; c++) {
+      row[c] = gf16Pow(bases[missingCols[c]], exp);
+    }
+
+    let pivotCol = -1;
+    for (let c = 0; c < missingCount; c++) {
+      const val = row[c];
+      if (val === 0) continue;
+      const existing = pivotRows[c];
+      if (existing !== null) {
+        for (let k = c; k < missingCount; k++) {
+          row[k] ^= gf16Mul(existing[k], val);
+        }
+      } else {
+        pivotCol = c;
+        break;
+      }
+    }
+
+    if (pivotCol !== -1) {
+      const inv = gf16Inv(row[pivotCol]);
+      if (inv !== 1) {
+        for (let k = pivotCol; k < missingCount; k++) {
+          row[k] = gf16Mul(row[k], inv);
+        }
+      }
+      pivotRows[pivotCol] = row;
+      chosenIndices.push(recIdx);
+      if (chosenIndices.length === missingCount) {
+        return chosenIndices;
+      }
+    }
+  }
+
+  return null;
+}
+
+/**
  * Reconstruct missing PAR2 data slices in GF(2^16) using available recovery slices.
  */
 export function rsRecoverGf16(
@@ -390,37 +447,21 @@ export function rsRecoverGf16(
     );
   }
 
-  // Pick `missingCount` recovery slices; try canonical slice first, swapping if singular
-  const chosenIndices = Array.from({ length: missingCount }, (_, idx) => idx);
-
-  const tryBuildInverse = (indices: number[]): Uint16Array[] | null => {
-    const mat: Uint16Array[] = [];
-    for (let r = 0; r < missingCount; r++) {
-      const exp = recoveryExponents[indices[r]];
-      const row = new Uint16Array(missingCount);
-      for (let c = 0; c < missingCount; c++) {
-        row[c] = gf16Pow(bases[missingCols[c]], exp);
-      }
-      mat.push(row);
-    }
-    return invertMatrixGf16(mat, missingCount);
-  };
-
-  let invMatrix = tryBuildInverse(chosenIndices);
-  if (!invMatrix && recoverySlices.length > missingCount) {
-    // Fallback: swap individual rows with spare recovery slices if a specific subset is singular
-    for (let spare = missingCount; spare < recoverySlices.length && !invMatrix; spare++) {
-      for (let slot = 0; slot < missingCount && !invMatrix; slot++) {
-        const candidate = [...chosenIndices];
-        candidate[slot] = spare;
-        invMatrix = tryBuildInverse(candidate);
-        if (invMatrix) {
-          for (let i = 0; i < missingCount; i++) chosenIndices[i] = candidate[i];
-        }
-      }
-    }
+  const chosenIndices = selectIndependentPar2Rows(bases, missingCols, recoveryExponents);
+  if (!chosenIndices) {
+    throw new Error("PAR2 recovery matrix is singular for the available recovery slices.");
   }
 
+  const mat: Uint16Array[] = [];
+  for (let r = 0; r < missingCount; r++) {
+    const exp = recoveryExponents[chosenIndices[r]];
+    const row = new Uint16Array(missingCount);
+    for (let c = 0; c < missingCount; c++) {
+      row[c] = gf16Pow(bases[missingCols[c]], exp);
+    }
+    mat.push(row);
+  }
+  const invMatrix = invertMatrixGf16(mat, missingCount);
   if (!invMatrix) {
     throw new Error("PAR2 recovery matrix is singular for the available recovery slices.");
   }
