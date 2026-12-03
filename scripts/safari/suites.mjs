@@ -784,7 +784,7 @@ async function runCoreToolsSuite(ctx) {
   assert(archDl.bytes.subarray(0, 4).toString("latin1") === "PK\x03\x04", "Archive output is not a valid ZIP");
   checks++;
 
-  // 4. Vault: AES-256-GCM encrypt & decrypt round-trip
+  // 4. Vault: CZ26 Argon2id + AES-256-GCM encrypt & decrypt round-trip
   await wd.goto(`${baseUrl}/tools/vault`);
   await fillInput(wd, "#vault-pw", "correct-horse-battery-staple");
   await fillInput(wd, "#vault-pw2", "correct-horse-battery-staple");
@@ -792,13 +792,13 @@ async function runCoreToolsSuite(ctx) {
     { name: "secret.txt", type: "text/plain", data: "Top secret local bytes" },
   ]);
   await clickButton(wd, /^Encrypt File$/i);
-  const encDl = await triggerAndReadDownload(wd, () => clickButton(wd, /Download secret\.txt\.cz25/i));
-  assert(encDl.bytes.length > 32, "Encrypted vault payload too small");
+  const encDl = await triggerAndReadDownload(wd, () => clickButton(wd, /Download secret\.txt\.cz26/i));
+  assert(encDl.bytes.length > 84, "Encrypted vault payload too small");
 
   await clickButton(wd, "Decrypt", { rootSelector: ".cz-vault-mode-bar" });
   await fillInput(wd, "#vault-pw", "correct-horse-battery-staple");
   await stageFiles(wd, "#dz-mount input[type='file']", [
-    { name: encDl.filename || "secret.txt.cz25", type: "application/octet-stream", data: encDl.bytes },
+    { name: encDl.filename || "secret.txt.cz26", type: "application/octet-stream", data: encDl.bytes },
   ]);
   await clickButton(wd, /^Decrypt File$/i);
   const decDl = await triggerAndReadDownload(wd, () => clickButton(wd, /^Download secret\.txt$/i));
