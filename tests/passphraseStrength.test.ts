@@ -44,4 +44,16 @@ Deno.test("passphraseStrength: scores empty, weak, fair, strong, and very strong
     repeatedCommon.hints.some((h) => /common dictionary words or predictable patterns/i.test(h)),
     true,
   );
+
+  // Repeated block with trailing unmatched suffix normalizes to shortest repeating period
+  const normalizedRepeat = evaluatePassphraseStrength("ababababXY");
+  assertEquals(normalizedRepeat.score, 1);
+  assertEquals(normalizedRepeat.hints.some((h) => /repeat/i.test(h)), true);
+
+  // Very long single-char repetition runs in bounded time and remains Weak
+  const started = performance.now();
+  const longPeriod1 = evaluatePassphraseStrength("a".repeat(20_000));
+  assertEquals(performance.now() - started < 200, true);
+  assertEquals(longPeriod1.score, 1);
+  assertEquals(longPeriod1.label, "Weak");
 });

@@ -17,6 +17,7 @@ import {
   verifyPar2,
   repairWithPar2,
   parsePar2Packets,
+  md5,
 } from "../src/lib/par2.ts";
 
 Deno.test("reedSolomon: GF(2^8) encode and decode recovers missing data and parity shards", () => {
@@ -282,18 +283,44 @@ Deno.test("par2: multi-file order, standalone volumePar2, mixed-set rejection, a
 
   const created = await createPar2(inputs, { redundancyPct: 20 });
 
-  // Standalone volumePar2 must contain FileDesc/IFSC and repair missing/damaged files on its own
+  // Verify Main packet's FileDesc order differs from input order so non-trivial sorting is exercised
+  const mainPkt = parsePar2Packets(created.indexPar2).find((p) => p.type === "Main")!;
+  const fileDescs = parsePar2Packets(created.indexPar2).filter((p) => p.type === "FileDesc");
+  const mainIdOrder = Array.from({ length: 3 }, (_, idx) =>
+    Array.from(mainPkt.body.subarray(12 + idx * 16, 28 + idx * 16), (b) =>
+      b.toString(16).padStart(2, "0"),
+    ).join(""),
+  );
+  const descNamesInMainOrder = mainIdOrder.map((idHex) => {
+    const fd = fileDescs.find(
+      (p) =>
+        Array.from(p.body.subarray(0, 16), (b) => b.toString(16).padStart(2, "0")).join("") ===
+        idHex,
+    )!;
+    return new TextDecoder().decode(fd.body.subarray(56));
+  });
+  assertEquals(
+    descNamesInMainOrder.join(",") !== inputs.map((f) => f.name).join(","),
+    true,
+    "Test fixture should have Main order differing from input order",
+  );
+
+  // Standalone volumePar2 must contain FileDesc/IFSC and repair damage across two different files (requiring nonzero exponent)
   const damagedA = new Uint8Array(fileA);
   damagedA[120] ^= 0xff;
+  const damagedB = new Uint8Array(fileB);
+  damagedB[400] ^= 0x5a;
   const volRepaired = await repairWithPar2(
     [created.volumePar2],
     [
       { name: "zeta.bin", data: damagedA },
-      { name: "alpha.bin", data: fileB },
+      { name: "alpha.bin", data: damagedB },
       { name: "mid.bin", data: fileC },
     ],
   );
   assertEquals(volRepaired.find((f) => f.name === "zeta.bin")?.data, fileA);
+  assertEquals(volRepaired.find((f) => f.name === "alpha.bin")?.data, fileB);
+  assertEquals(volRepaired.find((f) => f.name === "mid.bin")?.data, fileC);
 
   // Mixed set IDs must reject cleanly
   const otherSet = await createPar2([{ name: "other.bin", data: new Uint8Array(1024).fill(3) }], {
@@ -307,22 +334,162 @@ Deno.test("par2: multi-file order, standalone volumePar2, mixed-set rejection, a
   }
   assertEquals(/Mixed PAR2 recovery sets/i.test(mixedErr), true);
 
-  // Corrupting 1 RecvSlic packet's body MD5 must skip that packet while keeping intact recovery slices
+  // Corrupting 1 RecvSlic packet's body MD5 must skip that packet while keeping remaining recovery slices
   const volCopy = new Uint8Array(created.volumePar2);
   // Flip last byte of the first RecvSlic packet body (first packet starts at 0; read its length)
   const firstLen = Number(new DataView(volCopy.buffer).getUint32(8, true));
   volCopy[firstLen - 1] ^= 0xff;
   const parsedAfterCorrupt = parsePar2Packets(volCopy);
   const intactRecvCount = parsedAfterCorrupt.filter((p) => p.type === "RecvSlic").length;
-  assertEquals(intactRecvCount >= 1, true);
-  if (intactRecvCount >= 1) {
-    const rep = await verifyPar2([created.indexPar2, volCopy], [
-      { name: "zeta.bin", data: damagedA },
-      { name: "alpha.bin", data: fileB },
-      { name: "mid.bin", data: fileC },
+  assertEquals(intactRecvCount, created.recoverySliceCount - 1);
+  const rep = await verifyPar2([created.indexPar2, volCopy], [
+    { name: "zeta.bin", data: damagedA },
+    { name: "alpha.bin", data: damagedB },
+    { name: "mid.bin", data: fileC },
+  ]);
+  assertEquals(rep.availableRecoverySlices, created.recoverySliceCount - 1);
+});
+
+Deno.test("par2: duplicate name rejection, trailing-byte truncation, empty-file hash check, and matrix workspace limit", async () => {
+  // Duplicate sanitized protected filenames (case-sensitive) must be rejected before packet creation
+  let dupErr = "";
+  try {
+    await createPar2([
+      { name: "./dup.bin", data: new Uint8Array([1, 2, 3, 4]) },
+      { name: "dup.bin", data: new Uint8Array([5, 6, 7, 8]) },
     ]);
-    assertEquals(rep.availableRecoverySlices, intactRecvCount);
+  } catch (err) {
+    dupErr = String((err as Error).message);
   }
+  assertEquals(/Duplicate PAR2 protected filename/i.test(dupErr), true);
+
+  // Oversized target whose prefix matches md5Full must repair by truncating without needing parity
+  const orig = new Uint8Array(600).map((_, i) => (i * 19 + 3) & 0xff);
+  const par2 = await createPar2([{ name: "prefix.bin", data: orig }], { redundancyPct: 5 });
+  const extended = new Uint8Array(orig.length + 77);
+  extended.set(orig, 0);
+  extended.fill(0xee, orig.length);
+
+  const truncReport = await verifyPar2([par2.indexPar2], [{ name: "prefix.bin", data: extended }]);
+  assertEquals(truncReport.missingOrDamagedSlices, 0);
+  assertEquals(truncReport.availableRecoverySlices, 0);
+  assertEquals(truncReport.canRepair, true);
+  assertEquals(truncReport.files[0].needsTruncation, true);
+
+  const truncated = await repairWithPar2([par2.indexPar2], [{ name: "prefix.bin", data: extended }]);
+  assertEquals(truncated[0].data, orig);
+  assertEquals(truncated[0].action, "truncated");
+
+  // Empty-file FileDesc with invalid md5Full must be rejected cleanly
+  const mix = await createPar2(
+    [
+      { name: "nonempty.bin", data: new Uint8Array(512).fill(0x2a) },
+      { name: "empty.bin", data: new Uint8Array(0) },
+    ],
+    { redundancyPct: 10 },
+  );
+  const cleanEmptyRep = await verifyPar2(
+    [mix.combinedPar2],
+    [
+      { name: "nonempty.bin", data: new Uint8Array(512).fill(0x2a) },
+      { name: "empty.bin", data: new Uint8Array([1, 2, 3]) },
+    ],
+  );
+  assertEquals(cleanEmptyRep.files.find((f) => f.name === "empty.bin")?.needsTruncation, true);
+  assertEquals(cleanEmptyRep.missingOrDamagedSlices, 0);
+
+  // Corrupting empty.bin FileDesc md5Full (with recomputed packet MD5) must reject inconsistent empty metadata
+  const mixPackets = parsePar2Packets(mix.indexPar2);
+  const rebuiltMix = mixPackets.map((pkt) => {
+    const body = new Uint8Array(pkt.body);
+    if (pkt.type === "FileDesc") {
+      const name = new TextDecoder().decode(body.subarray(56)).replace(/\0+$/, "");
+      if (name === "empty.bin") {
+        body[16] ^= 0xff; // corrupt md5Full
+      }
+    }
+    const padded = (body.length + 3) & ~3;
+    const outPkt = new Uint8Array(64 + padded);
+    outPkt.set(new TextEncoder().encode("PAR2\0PKT"), 0);
+    new DataView(outPkt.buffer).setUint32(8, outPkt.length, true);
+    outPkt.set(pkt.setId, 32);
+    outPkt.set(new TextEncoder().encode(pkt.typeRaw), 48);
+    outPkt.set(body, 64);
+    outPkt.set(md5(outPkt.subarray(32)), 16);
+    return outPkt;
+  });
+  const badEmptyBuf = new Uint8Array(rebuiltMix.reduce((s, p) => s + p.length, 0));
+  let bOff = 0;
+  for (const p of rebuiltMix) {
+    badEmptyBuf.set(p, bOff);
+    bOff += p.length;
+  }
+  let emptyHashErr = "";
+  try {
+    await verifyPar2([badEmptyBuf], [
+      { name: "nonempty.bin", data: new Uint8Array(512).fill(0x2a) },
+      { name: "empty.bin", data: new Uint8Array(0) },
+    ]);
+  } catch (err) {
+    emptyHashErr = String((err as Error).message);
+  }
+  assertEquals(/invalid MD5 checksum for empty file/i.test(emptyHashErr), true);
+
+  // Matrix workspace limit check runs before row selection when missingCount <= recoveryCount exceeds 64 MiB
+  const missingSliceCount = 2600; // 2600^2 * 10 = 67.6 MB > 64 MiB
+  const sliceSize = 4;
+  const wsFileId = new Uint8Array(16).fill(0x11);
+  const wsMainBody = new Uint8Array(28);
+  new DataView(wsMainBody.buffer).setUint32(0, sliceSize, true);
+  new DataView(wsMainBody.buffer).setUint32(8, 1, true);
+  wsMainBody.set(wsFileId, 12);
+  const wsSetId = md5(wsMainBody);
+
+  const makeWsPkt = (typeStr: string, body: Uint8Array) => {
+    const padded = (body.length + 3) & ~3;
+    const p = new Uint8Array(64 + padded);
+    p.set(new TextEncoder().encode("PAR2\0PKT"), 0);
+    new DataView(p.buffer).setUint32(8, p.length, true);
+    p.set(wsSetId, 32);
+    p.set(new TextEncoder().encode(typeStr), 48);
+    p.set(body, 64);
+    p.set(md5(p.subarray(32)), 16);
+    return p;
+  };
+
+  const wsFdName = new TextEncoder().encode("ws.bin");
+  const wsFdBody = new Uint8Array(56 + wsFdName.length);
+  wsFdBody.set(wsFileId, 0);
+  new DataView(wsFdBody.buffer).setUint32(48, missingSliceCount * sliceSize, true);
+  wsFdBody.set(wsFdName, 56);
+
+  const wsIfscBody = new Uint8Array(16 + missingSliceCount * 20);
+  wsIfscBody.set(wsFileId, 0);
+
+  const wsPackets: Uint8Array[] = [
+    makeWsPkt("PAR 2.0\0Main\0\0\0\0", wsMainBody),
+    makeWsPkt("PAR 2.0\0FileDesc", wsFdBody),
+    makeWsPkt("PAR 2.0\0IFSC\0\0\0\0", wsIfscBody),
+  ];
+  for (let exp = 0; exp < missingSliceCount; exp++) {
+    const recBody = new Uint8Array(4 + sliceSize);
+    new DataView(recBody.buffer).setUint32(0, exp, true);
+    wsPackets.push(makeWsPkt("PAR 2.0\0RecvSlic", recBody));
+  }
+  const wsPar2 = new Uint8Array(wsPackets.reduce((s, p) => s + p.length, 0));
+  let wsOff = 0;
+  for (const p of wsPackets) {
+    wsPar2.set(p, wsOff);
+    wsOff += p.length;
+  }
+
+  let wsErr = "";
+  try {
+    await verifyPar2([wsPar2], []);
+  } catch (err) {
+    wsErr = String((err as Error).message);
+  }
+  assertEquals(/matrix workspace.*exceeds/i.test(wsErr), true);
 });
 
 Deno.test("par2: pre-allocation budget limits and case-distinct target matching", async () => {

@@ -530,5 +530,33 @@ Deno.test("archives: TAR path planning aligns collisions and 100-byte limits wit
   }
   const unpackedStream = await extractArchive(tgzBytes, "stream.tar.gz");
   assertEquals(unpackedStream.length, 4);
-  assertEquals(unpackedStream.some((e) => e.name === manifestPath), true);
+  for (let i = 0; i < specialFiles.length; i++) {
+    const extracted = unpackedStream.find((e) => e.name === entryPaths[i]);
+    assertEquals(extracted !== undefined, true, `Missing payload entry ${entryPaths[i]}`);
+    assertEquals(
+      extracted!.data,
+      new Uint8Array(await specialFiles[i].file.arrayBuffer()),
+    );
+  }
+  const unpackedManifest = unpackedStream.find((e) => e.name === manifestPath);
+  assertEquals(unpackedManifest !== undefined, true);
+  assertEquals(unpackedManifest!.data, manifestData);
+
+  // Idempotent canonicalization: "../C:/nested.txt" and "nested.txt" must collide cleanly
+  assertEquals(sanitizeTarPath("../C:/nested.txt"), "nested.txt");
+  const driveTar = await createArchive(
+    [
+      { name: "../C:/nested.txt", data: enc.encode("first") },
+      { name: "nested.txt", data: enc.encode("second") },
+    ],
+    "tar",
+    "drive",
+    undefined,
+    { includeChecksums: true },
+  );
+  const unpackedDrive = await extractArchive(driveTar.data, driveTar.filename);
+  assertEquals(
+    unpackedDrive.map((e) => e.name),
+    ["nested.txt", "nested (2).txt", "CHECKSUMS.sha256"],
+  );
 });

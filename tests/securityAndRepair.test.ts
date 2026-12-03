@@ -292,10 +292,14 @@ Deno.test("fileEncryption: CZ26 rejects header tampering, OOM Argon2 parameters,
   // Oversized metadata (> MAX_META_CIPHER_BYTES = 65536) must reject before key derivation or sink writes
   let sinkCalled = false;
   let metaOversizedErr = "";
+  const metaProgressStatuses: string[] = [];
   try {
     await encryptVaultV2(new Blob(["x"]), "StrongPass!2026", {
       argon2Params: fastArgon,
       originalName: "n".repeat(70_000),
+      onProgress: (_ratio, status) => {
+        if (status) metaProgressStatuses.push(status);
+      },
       sink: async () => {
         sinkCalled = true;
       },
@@ -305,6 +309,10 @@ Deno.test("fileEncryption: CZ26 rejects header tampering, OOM Argon2 parameters,
   }
   assertEquals(sinkCalled, false);
   assertEquals(/metadata envelope length/i.test(metaOversizedErr), true);
+  assertEquals(
+    metaProgressStatuses.some((s) => /Deriving 256-bit key/i.test(s)),
+    false,
+  );
 
   // Mutating caller argon2Params inside onProgress must not corrupt header/key agreement
   const mutableParams = { t: 1, mKiB: 1024, p: 1 };
@@ -314,8 +322,14 @@ Deno.test("fileEncryption: CZ26 rejects header tampering, OOM Argon2 parameters,
       mutableParams.mKiB = 2048;
     },
   });
-  const snapPlain = await decryptVault(snapEnc, "StrongPass!2026");
+  let snapMeta: VaultDecryptMetadata | undefined;
+  const snapPlain = await decryptVault(snapEnc, "StrongPass!2026", {
+    onMetadataResolved: (m) => {
+      snapMeta = m;
+    },
+  });
   assertEquals(await snapPlain.text(), "snapshot check");
+  assertEquals(snapMeta?.argon2Params?.mKiB, 1024);
 
   // Legacy CZ25S decrypt through unified decryptVault
   const legacyBlob = await encryptStreamAesGcm(new Blob(["legacy cz25s data"]), "LegacyPass#2026");
