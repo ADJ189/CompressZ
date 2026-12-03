@@ -630,7 +630,11 @@ export async function streamCreateArchive(
   items: Array<{ name: string; file: Blob }>,
   format: "zip" | "tar" | "tar.gz",
   sink: (chunk: Uint8Array) => Promise<void>,
-  opts: { forceZip64?: boolean; onProgress?: (ratio: number, message: string) => void } = {},
+  opts: {
+    forceZip64?: boolean;
+    prePlanned?: boolean;
+    onProgress?: (ratio: number, message: string) => void;
+  } = {},
 ): Promise<{ totalBytes: number; isZip64?: boolean }> {
   if (items.length === 0) {
     throw new Error("Cannot create archive: no files provided.");
@@ -645,11 +649,15 @@ export async function streamCreateArchive(
     return { totalBytes: res.totalBytes, isZip64: res.isZip64 };
   }
 
-  const tarPlan = planArchivePaths(
-    items.map((it) => it.name),
-    format,
-  );
-  const plannedTarItems = items.map((it, i) => ({ ...it, name: tarPlan.entryPaths[i] }));
+  const plannedTarItems = opts.prePlanned
+    ? items
+    : (() => {
+        const tarPlan = planArchivePaths(
+          items.map((it) => it.name),
+          format,
+        );
+        return items.map((it, i) => ({ ...it, name: tarPlan.entryPaths[i] }));
+      })();
 
   if (format === "tar") {
     opts.onProgress?.(0.05, "Streaming POSIX TAR archive...");
