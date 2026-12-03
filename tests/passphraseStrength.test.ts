@@ -30,4 +30,18 @@ Deno.test("passphraseStrength: scores empty, weak, fair, strong, and very strong
   assertEquals(veryStrong.score, 4);
   assertEquals(veryStrong.label, "Very Strong");
   assertEquals(veryStrong.entropyBits >= 100, true);
+
+  // Repeated-token pattern must score from base pattern + repetition count, not full length
+  const repeatedToken = evaluatePassphraseStrength("Abc123!@Abc123!@Abc123!@");
+  assertEquals(repeatedToken.score <= 2, true);
+  assertEquals(repeatedToken.entropyBits < 64, true);
+  assertEquals(repeatedToken.hints.some((h) => /repeat/i.test(h)), true);
+
+  // Repeated common patterns must still emit the common-pattern hint
+  const repeatedCommon = evaluatePassphraseStrength("qwerty!qwerty!qwerty!");
+  assertEquals(repeatedCommon.score <= 2, true);
+  assertEquals(
+    repeatedCommon.hints.some((h) => /common dictionary words or predictable patterns/i.test(h)),
+    true,
+  );
 });

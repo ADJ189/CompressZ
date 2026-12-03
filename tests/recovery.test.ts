@@ -9,6 +9,7 @@ import {
   rsDecodeGf8,
   gf16Mul,
   gf16Inv,
+  gf16Pow,
   rsRecoverGf16,
 } from "../src/lib/reedSolomon.ts";
 import {
@@ -179,12 +180,178 @@ Deno.test("par2: rejects corrupt/oversized packets and unrecoverable excessive d
   }
   assertEquals(repairFailed, true);
 
-  // Malformed magic/length packet must throw cleanly, never RangeError
-  let parseFailed = false;
+  // 10-byte truncated input must fail with header-size error, never RangeError
+  let truncErr: unknown = null;
   try {
     parsePar2Packets(new Uint8Array([0x50, 0x41, 0x52, 0x32, 0x00, 0x50, 0x4b, 0x54, 0xff, 0xff]));
-  } catch {
-    parseFailed = true;
+  } catch (err) {
+    truncErr = err;
   }
-  assertEquals(parseFailed, true);
+  assertEquals(truncErr instanceof RangeError, false);
+  assertEquals(
+    /smaller than 64-byte packet header/i.test(String((truncErr as Error)?.message)),
+    true,
+  );
+
+  // Full 64-byte header with invalid magic must report magic error
+  const badMagic = new Uint8Array(64);
+  badMagic.set(new TextEncoder().encode("NOTAPAR2"), 0);
+  new DataView(badMagic.buffer).setUint32(8, 64, true);
+  let magicErr: unknown = null;
+  try {
+    parsePar2Packets(badMagic);
+  } catch (err) {
+    magicErr = err;
+  }
+  assertEquals(magicErr instanceof RangeError, false);
+  assertEquals(
+    /Invalid PAR2 packet magic bytes/i.test(String((magicErr as Error)?.message)),
+    true,
+  );
+
+  // Full 64-byte header with valid magic and invalid length must report length error
+  const badLen = new Uint8Array(64);
+  badLen.set(new TextEncoder().encode("PAR2\0PKT"), 0);
+  new DataView(badLen.buffer).setUint32(8, 128, true); // exceeds 64-byte buffer
+  let lenErr: unknown = null;
+  try {
+    parsePar2Packets(badLen);
+  } catch (err) {
+    lenErr = err;
+  }
+  assertEquals(lenErr instanceof RangeError, false);
+  assertEquals(
+    /Invalid or truncated PAR2 packet length/i.test(String((lenErr as Error)?.message)),
+    true,
+  );
+});
+
+Deno.test("reedSolomon: rsRecoverGf16 selects multiple spare rows when initial rows are dependent", () => {
+  const dataCount = 4;
+  const sliceLen = 32;
+  const dataSlices: Uint8Array[] = [];
+  for (let i = 0; i < dataCount; i++) {
+    const buf = new Uint8Array(sliceLen);
+    for (let j = 0; j < sliceLen; j++) buf[j] = (i * 43 + j * 17 + 5) & 0xff;
+    dataSlices.push(buf);
+  }
+
+  // Exponents 0, 65535, 131070 all evaluate to base^0 = 1 in GF(2^16), so rows 0..2 are rank-1.
+  // Recovering 3 missing slices requires picking row 0 plus BOTH spare rows at indices 3 and 4.
+  const bases = [2, 4, 16, 128];
+  const exponents = [0, 65535, 131070, 1, 2];
+  const recSlices = exponents.map((exp) => {
+    const rec = new Uint8Array(sliceLen);
+    for (let i = 0; i < dataCount; i++) {
+      const coeff = gf16Pow(bases[i], exp);
+      for (let j = 0; j < sliceLen; j += 2) {
+        const w = dataSlices[i][j] | (dataSlices[i][j + 1] << 8);
+        const cur = (rec[j] | (rec[j + 1] << 8)) ^ gf16Mul(w, coeff);
+        rec[j] = cur & 0xff;
+        rec[j + 1] = (cur >>> 8) & 0xff;
+      }
+    }
+    return rec;
+  });
+
+  const corrupted = dataSlices.map((s) => new Uint8Array(s));
+  corrupted[0] = new Uint8Array(sliceLen);
+  corrupted[2] = new Uint8Array(sliceLen);
+  corrupted[3] = new Uint8Array(sliceLen);
+  const repaired = rsRecoverGf16(
+    corrupted,
+    [false, true, false, false],
+    bases,
+    recSlices,
+    exponents,
+  );
+  assertEquals(repaired[0], dataSlices[0]);
+  assertEquals(repaired[2], dataSlices[2]);
+  assertEquals(repaired[3], dataSlices[3]);
+});
+
+Deno.test("par2: multi-file order, standalone volumePar2, mixed-set rejection, and damaged-packet skipping", async () => {
+  const fileA = new Uint8Array(3000).map((_, i) => (i * 13 + 1) & 0xff);
+  const fileB = new Uint8Array(2500).map((_, i) => (i * 29 + 7) & 0xff);
+  const fileC = new Uint8Array(1800).map((_, i) => (i * 7 + 3) & 0xff);
+  const inputs = [
+    { name: "zeta.bin", data: fileA },
+    { name: "alpha.bin", data: fileB },
+    { name: "mid.bin", data: fileC },
+  ];
+
+  const created = await createPar2(inputs, { redundancyPct: 20 });
+
+  // Standalone volumePar2 must contain FileDesc/IFSC and repair missing/damaged files on its own
+  const damagedA = new Uint8Array(fileA);
+  damagedA[120] ^= 0xff;
+  const volRepaired = await repairWithPar2(
+    [created.volumePar2],
+    [
+      { name: "zeta.bin", data: damagedA },
+      { name: "alpha.bin", data: fileB },
+      { name: "mid.bin", data: fileC },
+    ],
+  );
+  assertEquals(volRepaired.find((f) => f.name === "zeta.bin")?.data, fileA);
+
+  // Mixed set IDs must reject cleanly
+  const otherSet = await createPar2([{ name: "other.bin", data: new Uint8Array(1024).fill(3) }], {
+    redundancyPct: 10,
+  });
+  let mixedErr = "";
+  try {
+    await verifyPar2([created.indexPar2, otherSet.volumePar2], inputs);
+  } catch (err) {
+    mixedErr = String((err as Error).message);
+  }
+  assertEquals(/Mixed PAR2 recovery sets/i.test(mixedErr), true);
+
+  // Corrupting 1 RecvSlic packet's body MD5 must skip that packet while keeping intact recovery slices
+  const volCopy = new Uint8Array(created.volumePar2);
+  // Flip last byte of the first RecvSlic packet body (first packet starts at 0; read its length)
+  const firstLen = Number(new DataView(volCopy.buffer).getUint32(8, true));
+  volCopy[firstLen - 1] ^= 0xff;
+  const parsedAfterCorrupt = parsePar2Packets(volCopy);
+  const intactRecvCount = parsedAfterCorrupt.filter((p) => p.type === "RecvSlic").length;
+  assertEquals(intactRecvCount >= 1, true);
+  if (intactRecvCount >= 1) {
+    const rep = await verifyPar2([created.indexPar2, volCopy], [
+      { name: "zeta.bin", data: damagedA },
+      { name: "alpha.bin", data: fileB },
+      { name: "mid.bin", data: fileC },
+    ]);
+    assertEquals(rep.availableRecoverySlices, intactRecvCount);
+  }
+});
+
+Deno.test("par2: pre-allocation budget limits and case-distinct target matching", async () => {
+  // 17 tiny files * 16 MiB explicit blockSize = 272 MiB > 256 MiB budget -> rejected before sliceFile
+  const manyTiny = Array.from({ length: 17 }, (_, i) => ({
+    name: `tiny-${i}.bin`,
+    data: new Uint8Array([i + 1]),
+  }));
+  let budgetErr = "";
+  try {
+    await createPar2(manyTiny, { blockSize: 16 * 1024 * 1024 });
+  } catch (err) {
+    budgetErr = String((err as Error).message);
+  }
+  assertEquals(/padded allocation|exceeds/i.test(budgetErr), true);
+
+  // Case-distinct files: providing only lowercase "file.txt" must not match "File.txt" too
+  const upperData = new Uint8Array(512).fill(0x11);
+  const lowerData = new Uint8Array(512).fill(0x22);
+  const set = await createPar2(
+    [
+      { name: "File.txt", data: upperData },
+      { name: "file.txt", data: lowerData },
+    ],
+    { redundancyPct: 10 },
+  );
+  const report = await verifyPar2([set.combinedPar2], [{ name: "file.txt", data: lowerData }]);
+  const upperRow = report.files.find((f) => f.name === "File.txt");
+  const lowerRow = report.files.find((f) => f.name === "file.txt");
+  assertEquals(lowerRow?.status, "intact");
+  assertEquals(upperRow?.status, "missing");
 });
