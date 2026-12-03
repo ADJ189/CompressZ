@@ -69,7 +69,7 @@
         { id: "pdf-crop", route: "pdf/crop", name: "Crop Pages", desc: "Trim document margins and adjust cropbox bounds", icon: "crop" },
         { id: "pdf-forms", route: "pdf/forms", name: "Fill Forms", desc: "Fill AcroForm fields and flatten to vectors", icon: "forms" },
         { id: "pdf-redact", route: "pdf/redact", name: "Redact Content", desc: "Purge text streams and burn-in permanent redaction", icon: "redact", badge: "Security" },
-        { id: "pdf-security", route: "pdf/protect", name: "Password Protect", desc: "AES 128/256-bit encryption with user permissions", icon: "security" },
+        { id: "pdf-security", route: "pdf/protect", name: "Password Protect", desc: "PDF 2.0 AES-256 encryption with user permissions", icon: "security" },
         { id: "pdf-repair", route: "pdf/repair", name: "Repair File", desc: "Rebuild corrupted PDF xref tables and inspect/salvage MP4 headers", icon: "repair" },
         { id: "pdf-markdown", route: "convert/pdf-markdown", name: "Extract to Markdown", desc: "Extract structured text, tables, and math equations", icon: "markdown", badge: "Advanced" },
       ],
@@ -105,8 +105,8 @@
       title: "Archives & Vault",
       icon: "archive",
       items: [
-        { id: "arch-pack", route: "tools/archives", name: "Archives & 7-Zip", desc: "Pack & extract ZIP, .7z, TAR, TAR.GZ & GZIP locally", icon: "archive", badge: "New" },
-        { id: "arch-vault", route: "tools/vault", name: "Encrypted Vault", desc: "AES-256-GCM encryption & streaming CZ25S decryption", icon: "security", badge: "AES-256" },
+        { id: "arch-pack", route: "tools/archives", name: "Archives & 7-Zip", desc: "Pack, extract & PAR2 recover ZIP, .7z (AES-256), TAR & GZIP locally", icon: "archive", badge: "New" },
+        { id: "arch-vault", route: "tools/vault", name: "Encrypted Vault", desc: "Argon2id + AES-256-GCM / XChaCha20 CZ26 vault & legacy CZ25 decrypt", icon: "security", badge: "256-bit" },
       ],
     },
     {
