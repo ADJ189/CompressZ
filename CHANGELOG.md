@@ -20,7 +20,7 @@ The suffix is dropped on the release that ships it (`1.12.0`).
   - Added a client-side passphrase strength & entropy meter (`evaluatePassphraseStrength` / `PassphraseMeter.svelte`) shared across Vault, PDF Protect, and 7-Zip Archive encryption.
 - **PAR2 Data Recovery & Archive Checksum Manifests (`reedSolomon.ts`, `par2.ts`, `recoveryWorker.ts`, `archives.ts`, `Archives.svelte`, `fileRouter.ts`)**:
   - Added cleanroom Apache-2.0 `GF(2^8)` and `GF(2^16)` Reed-Solomon erasure coding and a full **PAR2 (Parity Archive 2.0)** create, verify, and repair engine running in a same-origin `'self'` module Web Worker (`recoveryWorker.ts`).
-  - Added optional `CHECKSUMS.sha256` manifest generation and optional `.par2` recovery file generation (`Off / 5% / 10% / 20%`) in Archives & PDF Protect, plus a **Verify & Repair (.par2)** workbench tab and Universal Upload routing for `.cz26` and `.par2` files.
+  - Added optional `CHECKSUMS.sha256` manifest generation in Archives and optional `.par2` recovery sidecar generation (`Off / 5% / 10% / 20%`) in Archives and PDF Protect, plus a **Verify & Repair (.par2)** workbench tab and Universal Upload routing for `.cz26` and `.par2` files.
 
 ## [1.15.8] - 2026-12-02
 
