@@ -526,9 +526,12 @@ function parseRecoverySet(par2Buffers: Uint8Array[]): ParsedSet {
         const md5Head16k = new Uint8Array(pkt.body.subarray(32, 48));
         const dv = new DataView(pkt.body.buffer, pkt.body.byteOffset, pkt.body.byteLength);
         const length = readUint64LE(dv, 48);
-        const rawName = new TextDecoder()
-          .decode(pkt.body.subarray(56))
-          .replace(/\0+$/, "");
+        const nameBytes = pkt.body.subarray(56);
+        let nameEnd = nameBytes.length;
+        while (nameEnd > 0 && nameBytes[nameEnd - 1] === 0) {
+          nameEnd--;
+        }
+        const rawName = new TextDecoder().decode(nameBytes.subarray(0, nameEnd));
         fileDescMap.set(toHex(fileId), {
           fileId,
           name: sanitizePar2Filename(rawName),
