@@ -246,7 +246,14 @@ export function resolveUniqueTarPath(name: string, usedNames: Set<string>): stri
   for (;;) {
     const suffix = ` (${n})${ext}`;
     const maxBaseBytes = TAR_NAME_MAX_BYTES - utf8ByteLength(suffix);
-    const trimmedBase = truncateUtf8ToBytes(base, maxBaseBytes).replace(/\/+$/, "");
+    let trimmedBase = truncateUtf8ToBytes(base, maxBaseBytes);
+    let trimmedEnd = trimmedBase.length;
+    while (trimmedEnd > 0 && trimmedBase.charCodeAt(trimmedEnd - 1) === 0x2f) {
+      trimmedEnd--;
+    }
+    if (trimmedEnd < trimmedBase.length) {
+      trimmedBase = trimmedBase.slice(0, trimmedEnd);
+    }
     candidate = sanitizeTarPath(`${trimmedBase}${suffix}`);
     if (utf8ByteLength(candidate) > TAR_NAME_MAX_BYTES) {
       candidate = sanitizeTarPath(truncateUtf8ToBytes(candidate, TAR_NAME_MAX_BYTES));
