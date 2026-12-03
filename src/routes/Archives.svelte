@@ -76,6 +76,7 @@
   let recoverReport = $state<Par2VerifyReport | null>(null);
   let repairedOutputs = $state<Par2RepairedFile[]>([]);
   let recoverSelectionEpoch = 0;
+  let pendingRecoverIntakeCount = $state(0);
 
   let isBusy = $state(false);
   let progress = $state(0);
@@ -311,7 +312,7 @@
     }
     const selectedSevenZipPassword = normalizeArchivePassword(sevenZipPassword);
     const selectedIncludeChecksums = includeChecksums;
-    const selectedPar2Redundancy = par2Redundancy;
+    const selectedPar2Redundancy = selectedFormat !== "gz" ? par2Redundancy : 0;
     const selectedStreamDirect = streamDirectToDisk;
 
     if (selectedFormat === "gz" && filesSnapshot.length > 1) {
@@ -353,6 +354,7 @@
           { kind: "archive", label: filename, bytes: totalBytesSnapshot },
           async () => {
             let items = filesSnapshot.map((f) => ({ name: f.name, file: f as Blob }));
+            let prePlanned = false;
             if (selectedIncludeChecksums) {
               if (totalBytesSnapshot <= CHECKSUM_STREAM_CAP_BYTES) {
                 statusMessage = "Computing SHA-256 manifest...";
@@ -360,6 +362,7 @@
                   await buildSha256ManifestFromBlobs(items, { format: streamFormat });
                 if (streamFormat === "tar" || streamFormat === "tar.gz") {
                   items = items.map((it, i) => ({ ...it, name: entryPaths[i] }));
+                  prePlanned = true;
                 }
                 items.push({
                   name: manifestPath,
@@ -383,6 +386,7 @@
               mimeFor(streamFormat),
               async (writeChunk) => {
                 const res = await streamCreateArchive(items, streamFormat, writeChunk, {
+                  prePlanned,
                   onProgress: (r, msg) => {
                     progress = r;
                     statusMessage = msg;
@@ -597,40 +601,45 @@
   async function addRecoverFiles(incoming: File[]) {
     if (isBusy || incoming.length === 0) return;
     const epochAtStart = recoverSelectionEpoch;
-    const classified: Array<{ file: File; isPar2: boolean }> = [];
-    for (const f of incoming) {
-      let isPar2 = /\.par2$/i.test(f.name);
-      if (!isPar2 && f.size >= 8) {
-        try {
-          const head = new Uint8Array(await f.slice(0, 8).arrayBuffer());
-          isPar2 = new TextDecoder().decode(head) === "PAR2\0PKT";
-        } catch {
-          // fallback to extension check
+    pendingRecoverIntakeCount++;
+    try {
+      const classified: Array<{ file: File; isPar2: boolean }> = [];
+      for (const f of incoming) {
+        let isPar2 = /\.par2$/i.test(f.name);
+        if (!isPar2 && f.size >= 8) {
+          try {
+            const head = new Uint8Array(await f.slice(0, 8).arrayBuffer());
+            isPar2 = new TextDecoder().decode(head) === "PAR2\0PKT";
+          } catch {
+            // fallback to extension check
+          }
+        }
+        classified.push({ file: f, isPar2 });
+      }
+      if (epochAtStart !== recoverSelectionEpoch) return;
+
+      recoverSelectionEpoch++;
+      errorMsg = null;
+      recoverReport = null;
+      repairedOutputs = [];
+      const nextPar2 = [...recoverPar2Files];
+      const nextTargets = [...recoverTargetFiles];
+      for (const { file: f, isPar2 } of classified) {
+        if (isPar2) {
+          if (!nextPar2.some((p) => p.name === f.name && p.size === f.size)) nextPar2.push(f);
+        } else {
+          if (!nextTargets.some((t) => t.name === f.name && t.size === f.size)) nextTargets.push(f);
         }
       }
-      classified.push({ file: f, isPar2 });
+      recoverPar2Files = nextPar2;
+      recoverTargetFiles = nextTargets;
+    } finally {
+      pendingRecoverIntakeCount = Math.max(0, pendingRecoverIntakeCount - 1);
     }
-    if (isBusy || epochAtStart !== recoverSelectionEpoch) return;
-
-    recoverSelectionEpoch++;
-    errorMsg = null;
-    recoverReport = null;
-    repairedOutputs = [];
-    const nextPar2 = [...recoverPar2Files];
-    const nextTargets = [...recoverTargetFiles];
-    for (const { file: f, isPar2 } of classified) {
-      if (isPar2) {
-        if (!nextPar2.some((p) => p.name === f.name && p.size === f.size)) nextPar2.push(f);
-      } else {
-        if (!nextTargets.some((t) => t.name === f.name && t.size === f.size)) nextTargets.push(f);
-      }
-    }
-    recoverPar2Files = nextPar2;
-    recoverTargetFiles = nextTargets;
   }
 
   async function handlePar2Verify() {
-    if (recoverPar2Files.length === 0 || isBusy) return;
+    if (recoverPar2Files.length === 0 || isBusy || pendingRecoverIntakeCount > 0) return;
     const epochAtStart = recoverSelectionEpoch;
     const par2Snapshot = [...recoverPar2Files];
     const targetsSnapshot = [...recoverTargetFiles];
@@ -676,13 +685,14 @@
       const missingEmptyCount = report.files.filter(
         (f) => f.status === "missing" && f.expectedLength === 0,
       ).length;
+      const truncationCount = report.files.filter((f) => f.needsTruncation).length;
       if (allIntact) {
         toast("All PAR2-protected files are 100% intact", "success");
-      } else if (report.missingOrDamagedSlices === 0 && missingEmptyCount > 0) {
-        toast(
-          `${missingEmptyCount} empty protected file(s) missing (0 damaged slices — use Repair to recreate)`,
-          "warn",
-        );
+      } else if (report.missingOrDamagedSlices === 0 && (missingEmptyCount > 0 || truncationCount > 0)) {
+        const parts: string[] = [];
+        if (missingEmptyCount > 0) parts.push(`${missingEmptyCount} empty file(s) missing`);
+        if (truncationCount > 0) parts.push(`${truncationCount} file(s) have extra trailing bytes`);
+        toast(`${parts.join("; ")} — use Repair to restore cleanly`, "warn");
       } else if (report.canRepair) {
         toast(
           `${report.missingOrDamagedSlices} damaged slice(s) detected — repairable with ${report.availableRecoverySlices} recovery slice(s)`,
@@ -706,11 +716,12 @@
       toast(failure.error, "error", undefined, { log: failure.errorLog });
     } finally {
       isBusy = false;
+      if (isArchivesRoute(currentRoute.get())) applyStaged();
     }
   }
 
   async function handlePar2Repair() {
-    if (recoverPar2Files.length === 0 || isBusy) return;
+    if (recoverPar2Files.length === 0 || isBusy || pendingRecoverIntakeCount > 0) return;
     const par2Snapshot = [...recoverPar2Files];
     const targetsSnapshot = [...recoverTargetFiles];
     const totalJobBytes =
@@ -746,12 +757,18 @@
       );
       repairedOutputs = repaired;
       const totalFixed = repaired.reduce((sum, f) => sum + f.repairedSlices, 0);
-      toast(
-        totalFixed > 0
-          ? `Repaired ${totalFixed} damaged slice(s) cleanly`
-          : "Files verified intact",
-        "success",
-      );
+      const recreatedCount = repaired.filter((f) => f.action === "recreated").length;
+      const truncatedCount = repaired.filter((f) => f.action === "truncated").length;
+      if (totalFixed > 0) {
+        toast(`Repaired ${totalFixed} damaged slice(s) cleanly`, "success");
+      } else if (recreatedCount > 0 || truncatedCount > 0) {
+        const actions: string[] = [];
+        if (recreatedCount > 0) actions.push(`recreated ${recreatedCount} empty file(s)`);
+        if (truncatedCount > 0) actions.push(`truncated ${truncatedCount} file(s)`);
+        toast(`Verified ${repaired.length} output(s) (${actions.join(", ")})`, "success");
+      } else {
+        toast("Files verified intact", "success");
+      }
     } catch (err) {
       const failure = entryError(err, "PAR2 repair failed");
       errorMsg = failure.error;
@@ -759,6 +776,7 @@
     } finally {
       isBusy = false;
       await releaseWake();
+      if (isArchivesRoute(currentRoute.get())) applyStaged();
     }
   }
 </script>
@@ -1149,6 +1167,7 @@
   {:else}
     <p class="cz-engine-note">
       Drop your <code>.par2</code> parity file(s) together with the protected data file(s) (.zip, .7z, .cz26, .pdf, or any binary) to verify slice hashes and reconstruct corrupted bytes locally in-browser.
+      Packets whose body fails MD5 are skipped so remaining recovery slices stay usable, but <code>.par2</code> files with damaged packet headers (magic/length) or truncation cannot be parsed.
     </p>
 
     <FileDropzone
@@ -1185,7 +1204,7 @@
             <button
               type="button"
               class="cz-btn cz-btn-secondary"
-              disabled={isBusy || recoverPar2Files.length === 0}
+              disabled={isBusy || pendingRecoverIntakeCount > 0 || recoverPar2Files.length === 0}
               onclick={handlePar2Verify}
             >
               Verify Integrity
@@ -1193,7 +1212,7 @@
             <button
               type="button"
               class="cz-btn cz-btn-primary"
-              disabled={isBusy || recoverPar2Files.length === 0}
+              disabled={isBusy || pendingRecoverIntakeCount > 0 || recoverPar2Files.length === 0}
               onclick={handlePar2Repair}
             >
               Repair Damaged Files
@@ -1241,7 +1260,7 @@
                 <li class="cz-arch-file-row">
                   <span class="cz-arch-file-name">{rf.name}</span>
                   <span class="cz-arch-file-size">
-                    {rf.status.toUpperCase()} ({rf.intactSlices}/{rf.totalSlices} slices intact)
+                    {rf.needsTruncation ? "TRUNCATION NEEDED" : rf.status.toUpperCase()} ({rf.intactSlices}/{rf.totalSlices} slices intact)
                   </span>
                 </li>
               {/each}
@@ -1257,7 +1276,15 @@
             {#each repairedOutputs as ro (ro.name)}
               <li class="cz-arch-file-row">
                 <span class="cz-arch-file-name">{ro.name}</span>
-                <span class="cz-arch-file-size">{ro.repairedSlices} slice(s) repaired · {formatBytes(ro.data.byteLength)}</span>
+                <span class="cz-arch-file-size">
+                  {#if ro.action === "recreated"}
+                    recreated (empty) · {formatBytes(ro.data.byteLength)}
+                  {:else if ro.action === "truncated"}
+                    truncated to verified size · {formatBytes(ro.data.byteLength)}
+                  {:else}
+                    {ro.repairedSlices} slice(s) repaired · {formatBytes(ro.data.byteLength)}
+                  {/if}
+                </span>
                 <button
                   type="button"
                   class="cz-btn cz-btn-primary cz-btn-sm"

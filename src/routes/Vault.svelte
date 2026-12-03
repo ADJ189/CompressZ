@@ -51,6 +51,9 @@
   let anonymizeFilename = $state(false);
   let generatePar2Sidecar = $state(false);
   let forceStreamToDisk = $state(false);
+  const par2SkippedForStream = $derived(
+    forceStreamToDisk || (targetFile !== null && targetFile.size > STREAMING_THRESHOLD),
+  );
 
   let isBusy = $state(false);
   let isInspecting = $state(false);
@@ -405,6 +408,7 @@
           } else if (snapshotPar2) {
             par2Warning = `Encrypted ${outName} — .par2 sidecar skipped (output exceeds 64 MiB limit)`;
           }
+          if (!isCurrentOp()) return;
 
           resultInfo = {
             filename: outName,
@@ -686,7 +690,12 @@
       </label>
 
       <label class="cz-checkbox-label">
-        <input id="vault-par2" type="checkbox" bind:checked={generatePar2Sidecar} disabled={isBusy} />
+        <input
+          id="vault-par2"
+          type="checkbox"
+          bind:checked={generatePar2Sidecar}
+          disabled={isBusy || par2SkippedForStream}
+        />
         <span>Also generate standalone <code>.par2</code> recovery file</span>
       </label>
     {/if}
@@ -696,6 +705,12 @@
       <span>Stream encryption &amp; output saving to disk (auto &gt;16 MiB)</span>
     </label>
   </div>
+
+  {#if mode === "encrypt" && par2SkippedForStream}
+    <p class="cz-engine-note" role="status">
+      <strong>Note:</strong> Standalone <code>.par2</code> sidecar generation is unavailable when streaming encryption to disk or when the input file exceeds 16 MiB (use embedded Reed-Solomon FEC above instead).
+    </p>
+  {/if}
 
   <FileDropzone
     accept={mode === "decrypt" ? ".cz26,.cz25,*/*" : "*/*"}
