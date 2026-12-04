@@ -8,6 +8,8 @@
     onDownload: (entry: FileEntry) => void;
     onRemove: (id: string) => void;
     onEdit?: (entry: FileEntry) => void;
+    onCompare?: (entry: FileEntry) => void;
+    onCancel?: (id: string) => void;
     /** Verb for the idle action button — "Compress" everywhere except OCR. */
     actionLabel?: string;
     /** Status text while the job runs. */
@@ -22,6 +24,8 @@
     onDownload,
     onRemove,
     onEdit,
+    onCompare,
+    onCancel,
     actionLabel = "Compress",
     busyLabel = "Converting...",
     doneLabel = "Converted",
@@ -61,7 +65,7 @@
         <span>{formatBytes(entry.originalSize)}</span>
         {#if entry.status === "done" && entry.compressedSize}
           <span class="cz-card-arrow" aria-hidden="true">→</span>
-          <span class="cz-comp-bold font-semibold text-emerald-600">{formatBytes(entry.compressedSize)}</span>
+          <span class="cz-comp-bold">{formatBytes(entry.compressedSize)}</span>
           {#if savingsPercent !== null && savingsPercent > 0}
             <span class="cz-card-badge">-{savingsPercent}%</span>
           {/if}
@@ -132,6 +136,15 @@
         <span class="cz-spin-dot" aria-hidden="true"></span>
         <span>{busyLabel}</span>
       </div>
+      {#if onCancel}
+        <button
+          type="button"
+          class="cz-btn cz-btn-ghost cz-btn-sm cz-btn-pill"
+          onclick={() => onCancel(entry.id)}
+        >
+          Cancel
+        </button>
+      {/if}
     {:else if entry.status === "done"}
       <div class="cz-status-pill {entry.warnings && entry.warnings.length > 0 ? 'is-warn' : 'is-done'}">
         {#if entry.warnings && entry.warnings.length > 0}
@@ -147,6 +160,16 @@
         {/if}
         <span>{doneLabel}</span>
       </div>
+      {#if onCompare && entry.compressedBlob}
+        <button
+          type="button"
+          class="cz-btn cz-btn-secondary cz-btn-sm cz-btn-pill"
+          title="Compare original vs compressed"
+          onclick={() => onCompare(entry)}
+        >
+          Compare
+        </button>
+      {/if}
       <button
         type="button"
         class="cz-icon-btn-download"
@@ -200,6 +223,10 @@
     flex-direction: column;
     gap: 0.15rem;
     min-width: 0;
+  }
+  .cz-comp-bold {
+    font-weight: 600;
+    color: var(--green);
   }
   .cz-card-badge {
     display: inline-block;
