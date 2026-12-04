@@ -3,6 +3,7 @@ import {
   resolveThemePreference,
   getColorScheme,
   setColorScheme,
+  applyThemePreference,
   COLOR_SCHEME_KEY,
 } from "../src/lib/theme.ts";
 
@@ -60,6 +61,74 @@ Deno.test("theme: color schemes persist and default to polished", () => {
       Object.defineProperty(globalThis, "localStorage", origDesc);
     } else {
       delete (globalThis as any).localStorage;
+    }
+  }
+});
+
+Deno.test("theme: meta theme-color reflects applied scheme/theme regardless of order or storage failures", () => {
+  const origStorageDesc = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const origDocDesc = Object.getOwnPropertyDescriptor(globalThis, "document");
+
+  const attrs: Record<string, string> = {};
+  const metaAttrs: Record<string, string> = { content: "#5b5fc7" };
+  const fakeDoc = {
+    documentElement: {
+      setAttribute: (k: string, v: string) => { attrs[k] = v; },
+      getAttribute: (k: string) => attrs[k] ?? null,
+    },
+    querySelector: (sel: string) =>
+      sel === 'meta[name="theme-color"]'
+        ? {
+            setAttribute: (k: string, v: string) => { metaAttrs[k] = v; },
+            getAttribute: (k: string) => metaAttrs[k] ?? null,
+          }
+        : null,
+    dispatchEvent: () => true,
+  };
+
+  Object.defineProperty(globalThis, "localStorage", {
+    value: {
+      getItem: () => { throw new Error("storage disabled"); },
+      setItem: () => { throw new Error("storage disabled"); },
+      removeItem: () => { throw new Error("storage disabled"); },
+    },
+    configurable: true,
+    writable: true,
+  });
+  Object.defineProperty(globalThis, "document", {
+    value: fakeDoc,
+    configurable: true,
+    writable: true,
+  });
+
+  try {
+    // Order 1: setColorScheme first, then applyThemePreference
+    setColorScheme("lime");
+    applyThemePreference("dark");
+    assertEquals(attrs["data-color-scheme"], "lime");
+    assertEquals(attrs["data-theme"], "dark");
+    assertEquals(metaAttrs["content"], "#090c06");
+
+    // Order 2: applyThemePreference first, then setColorScheme
+    applyThemePreference("light");
+    setColorScheme("soft-rose");
+    assertEquals(attrs["data-theme"], "light");
+    assertEquals(attrs["data-color-scheme"], "soft-rose");
+    assertEquals(metaAttrs["content"], "#d63864");
+
+    // Switching back to dark preserves applied soft-rose even with disabled storage
+    applyThemePreference("dark");
+    assertEquals(metaAttrs["content"], "#121012");
+  } finally {
+    if (origStorageDesc) {
+      Object.defineProperty(globalThis, "localStorage", origStorageDesc);
+    } else {
+      delete (globalThis as any).localStorage;
+    }
+    if (origDocDesc) {
+      Object.defineProperty(globalThis, "document", origDocDesc);
+    } else {
+      delete (globalThis as any).document;
     }
   }
 });
