@@ -36,7 +36,10 @@
   import { inspectPdfForm, fillPdfForm, type FormFieldInfo } from "../lib/pdfTools/formPdf";
   import { applyTrueRedaction, type RedactionRegion } from "../lib/pdfTools/redactPdf";
   import { protectPdf, unlockPdf, type PdfEncryptionStandard } from "../lib/pdfTools/securityPdf";
+  import { createPar2Async } from "../lib/recoveryWorker";
+  import type { Par2RedundancyPct } from "../lib/par2";
   import { repairCorruptPdf, inspectAndRepairMp4Moov } from "../lib/pdfTools/repairPdf";
+  import PassphraseMeter from "../components/PassphraseMeter.svelte";
   import { openPdfDocument, getPdfLib } from "../lib/pdfLibs";
   import { runScheduled } from "../lib/resourceManager";
   import { resolveExecutionProfile } from "../lib/settings";
@@ -263,6 +266,7 @@
   let allowCopying = $state<boolean>(false);
   let securityMode = $state<"protect" | "unlock">("protect");
   let encryptionStandard = $state<PdfEncryptionStandard>("aes-256-r6");
+  let pdfPar2Redundancy = $state<0 | Par2RedundancyPct>(0);
   let renderDpi = $state<number>(300);
   let advancedDrawerOpen = $state<boolean>(false);
 
@@ -271,18 +275,15 @@
       const saved = localStorage.getItem("cz-pdfsuite-profile");
       if (saved) {
         const p = JSON.parse(saved);
-        const standards = new Set<PdfEncryptionStandard>([
-          "aes-256-r6",
-          "aes-256-r5",
-          "aes-128",
-        ]);
-        if (standards.has(p.encryptionStandard)) {
-          encryptionStandard = p.encryptionStandard;
-        }
+        // Migrate any legacy 128-bit or R5 profile to PDF 2.0 AES-256 (R=6)
+        const needsMigration =
+          p.encryptionStandard === "aes-128" || p.encryptionStandard === "aes-256-r5";
+        encryptionStandard = "aes-256-r6";
         const dpi = Number(p.renderDpi);
         if (dpi === 150 || dpi === 300 || dpi === 600) renderDpi = dpi;
         if (typeof p.allowPrinting === "boolean") allowPrinting = p.allowPrinting;
         if (typeof p.allowCopying === "boolean") allowCopying = p.allowCopying;
+        if (needsMigration) saveProfile();
       }
     } catch {
       // Ignored
@@ -809,6 +810,7 @@
       userPassword,
       ownerPassword,
       standard: encryptionStandard,
+      par2Redundancy: pdfPar2Redundancy,
       allowPrinting,
       allowCopying,
     };
@@ -1023,17 +1025,27 @@
               allowCopying: snapSecurity.allowCopying,
               onProgress: (p) => (progressPct = p),
             });
+            const protectedName = `${snapBaseName}-protected.pdf`;
             downloadBlob(
               bytesBlob(out, "application/pdf"),
-              `${snapBaseName}-protected.pdf`,
+              protectedName,
             );
-            const cipherLabel =
-              snapSecurity.standard === "aes-128"
-                ? "AES-128"
-                : snapSecurity.standard === "aes-256-r5"
-                  ? "AES-256-CBC"
-                  : "AES-256";
-            toast(`PDF encrypted with ${cipherLabel} password`, "success");
+            if (snapSecurity.par2Redundancy === 5 || snapSecurity.par2Redundancy === 10 || snapSecurity.par2Redundancy === 20) {
+              const par2 = await createPar2Async(
+                [{ name: protectedName, data: out }],
+                {
+                  redundancyPct: snapSecurity.par2Redundancy,
+                  onProgress: (r) => (progressPct = 90 + Math.round(r * 10)),
+                },
+              );
+              downloadBlob(
+                bytesBlob(par2.combinedPar2, "application/octet-stream"),
+                `${protectedName}.par2`,
+              );
+              toast(`PDF encrypted with PDF 2.0 AES-256 + ${snapSecurity.par2Redundancy}% PAR2 recovery file`, "success");
+            } else {
+              toast("PDF encrypted with PDF 2.0 AES-256 password", "success");
+            }
           } else {
             const out = await unlockPdf(snapBytes!, {
               password: snapSecurity.userPassword,
@@ -1294,7 +1306,7 @@
               <span>Engine & Profile Configuration</span>
             </span>
             <span class="cz-drawer-summary">
-              {encryptionStandard === "aes-256-r6" ? "AES-256 (Default)" : encryptionStandard === "aes-256-r5" ? "AES-256-CBC" : "AES-128"} · {renderDpi} DPI · {allowPrinting ? "Print: Yes" : "Print: No"}
+              PDF 2.0 AES-256 (R6) · {renderDpi} DPI · {allowPrinting ? "Print: Yes" : "Print: No"}
             </span>
             <span class="cz-drawer-chevron" class:is-rotated={advancedDrawerOpen}>
               <MacIcon name="chevron-down" size={12} />
@@ -1305,16 +1317,14 @@
             <div class="cz-advanced-drawer-body">
               <div class="cz-drawer-grid">
                 <div class="cz-drawer-field">
-                  <label for="pdf-enc-standard">Encryption Mode</label>
+                  <label for="pdf-enc-standard">Encryption Standard</label>
                   <select
                     id="pdf-enc-standard"
                     class="cz-select cz-select-sm"
                     bind:value={encryptionStandard}
                     onchange={saveProfile}
                   >
-                    <option value="aes-256-r6">★ PDF 2.0 (V=5, R=6) — AES-256 (Default)</option>
-                    <option value="aes-256-r5">PDF 1.7 (V=5, R=5) — AES-256-CBC</option>
-                    <option value="aes-128">PDF 1.6 — AES-128 (Legacy Compatible)</option>
+                    <option value="aes-256-r6">PDF 2.0 (ISO 32000-2, V=5, R=6) — AES-256</option>
                   </select>
                 </div>
 
@@ -2288,7 +2298,7 @@
             <div class="cz-panel-section">
               <div class="cz-section-header">
                 <h3>Security & Password Control</h3>
-                <p>Enforce AES-256 encryption with dual user/owner passwords or unlock protected documents.</p>
+                <p>Enforce ISO 32000-2 PDF 2.0 AES-256 (R=6) encryption with dual user/owner passwords or unlock legacy protected documents.</p>
               </div>
 
               <div class="cz-segmented-track" style="margin-bottom: 1rem;">
@@ -2317,6 +2327,9 @@
                   placeholder="Enter password..."
                   bind:value={userPassword}
                 />
+                {#if securityMode === "protect"}
+                  <PassphraseMeter passphrase={userPassword} />
+                {/if}
               </div>
 
               {#if securityMode === "protect"}
@@ -2329,6 +2342,20 @@
                     placeholder="Optional master password..."
                     bind:value={ownerPassword}
                   />
+                </div>
+
+                <div class="cz-settings-row">
+                  <label for="pdf-par2-redundancy">Data Recovery Sidecar (.par2)</label>
+                  <select
+                    id="pdf-par2-redundancy"
+                    class="cz-select cz-select-sm"
+                    bind:value={pdfPar2Redundancy}
+                  >
+                    <option value={0}>Off (PDF only)</option>
+                    <option value={5}>5% PAR2 recovery parity</option>
+                    <option value={10}>10% PAR2 recovery parity (Recommended)</option>
+                    <option value={20}>20% PAR2 recovery parity (Archival)</option>
+                  </select>
                 </div>
 
                 <div class="cz-permissions-box">

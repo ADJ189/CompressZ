@@ -187,4 +187,20 @@ Deno.test("fileRouter: encrypt-vault routes explicitly to ?mode=encrypt and sign
   );
 });
 
+Deno.test("fileRouter: detects CZ26 vaults and PAR2 recovery files", () => {
+  const cz26Header = new Uint8Array([0x43, 0x5a, 0x32, 0x36, 0x01, 0x01, 0x01, 0x00]);
+  assertEquals(identifyHeader(cz26Header), "vault");
+  const cz26File = new File([cz26Header], "secret.txt.cz26", { type: "application/octet-stream" });
+  const cz26Det = detectFileTypeAndActions(cz26File, cz26Header);
+  assertEquals(cz26Det.category, "vault");
+  assertEquals(cz26Det.actions.some((a) => a.id === "decrypt-vault"), true);
+
+  const par2Header = new Uint8Array([0x50, 0x41, 0x52, 0x32, 0x00, 0x50, 0x4b, 0x54]);
+  assertEquals(identifyHeader(par2Header), "archive");
+  const par2File = new File([par2Header], "backup.zip.par2", { type: "application/octet-stream" });
+  const par2Det = detectFileTypeAndActions(par2File, par2Header);
+  assertEquals(par2Det.category, "archive");
+  assertEquals(par2Det.actions.some((a) => a.id === "verify-par2" && a.route === "tools/archives?mode=recover"), true);
+});
+
 

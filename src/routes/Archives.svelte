@@ -4,15 +4,27 @@
   import FileDropzone from "../components/FileDropzone.svelte";
   import ProgressStatus from "../components/ProgressStatus.svelte";
   import WarningBanner from "../components/WarningBanner.svelte";
+  import PassphraseMeter from "../components/PassphraseMeter.svelte";
   import MacIcon from "../components/MacIcon.svelte";
   import {
     createArchive,
     extractArchive,
+    buildSha256ManifestFromBlobs,
     streamCreateArchive,
     type ArchiveFile,
     type ArchiveFormat,
   } from "../lib/archives";
   import type { SevenZipPreset } from "../lib/sevenZip";
+  import {
+    createPar2Async,
+    verifyPar2Async,
+    repairWithPar2Async,
+  } from "../lib/recoveryWorker";
+  import type {
+    Par2RedundancyPct,
+    Par2RepairedFile,
+    Par2VerifyReport,
+  } from "../lib/par2";
   import {
     isOpfsSupported,
     saveStreamOrBlob,
@@ -30,14 +42,16 @@
   import { toast } from "../toast";
 
   const ARCHIVE_HUB_TOOLS = [
-    { id: "tools/archives", name: "Archives & 7-Zip", icon: "archive", desc: "ZIP, 7z, TAR & GZIP" },
-    { id: "tools/vault", name: "Encrypted Vault", icon: "security", desc: "AES-256-GCM lock" },
+    { id: "tools/archives", name: "Archives & 7-Zip", icon: "archive", desc: "ZIP, 7z, TAR, SHA-256 & PAR2" },
+    { id: "tools/vault", name: "Encrypted Vault", icon: "security", desc: "Argon2id + 256-bit CZ26" },
   ];
 
   const ARCHIVE_EXT_RE = /\.(zip|7z|tar|tar\.gz|tgz|gz)$/i;
   const STREAMING_THRESHOLD_BYTES = 64 * 1024 * 1024;
+  const CHECKSUM_STREAM_CAP_BYTES = 256 * 1024 * 1024;
+  const PAR2_MEMORY_CAP_BYTES = 64 * 1024 * 1024;
 
-  type ArchiveMode = "pack" | "extract";
+  type ArchiveMode = "pack" | "extract" | "recover";
 
   let mode = $state<ArchiveMode>("pack");
   let packFiles = $state<File[]>([]);
@@ -46,6 +60,8 @@
   let sevenZipPreset = $state<SevenZipPreset>("balanced");
   let sevenZipPassword = $state("");
   let showSevenZipPw = $state(false);
+  let includeChecksums = $state(false);
+  let par2Redundancy = $state<0 | Par2RedundancyPct>(0);
   let streamDirectToDisk = $state(false);
 
   let extractFile = $state<File | null>(null);
@@ -53,6 +69,14 @@
   let showExtractPw = $state(false);
   let extractedItems = $state<ArchiveFile[]>([]);
   let pendingConflicts = $state<Array<{ incoming: File; target: File }>>([]);
+
+  // PAR2 Verify & Repair state
+  let recoverPar2Files = $state<File[]>([]);
+  let recoverTargetFiles = $state<File[]>([]);
+  let recoverReport = $state<Par2VerifyReport | null>(null);
+  let repairedOutputs = $state<Par2RepairedFile[]>([]);
+  let recoverSelectionEpoch = 0;
+  let pendingRecoverIntakeCount = $state(0);
 
   let isBusy = $state(false);
   let progress = $state(0);
@@ -65,12 +89,33 @@
     compressedBytes: number;
     blob: Blob | null;
     savedDirectly: boolean;
+    par2Blob?: Blob;
+    par2Filename?: string;
   } | null>(null);
 
   const totalPackBytes = $derived(packFiles.reduce((acc, f) => acc + f.size, 0));
   const supportsDiskStream = $derived(
     format === "zip" || format === "tar" || format === "tar.gz",
   );
+  const willStreamPack = $derived(
+    supportsDiskStream && (streamDirectToDisk || totalPackBytes >= STREAMING_THRESHOLD_BYTES),
+  );
+  const checksumOmittedInStream = $derived(
+    format !== "gz" &&
+      includeChecksums &&
+      willStreamPack &&
+      totalPackBytes > CHECKSUM_STREAM_CAP_BYTES,
+  );
+  const par2UnavailableReason = $derived.by(() => {
+    if (format === "gz" || par2Redundancy === 0) return null;
+    if (willStreamPack) {
+      return "PAR2 sidecar cannot be generated when streaming directly to disk or when queued input is 64 MiB or larger.";
+    }
+    if (format === "7z" && totalPackBytes > PAR2_MEMORY_CAP_BYTES) {
+      return "PAR2 sidecar will be omitted if the compressed .7z archive exceeds 64 MiB.";
+    }
+    return null;
+  });
   const opfsReady = $state({ available: false });
 
   function isArchivesRoute(route: string | null | undefined): boolean {
@@ -81,6 +126,7 @@
     if (isBusy || typeof window === "undefined") return;
     const qMode = new URLSearchParams(window.location.search).get("mode");
     if (qMode === "extract") mode = "extract";
+    else if (qMode === "recover") mode = "recover";
     else if (qMode === "pack") mode = "pack";
   }
 
@@ -88,7 +134,10 @@
     if (isBusy) return;
     const staged = consumeStagedUniversalFile("tools/archives");
     if (staged?.file) {
-      if (
+      if (staged.actionId === "verify-par2" || /\.par2$/i.test(staged.file.name)) {
+        mode = "recover";
+        void addRecoverFiles([staged.file]);
+      } else if (
         staged.actionId === "extract-archive" ||
         (ARCHIVE_EXT_RE.test(staged.file.name) && staged.actionId !== "pack-archive")
       ) {
@@ -262,6 +311,8 @@
       return;
     }
     const selectedSevenZipPassword = normalizeArchivePassword(sevenZipPassword);
+    const selectedIncludeChecksums = includeChecksums;
+    const selectedPar2Redundancy = selectedFormat !== "gz" ? par2Redundancy : 0;
     const selectedStreamDirect = streamDirectToDisk;
 
     if (selectedFormat === "gz" && filesSnapshot.length > 1) {
@@ -298,16 +349,44 @@
       releaseWake = await acquireWakeLock();
       if (useStreaming && (selectedFormat === "zip" || selectedFormat === "tar" || selectedFormat === "tar.gz")) {
         const streamFormat = selectedFormat;
+        const streamWarnings: EngineWarning[] = [];
         const result = await runScheduled(
           { kind: "archive", label: filename, bytes: totalBytesSnapshot },
           async () => {
-            const items = filesSnapshot.map((f) => ({ name: f.name, file: f }));
+            let items = filesSnapshot.map((f) => ({ name: f.name, file: f as Blob }));
+            let prePlanned = false;
+            if (selectedIncludeChecksums) {
+              if (totalBytesSnapshot <= CHECKSUM_STREAM_CAP_BYTES) {
+                statusMessage = "Computing SHA-256 manifest...";
+                const { manifestData, entryPaths, manifestPath } =
+                  await buildSha256ManifestFromBlobs(items, { format: streamFormat });
+                if (streamFormat === "tar" || streamFormat === "tar.gz") {
+                  items = items.map((it, i) => ({ ...it, name: entryPaths[i] }));
+                  prePlanned = true;
+                }
+                items.push({
+                  name: manifestPath,
+                  file: new File([manifestData as unknown as BlobPart], manifestPath, {
+                    type: "text/plain",
+                  }),
+                });
+              } else {
+                streamWarnings.push({
+                  code: "checksums-omitted",
+                  engine: "archives",
+                  severity: "warn",
+                  message:
+                    "CHECKSUMS.sha256 manifest was omitted because queued files exceed the 256 MiB streaming checksum limit.",
+                });
+              }
+            }
             let totalOut = 0;
             const saved = await saveStreamOrBlob(
               filename,
               mimeFor(streamFormat),
               async (writeChunk) => {
                 const res = await streamCreateArchive(items, streamFormat, writeChunk, {
+                  prePlanned,
                   onProgress: (r, msg) => {
                     progress = r;
                     statusMessage = msg;
@@ -322,6 +401,16 @@
           },
         );
 
+        if (selectedPar2Redundancy > 0) {
+          streamWarnings.push({
+            code: "par2-omitted",
+            engine: "par2",
+            severity: "warn",
+            message:
+              "PAR2 recovery sidecar was omitted because streamed archives write directly without buffering the full output.",
+          });
+        }
+        warnings = streamWarnings;
         packedOutput = {
           filename,
           uncompressedBytes: totalBytesSnapshot,
@@ -329,12 +418,16 @@
           blob: null,
           savedDirectly: true,
         };
-        toast(
-          result.method === "picker"
-            ? `Streamed ${filename} directly to disk`
-            : `Created ${filename}`,
-          "success",
-        );
+        if (streamWarnings.length > 0) {
+          toast(streamWarnings[0].message, "warn");
+        } else {
+          toast(
+            result.method === "picker"
+              ? `Streamed ${filename} directly to disk`
+              : `Created ${filename}`,
+            "success",
+          );
+        }
       } else {
         const res = await runScheduled(
           { kind: "archive", label: filename, bytes: totalBytesSnapshot },
@@ -360,13 +453,15 @@
               {
                 sevenZipPreset: selectedSevenZipPreset,
                 password: selectedSevenZipPassword,
+                includeChecksums: selectedIncludeChecksums,
               },
             );
           },
         );
 
-        warnings = res.warnings ?? [];
+        const nextWarnings: EngineWarning[] = [...(res.warnings ?? [])];
         const blob = new Blob([res.data as unknown as BlobPart], { type: res.mimeType });
+        // Assign the created archive immediately so a PAR2 sidecar failure never discards it.
         packedOutput = {
           filename: res.filename,
           uncompressedBytes: res.uncompressedBytes,
@@ -374,6 +469,47 @@
           blob,
           savedDirectly: false,
         };
+
+        if (selectedPar2Redundancy === 5 || selectedPar2Redundancy === 10 || selectedPar2Redundancy === 20) {
+          if (res.data.byteLength <= PAR2_MEMORY_CAP_BYTES) {
+            try {
+              statusMessage = `Generating ${selectedPar2Redundancy}% PAR2 recovery data...`;
+              const par2Res = await runScheduled(
+                { kind: "archive", label: `${res.filename}.par2`, bytes: res.data.byteLength },
+                async () =>
+                  await createPar2Async(
+                    [{ name: res.filename, data: res.data }],
+                    { redundancyPct: selectedPar2Redundancy },
+                  ),
+              );
+              const par2Blob = new Blob([par2Res.combinedPar2 as unknown as BlobPart], {
+                type: "application/octet-stream",
+              });
+              packedOutput = {
+                ...packedOutput,
+                par2Blob,
+                par2Filename: `${res.filename}.par2`,
+              };
+            } catch (par2Err) {
+              const par2Msg = par2Err instanceof Error ? par2Err.message : String(par2Err);
+              nextWarnings.push({
+                code: "par2-failed",
+                engine: "par2",
+                severity: "warn",
+                message: `Created ${res.filename}, but PAR2 sidecar generation failed (sidecar omitted): ${par2Msg}`,
+              });
+            }
+          } else {
+            nextWarnings.push({
+              code: "par2-omitted",
+              engine: "par2",
+              severity: "warn",
+              message: `PAR2 sidecar was omitted because ${res.filename} exceeds the 64 MiB in-memory PAR2 limit.`,
+            });
+          }
+        }
+
+        warnings = nextWarnings;
         if (warnings.length > 0) {
           toast(warnings[0].message, "warn");
         } else {
@@ -461,6 +597,188 @@
       await downloadBatch(items, `${base}-files.zip`);
     }
   }
+
+  async function addRecoverFiles(incoming: File[]) {
+    if (isBusy || incoming.length === 0) return;
+    const epochAtStart = recoverSelectionEpoch;
+    pendingRecoverIntakeCount++;
+    try {
+      const classified: Array<{ file: File; isPar2: boolean }> = [];
+      for (const f of incoming) {
+        let isPar2 = /\.par2$/i.test(f.name);
+        if (!isPar2 && f.size >= 8) {
+          try {
+            const head = new Uint8Array(await f.slice(0, 8).arrayBuffer());
+            isPar2 = new TextDecoder().decode(head) === "PAR2\0PKT";
+          } catch {
+            // fallback to extension check
+          }
+        }
+        classified.push({ file: f, isPar2 });
+      }
+      if (epochAtStart !== recoverSelectionEpoch) return;
+
+      recoverSelectionEpoch++;
+      errorMsg = null;
+      recoverReport = null;
+      repairedOutputs = [];
+      const nextPar2 = [...recoverPar2Files];
+      const nextTargets = [...recoverTargetFiles];
+      for (const { file: f, isPar2 } of classified) {
+        if (isPar2) {
+          if (!nextPar2.some((p) => p.name === f.name && p.size === f.size)) nextPar2.push(f);
+        } else {
+          if (!nextTargets.some((t) => t.name === f.name && t.size === f.size)) nextTargets.push(f);
+        }
+      }
+      recoverPar2Files = nextPar2;
+      recoverTargetFiles = nextTargets;
+    } finally {
+      pendingRecoverIntakeCount = Math.max(0, pendingRecoverIntakeCount - 1);
+    }
+  }
+
+  async function handlePar2Verify() {
+    if (recoverPar2Files.length === 0 || isBusy || pendingRecoverIntakeCount > 0) return;
+    const epochAtStart = recoverSelectionEpoch;
+    const par2Snapshot = [...recoverPar2Files];
+    const targetsSnapshot = [...recoverTargetFiles];
+    const totalJobBytes =
+      par2Snapshot.reduce((sum, f) => sum + f.size, 0) +
+      targetsSnapshot.reduce((sum, f) => sum + f.size, 0);
+
+    isBusy = true;
+    progress = 0.2;
+    statusMessage = "Verifying PAR2 slice hashes & CRC-32...";
+    errorMsg = null;
+    recoverReport = null;
+    repairedOutputs = [];
+    try {
+      const report = await runScheduled(
+        { kind: "archive", label: par2Snapshot[0].name, bytes: totalJobBytes },
+        async () => {
+          const par2Bufs = await Promise.all(
+            par2Snapshot.map(async (f) => new Uint8Array(await f.arrayBuffer())),
+          );
+          const targets = await Promise.all(
+            targetsSnapshot.map(async (f) => ({
+              name: f.name,
+              data: new Uint8Array(await f.arrayBuffer()),
+            })),
+          );
+          return await verifyPar2Async(par2Bufs, targets);
+        },
+      );
+      if (
+        epochAtStart !== recoverSelectionEpoch ||
+        recoverPar2Files.length !== par2Snapshot.length ||
+        recoverTargetFiles.length !== targetsSnapshot.length ||
+        par2Snapshot.some((f, i) => recoverPar2Files[i] !== f) ||
+        targetsSnapshot.some((f, i) => recoverTargetFiles[i] !== f)
+      ) {
+        return;
+      }
+      recoverReport = report;
+      progress = 1;
+      statusMessage = "PAR2 verification complete.";
+      const allIntact = report.files.every((f) => f.status === "intact");
+      const missingEmptyCount = report.files.filter(
+        (f) => f.status === "missing" && f.expectedLength === 0,
+      ).length;
+      const truncationCount = report.files.filter((f) => f.needsTruncation).length;
+      if (allIntact) {
+        toast("All PAR2-protected files are 100% intact", "success");
+      } else if (report.missingOrDamagedSlices === 0 && (missingEmptyCount > 0 || truncationCount > 0)) {
+        const parts: string[] = [];
+        if (missingEmptyCount > 0) parts.push(`${missingEmptyCount} empty file(s) missing`);
+        if (truncationCount > 0) parts.push(`${truncationCount} file(s) have extra trailing bytes`);
+        toast(`${parts.join("; ")} — use Repair to restore cleanly`, "warn");
+      } else if (report.canRepair) {
+        toast(
+          `${report.missingOrDamagedSlices} damaged slice(s) detected — repairable with ${report.availableRecoverySlices} recovery slice(s)`,
+          "warn",
+        );
+      } else if (report.missingOrDamagedSlices > report.availableRecoverySlices) {
+        toast(
+          `Damage exceeds available recovery slices (${report.missingOrDamagedSlices} > ${report.availableRecoverySlices})`,
+          "error",
+        );
+      } else {
+        toast(
+          `Available recovery slices (${report.availableRecoverySlices}) cannot solve the damaged slice matrix`,
+          "error",
+        );
+      }
+    } catch (err) {
+      if (epochAtStart !== recoverSelectionEpoch) return;
+      const failure = entryError(err, "PAR2 verification failed");
+      errorMsg = failure.error;
+      toast(failure.error, "error", undefined, { log: failure.errorLog });
+    } finally {
+      isBusy = false;
+      if (isArchivesRoute(currentRoute.get())) applyStaged();
+    }
+  }
+
+  async function handlePar2Repair() {
+    if (recoverPar2Files.length === 0 || isBusy || pendingRecoverIntakeCount > 0) return;
+    const par2Snapshot = [...recoverPar2Files];
+    const targetsSnapshot = [...recoverTargetFiles];
+    const totalJobBytes =
+      par2Snapshot.reduce((sum, f) => sum + f.size, 0) +
+      targetsSnapshot.reduce((sum, f) => sum + f.size, 0);
+
+    isBusy = true;
+    progress = 0.1;
+    statusMessage = "Running GF(2^16) Reed-Solomon repair...";
+    errorMsg = null;
+    repairedOutputs = [];
+    const releaseWake = await acquireWakeLock();
+    try {
+      const repaired = await runScheduled(
+        { kind: "archive", label: par2Snapshot[0].name, bytes: totalJobBytes },
+        async () => {
+          const par2Bufs = await Promise.all(
+            par2Snapshot.map(async (f) => new Uint8Array(await f.arrayBuffer())),
+          );
+          const targets = await Promise.all(
+            targetsSnapshot.map(async (f) => ({
+              name: f.name,
+              data: new Uint8Array(await f.arrayBuffer()),
+            })),
+          );
+          return await repairWithPar2Async(par2Bufs, targets, {
+            onProgress: (r, msg) => {
+              progress = r;
+              statusMessage = msg;
+            },
+          });
+        },
+      );
+      repairedOutputs = repaired;
+      const totalFixed = repaired.reduce((sum, f) => sum + f.repairedSlices, 0);
+      const recreatedCount = repaired.filter((f) => f.action === "recreated").length;
+      const truncatedCount = repaired.filter((f) => f.action === "truncated").length;
+      if (totalFixed > 0) {
+        toast(`Repaired ${totalFixed} damaged slice(s) cleanly`, "success");
+      } else if (recreatedCount > 0 || truncatedCount > 0) {
+        const actions: string[] = [];
+        if (recreatedCount > 0) actions.push(`recreated ${recreatedCount} empty file(s)`);
+        if (truncatedCount > 0) actions.push(`truncated ${truncatedCount} file(s)`);
+        toast(`Verified ${repaired.length} output(s) (${actions.join(", ")})`, "success");
+      } else {
+        toast("Files verified intact", "success");
+      }
+    } catch (err) {
+      const failure = entryError(err, "PAR2 repair failed");
+      errorMsg = failure.error;
+      toast(failure.error, "error", undefined, { log: failure.errorLog });
+    } finally {
+      isBusy = false;
+      await releaseWake();
+      if (isArchivesRoute(currentRoute.get())) applyStaged();
+    }
+  }
 </script>
 
 <div class="tool-wrap cz-tool-view">
@@ -497,6 +815,18 @@
       }}
     >
       Extract Archive (Unpack)
+    </button>
+    <button
+      type="button"
+      role="tab"
+      aria-selected={mode === "recover"}
+      class="cz-seg-btn {mode === 'recover' ? 'is-active' : ''}"
+      onclick={() => {
+        mode = "recover";
+        errorMsg = null;
+      }}
+    >
+      Verify &amp; Repair (.par2)
     </button>
   </div>
 
@@ -540,25 +870,30 @@
           </select>
         </div>
 
-        <div class="cz-setting-item">
-          <label class="cz-setting-label" for="arch-7z-pw">Password (optional)</label>
-          <div class="cz-pw-row">
-            <input
-              id="arch-7z-pw"
-              type={showSevenZipPw ? "text" : "password"}
-              class="cz-input"
-              bind:value={sevenZipPassword}
-              placeholder="Optional AES-256 password"
-              autocomplete="new-password"
-            />
-            <button
-              type="button"
-              class="cz-btn cz-btn-ghost cz-btn-sm"
-              onclick={() => (showSevenZipPw = !showSevenZipPw)}
-            >
-              {showSevenZipPw ? "Hide" : "Show"}
-            </button>
+        <div class="cz-setting-item cz-setting-pw-col">
+          <div class="cz-setting-item">
+            <label class="cz-setting-label" for="arch-7z-pw">AES-256 Password (optional)</label>
+            <div class="cz-pw-row">
+              <input
+                id="arch-7z-pw"
+                type={showSevenZipPw ? "text" : "password"}
+                class="cz-input"
+                bind:value={sevenZipPassword}
+                placeholder="Optional AES-256 password"
+                autocomplete="new-password"
+              />
+              <button
+                type="button"
+                class="cz-btn cz-btn-ghost cz-btn-sm"
+                onclick={() => (showSevenZipPw = !showSevenZipPw)}
+              >
+                {showSevenZipPw ? "Hide" : "Show"}
+              </button>
+            </div>
           </div>
+          {#if sevenZipPassword.length > 0}
+            <PassphraseMeter passphrase={sevenZipPassword} />
+          {/if}
         </div>
       {:else if supportsDiskStream}
         <label class="cz-checkbox-label">
@@ -566,14 +901,46 @@
           <span>Stream directly to disk (ideal for &gt;64 MB archives)</span>
         </label>
       {/if}
+
+      {#if format !== "gz"}
+        <label class="cz-checkbox-label">
+          <input id="arch-checksums" type="checkbox" bind:checked={includeChecksums} disabled={isBusy} />
+          <span>Include <code>CHECKSUMS.sha256</code> verification manifest</span>
+        </label>
+
+        <div class="cz-setting-item">
+          <label class="cz-setting-label" for="arch-par2">Recovery Parity (.par2)</label>
+          <select id="arch-par2" class="cz-select" bind:value={par2Redundancy} disabled={isBusy}>
+            <option value={0}>Off</option>
+            <option value={5}>5% PAR2 recovery</option>
+            <option value={10}>10% PAR2 recovery (Recommended)</option>
+            <option value={20}>20% PAR2 recovery (Archival)</option>
+          </select>
+        </div>
+      {/if}
     </div>
+
+    {#if checksumOmittedInStream}
+      <p class="cz-engine-note" role="status">
+        <strong>Note:</strong> <code>CHECKSUMS.sha256</code> manifest will be omitted in streaming mode because queued files exceed 256 MiB.
+      </p>
+    {/if}
+    {#if par2UnavailableReason}
+      <p class="cz-engine-note" role="status">
+        <strong>Note:</strong> {par2UnavailableReason}
+      </p>
+    {/if}
 
     {#if format === "7z"}
       <p class="cz-engine-note">
-        7-Zip WASM (~1.2 MB) is loaded lazily from <code>cdn.jsdelivr.net</code> on first use and never touches any server with your files. Memory dictionary caps protect 32-bit WebAssembly tabs.
+        7-Zip WASM (~1.2 MB) loads lazily from <code>cdn.jsdelivr.net</code> and enforces <strong>AES-256 with encrypted headers (<code>-mhe=on</code>)</strong> when a password is set. Memory dictionary caps protect 32-bit WebAssembly tabs.
         {#if opfsReady.available}
           OPFS scratch streaming is available in this browser.
         {/if}
+      </p>
+    {:else if format === "zip"}
+      <p class="cz-engine-note">
+        Standard ZIP archives are unencrypted (CompressZ avoids weak ZipCrypto). For 256-bit encrypted bundles, use <strong>.7z</strong> with a password or lock the archive inside <a href="/tools/vault" onclick={(e) => { e.preventDefault(); navigate("tools/vault"); }}>Encrypted Vault (.cz26)</a>.
       </p>
     {/if}
 
@@ -682,20 +1049,31 @@
             {formatBytes(packedOutput.uncompressedBytes)} → {formatBytes(packedOutput.compressedBytes)}
           </div>
         </div>
-        {#if packedOutput.blob}
-          <button
-            type="button"
-            class="cz-btn cz-btn-primary"
-            onclick={() => packedOutput?.blob && triggerBlobDownload(packedOutput.blob, packedOutput.filename)}
-          >
-            <MacIcon name="download" size={14} /> Download {packedOutput.filename}
-          </button>
-        {:else}
-          <span class="cz-badge">Saved cleanly</span>
-        {/if}
+        <div class="cz-arch-actions">
+          {#if packedOutput.blob}
+            <button
+              type="button"
+              class="cz-btn cz-btn-primary"
+              onclick={() => packedOutput?.blob && triggerBlobDownload(packedOutput.blob, packedOutput.filename)}
+            >
+              <MacIcon name="download" size={14} /> Download {packedOutput.filename}
+            </button>
+          {:else}
+            <span class="cz-badge">Saved cleanly</span>
+          {/if}
+          {#if packedOutput.par2Blob && packedOutput.par2Filename}
+            <button
+              type="button"
+              class="cz-btn cz-btn-secondary"
+              onclick={() => packedOutput?.par2Blob && packedOutput?.par2Filename && triggerBlobDownload(packedOutput.par2Blob, packedOutput.par2Filename)}
+            >
+              <MacIcon name="download" size={14} /> Download {packedOutput.par2Filename}
+            </button>
+          {/if}
+        </div>
       </div>
     {/if}
-  {:else}
+  {:else if mode === "extract"}
     <div class="cz-tool-settings-bar">
       <div class="cz-setting-item">
         <label class="cz-setting-label" for="arch-ext-pw">Archive Password (if encrypted .7z)</label>
@@ -786,6 +1164,145 @@
         {/if}
       </div>
     {/if}
+  {:else}
+    <p class="cz-engine-note">
+      Drop your <code>.par2</code> parity file(s) together with the protected data file(s) (.zip, .7z, .cz26, .pdf, or any binary) to verify slice hashes and reconstruct corrupted bytes locally in-browser.
+      Packets whose body fails MD5 are skipped so remaining recovery slices stay usable, but <code>.par2</code> files with damaged packet headers (magic/length) or truncation cannot be parsed.
+    </p>
+
+    <FileDropzone
+      accept=".par2,*/*"
+      icon="🩹"
+      title="Drop .par2 recovery file(s) and protected file(s)"
+      subtitle="Cleanroom GF(2^16) PAR2 verification & repair — compatible with par2cmdline and MultiPar"
+      multiple={true}
+      hasFiles={recoverPar2Files.length > 0 || recoverTargetFiles.length > 0}
+      onFiles={(files) => void addRecoverFiles(files)}
+    />
+
+    {#if recoverPar2Files.length > 0 || recoverTargetFiles.length > 0}
+      <div class="cz-arch-panel">
+        <div class="cz-arch-panel-head">
+          <div>
+            <strong>{recoverPar2Files.length} .par2 file(s) · {recoverTargetFiles.length} target file(s)</strong>
+          </div>
+          <div class="cz-arch-actions">
+            <button
+              type="button"
+              class="cz-btn cz-btn-ghost cz-btn-sm"
+              disabled={isBusy}
+              onclick={() => {
+                recoverSelectionEpoch++;
+                recoverPar2Files = [];
+                recoverTargetFiles = [];
+                recoverReport = null;
+                repairedOutputs = [];
+              }}
+            >
+              Clear
+            </button>
+            <button
+              type="button"
+              class="cz-btn cz-btn-secondary"
+              disabled={isBusy || pendingRecoverIntakeCount > 0 || recoverPar2Files.length === 0}
+              onclick={handlePar2Verify}
+            >
+              Verify Integrity
+            </button>
+            <button
+              type="button"
+              class="cz-btn cz-btn-primary"
+              disabled={isBusy || pendingRecoverIntakeCount > 0 || recoverPar2Files.length === 0}
+              onclick={handlePar2Repair}
+            >
+              Repair Damaged Files
+            </button>
+          </div>
+        </div>
+
+        <ul class="cz-arch-file-list">
+          {#each recoverPar2Files as pf, idx (`par2:${pf.name}:${idx}`)}
+            <li class="cz-arch-file-row">
+              <span class="cz-badge">PAR2</span>
+              <span class="cz-arch-file-name">{pf.name}</span>
+              <span class="cz-arch-file-size">{formatBytes(pf.size)}</span>
+            </li>
+          {/each}
+          {#each recoverTargetFiles as tf, idx (`target:${tf.name}:${idx}`)}
+            <li class="cz-arch-file-row">
+              <span class="cz-badge">TARGET</span>
+              <span class="cz-arch-file-name">{tf.name}</span>
+              <span class="cz-arch-file-size">{formatBytes(tf.size)}</span>
+            </li>
+          {/each}
+        </ul>
+
+        {#if recoverReport}
+          <div class="cz-par2-report">
+            <div class="cz-par2-summary">
+              <span>Slice size: {formatBytes(recoverReport.sliceSize)}</span>
+              <span>Damaged/missing slices: {recoverReport.missingOrDamagedSlices} / {recoverReport.totalDataSlices}</span>
+              <span>Recovery slices available: {recoverReport.availableRecoverySlices}</span>
+              <strong>
+                {#if recoverReport.files.every((f) => f.status === "intact")}
+                  All files intact
+                {:else if recoverReport.canRepair}
+                  Repairable
+                {:else if recoverReport.missingOrDamagedSlices > recoverReport.availableRecoverySlices}
+                  Insufficient recovery slices
+                {:else}
+                  Singular recovery matrix (cannot repair)
+                {/if}
+              </strong>
+            </div>
+            <ul class="cz-arch-file-list">
+              {#each recoverReport.files as rf (rf.name)}
+                <li class="cz-arch-file-row">
+                  <span class="cz-arch-file-name">{rf.name}</span>
+                  <span class="cz-arch-file-size">
+                    {rf.needsTruncation ? "TRUNCATION NEEDED" : rf.status.toUpperCase()} ({rf.intactSlices}/{rf.totalSlices} slices intact)
+                  </span>
+                </li>
+              {/each}
+            </ul>
+          </div>
+        {/if}
+
+        {#if repairedOutputs.length > 0}
+          <div class="cz-arch-extracted-head">
+            <span>Repaired &amp; Verified Outputs</span>
+          </div>
+          <ul class="cz-arch-file-list">
+            {#each repairedOutputs as ro (ro.name)}
+              <li class="cz-arch-file-row">
+                <span class="cz-arch-file-name">{ro.name}</span>
+                <span class="cz-arch-file-size">
+                  {#if ro.action === "recreated"}
+                    recreated (empty) · {formatBytes(ro.data.byteLength)}
+                  {:else if ro.action === "truncated"}
+                    truncated to verified size · {formatBytes(ro.data.byteLength)}
+                  {:else}
+                    {ro.repairedSlices} slice(s) repaired · {formatBytes(ro.data.byteLength)}
+                  {/if}
+                </span>
+                <button
+                  type="button"
+                  class="cz-btn cz-btn-primary cz-btn-sm"
+                  onclick={() =>
+                    triggerBlobDownload(
+                      new Blob([ro.data as unknown as BlobPart], { type: "application/octet-stream" }),
+                      ro.name,
+                    )
+                  }
+                >
+                  <MacIcon name="download" size={13} /> Download {ro.name}
+                </button>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      </div>
+    {/if}
   {/if}
 
   {#if isBusy}
@@ -847,6 +1364,25 @@
     display: flex;
     align-items: center;
     gap: 0.55rem;
+  }
+  .cz-setting-pw-col {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.2rem;
+  }
+  .cz-par2-report {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    padding-top: 0.4rem;
+    border-top: 1px solid var(--border);
+  }
+  .cz-par2-summary {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem 1.25rem;
+    font-size: 0.82rem;
+    color: var(--text-2);
   }
   .cz-setting-label {
     font-size: 0.85rem;

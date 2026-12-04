@@ -145,6 +145,10 @@
     display: inline-flex;
     align-items: center;
     gap: 0.5rem;
+    max-width: 100%;
+    min-width: 0;
+    overflow: hidden;
+    box-sizing: border-box;
     padding: 0.42rem 0.85rem;
     background: var(--surface2);
     border: 1px solid var(--border);
@@ -248,6 +252,9 @@
   }
 
   .cz-universal-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
     white-space: nowrap;
     letter-spacing: -0.01em;
   }
@@ -259,6 +266,14 @@
     padding-left: 0.45rem;
     border-left: 1px solid var(--border);
     letter-spacing: 0.01em;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  @media (max-width: 640px) {
+    .cz-universal-upload-btn:not(.is-pill) .cz-universal-hint {
+      display: none;
+    }
   }
 
   /* macOS Pill Variant */

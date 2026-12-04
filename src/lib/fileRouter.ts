@@ -100,7 +100,9 @@ function matchesMagic(bytes: Uint8Array, offset: number, sig: number[]): boolean
 }
 
 const MAGIC_PREFIX_SIGNATURES: [sig: number[], category: DetectedCategory][] = [
-  [[0x43, 0x5a, 0x32, 0x35], "vault"], // CZ25 / CZ25S Vault
+  [[0x43, 0x5a, 0x32, 0x36], "vault"], // CZ26 Vault (Argon2id + AES-256-GCM / XChaCha20)
+  [[0x43, 0x5a, 0x32, 0x35], "vault"], // CZ25 / CZ25S Legacy Vault
+  [[0x50, 0x41, 0x52, 0x32, 0x00, 0x50, 0x4b, 0x54], "archive"], // PAR2 recovery file
   [[0x25, 0x50, 0x44, 0x46], "pdf"], // %PDF-
   [[0x89, 0x50, 0x4e, 0x47], "image"], // PNG
   [[0xff, 0xd8, 0xff], "image"], // JPEG
@@ -262,16 +264,17 @@ const HTML_ACTIONS: ActionTuple[] = [
 
 const ARCHIVE_ACTIONS: ActionTuple[] = [
   ["extract-archive", "Extract Archive", "📦", "Unpack ZIP, 7z, TAR, or TAR.GZ with Zip-slip protection", "tools/archives", "archive"],
-  ["encrypt-vault", "Encrypt in Vault", "🔒", "Lock archive with AES-256-GCM passphrase cipher", "tools/vault?mode=encrypt", "archive"],
+  ["verify-par2", "Verify & Repair (.par2)", "🩹", "Check slice hashes and reconstruct damaged files with PAR2", "tools/archives?mode=recover", "archive"],
+  ["encrypt-vault", "Encrypt in Vault", "🔒", "Lock archive with Argon2id + AES-256-GCM / XChaCha20", "tools/vault?mode=encrypt", "archive"],
 ];
 
 const VAULT_ACTIONS: ActionTuple[] = [
-  ["decrypt-vault", "Decrypt Vault File", "🔓", "Unlock CZ25 / CZ25S encrypted file locally", "tools/vault", "archive"],
+  ["decrypt-vault", "Decrypt Vault File", "🔓", "Unlock CZ26 / CZ25 encrypted file locally", "tools/vault", "archive"],
 ];
 
 const GENERIC_ACTIONS: ActionTuple[] = [
   ["pack-archive", "Pack into Archive", "📦", "Bundle into ZIP (Zip64), 7-Zip, TAR, or TAR.GZ", "tools/archives", "archive"],
-  ["encrypt-vault", "Encrypt in Vault", "🔒", "Zero-knowledge AES-256-GCM encryption", "tools/vault?mode=encrypt", "archive"],
+  ["encrypt-vault", "Encrypt in Vault", "🔒", "Zero-knowledge Argon2id + 256-bit encryption", "tools/vault?mode=encrypt", "archive"],
   ["repair-general", "Attempt File Repair", "🩹", "Scan for salvageable streams and reconstructed headers", "pdf/repair", "pdf"],
   ["convert-general", "Convert Format", "🔁", "Convert media or document container", "convert", "convert"],
 ];
@@ -366,21 +369,22 @@ const SVG_CONVERSION_GROUPS: ConversionGroup[] = [
 const ARCHIVE_CONVERSION_GROUPS: ConversionGroup[] = [
   buildGroup("Archive Workbench", [
     ["extract-archive", "Extract Files", "Unpack", "tools/archives", "archive", "Local"],
+    ["verify-par2", "Verify & Repair", "PAR2", "tools/archives?mode=recover", "archive"],
     ["pack-archive", "Repack Archive", "ZIP / 7z", "tools/archives", "archive"],
-    ["encrypt-vault", "Encrypt in Vault", "AES-256", "tools/vault?mode=encrypt", "archive"],
+    ["encrypt-vault", "Encrypt in Vault", "256-bit", "tools/vault?mode=encrypt", "archive"],
   ]),
 ];
 
 const VAULT_CONVERSION_GROUPS: ConversionGroup[] = [
   buildGroup("Zero-Knowledge Vault", [
-    ["decrypt-vault", "Decrypt Vault File", "Unlock", "tools/vault", "archive", "AES-256-GCM"],
+    ["decrypt-vault", "Decrypt Vault File", "Unlock", "tools/vault", "archive", "CZ26 / CZ25"],
   ]),
 ];
 
 const GENERIC_CONVERSION_GROUPS: ConversionGroup[] = [
   buildGroup("Archive, Vault & Repair", [
     ["pack-archive", "Create Archive", "ZIP / 7z", "tools/archives", "archive"],
-    ["encrypt-vault", "Encrypt Vault", "CZ25", "tools/vault?mode=encrypt", "archive", "AES-256-GCM"],
+    ["encrypt-vault", "Encrypt Vault", "CZ26", "tools/vault?mode=encrypt", "archive", "Argon2id"],
     ["convert-general", "Convert Format", "Convert", "convert", "convert"],
     ["repair-general", "Attempt File Repair", "Repair", "pdf/repair", "pdf"],
   ]),
@@ -450,13 +454,23 @@ export function detectFileTypeAndActions(
   const ext = name.split(".").pop() ?? "";
   const headerCategory = headerBytes ? identifyHeader(headerBytes) : "unknown";
 
-  if (headerCategory === "vault" || ext === "cz25") {
+  if (headerCategory === "vault" || ext === "cz26" || ext === "cz25") {
     return buildDetection(
       "vault",
       "CompressZ Encrypted Vault",
       "application/octet-stream",
       VAULT_ACTIONS,
       VAULT_CONVERSION_GROUPS,
+    );
+  }
+
+  if (ext === "par2") {
+    return buildDetection(
+      "archive",
+      "PAR2 Data Recovery Archive",
+      "application/octet-stream",
+      ARCHIVE_ACTIONS,
+      ARCHIVE_CONVERSION_GROUPS,
     );
   }
 

@@ -39,8 +39,8 @@ CompressF is still maintained as its own project.
 | **SVG**          | SVG                                                                                                 | Pure TypeScript, zero dependencies                                       |
 | **PDF OCR**      | Scanned PDF / Image → Searchable PDF + TXT / Handwriting TXT                                       | Tesseract.js 5 + optional PaddleOCR PP-OCRv3 + TrOCR English handwriting  |
 | **PDF → Markdown** | PDF → Standalone Markdown (`.md`, default) or complete figures/manifest ZIP | Column-aware parser, LaTeX formula reconstruction, GFM tables, PDF.js |
-| **Multi-File Archives** | `.zip` (Zip64 stream) · `.7z` (LZMA2) · `.tar.gz` · `.tgz` · `.gz` · `.tar` | Native Web Streams (`CompressionStream`), POSIX UStar tar.ts, zip.ts, lazy CDN `7z-wasm` |
-| **Vault Encryption** | Client-side zero-download authenticated file encryption (`CZ25` / chunked `CZ25S`) | Hardware-accelerated WebCrypto AES-256-GCM + PBKDF2 (100k iterations) + OPFS stream |
+| **Multi-File Archives** | `.zip` (Zip64 stream) · `.7z` (LZMA2 + AES-256) · `.tar.gz` · `.tgz` · `.gz` · `.tar` · `.par2` | Native Web Streams (`CompressionStream`), POSIX UStar tar.ts, zip.ts, lazy CDN `7z-wasm`, cleanroom `par2.ts` |
+| **Vault Encryption** | Client-side zero-download authenticated file encryption (`CZ26` / legacy `CZ25` & `CZ25S`) | Argon2id + HKDF-SHA512 + WebCrypto AES-256-GCM / XChaCha20-Poly1305 + optional Reed-Solomon FEC + OPFS stream |
 | **Convert**      | Video (H.264/AV1/H.265/VP9) · Audio · Image · PDF ⇄ Images · DOCX → PDF/TXT/HTML · PPTX → PDF/TXT · XLSX → PDF/CSV · HTML → PDF | FFmpeg.wasm MT (single-threaded core fallback, `WORKERFS`), Mediabunny, pdf-lib, mammoth.js, html2canvas, zero-dep ZIP |
 | **Images → PDF** | Images → single PDF, one page each                                                                  | pdf-lib, with an optional local AI sort-by-label pass                    |
 

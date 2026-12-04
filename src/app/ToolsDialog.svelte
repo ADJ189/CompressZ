@@ -71,7 +71,7 @@
         { route: "pdf/crop", name: "Crop Pages", desc: "Adjust cropbox boundaries and trim margins permanently", icon: "crop" },
         { route: "pdf/forms", name: "Fill Forms", desc: "Fill AcroForm fields and flatten to immutable vectors", icon: "forms" },
         { route: "pdf/redact", name: "Redact Content", desc: "Purge text streams and burn-in permanent redaction blocks", icon: "redact", badge: "Security" },
-        { route: "pdf/protect", name: "Password Protect", desc: "AES 128/256-bit encryption with user/owner permissions & decrypt", icon: "security" },
+        { route: "pdf/protect", name: "Password Protect", desc: "PDF 2.0 AES-256 encryption with user/owner permissions & legacy decrypt", icon: "security" },
         { route: "pdf/repair", name: "Repair File (PDF & MP4)", desc: "Rebuild corrupted PDF xref tables and inspect/salvage MP4 headers", icon: "repair" },
       ],
     },
@@ -108,8 +108,8 @@
       title: "Archives & Vault",
       icon: "archive",
       items: [
-        { route: "tools/archives", name: "Archives & 7-Zip", desc: "Pack & extract ZIP (Zip64), .7z (lazy CDN WASM), TAR, TAR.GZ & GZ", icon: "archive", badge: "New" },
-        { route: "tools/vault", name: "Encrypted Vault", desc: "Zero-knowledge WebCrypto AES-256-GCM encryption & chunked CZ25S streaming", icon: "security", badge: "AES-256" },
+        { route: "tools/archives", name: "Archives & 7-Zip", desc: "Pack, SHA-256 verify & PAR2 repair for ZIP (Zip64), .7z (AES-256), TAR, TAR.GZ & GZ", icon: "archive", badge: "New" },
+        { route: "tools/vault", name: "Encrypted Vault", desc: "Zero-knowledge Argon2id + AES-256-GCM / XChaCha20-Poly1305 CZ26 vault with optional Reed-Solomon recovery", icon: "security", badge: "AES-256 / XChaCha20" },
       ],
     },
     {
