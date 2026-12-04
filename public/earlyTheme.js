@@ -18,7 +18,7 @@
     var scheme = (s === 'origin' || s === 'lime' || s === 'soft-rose' || s === 'polished') ? s : 'polished';
     document.documentElement.setAttribute('data-color-scheme', scheme);
     var meta = document.querySelector('meta[name="theme-color"]');
-    var lightColors = { polished: '#059669', origin: '#5b5fc7', lime: '#4d7c0f', 'soft-rose': '#d63864' };
+    var lightColors = { polished: '#059669', origin: '#5b5fc7', lime: '#3f6212', 'soft-rose': '#d63864' };
     var darkColors = { polished: '#0c0c0f', origin: '#0c0c0f', lime: '#090c06', 'soft-rose': '#121012' };
     if (meta) meta.setAttribute('content', t === 'dark' ? darkColors[scheme] : lightColors[scheme]);
   } catch (e) {}
