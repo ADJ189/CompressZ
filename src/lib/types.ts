@@ -46,6 +46,20 @@ export interface CompressOptions {
   pdfRenderScale?: number;
   // GIF
   gifToVideo?: boolean;
+  // Cancellation
+  signal?: AbortSignal;
+}
+
+export function isAbortError(err: unknown): boolean {
+  return err instanceof DOMException
+    ? err.name === "AbortError"
+    : err instanceof Error && err.name === "AbortError";
+}
+
+export function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    throw new DOMException("Operation cancelled", "AbortError");
+  }
 }
 
 export type WarningSeverity = "warn" | "info";

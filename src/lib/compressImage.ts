@@ -1,8 +1,9 @@
-import type {
-  CompressOptions,
-  CompressResult,
-  EngineWarning,
-  ImageFormat,
+import {
+  throwIfAborted,
+  type CompressOptions,
+  type CompressResult,
+  type EngineWarning,
+  type ImageFormat,
 } from "./types";
 import { EngineError, toErrorMessage } from "./engineError";
 import { makeCanvas, get2D, resizeViaWebGL } from "./gpu";
@@ -49,6 +50,7 @@ export async function compressImage(
   options: CompressOptions,
   onProgress?: (pct: number) => void,
 ): Promise<CompressResult> {
+  throwIfAborted(options.signal);
   onProgress?.(5);
   let format = getBestFormat((options.format ?? "image/webp") as ImageFormat);
   // The per-tool maxWidth/maxHeight (from the Images page's own settings)
@@ -63,6 +65,10 @@ export async function compressImage(
   const maxH = Math.min(options.maxHeight ?? 16384, resourceCap || 16384);
 
   const bitmap = await decodeImageBitmap(file);
+  if (options.signal?.aborted) {
+    bitmap.close();
+    throwIfAborted(options.signal);
+  }
   onProgress?.(18);
 
   const origW = bitmap.width,
@@ -131,6 +137,7 @@ export async function compressImage(
   const avifSpeed = isPhoneProfile ? 8 : 6;
 
   try {
+    throwIfAborted(options.signal);
     if (options.targetSizeKB && options.targetSizeKB > 0) {
       const searched = await binarySearch(
         canvas,
@@ -172,6 +179,7 @@ export async function compressImage(
           actual: measured,
         });
         if (first.action === "retry") {
+          throwIfAborted(options.signal);
           const retryRes = await encodeWithFallback(canvas, format, clamp(first.quality), avifSpeed);
           const retriedMeasure = await measureEncoded(canvas, w, h, retryRes.blob);
           if (retriedMeasure && retriedMeasure.ssim > measured.ssim) {
@@ -245,6 +253,7 @@ export async function compressImage(
     canvas.width = 0;
     canvas.height = 0;
   }
+  throwIfAborted(options.signal);
   onProgress?.(100);
 
   const warnings = buildImageWarnings({

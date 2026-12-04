@@ -13,6 +13,8 @@
     onDownloadSingle: (entry: FileEntry) => void;
     onRemoveSingle: (id: string) => void;
     onEditSingle?: (entry: FileEntry) => void;
+    onCompareSingle?: (entry: FileEntry, trigger?: HTMLElement) => void;
+    onCancelSingle?: (id: string) => void;
     actionLabel?: string;
     busyLabel?: string;
     doneLabel?: string;
@@ -28,6 +30,8 @@
     onDownloadSingle,
     onRemoveSingle,
     onEditSingle,
+    onCompareSingle,
+    onCancelSingle,
     actionLabel = "Compress",
     busyLabel = "Converting...",
     doneLabel = "Converted",
@@ -100,6 +104,8 @@
         onDownload={onDownloadSingle}
         onRemove={onRemoveSingle}
         onEdit={onEditSingle}
+        onCompare={onCompareSingle}
+        onCancel={onCancelSingle}
         {actionLabel}
         {busyLabel}
         {doneLabel}

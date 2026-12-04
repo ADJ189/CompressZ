@@ -1,5 +1,7 @@
 import {
+  isAbortError,
   randomToken,
+  throwIfAborted,
   type CompressOptions,
   type CompressResult,
   type EngineWarning,
@@ -27,6 +29,7 @@ export async function compressVideo(
   onProgress?: (pct: number) => void,
 ): Promise<CompressResult> {
   const warnings: EngineWarning[] = [];
+  throwIfAborted(options.signal);
   const releaseWake = await acquireWakeLock();
   try {
     // Fast path: browser-native WebCodecs encode/decode muxed by Mediabunny.
@@ -36,6 +39,7 @@ export async function compressVideo(
       const native = await videoViaWebCodecs(file, options, onProgress);
       if (native) return native;
     } catch (e) {
+      if (isAbortError(e)) throw e;
       console.warn(
         "[video] WebCodecs/Mediabunny route failed, falling back to FFmpeg:",
         e,
@@ -49,13 +53,20 @@ export async function compressVideo(
       });
     }
 
+    throwIfAborted(options.signal);
     // Compatibility path: FFmpeg.wasm — filters, 10-bit, multi-track audio,
     // subtitle passthrough, two-pass and every codec the browser can't encode.
     try {
-      const ffRes = await ffJob(() => videoViaFFmpeg(file, options, onProgress));
+      const ffRes = await ffJob(async () => {
+        throwIfAborted(options.signal);
+        return videoViaFFmpeg(file, options, onProgress);
+      });
+      throwIfAborted(options.signal);
       const merged = mergeWarnings(ffRes.warnings, warnings);
       return merged ? { ...ffRes, warnings: merged } : ffRes;
     } catch (e) {
+      if (isAbortError(e)) throw e;
+      throwIfAborted(options.signal);
       console.warn("[video] FFmpeg failed, falling back to MediaRecorder:", e);
       const ffDetail = toErrorMessage(e, "FFmpeg error");
       const mrRes = await videoViaMediaRecorder(file, options, onProgress);

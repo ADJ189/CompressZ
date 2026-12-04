@@ -11,28 +11,75 @@
  */
 export type ThemePreference = 'light' | 'dark' | 'system';
 export type ResolvedTheme = 'light' | 'dark';
-export type ColorScheme = 'polished' | 'origin' | 'blood-moon';
+export type ColorScheme = 'polished' | 'origin' | 'lime' | 'soft-rose';
 
 export const THEME_KEY = 'theme';
 export const THEME_EVENT = 'cz-theme-change';
 export const COLOR_SCHEME_KEY = 'cz-color-scheme';
 export const COLOR_SCHEME_EVENT = 'cz-color-scheme-change';
 
+const THEME_META_COLORS: Record<ColorScheme, { light: string; dark: string }> = {
+  polished: { light: '#059669', dark: '#0c0c0f' },
+  origin: { light: '#5b5fc7', dark: '#0c0c0f' },
+  lime: { light: '#3f6212', dark: '#090c06' },
+  'soft-rose': { light: '#d63864', dark: '#121012' },
+};
+
+export function normalizeColorScheme(raw: unknown): ColorScheme {
+  if (raw === 'blood-moon') return 'soft-rose';
+  if (raw === 'origin' || raw === 'lime' || raw === 'soft-rose') return raw;
+  return 'polished';
+}
+
+function syncMetaThemeColor(scheme: ColorScheme, resolved: ResolvedTheme): void {
+  if (typeof document === 'undefined') return;
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) {
+    meta.setAttribute('content', THEME_META_COLORS[scheme][resolved]);
+  }
+}
+
 export function getColorScheme(): ColorScheme {
   try {
     const raw = localStorage.getItem(COLOR_SCHEME_KEY);
-    if (raw === 'polished' || raw === 'origin' || raw === 'blood-moon') return raw;
+    if (raw === 'blood-moon') {
+      try {
+        localStorage.setItem(COLOR_SCHEME_KEY, 'soft-rose');
+      } catch {
+        /* storage write restricted */
+      }
+      return 'soft-rose';
+    }
+    if (raw === 'polished' || raw === 'origin' || raw === 'lime' || raw === 'soft-rose') {
+      return raw;
+    }
   } catch {
     /* storage disabled */
   }
   return 'polished';
 }
 
-export function setColorScheme(scheme: ColorScheme): ColorScheme {
-  const chosen: ColorScheme =
-    scheme === 'origin' || scheme === 'blood-moon' ? scheme : 'polished';
+function getAppliedColorScheme(): ColorScheme {
+  if (typeof document !== 'undefined') {
+    const attr = document.documentElement.getAttribute('data-color-scheme');
+    if (attr !== null) return normalizeColorScheme(attr);
+  }
+  return getColorScheme();
+}
+
+function getAppliedTheme(): ResolvedTheme {
+  if (typeof document !== 'undefined') {
+    const attr = document.documentElement.getAttribute('data-theme');
+    if (attr === 'light' || attr === 'dark') return attr;
+  }
+  return resolveThemePreference();
+}
+
+export function setColorScheme(scheme: ColorScheme | string): ColorScheme {
+  const chosen = normalizeColorScheme(scheme);
   if (typeof document !== 'undefined') {
     document.documentElement.setAttribute('data-color-scheme', chosen);
+    syncMetaThemeColor(chosen, getAppliedTheme());
   }
   try {
     localStorage.setItem(COLOR_SCHEME_KEY, chosen);
@@ -77,15 +124,20 @@ export function applyThemePreference(
   preference: ThemePreference,
 ): ResolvedTheme {
   const resolved = resolveThemePreference(preference);
-  document.documentElement.setAttribute('data-theme', resolved);
+  if (typeof document !== 'undefined') {
+    document.documentElement.setAttribute('data-theme', resolved);
+    syncMetaThemeColor(getAppliedColorScheme(), resolved);
+  }
   try {
     localStorage.setItem(THEME_KEY, preference);
   } catch {
     /* ignore */
   }
-  document.dispatchEvent(
-    new CustomEvent(THEME_EVENT, { detail: { preference, resolved } }),
-  );
+  if (typeof document !== 'undefined') {
+    document.dispatchEvent(
+      new CustomEvent(THEME_EVENT, { detail: { preference, resolved } }),
+    );
+  }
   return resolved;
 }
 

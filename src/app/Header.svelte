@@ -56,7 +56,7 @@
       class="cz-hdr-btn"
       type="button"
       aria-label="Browse all tools"
-      title="All tools"
+      title="All tools (⌘K / Ctrl+K)"
       onclick={onOpenTools}
     >
       <MacIcon name="tools" size={16} />

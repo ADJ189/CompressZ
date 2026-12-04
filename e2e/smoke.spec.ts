@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { test, expect, type Page } from "@playwright/test";
+import { makeTestImage } from "./helpers";
 
 const pkg = JSON.parse(
   readFileSync(fileURLToPath(new URL("../package.json", import.meta.url)), "utf8"),
@@ -224,6 +225,50 @@ test("system theme follows the OS and can be pinned to light/dark", async ({
   expect(await page.evaluate(() => localStorage.getItem("theme"))).toBe("dark");
   await page.reload();
   await expect(html).toHaveAttribute("data-theme", "dark");
+});
+
+test("color schemes switch cleanly, migrate blood-moon, and footer shows CompressZ@ADJ189", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const html = page.locator("html");
+
+  await expect(page.locator(".cz-footer")).toContainText("CompressZ@ADJ189");
+  await expect(page.locator(".cz-footer")).toContainText("Made with");
+  await expect(page.locator("#splash .sp-logo rect")).toHaveAttribute("fill", "#3b5bdb");
+  await expect(page.locator(".cz-logo-icon rect")).toHaveAttribute("fill", "#3b5bdb");
+
+  // Legacy blood-moon preference migrates to soft-rose on load
+  await page.evaluate(() => localStorage.setItem("cz-color-scheme", "blood-moon"));
+  await page.reload();
+  await expect(html).toHaveAttribute("data-color-scheme", "soft-rose");
+
+  const dialog = await openSettingsSection(page, "Appearance");
+  await dialog.getByRole("button", { name: "Light", exact: true }).click();
+
+  await dialog.getByRole("button", { name: "Origin", exact: true }).click();
+  await expect(html).toHaveAttribute("data-color-scheme", "origin");
+  await expect(page.locator(".cz-logo-icon rect")).toHaveAttribute("fill", "#3b5bdb");
+  const originAccent = await page.evaluate(() =>
+    getComputedStyle(document.documentElement).getPropertyValue("--accent").trim(),
+  );
+  expect(originAccent.toLowerCase()).toBe("#5b5fc7");
+
+  await dialog.getByRole("button", { name: "Lime", exact: true }).click();
+  await expect(html).toHaveAttribute("data-color-scheme", "lime");
+  const limeAccent = await page.evaluate(() =>
+    getComputedStyle(document.documentElement).getPropertyValue("--accent").trim(),
+  );
+  expect(limeAccent.toLowerCase()).toBe("#3f6212");
+
+  await dialog.getByRole("button", { name: "Soft Rose", exact: true }).click();
+  await expect(html).toHaveAttribute("data-color-scheme", "soft-rose");
+  const roseHoverAccent = await page.evaluate(() =>
+    getComputedStyle(document.documentElement).getPropertyValue("--accent-2").trim(),
+  );
+  expect(roseHoverAccent.toLowerCase()).toBe("#be185d");
+  await page.reload();
+  await expect(html).toHaveAttribute("data-color-scheme", "soft-rose");
 });
 
 test("settings dialog opens and closes with Escape", async ({ page }) => {
@@ -1098,6 +1143,48 @@ test.describe("tablet and landscape mobile layout ergonomics", () => {
     allowDocsChunk = true;
     await page.locator(".cz-route-error button", { hasText: "Retry" }).click();
     await expect(page.locator("#page-view .page-enter")).toBeVisible();
+  });
+
+  test("ImageCompareModal traps focus inside native dialog and restores focus to Compare", async ({
+    page,
+  }) => {
+    await page.goto("/compress/images");
+    await page.locator('#dz-mount input[type="file"]').setInputFiles({
+      name: "sample.png",
+      mimeType: "image/png",
+      buffer: makeTestImage(),
+    });
+    const card = page.locator("#file-list .file-card").first();
+    await card.getByRole("button", { name: "Compress", exact: true }).click();
+    const compareBtn = card.getByRole("button", { name: "Compare", exact: true });
+    await expect(compareBtn).toBeVisible({ timeout: 15_000 });
+    await compareBtn.click();
+
+    const modal = page.locator("dialog.cz-cmp-dialog");
+    await expect(modal).toBeVisible();
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const d = document.querySelector("dialog.cz-cmp-dialog");
+          return Boolean(d && d.contains(document.activeElement));
+        }),
+      )
+      .toBe(true);
+
+    // Tab navigation must remain contained inside the modal dialog
+    for (let i = 0; i < 4; i++) {
+      await page.keyboard.press("Tab");
+      const inside = await page.evaluate(() => {
+        const d = document.querySelector("dialog.cz-cmp-dialog");
+        return Boolean(d && d.contains(document.activeElement));
+      });
+      expect(inside).toBe(true);
+    }
+
+    // Pressing Escape dismisses modal and restores focus to the Compare button
+    await page.keyboard.press("Escape");
+    await expect(modal).toBeHidden();
+    await expect(compareBtn).toBeFocused();
   });
 });
 
