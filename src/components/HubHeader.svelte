@@ -325,9 +325,13 @@
     .cz-hub-action-box {
       align-items: stretch;
       width: 100%;
+      min-width: 0;
+      max-width: 100%;
     }
     .cz-hub-action-box :global(.cz-universal-upload-btn) {
       width: 100%;
+      max-width: 100%;
+      min-width: 0;
       justify-content: center;
     }
   }
