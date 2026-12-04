@@ -37,7 +37,7 @@
   <a class="cz-logo" href="/" data-nav="" aria-label="CompressZ — home">
     <div class="cz-logo-icon">
       <svg width="24" height="24" viewBox="0 0 32 32">
-        <rect width="32" height="32" rx="8" fill="var(--accent, #5b5fc7)"/>
+        <rect width="32" height="32" rx="8" fill="#3b5bdb"/>
         <path d="M8 13.5L12.5 9L17 13.5L21.5 9" stroke="white" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
         <path d="M8 18.5L12.5 14L17 18.5L21.5 14" stroke="white" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" opacity="0.55" fill="none"/>
         <path d="M8 23L12.5 18.5L17 23L21.5 18.5" stroke="white" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" opacity="0.22" fill="none"/>
