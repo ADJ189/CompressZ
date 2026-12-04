@@ -21,7 +21,7 @@ export const COLOR_SCHEME_EVENT = 'cz-color-scheme-change';
 const THEME_META_COLORS: Record<ColorScheme, { light: string; dark: string }> = {
   polished: { light: '#059669', dark: '#0c0c0f' },
   origin: { light: '#5b5fc7', dark: '#0c0c0f' },
-  lime: { light: '#4d7c0f', dark: '#090c06' },
+  lime: { light: '#3f6212', dark: '#090c06' },
   'soft-rose': { light: '#d63864', dark: '#121012' },
 };
 
@@ -59,11 +59,27 @@ export function getColorScheme(): ColorScheme {
   return 'polished';
 }
 
+function getAppliedColorScheme(): ColorScheme {
+  if (typeof document !== 'undefined') {
+    const attr = document.documentElement.getAttribute('data-color-scheme');
+    if (attr !== null) return normalizeColorScheme(attr);
+  }
+  return getColorScheme();
+}
+
+function getAppliedTheme(): ResolvedTheme {
+  if (typeof document !== 'undefined') {
+    const attr = document.documentElement.getAttribute('data-theme');
+    if (attr === 'light' || attr === 'dark') return attr;
+  }
+  return resolveThemePreference();
+}
+
 export function setColorScheme(scheme: ColorScheme | string): ColorScheme {
   const chosen = normalizeColorScheme(scheme);
   if (typeof document !== 'undefined') {
     document.documentElement.setAttribute('data-color-scheme', chosen);
-    syncMetaThemeColor(chosen, resolveThemePreference());
+    syncMetaThemeColor(chosen, getAppliedTheme());
   }
   try {
     localStorage.setItem(COLOR_SCHEME_KEY, chosen);
@@ -108,16 +124,20 @@ export function applyThemePreference(
   preference: ThemePreference,
 ): ResolvedTheme {
   const resolved = resolveThemePreference(preference);
-  document.documentElement.setAttribute('data-theme', resolved);
-  syncMetaThemeColor(getColorScheme(), resolved);
+  if (typeof document !== 'undefined') {
+    document.documentElement.setAttribute('data-theme', resolved);
+    syncMetaThemeColor(getAppliedColorScheme(), resolved);
+  }
   try {
     localStorage.setItem(THEME_KEY, preference);
   } catch {
     /* ignore */
   }
-  document.dispatchEvent(
-    new CustomEvent(THEME_EVENT, { detail: { preference, resolved } }),
-  );
+  if (typeof document !== 'undefined') {
+    document.dispatchEvent(
+      new CustomEvent(THEME_EVENT, { detail: { preference, resolved } }),
+    );
+  }
   return resolved;
 }
 

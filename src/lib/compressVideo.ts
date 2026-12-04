@@ -57,11 +57,16 @@ export async function compressVideo(
     // Compatibility path: FFmpeg.wasm — filters, 10-bit, multi-track audio,
     // subtitle passthrough, two-pass and every codec the browser can't encode.
     try {
-      const ffRes = await ffJob(() => videoViaFFmpeg(file, options, onProgress));
+      const ffRes = await ffJob(async () => {
+        throwIfAborted(options.signal);
+        return videoViaFFmpeg(file, options, onProgress);
+      });
+      throwIfAborted(options.signal);
       const merged = mergeWarnings(ffRes.warnings, warnings);
       return merged ? { ...ffRes, warnings: merged } : ffRes;
     } catch (e) {
       if (isAbortError(e)) throw e;
+      throwIfAborted(options.signal);
       console.warn("[video] FFmpeg failed, falling back to MediaRecorder:", e);
       const ffDetail = toErrorMessage(e, "FFmpeg error");
       const mrRes = await videoViaMediaRecorder(file, options, onProgress);

@@ -95,6 +95,7 @@ export async function compressPdf(
         onProgress,
         decodePDFRawStream,
       );
+      throwIfAborted(options.signal);
       if (result.compressedSize < file.size * 0.98) return result;
       structuralLowSavings = true;
     } catch (e) {
@@ -118,6 +119,7 @@ export async function compressPdf(
     PDFDocument,
     onProgress,
   );
+  throwIfAborted(options.signal);
   const warnings: EngineWarning[] = [];
   if (structuralFallbackDetail) {
     warnings.push({

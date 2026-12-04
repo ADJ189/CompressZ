@@ -253,6 +253,7 @@ export async function compressImage(
     canvas.width = 0;
     canvas.height = 0;
   }
+  throwIfAborted(options.signal);
   onProgress?.(100);
 
   const warnings = buildImageWarnings({
