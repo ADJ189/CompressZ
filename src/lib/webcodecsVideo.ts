@@ -19,7 +19,12 @@
  * fetched on browsers without WebCodecs. No file bytes are sent to the CDN.
  */
 
-import type { CompressOptions, CompressResult, VideoCodec } from "./types";
+import {
+  throwIfAborted,
+  type CompressOptions,
+  type CompressResult,
+  type VideoCodec,
+} from "./types";
 import { getVideoMeta, planVideoSize, type VideoMeta } from "./videoMeta";
 
 const MEDIABUNNY_CDN = "https://esm.sh/mediabunny@1.62.1";
@@ -236,6 +241,7 @@ export async function videoViaWebCodecs(
   onProgress?: (pct: number) => void,
   precomputedMeta?: VideoMeta,
 ): Promise<CompressResult | null> {
+  throwIfAborted(options.signal);
   const route = webCodecsRouteFor(options);
   if (!route) return null;
   if (
@@ -356,7 +362,17 @@ export async function videoViaWebCodecs(
     conversion.onProgress = (progress) => {
       onProgress?.(3 + Math.round(progress * 92));
     };
-    await conversion.execute();
+    const onAbort = () => {
+      void conversion?.cancel().catch(() => {});
+    };
+    options.signal?.addEventListener("abort", onAbort, { once: true });
+    try {
+      throwIfAborted(options.signal);
+      await conversion.execute();
+      throwIfAborted(options.signal);
+    } finally {
+      options.signal?.removeEventListener("abort", onAbort);
+    }
 
     const buffer = output.target.buffer;
     if (!buffer || buffer.byteLength === 0) {

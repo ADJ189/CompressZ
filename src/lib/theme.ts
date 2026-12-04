@@ -11,28 +11,59 @@
  */
 export type ThemePreference = 'light' | 'dark' | 'system';
 export type ResolvedTheme = 'light' | 'dark';
-export type ColorScheme = 'polished' | 'origin' | 'blood-moon';
+export type ColorScheme = 'polished' | 'origin' | 'lime' | 'soft-rose';
 
 export const THEME_KEY = 'theme';
 export const THEME_EVENT = 'cz-theme-change';
 export const COLOR_SCHEME_KEY = 'cz-color-scheme';
 export const COLOR_SCHEME_EVENT = 'cz-color-scheme-change';
 
+const THEME_META_COLORS: Record<ColorScheme, { light: string; dark: string }> = {
+  polished: { light: '#059669', dark: '#0c0c0f' },
+  origin: { light: '#5b5fc7', dark: '#0c0c0f' },
+  lime: { light: '#4d7c0f', dark: '#090c06' },
+  'soft-rose': { light: '#d63864', dark: '#121012' },
+};
+
+export function normalizeColorScheme(raw: unknown): ColorScheme {
+  if (raw === 'blood-moon') return 'soft-rose';
+  if (raw === 'origin' || raw === 'lime' || raw === 'soft-rose') return raw;
+  return 'polished';
+}
+
+function syncMetaThemeColor(scheme: ColorScheme, resolved: ResolvedTheme): void {
+  if (typeof document === 'undefined') return;
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) {
+    meta.setAttribute('content', THEME_META_COLORS[scheme][resolved]);
+  }
+}
+
 export function getColorScheme(): ColorScheme {
   try {
     const raw = localStorage.getItem(COLOR_SCHEME_KEY);
-    if (raw === 'polished' || raw === 'origin' || raw === 'blood-moon') return raw;
+    if (raw === 'blood-moon') {
+      try {
+        localStorage.setItem(COLOR_SCHEME_KEY, 'soft-rose');
+      } catch {
+        /* storage write restricted */
+      }
+      return 'soft-rose';
+    }
+    if (raw === 'polished' || raw === 'origin' || raw === 'lime' || raw === 'soft-rose') {
+      return raw;
+    }
   } catch {
     /* storage disabled */
   }
   return 'polished';
 }
 
-export function setColorScheme(scheme: ColorScheme): ColorScheme {
-  const chosen: ColorScheme =
-    scheme === 'origin' || scheme === 'blood-moon' ? scheme : 'polished';
+export function setColorScheme(scheme: ColorScheme | string): ColorScheme {
+  const chosen = normalizeColorScheme(scheme);
   if (typeof document !== 'undefined') {
     document.documentElement.setAttribute('data-color-scheme', chosen);
+    syncMetaThemeColor(chosen, resolveThemePreference());
   }
   try {
     localStorage.setItem(COLOR_SCHEME_KEY, chosen);
@@ -78,6 +109,7 @@ export function applyThemePreference(
 ): ResolvedTheme {
   const resolved = resolveThemePreference(preference);
   document.documentElement.setAttribute('data-theme', resolved);
+  syncMetaThemeColor(getColorScheme(), resolved);
   try {
     localStorage.setItem(THEME_KEY, preference);
   } catch {

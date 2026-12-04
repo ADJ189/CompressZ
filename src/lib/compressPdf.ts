@@ -1,4 +1,11 @@
-import type { CompressOptions, CompressResult, EngineWarning, PdfLevel } from "./types";
+import {
+  isAbortError,
+  throwIfAborted,
+  type CompressOptions,
+  type CompressResult,
+  type EngineWarning,
+  type PdfLevel,
+} from "./types";
 import {
   PDFLIB_ESM,
   getPdfWorkerFallbackWarning,
@@ -47,6 +54,7 @@ export async function compressPdf(
   options: CompressOptions,
   onProgress?: (pct: number) => void,
 ): Promise<CompressResult> {
+  throwIfAborted(options.signal);
   onProgress?.(2);
 
   const level = (options.pdfCompressionLevel ?? "recommended") as PdfLevel;
@@ -66,6 +74,7 @@ export async function compressPdf(
   onProgress?.(6);
 
   const arrayBuffer = await file.arrayBuffer();
+  throwIfAborted(options.signal);
 
   // Strategy A: structural — only resamples embedded images, text/vectors untouched
   let structuralFallbackDetail: string | undefined;
@@ -89,11 +98,13 @@ export async function compressPdf(
       if (result.compressedSize < file.size * 0.98) return result;
       structuralLowSavings = true;
     } catch (e) {
+      if (isAbortError(e)) throw e;
       console.warn("[pdf] structural pass failed, trying canvas render:", e);
       structuralFallbackDetail = toErrorMessage(e, "structural pass failed");
     }
   }
 
+  throwIfAborted(options.signal);
   // Strategy B: canvas re-render (fallback + extreme preset)
   onProgress?.(10);
   const res = await canvasRender(
