@@ -226,10 +226,17 @@
     toast(`Theme set to ${val}`, "success");
   }
 
+  const SCHEME_LABELS: Record<ColorScheme, string> = {
+    polished: "Polished",
+    origin: "Origin",
+    lime: "Lime",
+    "soft-rose": "Soft Rose",
+  };
+
   function handleColorSchemeChange(val: ColorScheme) {
     setColorScheme(val);
     colorScheme = val;
-    toast(`Color scheme set to ${val}`, "success");
+    toast(`Color scheme set to ${SCHEME_LABELS[val]}`, "success");
   }
 
   function handleClose() {
@@ -542,30 +549,42 @@
                 <div class="cz-settings-label">Color Scheme</div>
                 <div class="cz-settings-desc">Palette aesthetic & accent tones</div>
               </div>
-              <div class="cz-segmented-track" role="group" aria-label="Color scheme selection">
+              <div class="cz-segmented-track cz-scheme-track" role="group" aria-label="Color scheme selection">
                 <button
                   type="button"
-                  class="cz-segmented-item {colorScheme === 'polished' ? 'is-active' : ''}"
+                  class="cz-segmented-item cz-scheme-btn {colorScheme === 'polished' ? 'is-active' : ''}"
                   aria-pressed={colorScheme === "polished" ? "true" : "false"}
                   onclick={() => handleColorSchemeChange("polished")}
                 >
-                  Polished
+                  <span class="cz-scheme-swatch" style="background: #059669;" aria-hidden="true"></span>
+                  <span>Polished</span>
                 </button>
                 <button
                   type="button"
-                  class="cz-segmented-item {colorScheme === 'origin' ? 'is-active' : ''}"
+                  class="cz-segmented-item cz-scheme-btn {colorScheme === 'origin' ? 'is-active' : ''}"
                   aria-pressed={colorScheme === "origin" ? "true" : "false"}
                   onclick={() => handleColorSchemeChange("origin")}
                 >
-                  Origin
+                  <span class="cz-scheme-swatch" style="background: #5b5fc7;" aria-hidden="true"></span>
+                  <span>Origin</span>
                 </button>
                 <button
                   type="button"
-                  class="cz-segmented-item {colorScheme === 'blood-moon' ? 'is-active' : ''}"
-                  aria-pressed={colorScheme === "blood-moon" ? "true" : "false"}
-                  onclick={() => handleColorSchemeChange("blood-moon")}
+                  class="cz-segmented-item cz-scheme-btn {colorScheme === 'lime' ? 'is-active' : ''}"
+                  aria-pressed={colorScheme === "lime" ? "true" : "false"}
+                  onclick={() => handleColorSchemeChange("lime")}
                 >
-                  Blood Moon
+                  <span class="cz-scheme-swatch" style="background: #65a30d;" aria-hidden="true"></span>
+                  <span>Lime</span>
+                </button>
+                <button
+                  type="button"
+                  class="cz-segmented-item cz-scheme-btn {colorScheme === 'soft-rose' ? 'is-active' : ''}"
+                  aria-pressed={colorScheme === "soft-rose" ? "true" : "false"}
+                  onclick={() => handleColorSchemeChange("soft-rose")}
+                >
+                  <span class="cz-scheme-swatch" style="background: #fb7185;" aria-hidden="true"></span>
+                  <span>Soft Rose</span>
                 </button>
               </div>
             </div>
@@ -1329,9 +1348,24 @@
     transition: background var(--t), color var(--t), border-color var(--t);
     flex-shrink: 0;
   }
+  .cz-scheme-track {
+    flex-wrap: wrap;
+  }
+  .cz-scheme-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+  }
+  .cz-scheme-swatch {
+    width: 10px;
+    height: 10px;
+    border-radius: 9999px;
+    flex-shrink: 0;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.35);
+  }
   .cz-btn-primary {
     background: var(--accent);
-    color: #ffffff;
+    color: var(--accent-fg, #ffffff);
     border: 1px solid var(--accent);
   }
   .cz-btn-primary:hover {

@@ -3,6 +3,7 @@
   import Navigation from "./Navigation.svelte";
   import ToolsDialog from "./ToolsDialog.svelte";
   import SettingsDialog from "./SettingsDialog.svelte";
+  import ActionPalette from "../components/ActionPalette.svelte";
   import MacIcon from "../components/MacIcon.svelte";
   import { currentRoute } from "../store";
   import { navigate } from "../router";
@@ -30,6 +31,69 @@
   let toolsOpen = $state(false);
   let settingsOpen = $state(false);
   let settingsReturnFocusEl = $state<HTMLElement | null>(null);
+  let globalDropFile = $state<File | null>(null);
+  let globalDropPaletteOpen = $state(false);
+  let globalDragActive = $state(false);
+  let dragEnterDepth = 0;
+
+  function isLocalDropTarget(target: EventTarget | null): boolean {
+    if (!(target instanceof Element)) return false;
+    return Boolean(
+      target.closest(".cz-dropzone, .dz, .cz-universal-upload-btn, [role='dialog']"),
+    );
+  }
+
+  function hasFilePayload(e: DragEvent): boolean {
+    const types = e.dataTransfer?.types;
+    return Boolean(types && Array.from(types).includes("Files"));
+  }
+
+  function handleWindowKeydown(e: KeyboardEvent) {
+    if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      settingsOpen = false;
+      toolsOpen = !toolsOpen;
+    }
+  }
+
+  function handleWindowDragEnter(e: DragEvent) {
+    if (!hasFilePayload(e) || isLocalDropTarget(e.target)) return;
+    dragEnterDepth++;
+    globalDragActive = true;
+  }
+
+  function handleWindowDragOver(e: DragEvent) {
+    if (!hasFilePayload(e) || isLocalDropTarget(e.target)) {
+      if (globalDragActive && isLocalDropTarget(e.target)) {
+        globalDragActive = false;
+      }
+      return;
+    }
+    e.preventDefault();
+    globalDragActive = true;
+  }
+
+  function handleWindowDragLeave(e: DragEvent) {
+    if (!globalDragActive) return;
+    dragEnterDepth = Math.max(0, dragEnterDepth - 1);
+    if (dragEnterDepth === 0 || e.relatedTarget === null) {
+      dragEnterDepth = 0;
+      globalDragActive = false;
+    }
+  }
+
+  function handleWindowDrop(e: DragEvent) {
+    dragEnterDepth = 0;
+    const hadOverlay = globalDragActive;
+    globalDragActive = false;
+    if (!hasFilePayload(e) || isLocalDropTarget(e.target)) return;
+    if (!hadOverlay && !e.dataTransfer?.files?.length) return;
+    const file = e.dataTransfer?.files?.[0];
+    if (!file) return;
+    e.preventDefault();
+    globalDropFile = file;
+    globalDropPaletteOpen = true;
+  }
 
   type LazyRouteLoader = () => Promise<{ default: any }>;
 
@@ -94,6 +158,14 @@
   });
 </script>
 
+<svelte:window
+  onkeydown={handleWindowKeydown}
+  ondragenter={handleWindowDragEnter}
+  ondragover={handleWindowDragOver}
+  ondragleave={handleWindowDragLeave}
+  ondrop={handleWindowDrop}
+/>
+
 <div class="cz-shell">
   <a class="cz-skip-link" href="#page-view">Skip to content</a>
   <Header
@@ -141,8 +213,19 @@
   <footer class="cz-footer">
     <div class="cz-footer-inner">
       <div class="cz-footer-left">
-        <span class="cz-footer-brand">CompressZ</span>
-        <span class="cz-footer-copy">All file processing remains local to your browser.</span>
+        <a
+          class="cz-footer-brand"
+          href="https://github.com/ADJ189/compressz"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          CompressZ<span class="cz-footer-handle">@ADJ189</span>
+        </a>
+        <span class="cz-footer-sep" aria-hidden="true">·</span>
+        <span class="cz-footer-love">
+          Made with <span class="cz-footer-heart" aria-label="love">♥</span>
+        </span>
+        <span class="cz-footer-copy">· 100% client-side, zero uploads</span>
       </div>
       <div class="cz-footer-links">
         <a href="/about" data-nav="about" onclick={(e) => { e.preventDefault(); navigate("about"); }}>About</a>
@@ -152,6 +235,25 @@
       </div>
     </div>
   </footer>
+
+  {#if globalDragActive}
+    <div class="cz-global-drop-overlay" aria-hidden="true">
+      <div class="cz-global-drop-card">
+        <MacIcon name="upload" variant="squircle" squircleSize={44} />
+        <strong>Drop anywhere to open Universal Router</strong>
+        <span>Auto-detects format and picks the right local tool</span>
+      </div>
+    </div>
+  {/if}
+
+  <ActionPalette
+    file={globalDropFile}
+    open={globalDropPaletteOpen}
+    onClose={() => {
+      globalDropPaletteOpen = false;
+      globalDropFile = null;
+    }}
+  />
 
   <ToolsDialog open={toolsOpen} onClose={() => (toolsOpen = false)} />
   <SettingsDialog
@@ -229,7 +331,7 @@
     z-index: 9999;
     padding: 0.5rem 0.9rem;
     background: var(--accent);
-    color: #fff;
+    color: var(--accent-fg, #fff);
     border-radius: 0.5rem;
     font-weight: 600;
     text-decoration: none;
@@ -297,14 +399,66 @@
   .cz-footer-left {
     display: flex;
     align-items: center;
-    gap: 0.75rem;
+    flex-wrap: wrap;
+    gap: 0.45rem;
   }
   .cz-footer-brand {
     font-family: var(--display);
     font-weight: 700;
     color: var(--text);
+    text-decoration: none;
+    transition: color var(--t);
+  }
+  .cz-footer-brand:hover {
+    color: var(--accent-ink, var(--accent));
+  }
+  .cz-footer-handle {
+    font-family: var(--mono);
+    font-weight: 500;
+    color: var(--accent-ink, var(--accent));
+  }
+  .cz-footer-sep {
+    color: var(--text-4);
+  }
+  .cz-footer-love {
+    color: var(--text-2);
+    font-weight: 500;
+  }
+  .cz-footer-heart {
+    color: var(--rose, #fb7185);
+    display: inline-block;
   }
   .cz-footer-copy {
+    color: var(--text-3);
+  }
+  .cz-global-drop-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 1500;
+    background: rgba(12, 12, 15, 0.55);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1.5rem;
+    pointer-events: none;
+  }
+  .cz-global-drop-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.55rem;
+    text-align: center;
+    padding: 2rem 2.5rem;
+    border-radius: var(--r-xl, 20px);
+    background: var(--material-elevated, var(--surface));
+    border: 2px dashed var(--accent);
+    box-shadow: var(--shadow-xl);
+    color: var(--text);
+  }
+  .cz-global-drop-card span {
+    font-size: 0.84rem;
     color: var(--text-3);
   }
   .cz-footer-links {
