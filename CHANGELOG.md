@@ -10,6 +10,18 @@ The suffix is dropped on the release that ships it (`1.12.0`).
 
 ## [1.15.9] - 2026-12-04
 
+### Appearance, UI & Engine Enhancements
+
+- **Theme Palette Overhaul (`style.css`, `theme.ts`, `earlyTheme.js`, `init.ts`, `SettingsDialog.svelte`, `Header.svelte`, `index.html`)**:
+  - Restored **Origin** (`origin`) to the classic `CompressZ-1` indigo-blue palette (`#5b5fc7` / `#7b7fd4` / `#eeeffe` light; `#6366f1` / `#818cf8` on `#0c0c0f` / `#141418` dark).
+  - Added a new OKLCH-calibrated **Lime** (`lime`) color scheme (`#4d7c0f` / `#65a30d` light; `#84cc16` / `#a3e635` on dark olive-obsidian surfaces) with `--accent-fg` contrast calibration so solid-accent buttons stay >7:1 legible.
+  - Replaced heavy `Blood Moon` with lighter-toned **Soft Rose** (`soft-rose`, warm charcoal-plum surfaces and `#d63864` / `#fb7185` rose-coral accents) with automatic `localStorage` migration from legacy `blood-moon`.
+  - Added color swatch previews in **Settings → Appearance**, synchronized dynamic `meta[name="theme-color"]` updates, made the header/splash brand icon follow `var(--accent)`, set native `accent-color: var(--accent)`, added `@media (forced-colors: active)` high-contrast rules, and eliminated hardcoded accent color leaks (`.priv-highlight`, `.cz-file-badge`, `.cz-status-pill.is-done`, `FileCard.svelte`).
+- **Footer, Global Shortcuts, Image Quality Inspector & Job Cancellation (`AppShell.svelte`, `ImageCompareModal.svelte`, `FileCard.svelte`, `FileQueue.svelte`, `Images.svelte`, `types.ts`, `compressImage.ts`, `compressPdf.ts`, `compressVideo.ts`, `webcodecsVideo.ts`)**:
+  - Updated the global footer to display `CompressZ@ADJ189 · Made with ♥ · 100% client-side, zero uploads`.
+  - Added `⌘K` / `Ctrl+K` keyboard shortcut to toggle the Tools Palette from anywhere and a window-level drag-and-drop overlay that routes dropped files straight into `ActionPalette`.
+  - Added an interactive Before/After split-slider **Compare** modal (`ImageCompareModal.svelte`) on completed image jobs and wired `AbortSignal` job cancellation into `CompressOptions` and `Images.svelte`.
+
 ### Security, Cryptography & Data Recovery
 
 - **256-Bit-Only Encryption Hardening (`securityPdf.ts`, `PdfSuite.svelte`, `ToolsDialog.svelte`, `ToolsMegaMenu.svelte`, `sevenZip.ts`)**:
