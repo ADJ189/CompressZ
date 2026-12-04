@@ -8,7 +8,7 @@ close to ready) with a trailing counter, e.g. `1.12.0-b1`, `1.12.0-b2`.
 The suffix is dropped on the release that ships it (`1.12.0`).
 
 
-## [Unreleased]
+## [1.15.9] - 2026-12-04
 
 ### Security, Cryptography & Data Recovery
 

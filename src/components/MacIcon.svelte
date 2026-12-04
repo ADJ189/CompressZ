@@ -45,10 +45,14 @@
         <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
         <polyline points="14 2 14 8 20 8" />
         <line x1="9" y1="15" x2="15" y2="15" />
-      {:else if name === "image" || name === "images"}
+      {:else if name === "image" || name === "images" || name === "compress"}
         <rect x="3" y="3" width="18" height="18" rx="3" />
         <circle cx="8.5" cy="8.5" r="1.5" />
         <polyline points="21 15 16 10 5 21" />
+      {:else if name === "svg"}
+        <path d="M12 2L2 7l10 5 10-5-10-5z" />
+        <path d="M2 17l10 5 10-5" />
+        <path d="M2 12l10 5 10-5" />
       {:else if name === "video"}
         <polygon points="23 7 16 12 23 17 23 7" />
         <rect x="1" y="5" width="15" height="14" rx="3" />
@@ -408,6 +412,7 @@
   .cz-sq-tools { background: linear-gradient(135deg, #5e5ce6, #0a84ff); }
   .cz-sq-pdf, .cz-sq-pdf-suite { background: linear-gradient(135deg, #ff453a, #ff2d55); }
   .cz-sq-image, .cz-sq-images, .cz-sq-compress { background: linear-gradient(135deg, #0a84ff, #5e5ce6); }
+  .cz-sq-svg { background: linear-gradient(135deg, #ff9f0a, #ff6b00); }
   .cz-sq-video { background: linear-gradient(135deg, #5e5ce6, #bf5af2); }
   .cz-sq-audio { background: linear-gradient(135deg, #ff9f0a, #ff375f); }
   .cz-sq-convert { background: linear-gradient(135deg, #30d158, #0a84ff); }

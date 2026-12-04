@@ -345,17 +345,20 @@ import { entryError } from "../lib/engineError";
 </script>
 
 <div class="tool-wrap cz-apple-workbench">
-  <!-- Left Main Column: Conversion Workspace -->
-  <main class="cz-card-main">
+  <div class="cz-workbench-hub">
     <CompressHubHeader
       activeRoute="compress/images"
       title="Image Compression & Conversion"
       description="SSIM-guarded WebP, AVIF, JPEG, PNG encoding plus SVG vector optimization."
       icon="image"
     />
+  </div>
+
+  <!-- Left Main Column: Conversion Workspace -->
+  <main class="cz-card-main">
     <div class="cz-main-header">
       <div>
-        <h1 class="cz-main-title">Image &amp; SVG Settings</h1>
+        <h2 class="cz-main-title">Image &amp; SVG Settings</h2>
         <p class="cz-main-sub">SSIM-guarded high-efficiency image encoding</p>
       </div>
 
@@ -392,12 +395,13 @@ import { entryError } from "../lib/engineError";
     <!-- Compact Apple-Style Options Bar -->
     <div class="cz-options-pill-bar">
       <!-- Format Segmented Control -->
-      <div class="cz-opt-group">
+      <div class="cz-opt-group cz-opt-group-format">
         <span class="cz-opt-label">Format</span>
-        <div class="cz-segmented-track">
+        <div class="cz-segmented-track" role="group" aria-label="Output format">
           <button
             type="button"
             class="cz-segmented-item {imageState.format === 'image/webp' ? 'is-active' : ''}"
+            aria-pressed={imageState.format === 'image/webp'}
             onclick={() => updateStore({ format: 'image/webp' })}
           >
             WebP
@@ -405,6 +409,7 @@ import { entryError } from "../lib/engineError";
           <button
             type="button"
             class="cz-segmented-item {imageState.format === 'image/avif' ? 'is-active' : ''}"
+            aria-pressed={imageState.format === 'image/avif'}
             onclick={() => updateStore({ format: 'image/avif' })}
           >
             AVIF
@@ -412,6 +417,7 @@ import { entryError } from "../lib/engineError";
           <button
             type="button"
             class="cz-segmented-item {imageState.format === 'image/jpeg' ? 'is-active' : ''}"
+            aria-pressed={imageState.format === 'image/jpeg'}
             onclick={() => updateStore({ format: 'image/jpeg' })}
           >
             JPEG
@@ -419,6 +425,7 @@ import { entryError } from "../lib/engineError";
           <button
             type="button"
             class="cz-segmented-item {imageState.format === 'image/png' ? 'is-active' : ''}"
+            aria-pressed={imageState.format === 'image/png'}
             onclick={() => updateStore({ format: 'image/png' })}
           >
             PNG
@@ -426,10 +433,12 @@ import { entryError } from "../lib/engineError";
         </div>
         <select
           id="fmt-sel"
-          class="cz-select-pill cz-select-pill-format"
+          class="cz-sr-select"
           value={imageState.format}
           onchange={(e) => updateStore({ format: (e.target as HTMLSelectElement).value as any })}
           aria-label="Format selection"
+          aria-hidden="true"
+          tabindex="-1"
         >
           <option value="image/webp">WebP</option>
           <option value="image/avif">AVIF</option>
@@ -713,8 +722,19 @@ import { entryError } from "../lib/engineError";
   .cz-select-pill:focus {
     border-color: var(--accent);
   }
-  .cz-select-pill-format {
-    display: inline-block;
+  .cz-opt-group-format {
+    position: relative;
+  }
+  .cz-sr-select {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
   }
   .cz-opt-divider {
     width: 1px;
@@ -847,6 +867,13 @@ import { entryError } from "../lib/engineError";
     grid-template-columns: minmax(0, 1fr) 310px;
     gap: 1.5rem;
     align-items: start;
+  }
+  .cz-workbench-hub {
+    grid-column: 1 / -1;
+    min-width: 0;
+  }
+  .cz-workbench-hub :global(.cz-hub-banner) {
+    margin-bottom: 0;
   }
   .cz-card-main {
     display: flex;
