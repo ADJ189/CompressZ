@@ -8,7 +8,7 @@
   import { imageOptions } from "../lib/options";
   import { runScheduled } from "../lib/resourceManager";
 import { entryError } from "../lib/engineError";
-  import { uid, detectFileType, type FileEntry, type ImageFormat, formatBytes, outputFilename } from "../lib/types";
+  import { uid, detectFileType, isAbortError, type FileEntry, type ImageFormat, formatBytes, outputFilename } from "../lib/types";
   import { downloadBatch } from "../lib/batchDownload";
   import { toast } from "../toast";
   import {
@@ -28,6 +28,7 @@ import { entryError } from "../lib/engineError";
   import MacIcon from "../components/MacIcon.svelte";
   import WarningBanner from "../components/WarningBanner.svelte";
   import CompressHubHeader from "../components/CompressHubHeader.svelte";
+  import ImageCompareModal from "../components/ImageCompareModal.svelte";
   import type { EngineWarning } from "../lib/types";
 
   let imageState = $state<ImageState>(imageStore.get());
@@ -41,6 +42,8 @@ import { entryError } from "../lib/engineError";
   );
   let aiWarnings = $state<EngineWarning[]>([]);
   let aiSortRevision = 0;
+  let compareEntry = $state<FileEntry | null>(null);
+  const activeControllers = new Map<string, AbortController>();
   const queueWarnings = $derived([
     ...aiWarnings,
     ...imageState.files.flatMap((f) => f.warnings ?? []),
@@ -211,8 +214,10 @@ import { entryError } from "../lib/engineError";
       ),
     }));
 
+    const controller = new AbortController();
+    activeControllers.set(entry.id, controller);
     try {
-      const options = imageOptions(imageStore.get());
+      const options = { ...imageOptions(imageStore.get()), signal: controller.signal };
       const res = await runScheduled(
         { kind: "image", label: entry.name, bytes: entry.file.size },
         () =>
@@ -245,6 +250,16 @@ import { entryError } from "../lib/engineError";
       }
       return true;
     } catch (err) {
+      if (isAbortError(err)) {
+        imageStore.update((curr) => ({
+          ...curr,
+          files: curr.files.map((f) =>
+            f.id === entry.id ? { ...f, status: "idle", error: undefined } : f,
+          ),
+        }));
+        if (notify) toast(`Cancelled ${entry.name}`, "info");
+        return false;
+      }
       console.error("[imageCompress] error:", err);
       const failure = entryError(err, "Compression failed");
       imageStore.update((curr) => ({
@@ -266,6 +281,8 @@ import { entryError } from "../lib/engineError";
         });
       }
       return false;
+    } finally {
+      activeControllers.delete(entry.id);
     }
   }
 
@@ -333,11 +350,18 @@ import { entryError } from "../lib/engineError";
     await downloadBatch(items, "images-compressed.zip");
   }
 
+  function handleCancelSingle(id: string) {
+    activeControllers.get(id)?.abort();
+  }
+
   function handleRemove(id: string) {
+    activeControllers.get(id)?.abort();
     updateStore({ files: imageState.files.filter((f) => f.id !== id) });
   }
 
   function handleClear() {
+    for (const c of activeControllers.values()) c.abort();
+    activeControllers.clear();
     aiSortRevision++;
     aiWarnings = [];
     updateStore({ files: [] });
@@ -580,9 +604,17 @@ import { entryError } from "../lib/engineError";
         onCompressSingle={compressSingle}
         onDownloadSingle={handleDownloadSingle}
         onRemoveSingle={handleRemove}
+        onCompareSingle={(entry) => (compareEntry = entry)}
+        onCancelSingle={handleCancelSingle}
       />
     {/if}
   </main>
+
+  <ImageCompareModal
+    entry={compareEntry}
+    onClose={() => (compareEntry = null)}
+    onDownload={handleDownloadSingle}
+  />
 
   <!-- Right Sidebar: System Profile & History (Matching Image 2) -->
   <aside class="cz-card-side">

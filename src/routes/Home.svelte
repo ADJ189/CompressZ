@@ -546,7 +546,7 @@
   .cz-home-cat-pill.is-active {
     background: var(--brand);
     border-color: var(--brand);
-    color: #fff;
+    color: var(--accent-fg, #fff);
   }
   .cz-wb-quick-settings {
     display: flex;
