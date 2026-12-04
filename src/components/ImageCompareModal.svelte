@@ -1,38 +1,172 @@
 <script lang="ts">
+  import { tick } from "svelte";
   import { formatBytes, type FileEntry } from "../lib/types";
+  import { heicPreviewBlob, isHeicFile } from "../lib/imageDecode";
   import MacIcon from "./MacIcon.svelte";
 
   interface Props {
     entry: FileEntry | null;
+    returnFocusTo?: HTMLElement | null;
     onClose: () => void;
     onDownload: (entry: FileEntry) => void;
   }
 
-  let { entry, onClose, onDownload }: Props = $props();
+  let { entry, returnFocusTo = null, onClose, onDownload }: Props = $props();
   let splitPct = $state(50);
   let origUrl = $state<string | null>(null);
   let compUrl = $state<string | null>(null);
+  let origLoading = $state(false);
+  let origError = $state(false);
+  let dialogEl: HTMLDialogElement | undefined = $state();
+  let returnFocusEl: HTMLElement | null = null;
+  let syncingClose = false;
+
+  const isOpen = $derived(Boolean(entry && entry.compressedBlob));
+
+  function restoreReturnFocus() {
+    const target = returnFocusEl;
+    returnFocusEl = null;
+    if (target && target.isConnected) {
+      target.focus();
+      queueMicrotask(() => {
+        if (target.isConnected && document.activeElement === document.body) {
+          target.focus();
+        }
+      });
+    }
+  }
+
+  function requestClose() {
+    syncingClose = true;
+    try {
+      if (dialogEl?.open) {
+        dialogEl.close();
+      }
+      restoreReturnFocus();
+      if (entry) {
+        onClose();
+      }
+    } finally {
+      syncingClose = false;
+    }
+  }
 
   $effect(() => {
-    if (!entry || !entry.compressedBlob) {
+    const current = entry;
+    const blob = current?.compressedBlob;
+    if (!current || !blob) {
       origUrl = null;
       compUrl = null;
+      origLoading = false;
+      origError = false;
+      if (dialogEl?.open) {
+        syncingClose = true;
+        try {
+          dialogEl.close();
+        } finally {
+          syncingClose = false;
+        }
+      }
+      restoreReturnFocus();
       return;
     }
+
+    if (returnFocusTo && !dialogEl?.contains(returnFocusTo)) {
+      returnFocusEl = returnFocusTo;
+    } else if (
+      typeof document !== "undefined" &&
+      document.activeElement instanceof HTMLElement &&
+      !dialogEl?.contains(document.activeElement)
+    ) {
+      returnFocusEl = document.activeElement;
+    }
+
+    let disposed = false;
+    let nextOrig: string | null = null;
+    const nextComp = URL.createObjectURL(blob);
     splitPct = 50;
-    const nextOrig = URL.createObjectURL(entry.file);
-    const nextComp = URL.createObjectURL(entry.compressedBlob);
-    origUrl = nextOrig;
+    origError = false;
     compUrl = nextComp;
+
+    if (isHeicFile(current.file)) {
+      origUrl = null;
+      origLoading = true;
+      void heicPreviewBlob(current.file).then((decodedBlob) => {
+        if (disposed) return;
+        origLoading = false;
+        const previewSource = decodedBlob ?? current.file;
+        nextOrig = URL.createObjectURL(previewSource);
+        origUrl = nextOrig;
+      });
+    } else {
+      origLoading = false;
+      nextOrig = URL.createObjectURL(current.file);
+      origUrl = nextOrig;
+    }
+
+    void tick().then(() => {
+      if (disposed || !dialogEl) return;
+      if (!dialogEl.open) {
+        dialogEl.showModal();
+      }
+      if (typeof document !== "undefined" && !dialogEl.contains(document.activeElement)) {
+        const focusTarget = dialogEl.querySelector<HTMLElement>(
+          "button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])",
+        );
+        (focusTarget ?? dialogEl).focus();
+      }
+    });
+
     return () => {
-      URL.revokeObjectURL(nextOrig);
+      disposed = true;
+      if (nextOrig) URL.revokeObjectURL(nextOrig);
       URL.revokeObjectURL(nextComp);
     };
   });
 
-  function handleKeydown(e: KeyboardEvent) {
-    if (e.key === "Escape" && entry) {
+  function handleCancel(e: Event) {
+    e.preventDefault();
+    requestClose();
+  }
+
+  function handleNativeClose() {
+    if (syncingClose) return;
+    restoreReturnFocus();
+    if (entry) {
       onClose();
+    }
+  }
+
+  function handleDialogClick(e: MouseEvent) {
+    if (e.target === dialogEl) {
+      requestClose();
+    }
+  }
+
+  function handleDialogKeydown(e: KeyboardEvent) {
+    if (!dialogEl?.open) return;
+    if (e.key === "Tab") {
+      const focusables = Array.from(
+        dialogEl.querySelectorAll<HTMLElement>(
+          "button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])",
+        ),
+      );
+      if (focusables.length === 0) {
+        e.preventDefault();
+        return;
+      }
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      } else if (!dialogEl.contains(document.activeElement)) {
+        e.preventDefault();
+        first.focus();
+      }
     }
   }
 
@@ -42,100 +176,141 @@
   });
 </script>
 
-<svelte:window onkeydown={handleKeydown} />
-
-{#if entry && origUrl && compUrl}
-  <div class="cz-cmp-backdrop" onclick={onClose} role="presentation"></div>
-  <div
-    class="cz-cmp-dialog"
-    role="dialog"
-    aria-modal="true"
-    aria-labelledby="cz-cmp-title"
-  >
-    <div class="cz-cmp-head">
-      <div class="cz-cmp-title-wrap">
-        <h3 id="cz-cmp-title" class="cz-cmp-title">{entry.name}</h3>
-        <div class="cz-cmp-stats">
-          <span>Original: <strong>{formatBytes(entry.originalSize)}</strong></span>
-          <span aria-hidden="true">→</span>
-          <span>Compressed: <strong>{formatBytes(entry.compressedSize ?? entry.originalSize)}</strong></span>
-          {#if savedPct > 0}
-            <span class="cz-cmp-pill">-{savedPct}%</span>
-          {/if}
+<dialog
+  bind:this={dialogEl}
+  class="cz-cmp-dialog"
+  tabindex="-1"
+  aria-labelledby="cz-cmp-title"
+  oncancel={handleCancel}
+  onclose={handleNativeClose}
+  onclick={handleDialogClick}
+  onkeydown={handleDialogKeydown}
+>
+  {#if isOpen && entry && compUrl}
+    <div class="cz-cmp-inner">
+      <div class="cz-cmp-head">
+        <div class="cz-cmp-title-wrap">
+          <h3 id="cz-cmp-title" class="cz-cmp-title">{entry.name}</h3>
+          <div class="cz-cmp-stats">
+            <span>Original: <strong>{formatBytes(entry.originalSize)}</strong></span>
+            <span aria-hidden="true">→</span>
+            <span>Compressed: <strong>{formatBytes(entry.compressedSize ?? entry.originalSize)}</strong></span>
+            {#if savedPct > 0}
+              <span class="cz-cmp-pill">-{savedPct}%</span>
+            {/if}
+          </div>
+        </div>
+        <div class="cz-cmp-actions">
+          <button
+            type="button"
+            class="cz-btn cz-btn-primary cz-btn-sm cz-btn-pill"
+            onclick={() => onDownload(entry)}
+          >
+            <MacIcon name="download" size={13} />
+            <span>Download</span>
+          </button>
+          <button
+            type="button"
+            class="cz-cmp-close"
+            aria-label="Close comparison"
+            onclick={requestClose}
+          >
+            ✕
+          </button>
         </div>
       </div>
-      <div class="cz-cmp-actions">
-        <button
-          type="button"
-          class="cz-btn cz-btn-primary cz-btn-sm cz-btn-pill"
-          onclick={() => onDownload(entry)}
-        >
-          <MacIcon name="download" size={13} />
-          <span>Download</span>
-        </button>
-        <button
-          type="button"
-          class="cz-cmp-close"
-          aria-label="Close comparison"
-          onclick={onClose}
-        >
-          ✕
-        </button>
-      </div>
-    </div>
 
-    <div class="cz-cmp-stage" style="--split: {splitPct}%;">
-      <img src={compUrl} alt="Compressed preview" class="cz-cmp-img cz-cmp-img-after" />
-      <div class="cz-cmp-before-clip">
-        <img src={origUrl} alt="Original preview" class="cz-cmp-img cz-cmp-img-before" />
+      <div class="cz-cmp-stage" style="--split: {splitPct}%;">
+        <img src={compUrl} alt="Compressed preview" class="cz-cmp-img cz-cmp-img-after" />
+        <div class="cz-cmp-before-clip">
+          {#if origUrl && !origError}
+            <img
+              src={origUrl}
+              alt="Original preview"
+              class="cz-cmp-img cz-cmp-img-before"
+              onerror={() => (origError = true)}
+            />
+          {:else}
+            <div class="cz-cmp-orig-fallback" role="status">
+              {origLoading
+                ? "Decoding HEIC preview…"
+                : "Original preview cannot be displayed directly in this browser."}
+            </div>
+          {/if}
+        </div>
+        <div class="cz-cmp-divider" style="left: {splitPct}%;" aria-hidden="true">
+          <span class="cz-cmp-handle">↔</span>
+        </div>
+        <span class="cz-cmp-tag is-left">Original</span>
+        <span class="cz-cmp-tag is-right">Compressed</span>
       </div>
-      <div class="cz-cmp-divider" style="left: {splitPct}%;" aria-hidden="true">
-        <span class="cz-cmp-handle">↔</span>
-      </div>
-      <span class="cz-cmp-tag is-left">Original</span>
-      <span class="cz-cmp-tag is-right">Compressed</span>
-    </div>
 
-    <div class="cz-cmp-controls">
-      <label for="cz-cmp-range" class="cz-cmp-range-label">
-        Split position ({splitPct}%)
-      </label>
-      <input
-        id="cz-cmp-range"
-        type="range"
-        min="0"
-        max="100"
-        bind:value={splitPct}
-        class="cz-cmp-range"
-      />
+      <div class="cz-cmp-controls">
+        <label for="cz-cmp-range" class="cz-cmp-range-label">
+          Split position ({splitPct}%)
+        </label>
+        <input
+          id="cz-cmp-range"
+          type="range"
+          min="0"
+          max="100"
+          bind:value={splitPct}
+          class="cz-cmp-range"
+        />
+      </div>
     </div>
-  </div>
-{/if}
+  {/if}
+</dialog>
 
 <style>
-  .cz-cmp-backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: 1200;
-    background: rgba(10, 10, 14, 0.6);
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
-  }
   .cz-cmp-dialog {
     position: fixed;
     top: 50%;
     left: 50%;
     transform: translate(-50%, -50%);
-    z-index: 1201;
+    margin: 0;
+    padding: 0;
     width: min(92vw, 860px);
+    max-width: min(92vw, 860px);
     max-height: 90dvh;
     background: var(--surface);
+    color: var(--text);
     border: 1px solid var(--border);
     border-radius: var(--r-xl, 20px);
     box-shadow: var(--shadow-xl);
+    overflow: hidden;
+  }
+  .cz-cmp-dialog:not([open]) {
+    display: none;
+  }
+  .cz-cmp-dialog[open] {
     display: flex;
     flex-direction: column;
+  }
+  .cz-cmp-dialog::backdrop {
+    background: rgba(10, 10, 14, 0.6);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+  }
+  .cz-cmp-inner {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    max-height: 90dvh;
     overflow: hidden;
+  }
+  .cz-cmp-orig-fallback {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1.5rem;
+    text-align: center;
+    background: var(--surface2);
+    color: var(--text-2);
+    font-size: 0.85rem;
+    font-weight: 500;
   }
   .cz-cmp-head {
     display: flex;

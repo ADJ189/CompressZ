@@ -13,7 +13,7 @@
     onDownloadSingle: (entry: FileEntry) => void;
     onRemoveSingle: (id: string) => void;
     onEditSingle?: (entry: FileEntry) => void;
-    onCompareSingle?: (entry: FileEntry) => void;
+    onCompareSingle?: (entry: FileEntry, trigger?: HTMLElement) => void;
     onCancelSingle?: (id: string) => void;
     actionLabel?: string;
     busyLabel?: string;

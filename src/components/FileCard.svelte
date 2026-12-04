@@ -8,7 +8,7 @@
     onDownload: (entry: FileEntry) => void;
     onRemove: (id: string) => void;
     onEdit?: (entry: FileEntry) => void;
-    onCompare?: (entry: FileEntry) => void;
+    onCompare?: (entry: FileEntry, trigger?: HTMLElement) => void;
     onCancel?: (id: string) => void;
     /** Verb for the idle action button — "Compress" everywhere except OCR. */
     actionLabel?: string;
@@ -165,7 +165,7 @@
           type="button"
           class="cz-btn cz-btn-secondary cz-btn-sm cz-btn-pill"
           title="Compare original vs compressed"
-          onclick={() => onCompare(entry)}
+          onclick={(e) => onCompare(entry, e.currentTarget)}
         >
           Compare
         </button>
