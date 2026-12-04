@@ -226,6 +226,43 @@ test("system theme follows the OS and can be pinned to light/dark", async ({
   await expect(html).toHaveAttribute("data-theme", "dark");
 });
 
+test("color schemes switch cleanly, migrate blood-moon, and footer shows CompressZ@ADJ189", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const html = page.locator("html");
+
+  await expect(page.locator(".cz-footer")).toContainText("CompressZ@ADJ189");
+  await expect(page.locator(".cz-footer")).toContainText("Made with");
+
+  // Legacy blood-moon preference migrates to soft-rose on load
+  await page.evaluate(() => localStorage.setItem("cz-color-scheme", "blood-moon"));
+  await page.reload();
+  await expect(html).toHaveAttribute("data-color-scheme", "soft-rose");
+
+  const dialog = await openSettingsSection(page, "Appearance");
+  await dialog.getByRole("button", { name: "Light", exact: true }).click();
+
+  await dialog.getByRole("button", { name: "Origin", exact: true }).click();
+  await expect(html).toHaveAttribute("data-color-scheme", "origin");
+  const originAccent = await page.evaluate(() =>
+    getComputedStyle(document.documentElement).getPropertyValue("--accent").trim(),
+  );
+  expect(originAccent.toLowerCase()).toBe("#5b5fc7");
+
+  await dialog.getByRole("button", { name: "Lime", exact: true }).click();
+  await expect(html).toHaveAttribute("data-color-scheme", "lime");
+  const limeAccent = await page.evaluate(() =>
+    getComputedStyle(document.documentElement).getPropertyValue("--accent").trim(),
+  );
+  expect(limeAccent.toLowerCase()).toBe("#4d7c0f");
+
+  await dialog.getByRole("button", { name: "Soft Rose", exact: true }).click();
+  await expect(html).toHaveAttribute("data-color-scheme", "soft-rose");
+  await page.reload();
+  await expect(html).toHaveAttribute("data-color-scheme", "soft-rose");
+});
+
 test("settings dialog opens and closes with Escape", async ({ page }) => {
   const problems = await watch(page);
   await page.goto("/");

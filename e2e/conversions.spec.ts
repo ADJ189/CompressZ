@@ -270,6 +270,13 @@ function category(page: Page, label: string) {
     .filter({ hasText: new RegExp(`\\b${label}\\b`) });
 }
 
+async function selectCategory(page: Page, label: string) {
+  await expect(async () => {
+    await category(page, label).click();
+    await expect(category(page, label)).toHaveAttribute("aria-selected", "true");
+  }).toPass({ timeout: 10_000 });
+}
+
 /** Convert page: the per-result download button. */
 function convertDownload(page: Page) {
   return page.locator('button[title="Download converted file"]').first();
@@ -295,7 +302,7 @@ async function runConvertPipeline(
 ): Promise<{ download: Download; bytes: Buffer }> {
   test.setTimeout(timeout);
   await page.goto("/convert");
-  await category(page, cat).click();
+  await selectCategory(page, cat);
   await page.getByRole("button", { name: targetFormat, exact: exactBtn }).click();
   await upload(page, fixtureFile);
   await page.getByRole("button", { name: "Convert All" }).click();
@@ -352,10 +359,7 @@ async function runConvertImageToFormat(
 ): Promise<{ name: string; bytes: Buffer }> {
   test.setTimeout(timeout);
   await page.goto("/convert");
-  await expect(async () => {
-    await category(page, "Image").click();
-    await expect(category(page, "Image")).toHaveAttribute("aria-selected", "true");
-  }).toPass({ timeout: 10_000 });
+  await selectCategory(page, "Image");
   if (targetFormat) {
     await page.getByRole("button", { name: targetFormat, exact: true }).click();
   }
@@ -547,7 +551,7 @@ test.describe("conversion matrix", () => {
   test("Convert: images → PDF", async ({ page }) => {
     test.setTimeout(CDN_TIMEOUT);
     await page.goto("/convert");
-    await category(page, "Images to PDF").click();
+    await selectCategory(page, "Images to PDF");
     await upload(page, fixtures.png, fixtures.jpg);
     await page.getByRole("button", { name: "Convert All" }).click();
 
@@ -559,7 +563,7 @@ test.describe("conversion matrix", () => {
   test("Convert: PDF → PNG uses the returned blob", async ({ page }) => {
     test.setTimeout(CDN_TIMEOUT);
     await page.goto("/convert");
-    await category(page, "PDF to Images").click();
+    await selectCategory(page, "PDF to Images");
     await upload(page, fixtures.pdf);
     await page.getByRole("button", { name: "Convert All" }).click();
 
