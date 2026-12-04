@@ -1,6 +1,6 @@
 # CompressZ Technical Reference: Policies, Architecture, UI Specs & Security Audit
 
-Unified operational reference synthesized from `docs/` policies, implemented `docs/superpowers/plans/`, `docs/security/AUDIT-REPORT.md`, and the cross-browser engine audit, aligned with the current codebase (`v1.15.8`).
+Unified operational reference synthesized from `docs/` policies, implemented `docs/superpowers/plans/`, `docs/security/AUDIT-REPORT.md`, and the cross-browser engine audit, aligned with the current codebase (`v1.15.9`).
 
 ---
 
