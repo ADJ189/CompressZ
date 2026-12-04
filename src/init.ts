@@ -3,15 +3,11 @@
  * Runs before the main application bundle to prevent dark-mode flash
  * and sets up a fallback watchdog timer for the splash screen.
  */
-import { applyThemePreference, getThemePreference } from "./lib/theme";
+import { applyThemePreference, getColorScheme, getThemePreference, setColorScheme } from "./lib/theme";
 
 try {
-  const pref = getThemePreference();
-  const resolved = applyThemePreference(pref);
-  const themeColorMeta = document.querySelector('meta[name="theme-color"]');
-  if (themeColorMeta) {
-    themeColorMeta.setAttribute("content", resolved === "dark" ? "#0c0c0f" : "#3b5bdb");
-  }
+  setColorScheme(getColorScheme());
+  applyThemePreference(getThemePreference());
 } catch {
   /* headless or disabled storage */
 }
@@ -37,7 +33,7 @@ if (typeof window !== "undefined") {
         inner.innerHTML = `
           <div class="sp-fail" style="text-align: center; color: var(--text, #fff); font-family: system-ui, sans-serif;">
             <p style="margin-bottom: 12px; font-weight: 500;">CompressZ failed to start.</p>
-            <button type="button" class="sp-reload-btn" style="padding: 8px 18px; border-radius: 99px; background: #3b5bdb; color: #fff; border: none; cursor: pointer; font-weight: 600;">Reload Application</button>
+            <button type="button" class="sp-reload-btn" style="padding: 8px 18px; border-radius: 99px; background: var(--accent, #5b5fc7); color: var(--accent-fg, #fff); border: none; cursor: pointer; font-weight: 600;">Reload Application</button>
           </div>
         `;
         const btn = inner.querySelector<HTMLButtonElement>(".sp-reload-btn");
