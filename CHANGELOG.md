@@ -14,7 +14,7 @@ The suffix is dropped on the release that ships it (`1.12.0`).
 
 - **Theme Palette Overhaul (`style.css`, `theme.ts`, `earlyTheme.js`, `init.ts`, `SettingsDialog.svelte`)**:
   - Restored **Origin** (`origin`) to the classic `CompressZ-1` indigo-blue palette (`#5b5fc7` / `#7b7fd4` / `#eeeffe` light; `#6366f1` / `#818cf8` on `#0c0c0f` / `#141418` dark).
-  - Added a new OKLCH-calibrated **Lime** (`lime`) color scheme (`#4d7c0f` / `#65a30d` light; `#84cc16` / `#a3e635` on dark olive-obsidian surfaces) with `--accent-fg` contrast calibration so solid-accent buttons stay >7:1 legible.
+  - Added a new OKLCH-calibrated **Lime** (`lime`) color scheme (`#3f6212` / `#4d7c0f` light; `#84cc16` / `#a3e635` on dark olive-obsidian surfaces) with `--accent-fg` contrast calibration so solid-accent buttons stay >7:1 legible at rest and ≥4.5:1 on hover.
   - Replaced heavy `Blood Moon` with lighter-toned **Soft Rose** (`soft-rose`, warm charcoal-plum surfaces and `#d63864` / `#fb7185` rose-coral accents) with automatic `localStorage` migration from legacy `blood-moon`.
   - Added color swatch previews in **Settings → Appearance**, synchronized dynamic `meta[name="theme-color"]` updates, set native `accent-color: var(--accent)`, added `@media (forced-colors: active)` high-contrast rules, and eliminated hardcoded accent color leaks (`.priv-highlight`, `.cz-file-badge`, `.cz-status-pill.is-done`, `FileCard.svelte`).
 - **Footer, Global Shortcuts, Image Quality Inspector & Job Cancellation (`AppShell.svelte`, `ImageCompareModal.svelte`, `FileCard.svelte`, `FileQueue.svelte`, `Images.svelte`, `types.ts`, `compressImage.ts`, `compressPdf.ts`, `compressVideo.ts`, `webcodecsVideo.ts`)**:
