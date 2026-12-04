@@ -39,9 +39,18 @@ Deno.test("theme: color schemes persist and default to polished", () => {
     assertEquals(setColorScheme("origin"), "origin");
     assertEquals(getColorScheme(), "origin");
 
-    // Test setting blood-moon
-    assertEquals(setColorScheme("blood-moon"), "blood-moon");
-    assertEquals(getColorScheme(), "blood-moon");
+    // Test setting lime
+    assertEquals(setColorScheme("lime"), "lime");
+    assertEquals(getColorScheme(), "lime");
+
+    // Test setting soft-rose
+    assertEquals(setColorScheme("soft-rose"), "soft-rose");
+    assertEquals(getColorScheme(), "soft-rose");
+
+    // Test legacy blood-moon migrates cleanly to soft-rose
+    localStorage.setItem(COLOR_SCHEME_KEY, "blood-moon");
+    assertEquals(getColorScheme(), "soft-rose");
+    assertEquals(localStorage.getItem(COLOR_SCHEME_KEY), "soft-rose");
 
     // Test invalid scheme resets to polished
     assertEquals(setColorScheme("invalid" as any), "polished");
