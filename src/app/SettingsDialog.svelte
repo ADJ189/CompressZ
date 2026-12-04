@@ -1350,6 +1350,7 @@
   }
   .cz-scheme-track {
     flex-wrap: wrap;
+    max-width: 100%;
   }
   .cz-scheme-btn {
     display: inline-flex;
