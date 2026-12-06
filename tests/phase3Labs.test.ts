@@ -32,6 +32,9 @@ Deno.test("phase3/layout+code: collage, stitch, 61 presets, and SVG code preview
   const hStitch = planStitchLayout([{ width: 100, height: 50 }, { width: 200, height: 100 }], "horizontal", 10, true);
   assertEquals(hStitch.canvasHeight, 100);
   assertEquals(hStitch.canvasWidth, 200 + 10 + 200);
+  const vStitch = planStitchLayout([{ width: 100, height: 50 }, { width: 200, height: 100 }], "vertical", 8, true);
+  assertEquals(vStitch.canvasWidth, 200);
+  assertEquals(vStitch.canvasHeight, 100 + 8 + 100);
   assert(SOCIAL_EXPORT_PRESETS.length >= 60, `Expected >= 60 social presets, got ${SOCIAL_EXPORT_PRESETS.length}`);
 
   const rows = tokenizeCodeSnippet('const x = 42; // comment\nconst s = "hi";', "typescript");
@@ -74,6 +77,10 @@ Deno.test("phase3/color: conversions, WCAG/APCA, 42 palette formats, scopes, and
   const ase = exportPalette(palette, "ase", "Test").data as Uint8Array;
   assertEquals(String.fromCharCode(ase[0], ase[1], ase[2], ase[3]), "ASEF");
   assertEquals(parsePaletteText("#DC2828\n#1E78F0").length, 2);
+  const gplParsed = parsePaletteText(`GIMP Palette\n255   128   0   Warm Orange\n10 20 30\n1234 ${" ".repeat(200)} tail`);
+  assertEquals(gplParsed.length, 2);
+  assertEquals(gplParsed[0].name, "Warm Orange");
+  assertEquals(gplParsed[0].hex, "#FF8000");
 
   const fractal = renderProceduralRgba("mandelbrot", 24, 24, { iterations: 24 });
   assertEquals(fractal.length, 24 * 24 * 4);
