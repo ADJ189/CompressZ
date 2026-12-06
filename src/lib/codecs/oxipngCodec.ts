@@ -3,6 +3,7 @@
  */
 
 import { createCdnModuleLoader } from "./workerBridge";
+import { optimizePngRustWasm } from "../wasm/codecsWasm";
 
 export const JSQUASH_OXIPNG_URL = "https://esm.sh/@jsquash/oxipng@2.3.0/optimise.js";
 
@@ -15,11 +16,13 @@ interface OxipngModule {
 
 const getOxipngModule = createCdnModuleLoader<OxipngModule>(JSQUASH_OXIPNG_URL);
 
-/** Losslessly optimize PNG bytes with OxiPNG (level 1..4, default 3). */
+/** Losslessly optimize PNG bytes via self-hosted Rust WASM (with `@jsquash/oxipng` fallback). */
 export async function optimizePngWasm(
   pngBytes: Uint8Array,
   level = 3,
 ): Promise<Uint8Array> {
+  const rustOut = await optimizePngRustWasm(pngBytes, level);
+  if (rustOut && rustOut.length > 0) return rustOut;
   const mod = await getOxipngModule();
   const fn = mod.default ?? (mod as unknown as { optimise?: OxipngModule["default"] }).optimise;
   if (typeof fn !== "function") {

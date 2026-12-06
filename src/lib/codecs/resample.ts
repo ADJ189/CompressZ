@@ -6,7 +6,7 @@
  */
 
 import type { ResampleKernel } from "../types";
-import { resampleLanczos3Wasm } from "../wasm/imagingWasm";
+import { resampleRgbaWasm } from "../wasm/imagingWasm";
 
 const MAX_RESAMPLE_PIXELS = 64_000_000;
 
@@ -295,7 +295,7 @@ export function resampleRgba(
   return out;
 }
 
-/** Async entry point that accelerates non-linear Lanczos-3 via Rust WASM when loaded. */
+/** Async entry point that accelerates all separable resample kernels & linear light via Rust WASM when loaded. */
 export async function resampleRgbaAsync(
   src: Uint8ClampedArray,
   srcW: number,
@@ -305,8 +305,8 @@ export async function resampleRgbaAsync(
   kernel: ResampleKernel = "lanczos3",
   linearScaling = false,
 ): Promise<Uint8ClampedArray> {
-  if (kernel === "lanczos3" && !linearScaling && srcW !== dstW && srcH !== dstH) {
-    const wasmOut = await resampleLanczos3Wasm(src, srcW, srcH, dstW, dstH);
+  if (srcW !== dstW || srcH !== dstH) {
+    const wasmOut = await resampleRgbaWasm(src, srcW, srcH, dstW, dstH, kernel, linearScaling);
     if (wasmOut) return wasmOut;
   }
   return resampleRgba(src, srcW, srcH, dstW, dstH, kernel, linearScaling);

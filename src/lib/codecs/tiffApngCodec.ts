@@ -3,6 +3,12 @@
  */
 
 import { createCdnModuleLoader } from "./workerBridge";
+import {
+  decodeTiffRustWasm,
+  encodePngOrApngRustWasm,
+  encodeTiffRustWasm,
+  splitApngFramesRustWasm,
+} from "../wasm/codecsWasm";
 
 export const UTIF_CDN_URL = "https://esm.sh/utif@3.1.0";
 export const UPNG_CDN_URL = "https://esm.sh/upng-js@2.1.0";
@@ -34,6 +40,8 @@ export async function encodeTiffBytes(
   width: number,
   height: number,
 ): Promise<Uint8Array> {
+  const rustOut = await encodeTiffRustWasm(rgba, width, height);
+  if (rustOut) return rustOut;
   const utif = await getUtif();
   const buf = utif.encodeImage(
     rgba instanceof Uint8Array ? rgba : new Uint8Array(rgba.buffer, rgba.byteOffset, rgba.byteLength),
@@ -46,6 +54,8 @@ export async function encodeTiffBytes(
 export async function decodeTiffBytes(
   bytes: Uint8Array,
 ): Promise<{ data: Uint8ClampedArray; width: number; height: number }> {
+  const rustOut = await decodeTiffRustWasm(bytes);
+  if (rustOut) return rustOut;
   const utif = await getUtif();
   const buf = bytes.slice().buffer;
   const ifds = utif.decode(buf);
@@ -59,15 +69,17 @@ export async function decodeTiffBytes(
   };
 }
 
-/** Lossy palette-quantized PNG encoding (ImageQuant-style) via UPNG.js. */
+/** Lossy palette-quantized PNG encoding (self-hosted Rust exoquant + png, UPNG.js fallback). */
 export async function encodeQuantizedPng(
   rgba: Uint8ClampedArray | Uint8Array,
   width: number,
   height: number,
   qualityUnit: number,
 ): Promise<Uint8Array> {
-  const upng = await getUpng();
   const cnum = qualityUnit >= 0.98 ? 0 : Math.max(16, Math.min(256, Math.round(qualityUnit * 256)));
+  const rustOut = await encodePngOrApngRustWasm([rgba], width, height, cnum);
+  if (rustOut) return rustOut;
+  const upng = await getUpng();
   const frameBuf = rgba.slice().buffer;
   const out = upng.encode([frameBuf], width, height, cnum);
   return new Uint8Array(out);
@@ -77,6 +89,8 @@ export async function encodeQuantizedPng(
 export async function splitApngFrames(
   bytes: Uint8Array,
 ): Promise<{ width: number; height: number; frames: Uint8ClampedArray[] }> {
+  const rustOut = await splitApngFramesRustWasm(bytes);
+  if (rustOut) return rustOut;
   const upng = await getUpng();
   const decoded = upng.decode(bytes.slice().buffer);
   const rgbaFrames = upng.toRGBA8(decoded);
@@ -95,6 +109,8 @@ export async function encodeApngFrames(
   delaysMs: number[],
   colors = 256,
 ): Promise<Uint8Array> {
+  const rustOut = await encodePngOrApngRustWasm(frames, width, height, colors, delaysMs);
+  if (rustOut) return rustOut;
   const upng = await getUpng();
   const bufs = frames.map((f) => f.slice().buffer);
   const out = upng.encode(bufs, width, height, colors, delaysMs);

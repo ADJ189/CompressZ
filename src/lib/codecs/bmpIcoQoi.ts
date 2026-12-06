@@ -4,6 +4,8 @@
  * Designed for headless execution in Node/Deno unit tests, Workers, and browsers.
  */
 
+import { decodeQoiWasmSync, encodeQoiWasmSync, getImagingWasm } from "../wasm/imagingWasm";
+
 export interface DecodedRgbaImage {
   data: Uint8ClampedArray;
   width: number;
@@ -62,6 +64,8 @@ export function encodeQoi(
   channels: 3 | 4 = 4,
 ): Uint8Array {
   assertValidDimensions(width, height, rgba.length);
+  const wasmOut = encodeQoiWasmSync(rgba, width, height, channels);
+  if (wasmOut) return wasmOut;
   const pixelCount = width * height;
   const maxSize = 14 + pixelCount * (channels + 1) + 8;
   const out = new Uint8Array(maxSize);
@@ -166,6 +170,8 @@ export function decodeQoi(bytes: Uint8Array): DecodedRgbaImage {
   if (bytes.length < 22 || !isQoiBytes(bytes)) {
     throw new Error("Invalid QOI header");
   }
+  const wasmDec = decodeQoiWasmSync(bytes);
+  if (wasmDec) return wasmDec;
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const width = view.getUint32(4, false);
   const height = view.getUint32(8, false);
@@ -241,6 +247,21 @@ export function decodeQoi(bytes: Uint8Array): DecodedRgbaImage {
   }
 
   return { data: out, width, height, channels };
+}
+
+export async function encodeQoiAsync(
+  rgba: Uint8ClampedArray | Uint8Array,
+  width: number,
+  height: number,
+  channels: 3 | 4 = 4,
+): Promise<Uint8Array> {
+  await getImagingWasm();
+  return encodeQoi(rgba, width, height, channels);
+}
+
+export async function decodeQoiAsync(bytes: Uint8Array): Promise<DecodedRgbaImage> {
+  await getImagingWasm();
+  return decodeQoi(bytes);
 }
 
 // ── BMP (Windows Bitmap 24/32-bit uncompressed) ────────────────────────
