@@ -11,7 +11,10 @@
   import { convertPdfToExcel } from "../lib/conversions/pdfToExcel";
   import { convertPdfToPpt } from "../lib/conversions/pdfToPpt";
   import { convertExcelToPdf, convertExcelToCsv } from "../lib/conversions/excelToPdf";
-  import { convertWithOfficeWasm, isOfficeWasmAvailable } from "../lib/conversions/officeWasm";
+  import {
+    convertWithOfficeWasmDetailed,
+    isOfficeWasmAvailable,
+  } from "../lib/conversions/officeWasm";
   import { convertPdfToMarkdown } from "../lib/pdfToMarkdown";
   import {
     consumeStagedUniversalFile,
@@ -832,41 +835,46 @@
           } else if (cat === "docx" || cat === "xlsx" || cat === "pptx") {
             const convertOfficeViaSelectedEngine = async (
               ext: "docx" | "xlsx" | "pptx",
-              vectorFallback: () => Promise<Blob>,
+              vectorFallback: (onWarning: (w: EngineWarning) => void) => Promise<Blob>,
             ): Promise<Blob> => {
+              const pushWarning = (w: EngineWarning) => {
+                itemWarnings = [...(itemWarnings ?? []), w];
+              };
               if (selectedEngine === "office-wasm" && isOfficeWasmAvailable()) {
                 try {
-                  const outBytes = await runScheduled(
+                  const res = await runScheduled(
                     { kind: "document", label: file.name, bytes: file.size },
-                    () => convertWithOfficeWasm(file, ext, "pdf"),
+                    () => convertWithOfficeWasmDetailed(file, ext, "pdf"),
                   );
+                  if (res.warnings.length > 0) {
+                    itemWarnings = [...(itemWarnings ?? []), ...res.warnings];
+                  }
                   formatNote = "Typst WASM";
-                  return new Blob([new Uint8Array(outBytes)], { type: "application/pdf" });
+                  return new Blob([new Uint8Array(res.pdf)], { type: "application/pdf" });
                 } catch (wasmErr) {
                   const detail = wasmErr instanceof Error ? wasmErr.message : String(wasmErr);
-                  itemWarnings = [
-                    ...(itemWarnings ?? []),
-                    {
-                      code: "office-wasm-fallback",
-                      engine: "office-wasm",
-                      severity: "warn",
-                      message:
-                        "Rust/Typst Office WASM fell back to the Fast Vector Native engine for this file.",
-                      detail,
-                    },
-                  ];
+                  pushWarning({
+                    code: "office-wasm-fallback",
+                    engine: "office-wasm",
+                    severity: "warn",
+                    message:
+                      "Rust/Typst Office WASM fell back to the Fast Vector Native engine for this file.",
+                    detail,
+                  });
                 }
               }
               formatNote = "Vector Native";
               return await runScheduled(
                 { kind: "document", label: file.name, bytes: file.size },
-                vectorFallback,
+                () => vectorFallback(pushWarning),
               );
             };
 
             if (cat === "docx") {
               if (target === "pdf") {
-                blob = await convertOfficeViaSelectedEngine("docx", () => docxToPdf(file));
+                blob = await convertOfficeViaSelectedEngine("docx", (onWarning) =>
+                  docxToPdf(file, { onWarning }),
+                );
               } else if (target === "html") {
                 const html = await runScheduled(
                   { kind: "document", label: file.name, bytes: file.size },
@@ -887,11 +895,15 @@
                   () => convertExcelToCsv(file),
                 );
               } else {
-                blob = await convertOfficeViaSelectedEngine("xlsx", () => convertExcelToPdf(file));
+                blob = await convertOfficeViaSelectedEngine("xlsx", (onWarning) =>
+                  convertExcelToPdf(file, { onWarning }),
+                );
               }
             } else {
               if (target === "pdf") {
-                blob = await convertOfficeViaSelectedEngine("pptx", () => pptxToPdf(file));
+                blob = await convertOfficeViaSelectedEngine("pptx", (onWarning) =>
+                  pptxToPdf(file, { onWarning }),
+                );
               } else {
                 const txt = await runScheduled(
                   { kind: "document", label: file.name, bytes: file.size },
@@ -1693,7 +1705,7 @@
 
           {#if selectedEngine === 'office-wasm' && isOfficeWasmAvailable()}
             <div class="cz-engine-warning">
-              Self-hosted Rust/Typst WASM (~16.7 MB gzipped, cached locally) in an isolated Web Worker. 100% offline-capable.
+              Self-hosted Rust/Typst WASM (~16.7 MB gzipped, cached locally) running in a Web Worker when available, with main-thread fallback if workers are unavailable. 100% offline-capable.
             </div>
           {/if}
         </div>

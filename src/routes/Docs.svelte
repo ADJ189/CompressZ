@@ -111,7 +111,7 @@
           <tr>
             <td><strong>Two-Way Office (Vector)</strong></td>
             <td>Structural OOXML &amp; Vector PDF rendering</td>
-            <td>Instant (&lt;100ms), low RAM, offline</td>
+            <td>Fast startup, low RAM; offline once cached (PDF → Word loads PDF.js and Vector PDF loads pdf-lib from CDN on first use)</td>
             <td>Vector OOXML (pdf-lib + zip.ts)</td>
           </tr>
           <tr>
