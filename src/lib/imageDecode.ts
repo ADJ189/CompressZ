@@ -19,8 +19,46 @@
  * who never open a HEIC file.
  */
 
+import { decodeBmp, decodeQoiAsync, isBmpBytes, isQoiBytes } from "./codecs/bmpIcoQoi";
+import { decodeJxlWasm } from "./codecs/jxlCodec";
+import { decodeTiffBytes } from "./codecs/tiffApngCodec";
+
 const HEIC_EXT_RE = /\.(heic|heif)$/i;
 const HEIC_MIME_RE = /^image\/hei[cf]/i;
+const QOI_EXT_RE = /\.qoi$/i;
+const JXL_EXT_RE = /\.jxl$/i;
+const TIFF_EXT_RE = /\.tiff?$/i;
+const BMP_EXT_RE = /\.bmp$/i;
+
+function isTiffHeader(head: Uint8Array): boolean {
+  if (head.length < 4) return false;
+  return (
+    (head[0] === 0x49 && head[1] === 0x49 && head[2] === 0x2a && head[3] === 0x00) ||
+    (head[0] === 0x4d && head[1] === 0x4d && head[2] === 0x00 && head[3] === 0x2a)
+  );
+}
+
+function isJxlHeader(head: Uint8Array): boolean {
+  if (head.length >= 2 && head[0] === 0xff && head[1] === 0x0a) return true;
+  return (
+    head.length >= 12 &&
+    head[4] === 0x4a &&
+    head[5] === 0x58 &&
+    head[6] === 0x4c &&
+    head[7] === 0x20
+  );
+}
+
+async function rgbaToBitmap(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+): Promise<ImageBitmap> {
+  const copy = new Uint8ClampedArray(data.byteLength);
+  copy.set(data);
+  const imgData = new ImageData(copy, width, height);
+  return await createImageBitmap(imgData);
+}
 
 export function isHeicFile(file: File): boolean {
   return HEIC_MIME_RE.test(file.type) || HEIC_EXT_RE.test(file.name);
@@ -98,6 +136,33 @@ export async function decodeImageBitmap(file: File): Promise<ImageBitmap> {
           { cause: heicErr },
         );
       }
+    }
+
+    // Inspect magic bytes / extensions for formats browsers may not natively decode (QOI, JXL, TIFF, BMP).
+    try {
+      const head = new Uint8Array(await file.slice(0, 16).arrayBuffer());
+      if (isQoiBytes(head) || QOI_EXT_RE.test(file.name) || file.type === "image/qoi") {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const dec = await decodeQoiAsync(bytes);
+        return await rgbaToBitmap(dec.data, dec.width, dec.height);
+      }
+      if (isJxlHeader(head) || JXL_EXT_RE.test(file.name) || file.type === "image/jxl") {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const dec = await decodeJxlWasm(bytes);
+        return await rgbaToBitmap(dec.data, dec.width, dec.height);
+      }
+      if (isTiffHeader(head) || TIFF_EXT_RE.test(file.name) || file.type === "image/tiff") {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const dec = await decodeTiffBytes(bytes);
+        return await rgbaToBitmap(dec.data, dec.width, dec.height);
+      }
+      if (isBmpBytes(head) || BMP_EXT_RE.test(file.name) || file.type === "image/bmp") {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const dec = decodeBmp(bytes);
+        return await rgbaToBitmap(dec.data, dec.width, dec.height);
+      }
+    } catch {
+      /* fall through to <img> tag fallback */
     }
     // Non-HEIC decode failure — last-resort <img> tag path. Handles some
     // edge cases createImageBitmap rejects outright but the browser can

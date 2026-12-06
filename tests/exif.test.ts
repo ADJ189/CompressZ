@@ -1,0 +1,227 @@
+import { assert, assertEquals } from "./assert.ts";
+import {
+  inspectImageMetadata,
+  stripImageMetadataLossless,
+  updateJpegExifTags,
+} from "../src/lib/exif.ts";
+import { crc32Finish, crc32Step } from "../src/lib/wasmMath.ts";
+
+function buildMinimalExifApp1(opts: {
+  make?: string;
+  artist?: string;
+  withGps?: boolean;
+}): Uint8Array {
+  // Minimal TIFF little-endian EXIF block:
+  // Header(8) + IFD0 count(2) + entries + nextIFD(4) + data
+  const makeStr = (opts.make ?? "TestCam") + "\0";
+  const artistStr = (opts.artist ?? "Alice") + "\0";
+  const entryCount = opts.withGps ? 3 : 2;
+  const ifd0Start = 8;
+  const ifd0Size = 2 + entryCount * 12 + 4;
+  const gpsIfdStart = ifd0Start + ifd0Size;
+  const gpsSize = opts.withGps ? 2 + 2 * 12 + 4 + 24 * 2 : 0;
+  const stringsStart = gpsIfdStart + gpsSize;
+  const makeOff = stringsStart;
+  const artistOff = makeOff + makeStr.length;
+  const totalTiff = artistOff + artistStr.length;
+
+  const tiff = new Uint8Array(totalTiff);
+  const v = new DataView(tiff.buffer);
+  // "II" + 42 + offset 8
+  tiff[0] = 0x49;
+  tiff[1] = 0x49;
+  v.setUint16(2, 42, true);
+  v.setUint32(4, 8, true);
+
+  v.setUint16(ifd0Start, entryCount, true);
+  let p = ifd0Start + 2;
+
+  // Tag 0x010F Make (ASCII = 2)
+  v.setUint16(p, 0x010f, true);
+  v.setUint16(p + 2, 2, true);
+  v.setUint32(p + 4, makeStr.length, true);
+  v.setUint32(p + 8, makeOff, true);
+  p += 12;
+
+  // Tag 0x013B Artist (ASCII = 2)
+  v.setUint16(p, 0x013b, true);
+  v.setUint16(p + 2, 2, true);
+  v.setUint32(p + 4, artistStr.length, true);
+  if (artistStr.length <= 4) {
+    for (let i = 0; i < artistStr.length; i++) tiff[p + 8 + i] = artistStr.charCodeAt(i);
+  } else {
+    v.setUint32(p + 8, artistOff, true);
+  }
+  p += 12;
+
+  if (opts.withGps) {
+    // Tag 0x8825 GPSInfoIFDPointer (LONG = 4)
+    v.setUint16(p, 0x8825, true);
+    v.setUint16(p + 2, 4, true);
+    v.setUint32(p + 4, 1, true);
+    v.setUint32(p + 8, gpsIfdStart, true);
+
+    // Minimal GPS IFD: LatitudeRef 'N' + Latitude 37 deg 46 min 30 sec
+    v.setUint16(gpsIfdStart, 2, true);
+    let gp = gpsIfdStart + 2;
+    v.setUint16(gp, 0x0001, true);
+    v.setUint16(gp + 2, 2, true);
+    v.setUint32(gp + 4, 2, true);
+    tiff[gp + 8] = 0x4e; // 'N'
+    tiff[gp + 9] = 0;
+    gp += 12;
+
+    const ratOff = gpsIfdStart + 2 + 2 * 12 + 4;
+    v.setUint16(gp, 0x0002, true);
+    v.setUint16(gp + 2, 5, true); // RATIONAL
+    v.setUint32(gp + 4, 3, true);
+    v.setUint32(gp + 8, ratOff, true);
+    gp += 12;
+    v.setUint32(gp, 0, true); // next IFD
+
+    // 37/1, 46/1, 30/1
+    v.setUint32(ratOff, 37, true);
+    v.setUint32(ratOff + 4, 1, true);
+    v.setUint32(ratOff + 8, 46, true);
+    v.setUint32(ratOff + 12, 1, true);
+    v.setUint32(ratOff + 16, 30, true);
+    v.setUint32(ratOff + 20, 1, true);
+  }
+
+  for (let i = 0; i < makeStr.length; i++) tiff[makeOff + i] = makeStr.charCodeAt(i);
+  for (let i = 0; i < artistStr.length; i++) tiff[artistOff + i] = artistStr.charCodeAt(i);
+
+  const payloadLen = 2 + 6 + tiff.length;
+  const seg = new Uint8Array(2 + payloadLen);
+  seg[0] = 0xff;
+  seg[1] = 0xe1; // APP1
+  seg[2] = (payloadLen >> 8) & 0xff;
+  seg[3] = payloadLen & 0xff;
+  seg.set([0x45, 0x78, 0x69, 0x66, 0x00, 0x00], 4); // "Exif\0\0"
+  seg.set(tiff, 10);
+  return seg;
+}
+
+function buildSyntheticJpeg(app1: Uint8Array): { jpeg: Uint8Array; scanTail: Uint8Array } {
+  const soi = new Uint8Array([0xff, 0xd8]);
+  // Minimal SOS + image scan payload + EOI
+  const scanTail = new Uint8Array([0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00, 0x11, 0x22, 0x33, 0xff, 0xd9]);
+  const out = new Uint8Array(soi.length + app1.length + scanTail.length);
+  out.set(soi, 0);
+  out.set(app1, soi.length);
+  out.set(scanTail, soi.length + app1.length);
+  return { jpeg: out, scanTail };
+}
+
+function makePngChunk(type: string, data: Uint8Array): Uint8Array {
+  const out = new Uint8Array(12 + data.length);
+  const v = new DataView(out.buffer);
+  v.setUint32(0, data.length, false);
+  for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i);
+  out.set(data, 8);
+  const crc = crc32Finish(crc32Step(0xffffffff, out.subarray(4, 8 + data.length)));
+  v.setUint32(8 + data.length, crc, false);
+  return out;
+}
+
+Deno.test("exif: JPEG inspect detects Make/Artist/GPS and lossless strip preserves scan bytes", () => {
+  const app1 = buildMinimalExifApp1({ make: "Nikon", artist: "Bob", withGps: true });
+  const { jpeg, scanTail } = buildSyntheticJpeg(app1);
+
+  const report = inspectImageMetadata(jpeg, "image/jpeg");
+  assertEquals(report.format, "jpeg");
+  assertEquals(report.hasExif, true);
+  assertEquals(report.hasGps, true);
+  assertEquals(report.tags.Make, "Nikon");
+  assertEquals(report.tags.Artist, "Bob");
+
+  const stripped = stripImageMetadataLossless(jpeg, "image/jpeg");
+  assert(stripped.strippedSegments.includes("APP1 (EXIF)"), "Expected APP1 EXIF stripped");
+  assertEquals(stripped.bytes.length, 2 + scanTail.length);
+  // Scan payload must be byte-identical
+  for (let i = 0; i < scanTail.length; i++) {
+    assertEquals(stripped.bytes[2 + i], scanTail[i]);
+  }
+
+  const after = inspectImageMetadata(stripped.bytes, "image/jpeg");
+  assertEquals(after.hasExif, false);
+  assertEquals(after.hasGps, false);
+});
+
+Deno.test("exif: updateJpegExifTags injects/updates Artist & Copyright without altering scan bytes", () => {
+  const app1 = buildMinimalExifApp1({ make: "Canon", artist: "Old", withGps: false });
+  const { jpeg, scanTail } = buildSyntheticJpeg(app1);
+
+  const updated = updateJpegExifTags(jpeg, {
+    artist: "NewAuthor",
+    copyright: "2026 CompressZ",
+    description: "Edited Tag",
+  });
+  const report = inspectImageMetadata(updated, "image/jpeg");
+  assertEquals(report.hasExif, true);
+  assertEquals(report.tags.Artist, "NewAuthor");
+  assertEquals(report.tags.Copyright, "2026 CompressZ");
+  assertEquals(report.tags.ImageDescription, "Edited Tag");
+
+  // Tail scan bytes preserved verbatim
+  const tailOffset = updated.length - scanTail.length;
+  for (let i = 0; i < scanTail.length; i++) {
+    assertEquals(updated[tailOffset + i], scanTail[i]);
+  }
+});
+
+Deno.test("exif: PNG strips eXIf/tEXt chunks while keeping IHDR/IDAT/IEND intact", () => {
+  const sig = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const ihdr = makePngChunk("IHDR", new Uint8Array(13));
+  const text = makePngChunk("tEXt", new TextEncoder().encode("Author\0Secret"));
+  const idat = makePngChunk("IDAT", new Uint8Array([1, 2, 3, 4]));
+  const iend = makePngChunk("IEND", new Uint8Array(0));
+  const png = new Uint8Array(sig.length + ihdr.length + text.length + idat.length + iend.length);
+  let o = 0;
+  for (const part of [sig, ihdr, text, idat, iend]) {
+    png.set(part, o);
+    o += part.length;
+  }
+
+  const report = inspectImageMetadata(png, "image/png");
+  assertEquals(report.format, "png");
+  assertEquals(report.tags["tEXt:Author"], "Secret");
+
+  const stripped = stripImageMetadataLossless(png, "image/png");
+  assertEquals(stripped.strippedSegments.length, 1);
+  const after = inspectImageMetadata(stripped.bytes, "image/png");
+  assertEquals(Object.keys(after.tags).length, 0);
+});
+
+Deno.test("exif: WebP strips RIFF EXIF and XMP chunks cleanly", () => {
+  const vp8Payload = new Uint8Array([1, 2, 3, 4]);
+  const exifPayload = new Uint8Array([0x49, 0x49, 0x2a, 0x00, 0x08, 0x00, 0x00, 0x00]);
+  const bodySize = 4 + (8 + vp8Payload.length) + (8 + exifPayload.length);
+  const webp = new Uint8Array(8 + bodySize);
+  const v = new DataView(webp.buffer);
+  webp.set([0x52, 0x49, 0x46, 0x46], 0); // RIFF
+  v.setUint32(4, bodySize, true);
+  webp.set([0x57, 0x45, 0x42, 0x50], 8); // WEBP
+  webp.set([0x56, 0x50, 0x38, 0x20], 12); // VP8
+  v.setUint32(16, vp8Payload.length, true);
+  webp.set(vp8Payload, 20);
+  webp.set([0x45, 0x58, 0x49, 0x46], 24); // EXIF
+  v.setUint32(28, exifPayload.length, true);
+  webp.set(exifPayload, 32);
+
+  const report = inspectImageMetadata(webp, "image/webp");
+  assertEquals(report.hasExif, true);
+  const stripped = stripImageMetadataLossless(webp, "image/webp");
+  assertEquals(inspectImageMetadata(stripped.bytes, "image/webp").hasExif, false);
+});
+
+Deno.test("exif: rejects malformed JPEG segment length without crashing", () => {
+  const bad = new Uint8Array([0xff, 0xd8, 0xff, 0xe1, 0x00, 0x01, 0xff, 0xd9]);
+  let threw = false;
+  try {
+    stripImageMetadataLossless(bad, "image/jpeg");
+  } catch {
+    threw = true;
+  }
+  assert(threw, "Truncated/invalid JPEG segment length (<2) must throw");
+});

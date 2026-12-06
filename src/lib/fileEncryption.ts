@@ -13,8 +13,11 @@ import { hkdf } from "@noble/hashes/hkdf.js";
 import { sha256, sha512 } from "@noble/hashes/sha2.js";
 import { xchacha20poly1305 } from "@noble/ciphers/chacha.js";
 import { resolveExecutionProfile } from "./settings";
+import { concatUint8Arrays } from "./bytes";
 import { computeCrc32 } from "./wasmMath";
 import { rsEncodeGf8, rsDecodeGf8 } from "./reedSolomon";
+import { getCoreWasm } from "./wasm/coreWasm";
+import { argon2idWasm } from "./wasm/cryptoWasm";
 
 export type VaultCipher = "aes-256-gcm" | "xchacha20-poly1305";
 export type VaultFecRedundancy = 0 | 5 | 10 | 20;
@@ -591,14 +594,7 @@ function buildUint32BE(n: number): Uint8Array {
 }
 
 function concatU8(...parts: Uint8Array[]): Uint8Array {
-  const total = parts.reduce((sum, p) => sum + p.length, 0);
-  const out = new Uint8Array(total);
-  let pos = 0;
-  for (const p of parts) {
-    out.set(p, pos);
-    pos += p.length;
-  }
-  return out;
+  return concatUint8Arrays(parts);
 }
 
 async function deriveMasterKeyArgon2id(
@@ -607,7 +603,10 @@ async function deriveMasterKeyArgon2id(
   params: VaultArgon2Params,
 ): Promise<Uint8Array> {
   validateArgon2Params(params);
-  return await argon2idAsync(TEXT_ENCODER.encode(passphrase), salt, {
+  const pwdBytes = TEXT_ENCODER.encode(passphrase);
+  const wasmKey = await argon2idWasm(pwdBytes, salt, params.t, params.mKiB, params.p, 32);
+  if (wasmKey) return wasmKey;
+  return await argon2idAsync(pwdBytes, salt, {
     t: params.t,
     m: params.mKiB,
     p: params.p,
@@ -919,6 +918,7 @@ export async function encryptVaultV2(
   if (!passphrase) {
     throw new Error("Password cannot be empty.");
   }
+  await getCoreWasm();
 
   const cipher: VaultCipher = opts.cipher ?? "aes-256-gcm";
   const cipherId = cipher === "xchacha20-poly1305" ? CZ26_CIPHER_XCHACHA20 : CZ26_CIPHER_AES_GCM;
@@ -1116,6 +1116,7 @@ async function decryptCz26Vault(
   if (input.size < CZ26_FIXED_HEADER_BYTES + 16 + 9 + 16) {
     throw new Error("Invalid CZ26 vault: file is too small or truncated.");
   }
+  await getCoreWasm();
 
   const { header, headerEndOffset, fecRepairedBytes: headerRepaired } =
     await tryRecoverCz26Header(input);

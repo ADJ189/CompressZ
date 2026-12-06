@@ -121,6 +121,14 @@ src/routes/                route components (Svelte 5)
   PdfMarkdown.svelte      PDF → Markdown extraction & ZIP export
   Archives.svelte         ZIP (Zip64), 7-Zip (lazy CDN), TAR, TAR.GZ & GZIP workbench
   Vault.svelte            AES-256-GCM & chunked CZ25S file encryption vault
+  ExifEditor.svelte       Lossless EXIF/IPTC/XMP inspector, editor & privacy stripper
+  Compare.svelte          Multi-mode Image Compare Pro with SSIM/PSNR/MAE/RMSE
+  Barcodes.svelte         QR & 1D/2D barcode generator/scanner (BarcodeDetector + ZXing WASM)
+  Utilities.svelte        Pattern batch rename, multi-algo checksums, and Base64 tool
+  ImageStudio.svelte      WebGL2 filters, .cube 3D LUT, Tone Curves, GLSL shaders, Dither, Warp & Stego
+  LayoutLab.svelte        Collages, Stitch, 61 Social Presets, Code Cards & dHash64 Duplicate Finder
+  ColorVectorLab.svelte   Color converter, WCAG/APCA, 42 Palette Formats, Scopes, Fractals & SVG Tracer
+  AiVisionLab.svelte      Zero-MB Document Scan & Spot-Heal + WebGPU/WASM ONNX Vision Lab
   About.svelte, Docs.svelte, Privacy.svelte, Settings.svelte
 src/components/            reusable UI atoms (Svelte 5)
   FileDropzone.svelte     drag & drop file ingestion area
@@ -169,13 +177,24 @@ src/lib/                   pure framework-independent TypeScript engines
   theme.ts                 light / dark / system preference
   platform.ts              device detection + performance-tier recommendation
   gpu.ts / webgl.ts        shared canvas helpers + one shared WebGL2 context
-  aiEngine.ts              transformers.js classifier, WebGPU→WASM fallback
+  aiEngine.ts / aiVision.ts  transformers.js classifier & Vision Lab (WebGPU→WASM + CacheStorage)
+  filters/                 50+ filter presets, .cube 3D LUTs, Tone Curves, WebGL2 ping-pong shaders, 14 dithers + ASCII
+  imageEdit/               4-corner homography warp, 26 vector shape masks, grid split, watermark & CZSG LSB stego
+  layout/collageStitch.ts  Collage/Stitch planners, 61 social presets, zero-dep code tokenizer & SVG cards
+  color/colorStudio.ts     Color space conversions, WCAG/APCA, 42 palette exporters, scopes & fractals
+  vector/tracer.ts         Cleanroom color-quantized Raster → SVG contour tracer
+  duplicateFinder.ts       64-bit perceptual dHash & SHA-256 duplicate clustering
+  wasm/                    Self-hosted Rust/WASM (`public/wasm/*[_simd].wasm`) bridges (imagingWasm, coreWasm, cryptoWasm, codecsWasm) + TS fallbacks
+crates/                    Rust/WASM workspace: compressz-imaging (pixel/vector), compressz-core (RS FEC/PAR2/CRC32/MD5/PDF), compressz-crypto (Argon2id), compressz-codecs (PNG/APNG/TIFF)
   imageDecode.ts           native decode + lazy heic2any fallback
   batch.ts                 concurrency-limited batch runner
   thumb.ts                 cached preview thumbnails
   ffmpeg.ts                FFmpeg.wasm singleton + single progress handler
   pdfLibs.ts               cached pdf.js (same-origin blob: worker) / pdf-lib loaders
   avifEncode.ts / avifWorker.ts  single-threaded @jsquash/avif in 'self' module worker
+  codecs/                  BMP/ICO/QOI, separable resample kernels, JXL/OxiPNG/MozJPEG/TIFF/UPNG
+  exif.ts / imageCompare.ts  lossless container EXIF editor/stripper & pixel diff metrics
+  barcodes.ts / batchRename.ts / hashTools.ts / base64Tools.ts  QR, rename, hashes & Base64
   compressImage.ts / compressPdf.ts / compressVideo.ts / compressAudio.ts
   webcodecsVideo.ts        capability-gated WebCodecs + Mediabunny route
   videoMeta.ts             shared video metadata + no-upscale size planner
@@ -203,6 +222,9 @@ tests/                     test suite (verified 100% passing)
   engineError.test.ts      engine error classification, logs, and diagnostics
   privacy-parity.test.ts   storage-key / CDN-host parity with PRIVACY.md
   toolLanding.test.ts      tool-first landing grids & CSS floor compliance
+  phase2Studio.test.ts     filters, .cube LUT, curves, dithers, homography, masks & steganography tests
+  phase3Labs.test.ts       collage, stitch, code cards, 42 palette formats, scopes, SVG tracer & dHash tests
+  aiVision.test.ts         document quad detector, spot-heal inpaint, depth bokeh & mocked ONNX pipeline tests
 ```
 
 ## UI → engine options

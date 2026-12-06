@@ -13,6 +13,7 @@ import {
   videoCrfFromQuality,
 } from "../src/lib/options.ts";
 import {
+  detectFileType,
   extensionForMime,
   getOutputExtension,
   outputFilename,
@@ -289,4 +290,59 @@ Deno.test("convertMedia: convertVideo rejects unsupported container and codec pa
   }
   assert(/not supported/i.test(errMsg), `Expected unsupported pair error, got: ${errMsg}`);
 });
+
+Deno.test("options: imageOptions forwards encoder engine, resample kernel, linear scaling, and icoSizes", () => {
+  const opts = imageOptions({
+    quality: 85,
+    format: "image/x-icon",
+    imageEncoder: "oxipng",
+    resampleKernel: "lanczos3",
+    linearScaling: true,
+    icoSizes: [16, 32, 48, 256],
+  });
+  assertEquals(opts.format, "image/x-icon");
+  assertEquals(opts.quality, 0.85);
+  assertEquals(opts.imageEncoder, "oxipng");
+  assertEquals(opts.resampleKernel, "lanczos3");
+  assertEquals(opts.linearScaling, true);
+  assertEquals(opts.icoSizes, [16, 32, 48, 256]);
+});
+
+Deno.test("options: types map jxl, qoi, tiff, bmp, and ico formats cleanly", () => {
+  assertEquals(extensionForMime("image/jxl"), "jxl");
+  assertEquals(extensionForMime("image/qoi"), "qoi");
+  assertEquals(extensionForMime("image/tiff"), "tiff");
+  assertEquals(extensionForMime("image/bmp"), "bmp");
+  assertEquals(extensionForMime("image/x-icon"), "ico");
+  assertEquals(extensionForMime("image/vnd.microsoft.icon"), "ico");
+
+  assertEquals(outputFilename("photo.png", new Blob([], { type: "image/jxl" })), "photo.jxl");
+  assertEquals(outputFilename("photo.png", new Blob([], { type: "image/qoi" })), "photo.qoi");
+  assertEquals(outputFilename("photo.png", new Blob([], { type: "image/x-icon" })), "photo.ico");
+
+  assertEquals(
+    getOutputExtension({
+      blob: new Blob([], { type: "" }),
+      originalSize: 10,
+      compressedSize: 5,
+      compressionRatio: 0.5,
+      format: "JPEG XL (WASM)",
+    }),
+    "jxl",
+  );
+  assertEquals(
+    getOutputExtension({
+      blob: new Blob([], { type: "" }),
+      originalSize: 10,
+      compressedSize: 5,
+      compressionRatio: 0.5,
+      format: "QOI",
+    }),
+    "qoi",
+  );
+
+  assertEquals(detectFileType(new File([new Uint8Array([1])], "pic.jxl")), "image");
+  assertEquals(detectFileType(new File([new Uint8Array([1])], "pic.qoi")), "image");
+});
+
 

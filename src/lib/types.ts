@@ -12,7 +12,21 @@ export type ImageFormat =
   | "image/jpeg"
   | "image/png"
   | "image/webp"
-  | "image/avif";
+  | "image/avif"
+  | "image/jxl"
+  | "image/qoi"
+  | "image/tiff"
+  | "image/bmp"
+  | "image/x-icon";
+export type ImageEncoderEngine = "auto" | "mozjpeg" | "oxipng" | "imagequant";
+export type ResampleKernel =
+  | "auto"
+  | "bilinear"
+  | "nearest"
+  | "catmull-rom"
+  | "mitchell"
+  | "lanczos2"
+  | "lanczos3";
 export type AudioFormat = "mp3" | "aac" | "ogg" | "opus" | "flac" | "wav";
 export type VideoCodec = "h264" | "h265" | "vp9" | "vp8" | "av1";
 export type PdfLevel = "low" | "recommended" | "extreme";
@@ -25,6 +39,10 @@ export interface CompressOptions {
   maxWidth?: number;
   maxHeight?: number;
   stripMetadata?: boolean;
+  imageEncoder?: ImageEncoderEngine;
+  resampleKernel?: ResampleKernel;
+  linearScaling?: boolean;
+  icoSizes?: number[];
   // Video
   videoBitrate?: number;
   videoCodec?: VideoCodec;
@@ -149,12 +167,15 @@ export function detectFileType(file: File): FileType {
       "png",
       "webp",
       "avif",
+      "jxl",
+      "qoi",
       "bmp",
       "tiff",
       "tif",
       "heic",
       "heif",
       "ico",
+      "apng",
     ].includes(ext)
   )
     return "image";
@@ -202,9 +223,14 @@ export function getOutputExtension(result: CompressResult): string {
   // Fallback: parse the human-readable format string (lower-cased).
   const fmt = result.format.toLowerCase();
   if (fmt.includes("webp")) return "webp";
+  if (fmt.includes("jpeg xl") || fmt.includes("jxl")) return "jxl";
   if (fmt.includes("jpeg") || fmt.includes("jpg")) return "jpg";
   if (fmt.includes("png")) return "png";
   if (fmt.includes("avif")) return "avif";
+  if (fmt.includes("qoi")) return "qoi";
+  if (fmt.includes("tiff") || fmt.includes("tif")) return "tiff";
+  if (fmt.includes("bmp")) return "bmp";
+  if (fmt.includes("ico") || fmt.includes("icon")) return "ico";
   if (fmt.includes("pdf")) return "pdf";
   if (fmt.includes("webm")) return "webm";
   if (fmt.includes("mp4")) return "mp4";
@@ -231,9 +257,14 @@ export function extensionForMime(type: string): string | null {
     case "image/jpeg": return "jpg";
     case "image/png": return "png";
     case "image/avif": return "avif";
+    case "image/jxl": return "jxl";
+    case "image/qoi": return "qoi";
+    case "image/tiff": return "tiff";
     case "image/gif": return "gif";
     case "image/svg+xml": return "svg";
     case "image/bmp": return "bmp";
+    case "image/x-icon":
+    case "image/vnd.microsoft.icon": return "ico";
     case "application/pdf": return "pdf";
     case "application/zip":
     case "application/x-zip-compressed": return "zip";

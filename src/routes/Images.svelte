@@ -8,7 +8,7 @@
   import { imageOptions } from "../lib/options";
   import { runScheduled } from "../lib/resourceManager";
 import { entryError } from "../lib/engineError";
-  import { uid, detectFileType, isAbortError, throwIfAborted, type FileEntry, type ImageFormat, formatBytes, outputFilename } from "../lib/types";
+  import { uid, detectFileType, isAbortError, throwIfAborted, type FileEntry, type ImageEncoderEngine, type ImageFormat, type ResampleKernel, formatBytes, outputFilename } from "../lib/types";
   import { downloadBatch } from "../lib/batchDownload";
   import { toast } from "../toast";
   import {
@@ -36,6 +36,7 @@ import { entryError } from "../lib/engineError";
   let isAiSorting = $state(false);
   let rasterizeSvg = $state(false);
   let svgMode = $state(false);
+  let advancedOpen = $state(false);
   let dismissTrigger = $state(0);
   const hasSvgFiles = $derived(
     svgMode || imageState.files.some((f) => f.type === "svg"),
@@ -461,6 +462,46 @@ import { entryError } from "../lib/engineError";
           >
             PNG
           </button>
+          <button
+            type="button"
+            class="cz-segmented-item {imageState.format === 'image/jxl' ? 'is-active' : ''}"
+            aria-pressed={imageState.format === 'image/jxl'}
+            onclick={() => updateStore({ format: 'image/jxl' })}
+          >
+            JXL
+          </button>
+          <button
+            type="button"
+            class="cz-segmented-item {imageState.format === 'image/qoi' ? 'is-active' : ''}"
+            aria-pressed={imageState.format === 'image/qoi'}
+            onclick={() => updateStore({ format: 'image/qoi' })}
+          >
+            QOI
+          </button>
+          <button
+            type="button"
+            class="cz-segmented-item {imageState.format === 'image/tiff' ? 'is-active' : ''}"
+            aria-pressed={imageState.format === 'image/tiff'}
+            onclick={() => updateStore({ format: 'image/tiff' })}
+          >
+            TIFF
+          </button>
+          <button
+            type="button"
+            class="cz-segmented-item {imageState.format === 'image/bmp' ? 'is-active' : ''}"
+            aria-pressed={imageState.format === 'image/bmp'}
+            onclick={() => updateStore({ format: 'image/bmp' })}
+          >
+            BMP
+          </button>
+          <button
+            type="button"
+            class="cz-segmented-item {imageState.format === 'image/x-icon' ? 'is-active' : ''}"
+            aria-pressed={imageState.format === 'image/x-icon'}
+            onclick={() => updateStore({ format: 'image/x-icon' })}
+          >
+            ICO
+          </button>
         </div>
         <select
           id="fmt-sel"
@@ -475,6 +516,11 @@ import { entryError } from "../lib/engineError";
           <option value="image/avif">AVIF</option>
           <option value="image/jpeg">JPEG</option>
           <option value="image/png">PNG</option>
+          <option value="image/jxl">JXL</option>
+          <option value="image/qoi">QOI</option>
+          <option value="image/tiff">TIFF</option>
+          <option value="image/bmp">BMP</option>
+          <option value="image/x-icon">ICO</option>
         </select>
       </div>
 
@@ -556,7 +602,63 @@ import { entryError } from "../lib/engineError";
           <span class="cz-opt-label">Rasterize SVG to {imageState.format.replace("image/", "").toUpperCase()}</span>
         </label>
       {/if}
+
+      <div class="cz-opt-divider"></div>
+      <button
+        type="button"
+        class="cz-btn cz-btn-ghost cz-btn-sm"
+        aria-expanded={advancedOpen}
+        onclick={() => (advancedOpen = !advancedOpen)}
+      >
+        {advancedOpen ? "Hide Kernel & Encoder" : "Kernel & Encoder"}
+      </button>
     </div>
+
+    {#if advancedOpen}
+      <div class="cz-options-pill-bar" role="region" aria-label="Advanced image encoder and scaling options">
+        <div class="cz-opt-group">
+          <label class="cz-opt-label" for="img-encoder">Encoder</label>
+          <select
+            id="img-encoder"
+            class="cz-select-pill"
+            value={imageState.imageEncoder}
+            onchange={(e) => updateStore({ imageEncoder: (e.target as HTMLSelectElement).value as ImageEncoderEngine })}
+          >
+            <option value="auto">Auto (Platform / Default)</option>
+            <option value="mozjpeg">MozJPEG (Progressive Trellis JPEG)</option>
+            <option value="oxipng">OxiPNG (Lossless PNG Optimizer)</option>
+            <option value="imagequant">Palette PNG (UPNG Quantized)</option>
+          </select>
+        </div>
+        <div class="cz-opt-divider"></div>
+        <div class="cz-opt-group">
+          <label class="cz-opt-label" for="img-kernel">Resample Kernel</label>
+          <select
+            id="img-kernel"
+            class="cz-select-pill"
+            value={imageState.resampleKernel}
+            onchange={(e) => updateStore({ resampleKernel: (e.target as HTMLSelectElement).value as ResampleKernel })}
+          >
+            <option value="auto">Auto (WebGL2 / Canvas2D)</option>
+            <option value="lanczos3">Lanczos 3 (Sharp Downscale)</option>
+            <option value="lanczos2">Lanczos 2</option>
+            <option value="mitchell">Mitchell-Netravali</option>
+            <option value="catmull-rom">Catmull-Rom</option>
+            <option value="bilinear">Bilinear</option>
+            <option value="nearest">Nearest Neighbor (Pixel Art)</option>
+          </select>
+        </div>
+        <div class="cz-opt-divider"></div>
+        <label class="cz-opt-group cz-svg-toggle">
+          <input
+            type="checkbox"
+            checked={imageState.linearScaling}
+            onchange={(e) => updateStore({ linearScaling: (e.target as HTMLInputElement).checked })}
+          />
+          <span class="cz-opt-label">Linear-light scaling</span>
+        </label>
+      </div>
+    {/if}
 
     <!-- Contextual Recommendation Banner -->
     <div id="rec-mount">
@@ -590,10 +692,10 @@ import { entryError } from "../lib/engineError";
 
     <!-- Ingestion Dropzone -->
     <FileDropzone
-      accept="image/*,.heic,.heif,.svg,image/svg+xml"
+      accept="image/*,.heic,.heif,.jxl,.qoi,.tif,.tiff,.bmp,.ico,.svg,image/svg+xml"
       icon={svgMode ? "✨" : "🖼️"}
       title={svgMode ? "Click or drag SVG or image files here" : "Click or drag image files here"}
-      subtitle="Supports PNG, JPG, WebP, HEIC/HEIF, AVIF, SVG (vector optimizer)"
+      subtitle="Supports PNG, JPG, WebP, AVIF, JXL, QOI, TIFF, BMP, HEIC/HEIF, SVG"
       hasFiles={imageState.files.length > 0}
       onFiles={handleFilesAdded}
     />

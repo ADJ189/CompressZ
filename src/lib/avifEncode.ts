@@ -15,6 +15,7 @@ import {
   encodeAvifBuffer,
   type AvifEncodeOptions,
 } from "./avifWorker";
+import { createWorkerBridge } from "./codecs/workerBridge";
 
 export { AVIF_DEFAULT_OPTIONS, JSQUASH_AVIF_ST_URL };
 
@@ -26,15 +27,10 @@ type AvifEncodeFn = (
 let _encoderOverrideForTesting: AvifEncodeFn | null = null;
 let _mainThreadEncoderOverrideForTesting: AvifEncodeFn | null = null;
 
-interface PendingWorkerJob {
-  resolve: (buffer: ArrayBuffer) => void;
-  reject: (err: Error) => void;
-}
-
-let _worker: Worker | null = null;
-let _nextJobId = 1;
-const _pendingJobs = new Map<number, PendingWorkerJob>();
-let _workerQueue: Promise<void> = Promise.resolve();
+const runAvifWorkerJob = createWorkerBridge(
+  () => new Worker(new URL("./avifWorker.ts", import.meta.url), { type: "module" }),
+  "AVIF",
+);
 
 /** Test-only injection hook for offline encodeAvifWasm unit tests. */
 export function setAvifEncoderForTesting(fn: AvifEncodeFn | null): void {
@@ -61,92 +57,24 @@ export function avifCqLevelFromUnit(q: number): number {
   return Math.max(0, Math.min(63, Math.round((1 - clamped) * 63)));
 }
 
-function resetWorker(err: Error): void {
-  if (_worker) {
-    try {
-      _worker.terminate();
-    } catch {
-      /* ignore termination errors */
-    }
-    _worker = null;
-  }
-  for (const job of _pendingJobs.values()) {
-    job.reject(err);
-  }
-  _pendingJobs.clear();
-}
-
-function getOrCreateWorker(): Worker {
-  if (_worker) return _worker;
-  const worker = new Worker(new URL("./avifWorker.ts", import.meta.url), {
-    type: "module",
-  });
-  worker.onmessage = (
-    event: MessageEvent<{
-      id: number;
-      ok: boolean;
-      buffer?: ArrayBuffer;
-      error?: string;
-    }>,
-  ) => {
-    const msg = event.data;
-    const job = _pendingJobs.get(msg.id);
-    if (!job) return;
-    _pendingJobs.delete(msg.id);
-    if (msg.ok && msg.buffer) {
-      job.resolve(msg.buffer);
-    } else {
-      job.reject(new Error(msg.error || "AVIF worker encoding failed"));
-    }
-  };
-  worker.onerror = (event: ErrorEvent) => {
-    const err = new Error(event?.message || "AVIF worker crashed");
-    resetWorker(err);
-  };
-  _worker = worker;
-  return worker;
-}
-
-function encodeInWorker(
+async function encodeInWorker(
   imageData: ImageData,
   cqLevel: number,
   speed: number,
 ): Promise<ArrayBuffer> {
-  const run = async (): Promise<ArrayBuffer> => {
-    const worker = getOrCreateWorker();
-    const id = _nextJobId++;
-    const pixels = new Uint8ClampedArray(imageData.data.byteLength);
-    pixels.set(imageData.data);
-    return await new Promise<ArrayBuffer>((resolve, reject) => {
-      _pendingJobs.set(id, { resolve, reject });
-      try {
-        worker.postMessage(
-          {
-            id,
-            data: pixels.buffer,
-            width: imageData.width,
-            height: imageData.height,
-            cqLevel,
-            speed,
-          },
-          [pixels.buffer],
-        );
-      } catch (err) {
-        _pendingJobs.delete(id);
-        const error = err instanceof Error ? err : new Error(String(err));
-        resetWorker(error);
-        reject(error);
-      }
-    });
-  };
-
-  // Serialize jobs through a single lazy worker so memory stays bounded.
-  const next = _workerQueue.then(run, run);
-  _workerQueue = next.then(
-    () => undefined,
-    () => undefined,
+  const pixels = new Uint8ClampedArray(imageData.data.byteLength);
+  pixels.set(imageData.data);
+  const res = await runAvifWorkerJob(
+    {
+      data: pixels.buffer,
+      width: imageData.width,
+      height: imageData.height,
+      cqLevel,
+      speed,
+    },
+    [pixels.buffer],
   );
-  return next;
+  return res.buffer;
 }
 
 /** Encode raw RGBA ImageData into an `image/avif` Blob via WebAssembly. */

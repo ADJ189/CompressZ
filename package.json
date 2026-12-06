@@ -10,11 +10,13 @@
   "scripts": {
     "dev": "vite dev",
     "build": "vite build && node scripts/strip-oversized-assets.mjs",
+    "build:wasm": "node scripts/build-wasm.mjs",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit && svelte-check --tsconfig ./tsconfig.json",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "test": "node scripts/test.mjs",
+    "test:rust": "node scripts/build-wasm.mjs --test",
     "test:e2e": "playwright test",
     "test:webcodecs": "node scripts/webcodecs-e2e.mjs",
     "bench": "node scripts/bench.mjs",

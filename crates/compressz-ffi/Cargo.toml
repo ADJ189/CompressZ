@@ -1,0 +1,9 @@
+[package]
+name = "compressz-ffi"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Shared FFI linear-memory allocator helpers for CompressZ WASM crates"
+
+[lib]
+crate-type = ["rlib"]

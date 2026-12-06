@@ -83,7 +83,12 @@
         norm === "compress/video" ||
         norm === "compress/audio" ||
         norm === "compress/gif" ||
-        norm === "compress"
+        norm === "compress" ||
+        norm === "image/exif" ||
+        norm === "studio/image" ||
+        norm === "studio/batch" ||
+        norm === "tools/color" ||
+        norm === "tools/vector"
       ) {
         return true;
       }
@@ -91,7 +96,7 @@
 
     // AI & OCR Hub matching
     if (tabRoute === "compress/ocr") {
-      if (norm === "compress/ocr") {
+      if (norm === "compress/ocr" || norm === "ai/images") {
         return true;
       }
     }

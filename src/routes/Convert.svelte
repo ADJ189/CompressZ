@@ -76,12 +76,17 @@
     image: {
       label: "Image",
       icon: "image",
-      accept: "image/*,.heic,.heif",
+      accept: "image/*,.heic,.heif,.jxl,.qoi,.tif,.tiff,.bmp,.ico",
       targets: [
         { value: "webp", label: "WebP" },
         { value: "jpeg", label: "JPEG" },
         { value: "png", label: "PNG" },
         { value: "avif", label: "AVIF" },
+        { value: "jxl", label: "JPEG XL (.jxl)" },
+        { value: "qoi", label: "QOI (.qoi)" },
+        { value: "tiff", label: "TIFF (.tiff)" },
+        { value: "bmp", label: "BMP (.bmp)" },
+        { value: "ico", label: "Multi-size ICO (.ico)" },
       ],
     },
     pdf2office: {
@@ -765,14 +770,18 @@
             formatNote = res.format;
             itemWarnings = res.warnings;
           } else if (cat === "image") {
-            const mime: ImageFormat =
-              target === "jpeg"
-                ? "image/jpeg"
-                : target === "png"
-                  ? "image/png"
-                  : target === "avif"
-                    ? "image/avif"
-                    : "image/webp";
+            const targetMimeMap: Record<string, ImageFormat> = {
+              jpeg: "image/jpeg",
+              png: "image/png",
+              avif: "image/avif",
+              jxl: "image/jxl",
+              qoi: "image/qoi",
+              tiff: "image/tiff",
+              bmp: "image/bmp",
+              ico: "image/x-icon",
+              webp: "image/webp",
+            };
+            const mime: ImageFormat = targetMimeMap[target] ?? "image/webp";
             const res = await runScheduled(
               { kind: "image", label: file.name, bytes: file.size },
               () =>

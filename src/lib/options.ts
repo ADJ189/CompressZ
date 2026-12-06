@@ -16,8 +16,10 @@
 import type {
   AudioFormat,
   CompressOptions,
+  ImageEncoderEngine,
   ImageFormat,
   PdfLevel,
+  ResampleKernel,
   VideoCodec,
 } from "./types";
 import type { ImagesToPdfOptions } from "./imagesToPdf";
@@ -54,6 +56,10 @@ export interface ImageOptionState {
   maxDim?: number;
   mode?: "quality" | "targetSize";
   targetSizeKB?: number;
+  imageEncoder?: ImageEncoderEngine;
+  resampleKernel?: ResampleKernel;
+  linearScaling?: boolean;
+  icoSizes?: number[];
 }
 
 export function imageOptions(state: ImageOptionState): CompressOptions {
@@ -65,6 +71,18 @@ export function imageOptions(state: ImageOptionState): CompressOptions {
   if (cap > 0) {
     options.maxWidth = cap;
     options.maxHeight = cap;
+  }
+  if (state.imageEncoder && state.imageEncoder !== "auto") {
+    options.imageEncoder = state.imageEncoder;
+  }
+  if (state.resampleKernel && state.resampleKernel !== "auto") {
+    options.resampleKernel = state.resampleKernel;
+  }
+  if (state.linearScaling) {
+    options.linearScaling = true;
+  }
+  if (state.icoSizes && state.icoSizes.length > 0) {
+    options.icoSizes = [...state.icoSizes];
   }
   if (
     state.mode === "targetSize" &&

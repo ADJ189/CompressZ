@@ -10,6 +10,8 @@
  * restricted or headless environments.
  */
 
+import { crc32CoreWasmSync } from "./wasm/coreWasm";
+
 // 146-byte compiled WebAssembly binary for IEEE 802.3 CRC-32
 const CRC_WASM_BASE64 =
   "AGFzbQEAAAABBwFgAn9/AX8DAgEABQMBAAEHDwIDbWVtAgAFY3JjMzIAAAplAWMBA39BfyECIAAgAWohAwJAA0AgACADTg0BIAIgAC0AAHMhAkEAIQQDQCACQQFxBH8gAkEBdkGghuLtfnMFIAJBAXYLIQIgBEEBaiIEQQhJDQALIABBAWohAAwACwsgAkF/cws=";
@@ -90,6 +92,8 @@ export function crc32Finish(state: number): number {
  * Uses hardware-speed WebAssembly when available, falling back to pure JS.
  */
 export function computeCrc32(data: Uint8Array): number {
+  const coreCrc = crc32CoreWasmSync(data);
+  if (coreCrc !== null) return coreCrc;
   initWasm();
   if (!wasmModule) {
     return crc32Js(data);

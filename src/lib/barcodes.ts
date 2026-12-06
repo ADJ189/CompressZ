@@ -1,0 +1,322 @@
+/**
+ * barcodes.ts — Client-side QR & 1D/2D Barcode scanning and generation.
+ *
+ * Scanning uses native `BarcodeDetector` where supported and falls back to
+ * lazy-loaded `zxing-wasm` (pinned to `cdn.jsdelivr.net` to satisfy CSP).
+ * Generation uses `zxing-wasm` for 13 symbologies (SVG + PNG output).
+ */
+
+export const ZXING_WASM_VERSION = "2.2.2";
+export const ZXING_WASM_ESM_URL =
+  `https://cdn.jsdelivr.net/npm/zxing-wasm@${ZXING_WASM_VERSION}/dist/es/full/index.js`;
+
+export type BarcodeFormatName =
+  | "QRCode"
+  | "Aztec"
+  | "DataMatrix"
+  | "PDF417"
+  | "Code128"
+  | "Code39"
+  | "Code93"
+  | "Codabar"
+  | "EAN13"
+  | "EAN8"
+  | "ITF"
+  | "UPCA"
+  | "UPCE";
+
+export type BarcodePayloadKind =
+  | "plain"
+  | "url"
+  | "wifi"
+  | "email"
+  | "geo"
+  | "phone"
+  | "sms"
+  | "vcard"
+  | "ical";
+
+export interface ParsedBarcodePayload {
+  kind: BarcodePayloadKind;
+  raw: string;
+  fields: Record<string, string>;
+}
+
+export interface BarcodeScanResult {
+  text: string;
+  format: string;
+  parsed: ParsedBarcodePayload;
+}
+
+export interface BarcodeGenerateOptions {
+  text: string;
+  format?: BarcodeFormatName;
+  scale?: number;
+  margin?: number;
+  ecLevel?: "L" | "M" | "Q" | "H";
+}
+
+function escapeWifiField(val: string): string {
+  return val.replace(/([\\;,:"])/g, "\\$1");
+}
+
+function unescapeWifiField(val: string): string {
+  return val.replace(/\\([\\;,:"])/g, "$1");
+}
+
+/** Build a standard QR/barcode payload string from structured user fields. */
+export function buildBarcodePayload(
+  kind: BarcodePayloadKind,
+  fields: Record<string, string>,
+): string {
+  switch (kind) {
+    case "url": {
+      const raw = (fields.url ?? "").trim();
+      return /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+    }
+    case "wifi": {
+      const sec = (fields.security ?? "WPA").trim() || "WPA";
+      const ssid = escapeWifiField(fields.ssid ?? "");
+      const pass = escapeWifiField(fields.password ?? "");
+      const hidden = fields.hidden === "true" ? ";H:true" : "";
+      return `WIFI:T:${sec};S:${ssid};P:${pass}${hidden};;`;
+    }
+    case "email": {
+      const to = (fields.to ?? "").trim();
+      const params = new URLSearchParams();
+      if (fields.subject?.trim()) params.set("subject", fields.subject.trim());
+      if (fields.body?.trim()) params.set("body", fields.body.trim());
+      const qs = params.toString();
+      return qs ? `mailto:${to}?${qs}` : `mailto:${to}`;
+    }
+    case "geo": {
+      const lat = (fields.lat ?? "0").trim();
+      const lon = (fields.lon ?? "0").trim();
+      const q = fields.query?.trim();
+      return q ? `geo:${lat},${lon}?q=${encodeURIComponent(q)}` : `geo:${lat},${lon}`;
+    }
+    case "phone":
+      return `tel:${(fields.phone ?? "").trim()}`;
+    case "sms": {
+      const phone = (fields.phone ?? "").trim();
+      const msg = (fields.message ?? "").trim();
+      return msg ? `SMSTO:${phone}:${msg}` : `SMSTO:${phone}`;
+    }
+    case "vcard": {
+      const lines = ["BEGIN:VCARD", "VERSION:3.0"];
+      if (fields.name?.trim()) lines.push(`FN:${fields.name.trim()}`);
+      if (fields.org?.trim()) lines.push(`ORG:${fields.org.trim()}`);
+      if (fields.phone?.trim()) lines.push(`TEL:${fields.phone.trim()}`);
+      if (fields.email?.trim()) lines.push(`EMAIL:${fields.email.trim()}`);
+      if (fields.url?.trim()) lines.push(`URL:${fields.url.trim()}`);
+      lines.push("END:VCARD");
+      return lines.join("\n");
+    }
+    case "ical": {
+      const lines = ["BEGIN:VEVENT"];
+      if (fields.summary?.trim()) lines.push(`SUMMARY:${fields.summary.trim()}`);
+      if (fields.start?.trim()) lines.push(`DTSTART:${fields.start.trim()}`);
+      if (fields.end?.trim()) lines.push(`DTEND:${fields.end.trim()}`);
+      if (fields.location?.trim()) lines.push(`LOCATION:${fields.location.trim()}`);
+      lines.push("END:VEVENT");
+      return lines.join("\n");
+    }
+    case "plain":
+    default:
+      return fields.text ?? "";
+  }
+}
+
+/** Parse scanned barcode text into a structured kind + extracted fields. */
+export function parseBarcodePayload(raw: string): ParsedBarcodePayload {
+  const trimmed = raw.trim();
+  if (/^WIFI:/i.test(trimmed)) {
+    const fields: Record<string, string> = {};
+    const body = trimmed.slice(5).replace(/;;$/, "");
+    // Split on unescaped semicolons
+    const parts = body.split(/(?<!\\);/);
+    for (const part of parts) {
+      const colonIdx = part.indexOf(":");
+      if (colonIdx <= 0) continue;
+      const key = part.slice(0, colonIdx).toUpperCase();
+      const val = unescapeWifiField(part.slice(colonIdx + 1));
+      if (key === "T") fields.security = val;
+      else if (key === "S") fields.ssid = val;
+      else if (key === "P") fields.password = val;
+      else if (key === "H") fields.hidden = val;
+    }
+    return { kind: "wifi", raw, fields };
+  }
+  if (/^https?:\/\//i.test(trimmed)) {
+    return { kind: "url", raw, fields: { url: trimmed } };
+  }
+  if (/^mailto:/i.test(trimmed)) {
+    const [addrPart, qs] = trimmed.slice(7).split("?");
+    const params = new URLSearchParams(qs ?? "");
+    return {
+      kind: "email",
+      raw,
+      fields: {
+        to: addrPart,
+        subject: params.get("subject") ?? "",
+        body: params.get("body") ?? "",
+      },
+    };
+  }
+  if (/^geo:/i.test(trimmed)) {
+    const [coords] = trimmed.slice(4).split("?");
+    const [lat = "", lon = ""] = coords.split(",");
+    return { kind: "geo", raw, fields: { lat, lon } };
+  }
+  if (/^tel:/i.test(trimmed)) {
+    return { kind: "phone", raw, fields: { phone: trimmed.slice(4) } };
+  }
+  if (/^SMSTO:/i.test(trimmed)) {
+    const rest = trimmed.slice(6);
+    const idx = rest.indexOf(":");
+    return {
+      kind: "sms",
+      raw,
+      fields: {
+        phone: idx >= 0 ? rest.slice(0, idx) : rest,
+        message: idx >= 0 ? rest.slice(idx + 1) : "",
+      },
+    };
+  }
+  if (/^BEGIN:VCARD/i.test(trimmed)) {
+    const fields: Record<string, string> = {};
+    for (const line of trimmed.split(/\r?\n/)) {
+      const idx = line.indexOf(":");
+      if (idx <= 0) continue;
+      const k = line.slice(0, idx).toUpperCase();
+      const v = line.slice(idx + 1).trim();
+      if (k.startsWith("FN")) fields.name = v;
+      else if (k.startsWith("TEL")) fields.phone = v;
+      else if (k.startsWith("EMAIL")) fields.email = v;
+      else if (k.startsWith("ORG")) fields.org = v;
+    }
+    return { kind: "vcard", raw, fields };
+  }
+  if (/^BEGIN:VEVENT/i.test(trimmed)) {
+    return { kind: "ical", raw, fields: { summary: trimmed } };
+  }
+  return { kind: "plain", raw, fields: { text: raw } };
+}
+
+interface ZXingWasmModule {
+  prepareZXingModule: (opts: {
+    overrides?: { locateFile?: (path: string, prefix: string) => string };
+  }) => void;
+  readBarcodes: (
+    input: Blob | ImageData,
+    opts?: { tryHarder?: boolean; maxNumberOfSymbols?: number },
+  ) => Promise<Array<{ text: string; format: string; isValid?: boolean }>>;
+  writeBarcode: (
+    input: string,
+    opts?: Record<string, unknown>,
+  ) => Promise<{ svg: string; image: Blob | null; error?: string }>;
+}
+
+let _zxingPromise: Promise<ZXingWasmModule> | null = null;
+let _zxingRetry = 0;
+
+async function getZXing(): Promise<ZXingWasmModule> {
+  if (!_zxingPromise) {
+    const url = _zxingRetry === 0 ? ZXING_WASM_ESM_URL : `${ZXING_WASM_ESM_URL}?retry=${_zxingRetry}`;
+    _zxingPromise = (import(/* @vite-ignore */ url) as Promise<ZXingWasmModule>)
+      .then((mod) => {
+        if (typeof mod.prepareZXingModule === "function") {
+          mod.prepareZXingModule({
+            overrides: {
+              locateFile: (path: string, prefix: string) => {
+                const fileNameStart = path.lastIndexOf("/") + 1;
+                const underIdx = path.indexOf("_", fileNameStart);
+                if (underIdx >= 0 && path.endsWith(".wasm") && path.length > underIdx + 6) {
+                  const flavor = path.slice(underIdx + 1, -5);
+                  return `https://cdn.jsdelivr.net/npm/zxing-wasm@${ZXING_WASM_VERSION}/dist/${flavor}/${path}`;
+                }
+                return prefix + path;
+              },
+            },
+          });
+        }
+        return mod;
+      })
+      .catch((err) => {
+        _zxingPromise = null;
+        _zxingRetry += 1;
+        throw err;
+      });
+  }
+  return _zxingPromise;
+}
+
+/** Decode QR codes and barcodes from an ImageBitmap, Blob, or ImageData. */
+export async function scanBarcodesFromImage(
+  input: Blob | ImageData,
+): Promise<BarcodeScanResult[]> {
+  // Try native BarcodeDetector first when available (zero WASM download)
+  if (typeof globalThis !== "undefined" && "BarcodeDetector" in globalThis) {
+    try {
+      const DetectorCtor = (
+        globalThis as unknown as {
+          BarcodeDetector: new () => {
+            detect: (src: ImageBitmapSource) => Promise<Array<{ rawValue: string; format: string }>>;
+          };
+        }
+      ).BarcodeDetector;
+      const source: ImageBitmapSource =
+        input instanceof Blob && typeof createImageBitmap === "function"
+          ? await createImageBitmap(input)
+          : input;
+      const detector = new DetectorCtor();
+      const hits = await detector.detect(source);
+      if (source && "close" in source && typeof source.close === "function") {
+        source.close();
+      }
+      if (hits.length > 0) {
+        return hits.map((h) => ({
+          text: h.rawValue,
+          format: h.format,
+          parsed: parseBarcodePayload(h.rawValue),
+        }));
+      }
+    } catch {
+      /* fall through to zxing-wasm */
+    }
+  }
+
+  const zxing = await getZXing();
+  const res = await zxing.readBarcodes(input, {
+    tryHarder: true,
+    maxNumberOfSymbols: 8,
+  });
+  return res
+    .filter((r) => r.text)
+    .map((r) => ({
+      text: r.text,
+      format: r.format,
+      parsed: parseBarcodePayload(r.text),
+    }));
+}
+
+/** Generate a barcode / QR code as both clean SVG markup and PNG Blob. */
+export async function generateBarcode(
+  opts: BarcodeGenerateOptions,
+): Promise<{ svg: string; png: Blob | null }> {
+  if (!opts.text) {
+    throw new Error("Barcode content cannot be empty");
+  }
+  const zxing = await getZXing();
+  const out = await zxing.writeBarcode(opts.text, {
+    format: opts.format ?? "QRCode",
+    scale: opts.scale ?? 6,
+    quietZone: opts.margin ?? 4,
+    ecLevel: opts.ecLevel ?? "M",
+    withHRT: false,
+  });
+  if (out.error) {
+    throw new Error(out.error);
+  }
+  return { svg: out.svg, png: out.image };
+}

@@ -1,0 +1,403 @@
+<script lang="ts">
+  import HubHeader from "../components/HubHeader.svelte";
+  import FileDropzone from "../components/FileDropzone.svelte";
+  import MacIcon from "../components/MacIcon.svelte";
+  import {
+    buildBarcodePayload,
+    generateBarcode,
+    scanBarcodesFromImage,
+    type BarcodeFormatName,
+    type BarcodePayloadKind,
+    type BarcodeScanResult,
+  } from "../lib/barcodes";
+  import { downloadBatch } from "../lib/batchDownload";
+  import { navigate } from "../router";
+  import { toast } from "../toast";
+
+  const TOOLS = [
+    { id: "compress/images", name: "Compress Images", icon: "image", desc: "WebP, AVIF, JXL & more" },
+    { id: "image/exif", name: "EXIF & Metadata", icon: "metadata", desc: "Lossless inspect & strip" },
+    { id: "tools/compare", name: "Compare Pro", icon: "compare", desc: "SSIM, PSNR & Pixel Diff" },
+    { id: "tools/barcodes", name: "QR & Barcodes", icon: "qr", desc: "Scan & generate 13 codes" },
+    { id: "tools/utilities", name: "Batch & Hash Tools", icon: "tools", desc: "Rename, Hashes, Base64" },
+  ];
+
+  const FORMATS: BarcodeFormatName[] = [
+    "QRCode",
+    "Aztec",
+    "DataMatrix",
+    "PDF417",
+    "Code128",
+    "Code39",
+    "Code93",
+    "Codabar",
+    "EAN13",
+    "EAN8",
+    "ITF",
+    "UPCA",
+    "UPCE",
+  ];
+
+  let activeTab = $state<"generate" | "scan">("generate");
+  let format = $state<BarcodeFormatName>("QRCode");
+  let payloadKind = $state<BarcodePayloadKind>("url");
+  let ecLevel = $state<"L" | "M" | "Q" | "H">("M");
+  let scale = $state(6);
+
+  let fieldText = $state("https://compressz.pages.dev");
+  let wifiSsid = $state("");
+  let wifiPass = $state("");
+  let wifiSec = $state("WPA");
+  let contactName = $state("");
+  let contactPhone = $state("");
+  let contactEmail = $state("");
+  let geoLat = $state("37.7749");
+  let geoLon = $state("-122.4194");
+
+  let generatedSvg = $state("");
+  let generatedPng = $state<Blob | null>(null);
+  let isWorking = $state(false);
+  let scanResults = $state<BarcodeScanResult[]>([]);
+
+  function composeRawPayload(): string {
+    if (payloadKind === "wifi") {
+      return buildBarcodePayload("wifi", {
+        ssid: wifiSsid,
+        password: wifiPass,
+        security: wifiSec,
+      });
+    }
+    if (payloadKind === "vcard") {
+      return buildBarcodePayload("vcard", {
+        name: contactName,
+        phone: contactPhone,
+        email: contactEmail,
+      });
+    }
+    if (payloadKind === "geo") {
+      return buildBarcodePayload("geo", { lat: geoLat, lon: geoLon });
+    }
+    if (payloadKind === "url") {
+      return buildBarcodePayload("url", { url: fieldText });
+    }
+    if (payloadKind === "email") {
+      return buildBarcodePayload("email", { to: fieldText });
+    }
+    if (payloadKind === "phone") {
+      return buildBarcodePayload("phone", { phone: fieldText });
+    }
+    return buildBarcodePayload("plain", { text: fieldText });
+  }
+
+  async function handleGenerate() {
+    if (isWorking) return;
+    isWorking = true;
+    try {
+      const text = composeRawPayload();
+      const out = await generateBarcode({ text, format, scale, ecLevel });
+      generatedSvg = out.svg;
+      generatedPng = out.png;
+      toast(`Generated ${format} code`, "success");
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Barcode generation failed", "error");
+    } finally {
+      isWorking = false;
+    }
+  }
+
+  async function handleScanFiles(files: File[]) {
+    if (!files.length || isWorking) return;
+    isWorking = true;
+    try {
+      const hits = await scanBarcodesFromImage(files[0]);
+      scanResults = hits;
+      if (hits.length === 0) {
+        toast("No QR codes or barcodes detected in this image", "warn");
+      } else {
+        toast(`Decoded ${hits.length} barcode(s)`, "success");
+      }
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Barcode scan failed", "error");
+    } finally {
+      isWorking = false;
+    }
+  }
+
+  function downloadSvg() {
+    if (!generatedSvg) return;
+    const blob = new Blob([generatedSvg], { type: "image/svg+xml" });
+    void downloadBatch([{ name: `barcode-${format.toLowerCase()}.svg`, blob }], `barcode.svg`);
+  }
+
+  function downloadPng() {
+    if (!generatedPng) return;
+    void downloadBatch([{ name: `barcode-${format.toLowerCase()}.png`, blob: generatedPng }], `barcode.png`);
+  }
+</script>
+
+<div class="cz-page">
+  <HubHeader
+    title="QR & Barcode Studio"
+    description="Generate crisp SVG/PNG QR codes and 1D/2D barcodes across 13 formats, or scan barcodes offline from any dropped image."
+    icon="qr"
+    tools={TOOLS}
+    activeToolId="tools/barcodes"
+    onSelectTool={(id) => navigate(id)}
+  />
+
+  <div class="cz-options-pill-bar">
+    <div class="cz-segmented-track" role="tablist" aria-label="Barcode mode">
+      <button
+        type="button"
+        role="tab"
+        aria-selected={activeTab === "generate"}
+        class="cz-segmented-item {activeTab === 'generate' ? 'is-active' : ''}"
+        onclick={() => (activeTab = "generate")}
+      >
+        Generate Code
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={activeTab === "scan"}
+        class="cz-segmented-item {activeTab === 'scan' ? 'is-active' : ''}"
+        onclick={() => (activeTab = "scan")}
+      >
+        Scan Image
+      </button>
+    </div>
+  </div>
+
+  {#if activeTab === "generate"}
+    <div class="cz-qr-grid">
+      <div class="cz-card cz-qr-panel">
+        <div class="cz-qr-row">
+          <label>
+            <span>Symbology</span>
+            <select class="cz-select-pill" bind:value={format}>
+              {#each FORMATS as fmt}
+                <option value={fmt}>{fmt}</option>
+              {/each}
+            </select>
+          </label>
+          <label>
+            <span>Payload Type</span>
+            <select class="cz-select-pill" bind:value={payloadKind}>
+              <option value="url">URL</option>
+              <option value="plain">Plain Text</option>
+              <option value="wifi">Wi-Fi</option>
+              <option value="vcard">Contact (vCard)</option>
+              <option value="email">Email</option>
+              <option value="phone">Phone</option>
+              <option value="geo">Geolocation</option>
+            </select>
+          </label>
+          <label>
+            <span>Error Correction</span>
+            <select class="cz-select-pill" bind:value={ecLevel}>
+              <option value="L">L (7%)</option>
+              <option value="M">M (15%)</option>
+              <option value="Q">Q (25%)</option>
+              <option value="H">H (30%)</option>
+            </select>
+          </label>
+        </div>
+
+        {#if payloadKind === "wifi"}
+          <div class="cz-qr-fields">
+            <input class="cz-input" bind:value={wifiSsid} placeholder="Network SSID" />
+            <input class="cz-input" bind:value={wifiPass} placeholder="Password" />
+            <select class="cz-select-pill" bind:value={wifiSec}>
+              <option value="WPA">WPA/WPA2</option>
+              <option value="WEP">WEP</option>
+              <option value="nopass">Open (No Password)</option>
+            </select>
+          </div>
+        {:else if payloadKind === "vcard"}
+          <div class="cz-qr-fields">
+            <input class="cz-input" bind:value={contactName} placeholder="Full Name" />
+            <input class="cz-input" bind:value={contactPhone} placeholder="Phone" />
+            <input class="cz-input" bind:value={contactEmail} placeholder="Email" />
+          </div>
+        {:else if payloadKind === "geo"}
+          <div class="cz-qr-fields">
+            <input class="cz-input" bind:value={geoLat} placeholder="Latitude" />
+            <input class="cz-input" bind:value={geoLon} placeholder="Longitude" />
+          </div>
+        {:else}
+          <textarea class="cz-textarea" rows="3" bind:value={fieldText} placeholder="Enter text, URL, email, or code digits"></textarea>
+        {/if}
+
+        <div class="cz-qr-actions">
+          <button
+            type="button"
+            class="cz-btn cz-btn-primary cz-btn-sm cz-btn-pill"
+            disabled={isWorking}
+            onclick={handleGenerate}
+          >
+            {isWorking ? "Generating…" : "Generate Barcode"}
+          </button>
+          {#if generatedSvg}
+            <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm cz-btn-pill" onclick={downloadSvg}>
+              <MacIcon name="download" size={13} />
+              <span>Download SVG</span>
+            </button>
+          {/if}
+          {#if generatedPng}
+            <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm cz-btn-pill" onclick={downloadPng}>
+              <MacIcon name="download" size={13} />
+              <span>Download PNG</span>
+            </button>
+          {/if}
+        </div>
+      </div>
+
+      <div class="cz-card cz-qr-preview">
+        {#if generatedSvg}
+          <div class="cz-qr-svg-box">
+            <img
+              src={`data:image/svg+xml;utf8,${encodeURIComponent(generatedSvg)}`}
+              alt="Generated {format} barcode preview"
+            />
+          </div>
+        {:else}
+          <p class="cz-muted-note">Configure your payload and click Generate Barcode to render crisp vector SVG + PNG output.</p>
+        {/if}
+      </div>
+    </div>
+  {:else}
+    <FileDropzone
+      accept="image/*,.png,.jpg,.jpeg,.webp,.bmp"
+      icon="📷"
+      title="Drop an image containing QR codes or 1D/2D barcodes"
+      subtitle="Decodes locally via native BarcodeDetector or lazy ZXing WASM — camera stays disabled for privacy"
+      hasFiles={scanResults.length > 0}
+      onFiles={handleScanFiles}
+    />
+
+    {#if scanResults.length > 0}
+      <div class="cz-card cz-scan-results">
+        {#each scanResults as res}
+          <div class="cz-scan-row">
+            <div class="cz-scan-meta">
+              <span class="cz-status-pill">{res.format}</span>
+              <span class="cz-status-pill is-ok">{res.parsed.kind}</span>
+            </div>
+            <pre class="cz-scan-raw">{res.text}</pre>
+            <button
+              type="button"
+              class="cz-btn cz-btn-ghost cz-btn-sm"
+              onclick={() => {
+                void navigator.clipboard?.writeText(res.text);
+                toast("Copied decoded value", "success");
+              }}
+            >
+              Copy Payload
+            </button>
+          </div>
+        {/each}
+      </div>
+    {/if}
+  {/if}
+</div>
+
+<style>
+  .cz-qr-grid {
+    display: grid;
+    grid-template-columns: minmax(300px, 1.3fr) minmax(240px, 1fr);
+    gap: 1rem;
+    margin-top: 1rem;
+  }
+  @media (max-width: 820px) {
+    .cz-qr-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+  .cz-qr-panel,
+  .cz-qr-preview {
+    padding: 1rem 1.2rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+  }
+  .cz-qr-preview {
+    align-items: center;
+    justify-content: center;
+    min-height: 240px;
+  }
+  .cz-qr-row,
+  .cz-qr-fields {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.65rem;
+  }
+  .cz-qr-row label {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    font-size: 0.76rem;
+    color: var(--text-2);
+  }
+  .cz-input,
+  .cz-textarea {
+    width: 100%;
+    padding: 0.5rem 0.7rem;
+    border-radius: var(--r, 8px);
+    border: 1px solid var(--border);
+    background: var(--bg2);
+    color: var(--text);
+    font-size: 0.86rem;
+    font-family: inherit;
+  }
+  .cz-qr-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+  .cz-qr-svg-box {
+    max-width: 240px;
+    width: 100%;
+    background: #fff;
+    padding: 0.75rem;
+    border-radius: var(--r, 10px);
+  }
+  .cz-qr-svg-box :global(img) {
+    width: 100%;
+    height: auto;
+    display: block;
+  }
+  .cz-scan-results {
+    margin-top: 1rem;
+    padding: 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+  .cz-scan-row {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    padding-bottom: 0.75rem;
+    border-bottom: 1px solid var(--border);
+  }
+  .cz-scan-meta {
+    display: flex;
+    gap: 0.4rem;
+  }
+  .cz-scan-raw {
+    margin: 0;
+    padding: 0.55rem 0.7rem;
+    border-radius: var(--r, 8px);
+    background: var(--bg2);
+    font-family: var(--mono);
+    font-size: 0.82rem;
+    white-space: pre-wrap;
+    word-break: break-all;
+  }
+  .cz-muted-note {
+    margin: 0;
+    text-align: center;
+    font-size: 0.84rem;
+    color: var(--text-3);
+  }
+</style>

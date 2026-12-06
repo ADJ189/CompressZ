@@ -218,6 +218,16 @@ function formatLabel(format: ImageFormat): string {
       return 'WebP';
     case 'image/avif':
       return 'AVIF';
+    case 'image/jxl':
+      return 'JXL';
+    case 'image/qoi':
+      return 'QOI';
+    case 'image/tiff':
+      return 'TIFF';
+    case 'image/bmp':
+      return 'BMP';
+    case 'image/x-icon':
+      return 'ICO';
     default:
       return 'Image';
   }

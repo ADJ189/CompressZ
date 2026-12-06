@@ -115,6 +115,20 @@
       items: [
         { id: "ocr-printed", route: "compress/ocr", name: "Searchable PDF OCR", desc: "Add a selectable text layer to scanned PDFs and images (Tesseract.js)", icon: "ocr", badge: "AI" },
         { id: "ocr-handwriting", route: "compress/ocr?profile=handwriting", name: "Handwriting Recognition", desc: "TrOCR English line recognition for handwriting", icon: "studio", badge: "TrOCR" },
+        { id: "ai-vision-lab", route: "ai/images", name: "AI Vision, Doc Scan & Heal", desc: "Background removal, depth bokeh, 2x upscale, MobileSAM & spot heal", icon: "ocr", badge: "WebGPU" },
+      ],
+    },
+    {
+      title: "Image & File Utilities",
+      icon: "tools",
+      items: [
+        { id: "util-studio", route: "studio/image", name: "Image Studio Pro", desc: "GPU filters, .cube LUTs, Tone Curves, GLSL shaders, Dither & Stego", icon: "studio", badge: "WebGL2" },
+        { id: "util-layout", route: "studio/batch", name: "Collage, Stitch & Layout Lab", desc: "Collages, stitch grids, 61 social presets, code cards & duplicates", icon: "tools", badge: "61 Presets" },
+        { id: "util-color", route: "tools/color", name: "Color, Palettes & SVG Tracer", desc: "OKLCH converter, 42 palette exports, scopes, fractals & vector tracer", icon: "svg", badge: "42 Formats" },
+        { id: "util-exif", route: "image/exif", name: "EXIF & Metadata Lab", desc: "Losslessly inspect, edit JPEG EXIF, or strip GPS/camera metadata", icon: "metadata", badge: "New" },
+        { id: "util-compare", route: "tools/compare", name: "Image Compare Pro", desc: "Split, toggle, onion-skin, side-by-side & pixel diff with SSIM/PSNR", icon: "compare", badge: "Metrics" },
+        { id: "util-barcodes", route: "tools/barcodes", name: "QR & Barcode Studio", desc: "Scan offline images or generate 13 barcode formats in SVG & PNG", icon: "qr", badge: "13 Codes" },
+        { id: "util-batch", route: "tools/utilities", name: "Batch Rename, Hashes & Base64", desc: "Pattern file renamer, multi-algo checksum verifier & Data URI tool", icon: "tools", badge: "Suite" },
       ],
     },
   ];

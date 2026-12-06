@@ -236,9 +236,15 @@ const OFFICE_CONFIGS: Record<
 
 const IMAGE_ACTIONS: ActionTuple[] = [
   ["compress-image", "Compress Image", "🖼️", "Reduce file size with SSIM quality guard", "compress/images", "compress"],
+  ["studio-image", "Edit in Image Studio Pro", "🎛️", "Apply filters, .cube LUTs, shaders, dithers, masks & watermarks", "studio/image", "compress"],
+  ["layout-lab", "Collage, Stitch & Social Size", "🧩", "Build collages, stitches, social presets or scan duplicates", "studio/batch", "compress"],
+  ["color-trace", "Extract Palette / Trace SVG", "🎨", "Extract 42-format palettes, check histogram or trace to SVG", "tools/color", "compress"],
+  ["ai-vision", "AI BG Remove / Doc Scan / Heal", "🤖", "Remove background, scan document quad or spot-heal locally", "ai/images", "ai"],
+  ["exif-image", "Inspect / Strip EXIF", "🏷️", "Losslessly inspect GPS/camera tags or strip metadata", "image/exif", "compress"],
   ["images-to-pdf", "Images to PDF", "🧩", "Compile one or more images into a multi-page PDF", "compress/images-to-pdf", "compress"],
-  ["convert-image", "Convert Format", "🔁", "Convert between WebP, AVIF, PNG, JPEG", "convert?cat=image", "convert"],
+  ["convert-image", "Convert Format", "🔁", "Convert between WebP, AVIF, JXL, QOI, TIFF, BMP, ICO, PNG, JPEG", "convert?cat=image", "convert"],
   ["ocr-image", "Extract Text (OCR)", "🔍", "Extract printed text or handwriting to searchable text", "compress/ocr", "ai"],
+  ["scan-barcode", "Scan QR / Barcode", "📱", "Decode QR codes or 1D/2D barcodes from this image", "tools/barcodes", "archive"],
 ];
 
 const VIDEO_ACTIONS: ActionTuple[] = [

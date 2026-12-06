@@ -58,6 +58,8 @@ FFmpeg's own are triggered by using it as a dynamically-loaded library.
 | **onnxruntime-web** | WASM/WebGPU inference runtime used by Transformers.js; its binaries are loaded from jsDelivr | MIT | https://github.com/microsoft/onnxruntime |
 | **MobileNetV2 / ViT-Base (Xenova ONNX conversions)** | The two selectable model tiers (`Efficient`/`Powerful`) that back Smart Analyze and sort-by-predicted-label | Apache 2.0 | https://huggingface.co/Xenova |
 | **TrOCR Small Handwritten (Xenova ONNX conversion)** | Line-oriented candidate model powering client-side English handwriting recognition | Apache 2.0 | https://huggingface.co/Xenova/trocr-small-handwritten |
+| **RMBG-1.4 / Depth Anything V2 Small / Swin2SR / MobileSAM / DETR** | Optional on-demand ONNX vision models downloaded only when invoked in AI Vision Lab | Apache 2.0 (see Hugging Face model card) | https://huggingface.co/briaai/RMBG-1.4 |
+| **ImageToolbox (Feature Inspiration)** | Inspired cleanroom TypeScript / WebGL2 implementations of Studio Filters, 14 Dithers, 42 Palette Exporters, Code Cards, SVG Tracing, and Perceptual Duplicate Clustering | Apache 2.0 | https://github.com/T8RIN/ImageToolbox |
 
 ## Image decoding & encoding
 
@@ -65,7 +67,10 @@ FFmpeg's own are triggered by using it as a dynamically-loaded library.
 |---|---|---|---|
 | **heic2any** | Lazy-loaded WASM fallback for decoding HEIC/HEIF photos in browsers without native support | MIT | https://github.com/alexcorvi/heic2any |
 | **@jsquash/avif** | Lazy-loaded WebAssembly AVIF encoder fallback for browsers without native Canvas AVIF encoding | Apache 2.0 | https://github.com/jamsinclair/jSquash |
-| **@jsquash/jpeg** and **@jsquash/webp** | Lazy-loaded WebAssembly JPEG/WebP encoders used only when a browser's own canvas encoder cannot return bytes (MozJPEG and libwebp builds) | Apache 2.0 | https://github.com/jamsinclair/jSquash |
+| **@jsquash/jpeg** and **@jsquash/webp** | Lazy-loaded WebAssembly JPEG/WebP encoders (MozJPEG and libwebp builds) | Apache 2.0 | https://github.com/jamsinclair/jSquash |
+| **@jsquash/jxl** and **@jsquash/oxipng** | Lazy-loaded WebAssembly JPEG XL codec and lossless OxiPNG optimizer | Apache 2.0 / MIT | https://github.com/jamsinclair/jSquash |
+| **UTIF.js** and **UPNG.js** | Lazy-loaded TIFF and quantized/animated PNG codecs | MIT | https://github.com/photopea/UTIF.js |
+| **zxing-wasm** | Lazy-loaded WebAssembly QR & 1D/2D barcode scanner/generator | Apache 2.0 | https://github.com/sec-ant/zxing-wasm |
 
 ## Frontend Framework & UI
 
@@ -80,6 +85,7 @@ FFmpeg's own are triggered by using it as a dynamically-loaded library.
 | **@noble/hashes** | Audited pure-TypeScript Argon2id (RFC 9106), HKDF-SHA512, and SHA-256/SHA-512 primitives for CZ26 Vault key derivation and FEC verification | MIT | https://github.com/paulmillr/noble-hashes |
 | **@noble/ciphers** | Audited pure-TypeScript XChaCha20-Poly1305 authenticated encryption for CZ26 Vault | MIT | https://github.com/paulmillr/noble-ciphers |
 | **Cleanroom PAR2 & Reed-Solomon (`par2.ts`, `reedSolomon.ts`)** | Pure-TypeScript GF(2^8) embedded Vault FEC and GF(2^16) PAR2 create/verify/repair engine | Apache 2.0 | In-repo (`src/lib/`) |
+| **CompressZ Rust Imaging Core (`crates/compressz-imaging`)** | Zero-dependency Rust -> `wasm32-unknown-unknown` WASM kernels (Lanczos-3 resample, harmonic Spot-Heal inpaint, Floyd-Steinberg dither, RGB/Luma histograms, dHash64) | Apache 2.0 | In-repo (`crates/compressz-imaging/`) |
 
 ## Build & Test Tooling
 
