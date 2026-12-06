@@ -282,6 +282,150 @@ function attrAny(el: Element, name: string): string | null {
   );
 }
 
+function elementsByLocalName(root: Element | Document, name: string): Element[] {
+  return Array.from(root.getElementsByTagName("*")).filter((e) => localName(e) === name);
+}
+
+function firstElementByLocalName(root: Element | Document, name: string): Element | null {
+  const all = root.getElementsByTagName("*");
+  for (let i = 0; i < all.length; i++) {
+    if (localName(all[i]) === name) return all[i];
+  }
+  return null;
+}
+
+async function readOfficeZip(
+  fileOrBytes: File | Uint8Array,
+  ext: string,
+  onProgress?: (pct: number) => void,
+): Promise<Map<string, Uint8Array>> {
+  if (!zipSupported()) {
+    throw new Error(`Reading ${ext} needs ZIP support (CompressionStream).`);
+  }
+  onProgress?.(5);
+  const raw =
+    fileOrBytes instanceof Uint8Array
+      ? fileOrBytes
+      : new Uint8Array(await fileOrBytes.arrayBuffer());
+  return readZip(raw.buffer as ArrayBuffer, {
+    maxEntries: MAX_OFFICE_ZIP_ENTRIES,
+    maxEntryBytes: MAX_OFFICE_ENTRY_BYTES,
+    maxAggregateBytes: MAX_OFFICE_AGGREGATE_BYTES,
+  });
+}
+
+function selectFont(fonts: FontSet, bold: boolean, italic: boolean): PdfFontLike {
+  if (bold && italic) return fonts.boldItalic;
+  if (bold) return fonts.bold;
+  if (italic) return fonts.italic;
+  return fonts.regular;
+}
+
+function computeAlignedX(
+  baseX: number,
+  containerW: number,
+  leftPad: number,
+  edgePad: number,
+  align: "left" | "center" | "right" | undefined,
+  font: PdfFontLike,
+  line: string,
+  size: number,
+): number {
+  if (align !== "center" && align !== "right") {
+    return baseX + leftPad;
+  }
+  const lw = measureTextWidth(font, line, size);
+  if (align === "center") {
+    return baseX + Math.max(0, (containerW - lw) / 2);
+  }
+  return baseX + Math.max(edgePad, containerW - lw - edgePad);
+}
+
+async function savePdfBlob(
+  pdfDoc: { save: () => Promise<Uint8Array> },
+  onProgress?: (pct: number) => void,
+): Promise<Blob> {
+  const pdfBytes = await pdfDoc.save();
+  onProgress?.(100);
+  return new Blob([new Uint8Array(pdfBytes)], { type: "application/pdf" });
+}
+
+interface PdfPageDrawTarget {
+  drawRectangle: (opts: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    color?: unknown;
+    borderColor?: unknown;
+    borderWidth?: number;
+  }) => void;
+  drawText: (
+    text: string,
+    opts: {
+      x: number;
+      y: number;
+      size: number;
+      font: PdfFontLike;
+      color: unknown;
+    },
+  ) => void;
+}
+
+function drawTableCell(
+  page: PdfPageDrawTarget,
+  opts: {
+    x: number;
+    yTop: number;
+    width: number;
+    height: number;
+    lines: string[];
+    font: PdfFontLike;
+    fontSize: number;
+    lineH: number;
+    cellPad: number;
+    firstBaselineOffset?: number;
+    fillColor?: unknown;
+    borderColor: unknown;
+    borderWidth: number;
+    textColor: unknown;
+    alignRight?: boolean;
+  },
+): void {
+  page.drawRectangle({
+    x: opts.x,
+    y: opts.yTop - opts.height,
+    width: opts.width,
+    height: opts.height,
+    color: opts.fillColor,
+    borderColor: opts.borderColor,
+    borderWidth: opts.borderWidth,
+  });
+  const firstOffset = opts.firstBaselineOffset ?? opts.cellPad + opts.fontSize;
+  for (let li = 0; li < opts.lines.length; li++) {
+    const line = opts.lines[li];
+    const tx = opts.alignRight
+      ? computeAlignedX(
+          opts.x,
+          opts.width,
+          opts.cellPad,
+          opts.cellPad,
+          "right",
+          opts.font,
+          line,
+          opts.fontSize,
+        )
+      : opts.x + opts.cellPad;
+    page.drawText(line, {
+      x: tx,
+      y: opts.yTop - firstOffset - li * opts.lineH,
+      size: opts.fontSize,
+      font: opts.font,
+      color: opts.textColor,
+    });
+  }
+}
+
 // ═══════════════════════════════════════════════════════════════════════════════
 // 1. DOCX → Vector PDF
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -326,8 +470,7 @@ export function parseDocxToBlocks(entries: Map<string, Uint8Array>): {
   const stylesBytes = entries.get("word/styles.xml");
   if (stylesBytes) {
     const sDoc = parseXmlDoc(stylesBytes);
-    for (const st of Array.from(sDoc.getElementsByTagName("*"))) {
-      if (localName(st) !== "style") continue;
+    for (const st of elementsByLocalName(sDoc, "style")) {
       const id = attrAny(st, "styleId");
       if (!id) continue;
       const rPr = firstChild(st, "rPr");
@@ -347,7 +490,7 @@ export function parseDocxToBlocks(entries: Map<string, Uint8Array>): {
   let marginBottomPt = 64;
   let marginLeftPt = 64;
 
-  const body = Array.from(doc.getElementsByTagName("*")).find((e) => localName(e) === "body");
+  const body = firstElementByLocalName(doc, "body");
   if (!body) {
     return {
       pageWidthPt,
@@ -448,9 +591,7 @@ export function parseDocxToBlocks(entries: Map<string, Uint8Array>): {
             runs.push({ text: "\n", bold, italic, sizePt, color });
           }
         } else if (ln === "drawing" || ln === "pict") {
-          const blip = Array.from(rc.getElementsByTagName("*")).find(
-            (e) => localName(e) === "blip",
-          );
+          const blip = firstElementByLocalName(rc, "blip");
           const relId = blip ? (blip.getAttribute("r:embed") || blip.getAttribute("embed")) : null;
           if (relId) {
             runs.push({ text: "", bold: false, italic: false, imageRelId: relId });
@@ -475,8 +616,7 @@ export function parseDocxToBlocks(entries: Map<string, Uint8Array>): {
           const paras = childElements(tc, "p");
           const cellText = paras
             .map((p) =>
-              Array.from(p.getElementsByTagName("*"))
-                .filter((n) => localName(n) === "t")
+              elementsByLocalName(p, "t")
                 .map((n) => n.textContent ?? "")
                 .join(""),
             )
@@ -507,19 +647,7 @@ export async function convertDocxToVectorPdf(
   fileOrBytes: File | Uint8Array,
   onProgress?: (pct: number) => void,
 ): Promise<Blob> {
-  if (!zipSupported()) {
-    throw new Error("Reading .docx needs ZIP support (CompressionStream).");
-  }
-  onProgress?.(5);
-  const raw =
-    fileOrBytes instanceof Uint8Array
-      ? fileOrBytes
-      : new Uint8Array(await fileOrBytes.arrayBuffer());
-  const entries = await readZip(raw.buffer as ArrayBuffer, {
-    maxEntries: MAX_OFFICE_ZIP_ENTRIES,
-    maxEntryBytes: MAX_OFFICE_ENTRY_BYTES,
-    maxAggregateBytes: MAX_OFFICE_AGGREGATE_BYTES,
-  });
+  const entries = await readOfficeZip(fileOrBytes, ".docx", onProgress);
   onProgress?.(25);
 
   const parsed = parseDocxToBlocks(entries);
@@ -577,29 +705,21 @@ export async function convertDocxToVectorPdf(
         ensureSpace(rowH);
 
         for (let c = 0; c < cols; c++) {
-          const x = parsed.marginLeftPt + c * colW;
-          const yBottom = cursorY - rowH;
-          page.drawRectangle({
-            x,
-            y: yBottom,
+          drawTableCell(page, {
+            x: parsed.marginLeftPt + c * colW,
+            yTop: cursorY,
             width: colW,
             height: rowH,
-            color: r === 0 ? rgb(0.94, 0.96, 0.98) : undefined,
+            lines: wrappedCells[c] ?? [],
+            font: r === 0 ? fonts.bold : fonts.regular,
+            fontSize,
+            lineH,
+            cellPad,
+            fillColor: r === 0 ? rgb(0.94, 0.96, 0.98) : undefined,
             borderColor: rgb(0.78, 0.82, 0.87),
             borderWidth: 0.6,
+            textColor: rgb(0.1, 0.12, 0.16),
           });
-          const lines = wrappedCells[c] ?? [];
-          const cellFont = r === 0 ? fonts.bold : fonts.regular;
-          for (let li = 0; li < lines.length; li++) {
-            const textY = cursorY - cellPad - fontSize - li * lineH;
-            page.drawText(lines[li], {
-              x: x + cellPad,
-              y: textY,
-              size: fontSize,
-              font: cellFont,
-              color: rgb(0.1, 0.12, 0.16),
-            });
-          }
         }
         cursorY -= rowH;
       }
@@ -647,14 +767,7 @@ export async function convertDocxToVectorPdf(
       const lineH = size * 1.38;
       const isBold = isHeading || Boolean(firstStyled?.bold);
       const isItalic = Boolean(firstStyled?.italic);
-      const font =
-        isBold && isItalic
-          ? fonts.boldItalic
-          : isBold
-            ? fonts.bold
-            : isItalic
-              ? fonts.italic
-              : fonts.regular;
+      const font = selectFont(fonts, isBold, isItalic);
       const col = firstStyled?.color ?? (isHeading ? { r: 0.08, g: 0.12, b: 0.2 } : { r: 0.12, g: 0.12, b: 0.14 });
 
       const prefix = block.isBullet ? "• " : "";
@@ -664,12 +777,16 @@ export async function convertDocxToVectorPdf(
 
       for (const line of lines) {
         ensureSpace(lineH);
-        let drawX = parsed.marginLeftPt + indent;
-        if (block.align === "center" || block.align === "right") {
-          const lw = measureTextWidth(font, line, size);
-          if (block.align === "center") drawX = parsed.marginLeftPt + Math.max(0, (contentW - lw) / 2);
-          else drawX = parsed.marginLeftPt + Math.max(0, contentW - lw);
-        }
+        const drawX = computeAlignedX(
+          parsed.marginLeftPt,
+          contentW,
+          indent,
+          0,
+          block.align,
+          font,
+          line,
+          size,
+        );
         page.drawText(line, {
           x: drawX,
           y: cursorY - size,
@@ -685,9 +802,7 @@ export async function convertDocxToVectorPdf(
     onProgress?.(45 + Math.round(((i + 1) / parsed.blocks.length) * 50));
   }
 
-  const pdfBytes = await pdfDoc.save();
-  onProgress?.(100);
-  return new Blob([new Uint8Array(pdfBytes)], { type: "application/pdf" });
+  return savePdfBlob(pdfDoc, onProgress);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -732,7 +847,7 @@ export function parsePptxSlides(entries: Map<string, Uint8Array>): {
   const slidePaths: string[] = [];
   if (presBytes) {
     const presDoc = parseXmlDoc(presBytes);
-    const sldSz = Array.from(presDoc.getElementsByTagName("*")).find((e) => localName(e) === "sldSz");
+    const sldSz = firstElementByLocalName(presDoc, "sldSz");
     if (sldSz) {
       const cx = Number(sldSz.getAttribute("cx"));
       const cy = Number(sldSz.getAttribute("cy"));
@@ -740,7 +855,7 @@ export function parsePptxSlides(entries: Map<string, Uint8Array>): {
       if (Number.isFinite(cy) && cy > 0) slideHeightPt = cy / EMU_PER_PT;
     }
     const rels = parseRelationships(entries.get("ppt/_rels/presentation.xml.rels"), "ppt");
-    for (const sldId of Array.from(presDoc.getElementsByTagName("*")).filter((e) => localName(e) === "sldId")) {
+    for (const sldId of elementsByLocalName(presDoc, "sldId")) {
       const rId = attrAny(sldId, "id");
       const target = rId ? rels.get(rId) : undefined;
       if (target && entries.has(target)) slidePaths.push(target);
@@ -793,12 +908,12 @@ export function parsePptxSlides(entries: Map<string, Uint8Array>): {
     const baseName = slidePath.split("/").pop()!;
     const rels = parseRelationships(entries.get(`ppt/slides/_rels/${baseName}.rels`), "ppt/slides");
 
-    const bgEl = Array.from(doc.getElementsByTagName("*")).find((e) => localName(e) === "bg");
+    const bgEl = firstElementByLocalName(doc, "bg");
     const bgPr = bgEl ? firstChild(bgEl, "bgPr") : null;
     const bg = readSolidFill(bgPr);
 
     const shapes: PptxShape[] = [];
-    const spTree = Array.from(doc.getElementsByTagName("*")).find((e) => localName(e) === "spTree");
+    const spTree = firstElementByLocalName(doc, "spTree");
     const nodes = spTree ? childElements(spTree) : Array.from(doc.getElementsByTagName("*"));
 
     for (const node of nodes) {
@@ -864,7 +979,7 @@ export function parsePptxSlides(entries: Map<string, Uint8Array>): {
       } else if (ln === "pic") {
         const spPr = firstChild(node, "spPr");
         const box = readXfrm(spPr);
-        const blip = Array.from(node.getElementsByTagName("*")).find((e) => localName(e) === "blip");
+        const blip = firstElementByLocalName(node, "blip");
         const relId = blip ? (blip.getAttribute("r:embed") || blip.getAttribute("embed")) : null;
         if (box && relId) {
           shapes.push({
@@ -880,7 +995,7 @@ export function parsePptxSlides(entries: Map<string, Uint8Array>): {
         const xfrm = firstChild(node, "xfrm");
         const off = xfrm ? firstChild(xfrm, "off") : null;
         const ext = xfrm ? firstChild(xfrm, "ext") : null;
-        const tbl = Array.from(node.getElementsByTagName("*")).find((e) => localName(e) === "tbl");
+        const tbl = firstElementByLocalName(node, "tbl");
         if (tbl) {
           const box = {
             x: off ? Number(off.getAttribute("x") ?? 0) / EMU_PER_PT : 40,
@@ -892,8 +1007,7 @@ export function parsePptxSlides(entries: Map<string, Uint8Array>): {
           for (const tr of childElements(tbl, "tr")) {
             const row: string[] = [];
             for (const tc of childElements(tr, "tc")) {
-              const txt = Array.from(tc.getElementsByTagName("*"))
-                .filter((e) => localName(e) === "t")
+              const txt = elementsByLocalName(tc, "t")
                 .map((e) => e.textContent ?? "")
                 .join(" ")
                 .trim();
@@ -926,19 +1040,7 @@ export async function convertPptxToVectorPdf(
   fileOrBytes: File | Uint8Array,
   onProgress?: (pct: number) => void,
 ): Promise<Blob> {
-  if (!zipSupported()) {
-    throw new Error("Reading .pptx needs ZIP support (CompressionStream).");
-  }
-  onProgress?.(5);
-  const raw =
-    fileOrBytes instanceof Uint8Array
-      ? fileOrBytes
-      : new Uint8Array(await fileOrBytes.arrayBuffer());
-  const entries = await readZip(raw.buffer as ArrayBuffer, {
-    maxEntries: MAX_OFFICE_ZIP_ENTRIES,
-    maxEntryBytes: MAX_OFFICE_ENTRY_BYTES,
-    maxAggregateBytes: MAX_OFFICE_AGGREGATE_BYTES,
-  });
+  const entries = await readOfficeZip(fileOrBytes, ".pptx", onProgress);
   onProgress?.(25);
 
   const parsed = parsePptxSlides(entries);
@@ -1005,50 +1107,37 @@ export async function convertPptxToVectorPdf(
           const yTop = pdfYTop - r * rowH;
           for (let c = 0; c < cols; c++) {
             const cell = shape.tableRows[r][c] ?? "";
-            page.drawRectangle({
+            const cellFont = r === 0 ? fonts.bold : fonts.regular;
+            const lines = wrapLines(cell, cellFont, 10, colW - 8, fonts.isUnicode);
+            drawTableCell(page, {
               x: shape.xPt + c * colW,
-              y: yTop - rowH,
+              yTop,
               width: colW,
               height: rowH,
-              color: r === 0 ? rgb(0.92, 0.94, 0.97) : undefined,
+              lines: lines.slice(0, 1),
+              font: cellFont,
+              fontSize: 10,
+              lineH: 13,
+              cellPad: 4,
+              firstBaselineOffset: 13,
+              fillColor: r === 0 ? rgb(0.92, 0.94, 0.97) : undefined,
               borderColor: rgb(0.75, 0.78, 0.84),
               borderWidth: 0.6,
+              textColor: rgb(0.1, 0.12, 0.16),
             });
-            const lines = wrapLines(cell, r === 0 ? fonts.bold : fonts.regular, 10, colW - 8, fonts.isUnicode);
-            if (lines[0]) {
-              page.drawText(lines[0], {
-                x: shape.xPt + c * colW + 4,
-                y: yTop - 13,
-                size: 10,
-                font: r === 0 ? fonts.bold : fonts.regular,
-                color: rgb(0.1, 0.12, 0.16),
-              });
-            }
           }
         }
       }
 
       let curY = pdfYTop - 6;
       for (const p of shape.paragraphs) {
-        const font =
-          p.bold && p.italic
-            ? fonts.boldItalic
-            : p.bold
-              ? fonts.bold
-              : p.italic
-                ? fonts.italic
-                : fonts.regular;
+        const font = selectFont(fonts, p.bold, p.italic);
         const sz = Math.max(6, Math.min(48, p.sizePt));
         const lines = wrapLines(p.text, font, sz, Math.max(20, shape.wPt - 10), fonts.isUnicode);
         const lh = sz * 1.28;
         for (const line of lines) {
           if (curY - sz < pdfYTop - shape.hPt - 4) break;
-          let tx = shape.xPt + 5;
-          if (p.align === "center" || p.align === "right") {
-            const lw = measureTextWidth(font, line, sz);
-            if (p.align === "center") tx = shape.xPt + Math.max(0, (shape.wPt - lw) / 2);
-            else tx = shape.xPt + Math.max(0, shape.wPt - lw - 5);
-          }
+          const tx = computeAlignedX(shape.xPt, shape.wPt, 5, 5, p.align, font, line, sz);
           page.drawText(line, {
             x: tx,
             y: curY - sz,
@@ -1065,9 +1154,7 @@ export async function convertPptxToVectorPdf(
     onProgress?.(30 + Math.round(((s + 1) / parsed.slides.length) * 65));
   }
 
-  const pdfBytes = await pdfDoc.save();
-  onProgress?.(100);
-  return new Blob([new Uint8Array(pdfBytes)], { type: "application/pdf" });
+  return savePdfBlob(pdfDoc, onProgress);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -1078,19 +1165,7 @@ export async function convertXlsxToVectorPdf(
   fileOrBytes: File | Uint8Array,
   options: { title?: string; onProgress?: (pct: number) => void } = {},
 ): Promise<Blob> {
-  if (!zipSupported()) {
-    throw new Error("Reading .xlsx needs ZIP support (CompressionStream).");
-  }
-  options.onProgress?.(5);
-  const raw =
-    fileOrBytes instanceof Uint8Array
-      ? fileOrBytes
-      : new Uint8Array(await fileOrBytes.arrayBuffer());
-  const entries = await readZip(raw.buffer as ArrayBuffer, {
-    maxEntries: MAX_OFFICE_ZIP_ENTRIES,
-    maxEntryBytes: MAX_OFFICE_ENTRY_BYTES,
-    maxAggregateBytes: MAX_OFFICE_AGGREGATE_BYTES,
-  });
+  const entries = await readOfficeZip(fileOrBytes, ".xlsx", options.onProgress);
   options.onProgress?.(20);
 
   const sstBytes = entries.get("xl/sharedStrings.xml");
@@ -1104,7 +1179,7 @@ export async function convertXlsxToVectorPdf(
   const wbBytes = entries.get("xl/workbook.xml");
   if (wbBytes) {
     const wbDoc = parseXmlDoc(wbBytes);
-    for (const sEl of Array.from(wbDoc.getElementsByTagName("*")).filter((e) => localName(e) === "sheet")) {
+    for (const sEl of elementsByLocalName(wbDoc, "sheet")) {
       const state = (sEl.getAttribute("state") || "visible").toLowerCase();
       if (state === "hidden" || state === "veryhidden") continue;
       const rId = attrAny(sEl, "id");
@@ -1189,41 +1264,30 @@ export async function convertXlsxToVectorPdf(
         }
 
         for (let i = 0; i < bandCols; i++) {
-          const x = margin + i * colW;
-          const yBot = cursorY - rowH;
           const bg =
             r === 0
               ? rgb(0.92, 0.95, 0.98)
               : r % 2 === 1
                 ? rgb(0.98, 0.99, 1)
                 : rgb(1, 1, 1);
-          page.drawRectangle({
-            x,
-            y: yBot,
-            width: colW,
-            height: rowH,
-            color: bg,
-            borderColor: rgb(0.8, 0.84, 0.88),
-            borderWidth: 0.5,
-          });
-          const cellFont = r === 0 ? fonts.bold : fonts.regular;
           const rawCell = (row[colStart + i] ?? "").trim();
           const isNum = r > 0 && /^[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?%?$/.test(rawCell);
-          const lines = wrapped[i];
-          for (let li = 0; li < lines.length; li++) {
-            let tx = x + cellPad;
-            if (isNum) {
-              const lw = measureTextWidth(cellFont, lines[li], fontSize);
-              tx = Math.max(x + cellPad, x + colW - cellPad - lw);
-            }
-            page.drawText(lines[li], {
-              x: tx,
-              y: cursorY - cellPad - fontSize - li * lineH,
-              size: fontSize,
-              font: cellFont,
-              color: rgb(0.1, 0.12, 0.16),
-            });
-          }
+          drawTableCell(page, {
+            x: margin + i * colW,
+            yTop: cursorY,
+            width: colW,
+            height: rowH,
+            lines: wrapped[i],
+            font: r === 0 ? fonts.bold : fonts.regular,
+            fontSize,
+            lineH,
+            cellPad,
+            fillColor: bg,
+            borderColor: rgb(0.8, 0.84, 0.88),
+            borderWidth: 0.5,
+            textColor: rgb(0.1, 0.12, 0.16),
+            alignRight: isNum,
+          });
         }
         cursorY -= rowH;
       }
@@ -1232,14 +1296,12 @@ export async function convertXlsxToVectorPdf(
     options.onProgress?.(25 + Math.round(((sIdx + 1) / sheets.length) * 70));
   }
 
-  const bytes = await pdfDoc.save();
-  options.onProgress?.(100);
-  return new Blob([new Uint8Array(bytes)], { type: "application/pdf" });
+  return savePdfBlob(pdfDoc, options.onProgress);
 }
 
 function extractGridFromSheetDoc(doc: Document, sharedStrings: string[]): string[][] {
   const grid: string[][] = [];
-  const rows = Array.from(doc.getElementsByTagName("*")).filter((e) => localName(e) === "row");
+  const rows = elementsByLocalName(doc, "row");
   let fallbackRow = 0;
   let totalMaterialized = 0;
 
@@ -1276,8 +1338,7 @@ function extractGridFromSheetDoc(doc: Document, sharedStrings: string[]): string
         const idx = vEl ? Number.parseInt(vEl.textContent || "", 10) : -1;
         val = idx >= 0 ? (sharedStrings[idx] ?? "") : "";
       } else if (type === "inlineStr") {
-        val = Array.from(cEl.getElementsByTagName("*"))
-          .filter((e) => localName(e) === "t")
+        val = elementsByLocalName(cEl, "t")
           .map((e) => e.textContent ?? "")
           .join("");
       } else {
