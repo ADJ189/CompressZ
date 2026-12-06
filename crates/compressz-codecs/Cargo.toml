@@ -9,6 +9,7 @@ description = "Self-hosted pure-Rust PNG optimizer, quantized PNG/APNG, and TIFF
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+compressz-ffi = { path = "../compressz-ffi" }
 exoquant = "0.2.0"
 png = "0.17.16"
 tiff = "0.9.1"
