@@ -7,3 +7,6 @@ description = "Zero-dependency Rust/WASM image processing kernels for CompressZ"
 
 [lib]
 crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+compressz-ffi = { path = "../compressz-ffi" }

@@ -45,31 +45,6 @@ impl DitherAlgo {
 const CLUSTERED_DOT_4: [u16; 16] = [12, 5, 6, 13, 4, 0, 1, 7, 11, 3, 2, 8, 15, 10, 9, 14];
 
 fn bayer_value(n: usize, x: usize, y: usize) -> u16 {
-    let mut xx = x % n;
-    let mut yy = y % n;
-    let mut val = 0_u16;
-    let mut size = n;
-    let mut shift = 0_u32;
-    let mut mult = 1_u16;
-    while size > 1 {
-        let half = size >> 1;
-        let qx = usize::from(xx >= half);
-        let qy = usize::from(yy >= half);
-        let q = match (qx, qy) {
-            (0, 0) => 0_u16,
-            (1, 0) => 2,
-            (0, 1) => 3,
-            _ => 1,
-        };
-        val += q * mult;
-        let _ = shift;
-        shift += 2;
-        mult *= 4;
-        xx %= half;
-        yy %= half;
-        size = half;
-    }
-    // Reverse recursion order: compute iteratively from top bit down
     let mut res = 0_u16;
     let mut s = n >> 1;
     let mut rx = x % n;
@@ -88,8 +63,20 @@ fn bayer_value(n: usize, x: usize, y: usize) -> u16 {
         ry %= s;
         s >>= 1;
     }
-    let _ = val;
     res
+}
+
+#[inline(always)]
+fn write_dither_pixel(rgba: &mut [u8], i4: usize, r: u8, g: u8, b: u8, grayscale: bool) {
+    if grayscale {
+        rgba[i4] = r;
+        rgba[i4 + 1] = r;
+        rgba[i4 + 2] = r;
+    } else {
+        rgba[i4] = r;
+        rgba[i4 + 1] = g;
+        rgba[i4 + 2] = b;
+    }
 }
 
 #[inline]
@@ -104,97 +91,66 @@ struct Tap {
     w: f32,
 }
 
+const fn tap(dx: isize, dy: isize, w: f32) -> Tap {
+    Tap { dx, dy, w }
+}
+
+const fn grid_5x3_taps(w: [f32; 12]) -> [Tap; 12] {
+    [
+        tap(1, 0, w[0]),
+        tap(2, 0, w[1]),
+        tap(-2, 1, w[2]),
+        tap(-1, 1, w[3]),
+        tap(0, 1, w[4]),
+        tap(1, 1, w[5]),
+        tap(2, 1, w[6]),
+        tap(-2, 2, w[7]),
+        tap(-1, 2, w[8]),
+        tap(0, 2, w[9]),
+        tap(1, 2, w[10]),
+        tap(2, 2, w[11]),
+    ]
+}
+
+const JJN_TAPS: [Tap; 12] = grid_5x3_taps([7.0, 5.0, 3.0, 5.0, 7.0, 5.0, 3.0, 1.0, 3.0, 5.0, 3.0, 1.0]);
+const STUCKI_TAPS: [Tap; 12] = grid_5x3_taps([8.0, 4.0, 2.0, 4.0, 8.0, 4.0, 2.0, 1.0, 2.0, 4.0, 2.0, 1.0]);
+const ATKINSON_TAPS: [Tap; 6] = [
+    tap(1, 0, 1.0),
+    tap(2, 0, 1.0),
+    tap(-1, 1, 1.0),
+    tap(0, 1, 1.0),
+    tap(1, 1, 1.0),
+    tap(0, 2, 1.0),
+];
+const SIERRA_TAPS: [Tap; 10] = [
+    tap(1, 0, 5.0),
+    tap(2, 0, 3.0),
+    tap(-2, 1, 2.0),
+    tap(-1, 1, 4.0),
+    tap(0, 1, 5.0),
+    tap(1, 1, 4.0),
+    tap(2, 1, 2.0),
+    tap(-1, 2, 2.0),
+    tap(0, 2, 3.0),
+    tap(1, 2, 2.0),
+];
+const SIERRA_LITE_TAPS: [Tap; 3] = [tap(1, 0, 2.0), tap(-1, 1, 1.0), tap(0, 1, 1.0)];
+const FLOYD_STEINBERG_TAPS: [Tap; 4] = [
+    tap(1, 0, 7.0),
+    tap(-1, 1, 3.0),
+    tap(0, 1, 5.0),
+    tap(1, 1, 1.0),
+];
+
 fn diffusion_taps(algo: DitherAlgo) -> (f32, &'static [Tap]) {
     match algo {
-        DitherAlgo::Atkinson => (
-            8.0,
-            &[
-                Tap { dx: 1, dy: 0, w: 1.0 },
-                Tap { dx: 2, dy: 0, w: 1.0 },
-                Tap { dx: -1, dy: 1, w: 1.0 },
-                Tap { dx: 0, dy: 1, w: 1.0 },
-                Tap { dx: 1, dy: 1, w: 1.0 },
-                Tap { dx: 0, dy: 2, w: 1.0 },
-            ],
-        ),
-        DitherAlgo::JarvisJudiceNinke => (
-            48.0,
-            &[
-                Tap { dx: 1, dy: 0, w: 7.0 },
-                Tap { dx: 2, dy: 0, w: 5.0 },
-                Tap { dx: -2, dy: 1, w: 3.0 },
-                Tap { dx: -1, dy: 1, w: 5.0 },
-                Tap { dx: 0, dy: 1, w: 7.0 },
-                Tap { dx: 1, dy: 1, w: 5.0 },
-                Tap { dx: 2, dy: 1, w: 3.0 },
-                Tap { dx: -2, dy: 2, w: 1.0 },
-                Tap { dx: -1, dy: 2, w: 3.0 },
-                Tap { dx: 0, dy: 2, w: 5.0 },
-                Tap { dx: 1, dy: 2, w: 3.0 },
-                Tap { dx: 2, dy: 2, w: 1.0 },
-            ],
-        ),
-        DitherAlgo::Stucki => (
-            42.0,
-            &[
-                Tap { dx: 1, dy: 0, w: 8.0 },
-                Tap { dx: 2, dy: 0, w: 4.0 },
-                Tap { dx: -2, dy: 1, w: 2.0 },
-                Tap { dx: -1, dy: 1, w: 4.0 },
-                Tap { dx: 0, dy: 1, w: 8.0 },
-                Tap { dx: 1, dy: 1, w: 4.0 },
-                Tap { dx: 2, dy: 1, w: 2.0 },
-                Tap { dx: -2, dy: 2, w: 1.0 },
-                Tap { dx: -1, dy: 2, w: 2.0 },
-                Tap { dx: 0, dy: 2, w: 4.0 },
-                Tap { dx: 1, dy: 2, w: 2.0 },
-                Tap { dx: 2, dy: 2, w: 1.0 },
-            ],
-        ),
-        DitherAlgo::Burkes => (
-            32.0,
-            &[
-                Tap { dx: 1, dy: 0, w: 8.0 },
-                Tap { dx: 2, dy: 0, w: 4.0 },
-                Tap { dx: -2, dy: 1, w: 2.0 },
-                Tap { dx: -1, dy: 1, w: 4.0 },
-                Tap { dx: 0, dy: 1, w: 8.0 },
-                Tap { dx: 1, dy: 1, w: 4.0 },
-                Tap { dx: 2, dy: 1, w: 2.0 },
-            ],
-        ),
-        DitherAlgo::Sierra => (
-            32.0,
-            &[
-                Tap { dx: 1, dy: 0, w: 5.0 },
-                Tap { dx: 2, dy: 0, w: 3.0 },
-                Tap { dx: -2, dy: 1, w: 2.0 },
-                Tap { dx: -1, dy: 1, w: 4.0 },
-                Tap { dx: 0, dy: 1, w: 5.0 },
-                Tap { dx: 1, dy: 1, w: 4.0 },
-                Tap { dx: 2, dy: 1, w: 2.0 },
-                Tap { dx: -1, dy: 2, w: 2.0 },
-                Tap { dx: 0, dy: 2, w: 3.0 },
-                Tap { dx: 1, dy: 2, w: 2.0 },
-            ],
-        ),
-        DitherAlgo::SierraLite => (
-            4.0,
-            &[
-                Tap { dx: 1, dy: 0, w: 2.0 },
-                Tap { dx: -1, dy: 1, w: 1.0 },
-                Tap { dx: 0, dy: 1, w: 1.0 },
-            ],
-        ),
-        _ => (
-            16.0,
-            &[
-                Tap { dx: 1, dy: 0, w: 7.0 },
-                Tap { dx: -1, dy: 1, w: 3.0 },
-                Tap { dx: 0, dy: 1, w: 5.0 },
-                Tap { dx: 1, dy: 1, w: 1.0 },
-            ],
-        ),
+        DitherAlgo::Atkinson => (8.0, &ATKINSON_TAPS),
+        DitherAlgo::JarvisJudiceNinke => (48.0, &JJN_TAPS),
+        DitherAlgo::Stucki => (42.0, &STUCKI_TAPS),
+        DitherAlgo::Burkes => (32.0, &STUCKI_TAPS[..7]),
+        DitherAlgo::Sierra => (32.0, &SIERRA_TAPS),
+        DitherAlgo::SierraLite => (4.0, &SIERRA_LITE_TAPS),
+        _ => (16.0, &FLOYD_STEINBERG_TAPS),
     }
 }
 
@@ -260,18 +216,18 @@ pub fn dither_rgba_slice(
                     };
                     let i3 = (y * w + x) * 3;
                     let i4 = (y * w + x) * 4;
-                    if grayscale {
-                        let q = round_clamp_byte(quantize_channel(work[i3] + threshold * step, lv));
-                        rgba[i4] = q;
-                        rgba[i4 + 1] = q;
-                        rgba[i4 + 2] = q;
+                    let r = round_clamp_byte(quantize_channel(work[i3] + threshold * step, lv));
+                    let g = if grayscale {
+                        r
                     } else {
-                        rgba[i4] = round_clamp_byte(quantize_channel(work[i3] + threshold * step, lv));
-                        rgba[i4 + 1] =
-                            round_clamp_byte(quantize_channel(work[i3 + 1] + threshold * step, lv));
-                        rgba[i4 + 2] =
-                            round_clamp_byte(quantize_channel(work[i3 + 2] + threshold * step, lv));
-                    }
+                        round_clamp_byte(quantize_channel(work[i3 + 1] + threshold * step, lv))
+                    };
+                    let b = if grayscale {
+                        r
+                    } else {
+                        round_clamp_byte(quantize_channel(work[i3 + 2] + threshold * step, lv))
+                    };
+                    write_dither_pixel(rgba, i4, r, g, b, grayscale);
                 }
             }
             return;
@@ -323,16 +279,14 @@ pub fn dither_rgba_slice(
             }
 
             let i4 = (y * w + x) * 4;
-            if grayscale {
-                let v = clamp_byte(work[i3]);
-                rgba[i4] = v;
-                rgba[i4 + 1] = v;
-                rgba[i4 + 2] = v;
-            } else {
-                rgba[i4] = clamp_byte(work[i3]);
-                rgba[i4 + 1] = clamp_byte(work[i3 + 1]);
-                rgba[i4 + 2] = clamp_byte(work[i3 + 2]);
-            }
+            write_dither_pixel(
+                rgba,
+                i4,
+                clamp_byte(work[i3]),
+                clamp_byte(work[i3 + 1]),
+                clamp_byte(work[i3 + 2]),
+                grayscale,
+            );
         }
     }
 }
