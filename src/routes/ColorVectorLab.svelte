@@ -11,7 +11,7 @@
     extractPaletteRgba,
     PALETTE_FORMATS,
     exportPalette,
-    computeImageScopes,
+    computeImageScopesAsync,
     renderProceduralRgba,
     type HarmonyMode,
     type PaletteEntry,
@@ -90,7 +90,7 @@
         const rgba = ctx.getImageData(0, 0, w, h).data;
 
         palette = extractPaletteRgba(rgba, swatchCount);
-        const scopes = computeImageScopes(rgba);
+        const scopes = await computeImageScopesAsync(rgba);
         lumaMean = scopes.meanLuma;
         // Bucket 256 bins into 32 bars for clean scope chart
         const bars = new Array<number>(32).fill(0);

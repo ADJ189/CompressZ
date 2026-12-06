@@ -8,7 +8,7 @@
   import {
     AI_VISION_MODELS,
     detectDocumentQuad,
-    inpaintMaskRgba,
+    inpaintMaskRgbaAsync,
     applyDepthBokehRgba,
     runBackgroundRemoval,
     runDepthEstimation,
@@ -129,7 +129,7 @@
     }
   }
 
-  function runSpotHealCircle() {
+  async function runSpotHealCircle() {
     if (!baseRgba) return;
     const cx = Math.round((healCenterX / 100) * (srcW - 1));
     const cy = Math.round((healCenterY / 100) * (srcH - 1));
@@ -140,7 +140,7 @@
         if ((x - cx) ** 2 + (y - cy) ** 2 <= r * r) mask[y * srcW + x] = 1;
       }
     }
-    const healed = inpaintMaskRgba(baseRgba, mask, srcW, srcH, 24);
+    const healed = await inpaintMaskRgbaAsync(baseRgba, mask, srcW, srcH, 24);
     baseRgba = healed;
     void renderRgbaOut(healed, srcW, srcH);
     statusMsg = `Spot-healed region at (${cx}, ${cy}) radius ${r}px (0 MB Poisson fill).`;

@@ -12,7 +12,7 @@
     type FilterStep,
   } from "../lib/filters/filterCatalog";
   import { ShaderPipeline, SHADER_PRESETS } from "../lib/filters/shaderPipeline";
-  import { applyDitherRgba, rgbaToAscii, type DitherAlgorithm } from "../lib/filters/ditherAscii";
+  import { applyDitherRgbaAsync, rgbaToAscii, type DitherAlgorithm } from "../lib/filters/ditherAscii";
   import {
     SHAPE_MASKS,
     getShapeMaskPath,
@@ -206,7 +206,7 @@
 
   async function applyDitherPass() {
     if (!baseRgba) return;
-    const out = applyDitherRgba(baseRgba, srcWidth, srcHeight, {
+    const out = await applyDitherRgbaAsync(baseRgba, srcWidth, srcHeight, {
       algorithm: ditherAlgo,
       levels: ditherLevels,
       grayscale: ditherGray,

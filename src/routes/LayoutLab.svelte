@@ -13,7 +13,7 @@
     type CodeLanguage,
     type StitchDirection,
   } from "../lib/layout/collageStitch";
-  import { computeDHash64, clusterDuplicates, type DuplicateCandidate, type DuplicateCluster } from "../lib/duplicateFinder";
+  import { computeDHash64Async, clusterDuplicates, type DuplicateCandidate, type DuplicateCluster } from "../lib/duplicateFinder";
   import { computeHashes } from "../lib/hashTools";
   import { formatBytes } from "../lib/types";
   import { navigate } from "../router";
@@ -193,6 +193,7 @@
             const ctx = get2D(c, "images");
             ctx.drawImage(bmp, 0, 0, 64, 64);
             const rgba = ctx.getImageData(0, 0, 64, 64).data;
+            const dhash64 = await computeDHash64Async(rgba, 64, 64);
             candidates.push({
               id: `${i}-${f.name}`,
               name: f.name,
@@ -200,7 +201,7 @@
               width: bmp.width,
               height: bmp.height,
               sha256: sha,
-              dhash64: computeDHash64(rgba, 64, 64),
+              dhash64,
             });
           } finally {
             c.width = 0;
