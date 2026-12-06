@@ -8,7 +8,22 @@ close to ready) with a trailing counter, e.g. `1.12.0-b1`, `1.12.0-b2`.
 The suffix is dropped on the release that ships it (`1.12.0`).
 
 
-## [Unreleased]
+## [1.16.0] - 2026-12-06
+
+### Office → Vector PDF Engine, ABI Hardening & Security Fixes
+
+- **Self-Hosted Rust/Typst Office WASM (`crates/compressz-office`, `officeWasm.ts`, `officeWorker.ts`)**:
+  - Replaced the unbacked LibreOffice WASM path with self-hosted `compressz-office` (`office2pdf` + Typst) compiled to `/wasm/compressz_office.wasm.gz` (SHA-256 verified via `verifiedWasm.ts`, served with `Cache-Control: no-cache` outside immutable rules).
+  - Framed `cz_office_to_pdf` status `0` output to preserve `res.warnings` separately alongside PDF bytes and surface them in `Convert.svelte` notices; restricted `officeWasm.ts` main-thread retries strictly to worker startup/transport failures (`WorkerUnavailableError`).
+  - Staged and validated WASM build outputs (`<= 64 MiB` raw, `< 24 MiB` gzipped) before writing `public/wasm/*` or `wasmChecksums.ts` (`scripts/build-wasm.mjs`), and updated `scripts/strip-oversized-assets.mjs` to fail on oversized required WASM bundles while pruning only disposable `dist/assets/ort-wasm*` files.
+- **Cleanroom Vector OOXML PDF Engine (`src/lib/conversions/vectorOfficePdf.ts`)**:
+  - Replaced `DOMParser` with a headless-safe zero-dependency XML DOM-lite parser supporting Node, Deno, Web Workers, and browsers.
+  - Fixed `parseRelationships()` baseDir double-prefixing, `w:hyperlink` run extraction in DOCX paragraphs, `r:id` resolution & all-or-fallback slide ordering in PPTX, recursive `grpSp` group transforms, PPTX table row height multi-line fitting with omission warnings, DOCX/XLSX tall table row pagination across pages, sparse XLSX draw-area bounds (`MAX_WORKSHEET_CELLS`), `wrapLines()` newline preservation + character-level long-word splitting, concurrent `fetchNotoSansBytes()` promise caching with retry, and glyph coverage reporting (`vector-font-unsupported-glyphs`).
+- **Security, CI & Quality Fixes**:
+  - Updated `package.json` overrides (`"chrome-launcher": "^1.2.3"`) to eliminate transitive `rimraf@3.0.2` / `glob@7.2.3` (**GHSA-c6wh-w8c3-cv3g** / **CVE-2026-144291**, `npm audit` 0 vulnerabilities) with regression test `tests/globIgnore.test.ts`.
+  - Replaced hardcoded test literals in `crates/compressz-crypto/src/lib.rs` with runtime-generated ephemeral test bytes and invalid-input coverage.
+  - Resolved SonarCloud findings in `officeWorker.ts`, `vectorOfficePdf.ts`, and `.github/workflows/ci.yml` (`dtolnay/rust-toolchain` pinned to full commit SHA).
+
 
 ### Rust WASM Imaging Core & WebGL2 3D LUT Acceleration
 - **Zero-Dependency Rust -> WASM Imaging Core (`crates/compressz-imaging/`, `public/wasm/compressz_imaging.wasm`, `src/lib/wasm/imagingWasm.ts`)**:
@@ -31,21 +46,6 @@ The suffix is dropped on the release that ships it (`1.12.0`).
 - **Phase 4 — AI Vision, Document Scan & Spot-Heal Lab (`aiVision.ts`, `AiVisionLab.svelte`)**:
   - Added `/ai/images` with instant 0 MB Sobel Document Auto-Perspective Scan and inward Poisson Spot-Heal Inpainting alongside opt-in WebGPU -> ONNX WASM pipelines (`briaai/RMBG-1.4` background removal, `depth-anything-v2-small` depth bokeh, `swin2SR` 2x super-resolution, `slimsam-77-uniform` point segmentation, and `detr-resnet-50` privacy mosaic redaction) with explicit MB disclosures and `transformers-cache` management.
 
-## [1.16.0] - 2026-12-06
-
-### Office → Vector PDF Engine, ABI Hardening & Security Fixes
-
-- **Self-Hosted Rust/Typst Office WASM (`crates/compressz-office`, `officeWasm.ts`, `officeWorker.ts`)**:
-  - Replaced the unbacked LibreOffice WASM path with self-hosted `compressz-office` (`office2pdf` + Typst) compiled to `/wasm/compressz_office.wasm.gz` (SHA-256 verified via `verifiedWasm.ts`, served with `Cache-Control: no-cache` outside immutable rules).
-  - Framed `cz_office_to_pdf` status `0` output to preserve `res.warnings` separately alongside PDF bytes and surface them in `Convert.svelte` notices; restricted `officeWasm.ts` main-thread retries strictly to worker startup/transport failures (`WorkerUnavailableError`).
-  - Staged and validated WASM build outputs (`<= 64 MiB` raw, `< 24 MiB` gzipped) before writing `public/wasm/*` or `wasmChecksums.ts` (`scripts/build-wasm.mjs`), and updated `scripts/strip-oversized-assets.mjs` to fail on oversized required WASM bundles while pruning only disposable `dist/assets/ort-wasm*` files.
-- **Cleanroom Vector OOXML PDF Engine (`src/lib/conversions/vectorOfficePdf.ts`)**:
-  - Replaced `DOMParser` with a headless-safe zero-dependency XML DOM-lite parser supporting Node, Deno, Web Workers, and browsers.
-  - Fixed `parseRelationships()` baseDir double-prefixing, `w:hyperlink` run extraction in DOCX paragraphs, `r:id` resolution & all-or-fallback slide ordering in PPTX, recursive `grpSp` group transforms, PPTX table row height multi-line fitting with omission warnings, DOCX/XLSX tall table row pagination across pages, sparse XLSX draw-area bounds (`MAX_WORKSHEET_CELLS`), `wrapLines()` newline preservation + character-level long-word splitting, concurrent `fetchNotoSansBytes()` promise caching with retry, and glyph coverage reporting (`vector-font-unsupported-glyphs`).
-- **Security, CI & Quality Fixes**:
-  - Updated `package.json` overrides (`"chrome-launcher": "^1.2.3"`) to eliminate transitive `rimraf@3.0.2` / `glob@7.2.3` (**GHSA-c6wh-w8c3-cv3g** / **CVE-2026-144291**, `npm audit` 0 vulnerabilities) with regression test `tests/globIgnore.test.ts`.
-  - Replaced hardcoded test literals in `crates/compressz-crypto/src/lib.rs` with runtime-generated ephemeral test bytes and invalid-input coverage.
-  - Resolved SonarCloud findings in `officeWorker.ts`, `vectorOfficePdf.ts`, and `.github/workflows/ci.yml` (`dtolnay/rust-toolchain` pinned to full commit SHA).
 
 ## [1.15.9] - 2026-12-04
 
