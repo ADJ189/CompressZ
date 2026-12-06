@@ -1,4 +1,11 @@
-import { applyFilterChainRgba, type FilterChainOptions, type FilterKind } from "./filterCatalog.ts";
+import {
+  applyFilterChainRgba,
+  evaluateCurveLut,
+  type CubeLut,
+  type FilterChainOptions,
+  type FilterKind,
+  type ToneCurves,
+} from "./filterCatalog.ts";
 import { hasWebGL2 } from "../gpu.ts";
 
 export interface CustomShaderSpec {
@@ -89,6 +96,39 @@ void main() {
   gl_Position = vec4(a_pos, 0.0, 1.0);
 }`;
 
+const CURVE_LUT_GRADE_SHADER = `#version 300 es
+precision highp float;
+precision highp sampler3D;
+uniform sampler2D u_tex;
+uniform sampler2D u_curveTex;
+uniform sampler3D u_lutTex;
+uniform int u_hasCurve;
+uniform int u_hasLut;
+uniform float u_lutSize;
+uniform float u_lutStrength;
+in vec2 v_uv;
+out vec4 fragColor;
+
+void main() {
+  vec4 c = texture(u_tex, v_uv);
+  vec3 rgb = clamp(c.rgb, 0.0, 1.0);
+  if (u_hasCurve == 1) {
+    rgb = vec3(
+      texture(u_curveTex, vec2(rgb.r, 0.5)).r,
+      texture(u_curveTex, vec2(rgb.g, 0.5)).g,
+      texture(u_curveTex, vec2(rgb.b, 0.5)).b
+    );
+  }
+  if (u_hasLut == 1 && u_lutSize > 1.0) {
+    float scale = (u_lutSize - 1.0) / u_lutSize;
+    float offset = 0.5 / u_lutSize;
+    vec3 coord = rgb * scale + offset;
+    vec3 graded = texture(u_lutTex, coord).rgb;
+    rgb = mix(rgb, graded, clamp(u_lutStrength, 0.0, 1.0));
+  }
+  fragColor = vec4(clamp(rgb, 0.0, 1.0), c.a);
+}`;
+
 const FRAG_FILTER_SUPPORTED = new Set<FilterKind>([
   "brightness",
   "contrast",
@@ -135,9 +175,30 @@ function filterToGlslBody(kind: FilterKind): string {
   }
 }
 
+function buildCurveRgbaBytes(curves?: ToneCurves): Uint8Array | null {
+  if (!curves) return null;
+  const mLut = curves.master ? evaluateCurveLut(curves.master) : null;
+  const rLut = curves.red ? evaluateCurveLut(curves.red) : null;
+  const gLut = curves.green ? evaluateCurveLut(curves.green) : null;
+  const bLut = curves.blue ? evaluateCurveLut(curves.blue) : null;
+  if (!mLut && !rLut && !gLut && !bLut) return null;
+
+  const rgba = new Uint8Array(256 * 4);
+  for (let i = 0; i < 256; i++) {
+    const r = rLut ? rLut[i] : i;
+    const g = gLut ? gLut[i] : i;
+    const b = bLut ? bLut[i] : i;
+    rgba[i * 4] = mLut ? mLut[r] : r;
+    rgba[i * 4 + 1] = mLut ? mLut[g] : g;
+    rgba[i * 4 + 2] = mLut ? mLut[b] : b;
+    rgba[i * 4 + 3] = 255;
+  }
+  return rgba;
+}
+
 /**
- * Single-context WebGL2 ping-pong FBO pipeline for live studio previews and shader passes.
- * Falls back transparently to CPU reference processing when WebGL2 is unavailable.
+ * Single-context WebGL2 ping-pong FBO pipeline with hardware `sampler3D` .cube LUT
+ * and 1D Tone Curve texture grading, falling back to CPU when WebGL2 is unavailable.
  */
 export class ShaderPipeline {
   private canvas: HTMLCanvasElement | null = null;
@@ -148,6 +209,9 @@ export class ShaderPipeline {
   private fbos: [WebGLFramebuffer | null, WebGLFramebuffer | null] = [null, null];
   private fboTex: [WebGLTexture | null, WebGLTexture | null] = [null, null];
   private srcTex: WebGLTexture | null = null;
+  private curveTex: WebGLTexture | null = null;
+  private lutTex: WebGLTexture | null = null;
+  private lastLutRef: CubeLut | null = null;
   private texW = 0;
   private texH = 0;
 
@@ -181,10 +245,27 @@ export class ShaderPipeline {
     gl.bindBuffer(gl.ARRAY_BUFFER, buf);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
 
+    const curveTex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, curveTex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+    const lutTex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_3D, lutTex);
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_R, gl.CLAMP_TO_EDGE);
+
     this.canvas = canvas;
     this.gl = gl;
     this.vs = vs;
     this.quadBuf = buf;
+    this.curveTex = curveTex;
+    this.lutTex = lutTex;
     return gl;
   }
 
@@ -263,9 +344,27 @@ export class ShaderPipeline {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
 
+  private uploadCubeLut3D(gl: WebGL2RenderingContext, lut: CubeLut): void {
+    if (this.lastLutRef === lut) return;
+    const s = lut.size;
+    const count = s * s * s;
+    const bytes = new Uint8Array(count * 4);
+    for (let i = 0; i < count; i++) {
+      const t = i * 3;
+      const o = i * 4;
+      bytes[o] = Math.max(0, Math.min(255, Math.round(lut.table[t] * 255)));
+      bytes[o + 1] = Math.max(0, Math.min(255, Math.round(lut.table[t + 1] * 255)));
+      bytes[o + 2] = Math.max(0, Math.min(255, Math.round(lut.table[t + 2] * 255)));
+      bytes[o + 3] = 255;
+    }
+    gl.bindTexture(gl.TEXTURE_3D, this.lutTex);
+    gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGBA, s, s, s, 0, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
+    this.lastLutRef = lut;
+  }
+
   /**
-   * Process an RGBA buffer through filters, curves, LUT, and optional custom GLSL fragment shader.
-   * Returns both the processed pixel buffer and whether WebGL2 accelerated at least one pass.
+   * Process an RGBA buffer through filters, ToneCurves (GPU 256x1 LUT), .cube LUT (GPU 3D texture),
+   * and optional custom GLSL fragment shader.
    */
   processRgba(
     src: Uint8ClampedArray,
@@ -276,28 +375,48 @@ export class ShaderPipeline {
   ): { rgba: Uint8ClampedArray; usedWebGL2: boolean; shaderError?: string } {
     const activeFilters = (options.filters ?? []).filter((f) => f.enabled !== false);
     const hasCustom = Boolean(customShader?.fragmentSource?.trim());
-    const allGpuFilters = activeFilters.every((f) => FRAG_FILTER_SUPPORTED.has(f.kind)) && !options.curves && !options.cubeLut;
+    const curveBytes = buildCurveRgbaBytes(options.curves);
+    const hasGrade = Boolean(curveBytes || options.cubeLut);
+    const allGpuFilters = activeFilters.every((f) => FRAG_FILTER_SUPPORTED.has(f.kind));
 
     const gl = this.ensureContext();
-    if (!gl || (!hasCustom && (!allGpuFilters || activeFilters.length === 0))) {
+    if (!gl || (!hasCustom && !hasGrade && (!allGpuFilters || activeFilters.length === 0))) {
       const cpu = applyFilterChainRgba(src, width, height, options);
       return { rgba: cpu, usedWebGL2: false };
     }
 
-    // If mixed CPU filters/curves/LUT exist alongside a custom shader, run CPU chain first then GLSL pass
+    // If non-GPU filters (e.g. blur/edge/halftone) exist, run CPU filters only before GPU curve/LUT/shader passes
     const baseInput = allGpuFilters
       ? src
-      : applyFilterChainRgba(src, width, height, options);
+      : applyFilterChainRgba(src, width, height, { filters: activeFilters });
 
     this.ensureTargets(gl, width, height);
     const w = this.texW;
     const h = this.texH;
     gl.viewport(0, 0, w, h);
+    gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.srcTex);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 1);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(baseInput.buffer, baseInput.byteOffset, w * h * 4));
+    gl.texImage2D(
+      gl.TEXTURE_2D,
+      0,
+      gl.RGBA,
+      w,
+      h,
+      0,
+      gl.RGBA,
+      gl.UNSIGNED_BYTE,
+      new Uint8Array(baseInput.buffer, baseInput.byteOffset, w * h * 4),
+    );
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 0);
 
-    const passes: Array<{ fragmentSource: string; intensity: number; time: number }> = [];
+    interface GpuPass {
+      fragmentSource: string;
+      intensity: number;
+      time: number;
+      isGrade?: boolean;
+    }
+    const passes: GpuPass[] = [];
     if (allGpuFilters) {
       for (const f of activeFilters) {
         const body = filterToGlslBody(f.kind);
@@ -318,6 +437,15 @@ void main() {
       }
     }
 
+    if (hasGrade) {
+      passes.push({
+        fragmentSource: CURVE_LUT_GRADE_SHADER,
+        intensity: options.lutStrength ?? 1,
+        time: 0,
+        isGrade: true,
+      });
+    }
+
     if (hasCustom && customShader) {
       const res = this.compileShader(customShader.fragmentSource);
       if (!res.ok) {
@@ -328,6 +456,20 @@ void main() {
         intensity: customShader.intensity ?? 1,
         time: customShader.time ?? 0,
       });
+    }
+
+    if (passes.length === 0) {
+      return { rgba: new Uint8ClampedArray(baseInput), usedWebGL2: false };
+    }
+
+    if (curveBytes) {
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, this.curveTex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, curveBytes);
+    }
+    if (options.cubeLut) {
+      gl.activeTexture(gl.TEXTURE2);
+      this.uploadCubeLut3D(gl, options.cubeLut);
     }
 
     let readTex = this.srcTex;
@@ -345,9 +487,23 @@ void main() {
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, readTex);
       gl.uniform1i(gl.getUniformLocation(prog, "u_tex"), 0);
-      gl.uniform2f(gl.getUniformLocation(prog, "u_resolution"), w, h);
-      gl.uniform1f(gl.getUniformLocation(prog, "u_intensity"), pass.intensity);
-      gl.uniform1f(gl.getUniformLocation(prog, "u_time"), pass.time);
+
+      if (pass.isGrade) {
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, this.curveTex);
+        gl.uniform1i(gl.getUniformLocation(prog, "u_curveTex"), 1);
+        gl.activeTexture(gl.TEXTURE2);
+        gl.bindTexture(gl.TEXTURE_3D, this.lutTex);
+        gl.uniform1i(gl.getUniformLocation(prog, "u_lutTex"), 2);
+        gl.uniform1i(gl.getUniformLocation(prog, "u_hasCurve"), curveBytes ? 1 : 0);
+        gl.uniform1i(gl.getUniformLocation(prog, "u_hasLut"), options.cubeLut ? 1 : 0);
+        gl.uniform1f(gl.getUniformLocation(prog, "u_lutSize"), options.cubeLut?.size ?? 0);
+        gl.uniform1f(gl.getUniformLocation(prog, "u_lutStrength"), options.lutStrength ?? 1);
+      } else {
+        gl.uniform2f(gl.getUniformLocation(prog, "u_resolution"), w, h);
+        gl.uniform1f(gl.getUniformLocation(prog, "u_intensity"), pass.intensity);
+        gl.uniform1f(gl.getUniformLocation(prog, "u_time"), pass.time);
+      }
 
       const loc = gl.getAttribLocation(prog, "a_pos");
       gl.bindBuffer(gl.ARRAY_BUFFER, this.quadBuf);
@@ -363,7 +519,6 @@ void main() {
 
     const outBytes = new Uint8Array(w * h * 4);
     gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, outBytes);
-    // Flip Y back to top-down row order
     const flipped = new Uint8ClampedArray(w * h * 4);
     const rowBytes = w * 4;
     for (let y = 0; y < h; y++) {
@@ -380,6 +535,8 @@ void main() {
     if (this.vs) gl.deleteShader(this.vs);
     if (this.quadBuf) gl.deleteBuffer(this.quadBuf);
     if (this.srcTex) gl.deleteTexture(this.srcTex);
+    if (this.curveTex) gl.deleteTexture(this.curveTex);
+    if (this.lutTex) gl.deleteTexture(this.lutTex);
     for (let i = 0; i < 2; i++) {
       if (this.fboTex[i]) gl.deleteTexture(this.fboTex[i]);
       if (this.fbos[i]) gl.deleteFramebuffer(this.fbos[i]);
