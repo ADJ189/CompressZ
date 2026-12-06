@@ -7,6 +7,7 @@ import {
   type ToneCurves,
 } from "./filterCatalog.ts";
 import { hasWebGL2 } from "../gpu.ts";
+import { getImagingWasm } from "../wasm/imagingWasm.ts";
 
 export interface CustomShaderSpec {
   fragmentSource: string;
@@ -380,6 +381,7 @@ export class ShaderPipeline {
     const allGpuFilters = activeFilters.every((f) => FRAG_FILTER_SUPPORTED.has(f.kind));
 
     const gl = this.ensureContext();
+    void getImagingWasm();
     if (!gl || (!hasCustom && !hasGrade && (!allGpuFilters || activeFilters.length === 0))) {
       const cpu = applyFilterChainRgba(src, width, height, options);
       return { rgba: cpu, usedWebGL2: false };

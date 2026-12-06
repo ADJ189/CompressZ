@@ -1,3 +1,11 @@
+import {
+  applyCubeLutWasmSync,
+  blurRgbaWasmSync,
+  edgeEmbossRgbaWasmSync,
+  getImagingWasm,
+  kuwaharaRgbaWasmSync,
+} from "../wasm/imagingWasm.ts";
+
 export interface CubeLut {
   title: string;
   size: number;
@@ -223,6 +231,15 @@ export function applyCubeLutRgba(
   lut: CubeLut,
   strength = 1,
 ): Uint8ClampedArray {
+  const wasmOut = applyCubeLutWasmSync(
+    src,
+    lut.table,
+    lut.size,
+    lut.domainMin,
+    lut.domainMax,
+    strength,
+  );
+  if (wasmOut) return wasmOut;
   const out = new Uint8ClampedArray(src.length);
   const s = lut.size;
   const maxIdx = s - 1;
@@ -427,6 +444,8 @@ function hslToRgb(h: number, s: number, l: number): [number, number, number] {
 }
 
 function separablyBlur(src: Uint8ClampedArray, w: number, h: number, radius: number, gaussian: boolean): Uint8ClampedArray {
+  const wasmOut = blurRgbaWasmSync(src, w, h, radius, gaussian);
+  if (wasmOut) return wasmOut;
   const r = Math.max(1, Math.min(24, Math.round(radius)));
   const kSize = r * 2 + 1;
   const kernel = new Float32Array(kSize);
@@ -639,6 +658,9 @@ function applySingleFilterCpu(
     case "sobelEdge":
     case "laplacianEdge":
     case "emboss": {
+      const mode = step.kind === "sobelEdge" ? 0 : step.kind === "laplacianEdge" ? 1 : 2;
+      const wasmOut = edgeEmbossRgbaWasmSync(src, w, h, mode, intensity);
+      if (wasmOut) return wasmOut;
       const luma = new Float32Array(pixelCount);
       for (let i = 0; i < pixelCount; i++) {
         const j = i * 4;
@@ -676,6 +698,8 @@ function applySingleFilterCpu(
     case "oilPaint": {
       const r = Math.max(1, Math.min(4, Math.round(intensity)));
       const levels = step.kind === "oilPaint" ? 12 : 0;
+      const wasmOut = kuwaharaRgbaWasmSync(src, w, h, r, levels);
+      if (wasmOut) return wasmOut;
       for (let y = 0; y < h; y++) {
         for (let x = 0; x < w; x++) {
           let bestVar = Infinity;
@@ -1010,4 +1034,15 @@ export function applyFilterChainRgba(
     current = applyCubeLutRgba(current, opts.cubeLut, opts.lutStrength ?? 1);
   }
   return current;
+}
+
+/** Async wrapper that ensures Rust/WASM imaging kernels are loaded before running `applyFilterChainRgba`. */
+export async function applyFilterChainRgbaAsync(
+  src: Uint8ClampedArray,
+  width: number,
+  height: number,
+  opts: FilterChainOptions,
+): Promise<Uint8ClampedArray> {
+  await getImagingWasm();
+  return applyFilterChainRgba(src, width, height, opts);
 }

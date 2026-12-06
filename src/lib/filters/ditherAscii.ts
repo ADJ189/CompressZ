@@ -1,4 +1,4 @@
-import { ditherFloydSteinbergWasm } from "../wasm/imagingWasm.ts";
+import { ditherRgbaWasm } from "../wasm/imagingWasm.ts";
 
 export type DitherAlgorithm =
   | "bayer-2x2"
@@ -254,23 +254,23 @@ export function applyDitherRgba(
   return out;
 }
 
-/** Async entry point using Rust WASM acceleration for serpentine Floyd-Steinberg when available. */
+/** Async entry point using Rust WASM acceleration across all 14 dither algorithms when available. */
 export async function applyDitherRgbaAsync(
   src: Uint8ClampedArray,
   width: number,
   height: number,
   options: DitherOptions,
 ): Promise<Uint8ClampedArray> {
-  if (options.algorithm === "floyd-steinberg" && options.serpentine !== false) {
-    const wasmOut = await ditherFloydSteinbergWasm(
-      src,
-      width,
-      height,
-      options.levels ?? 2,
-      Boolean(options.grayscale),
-    );
-    if (wasmOut) return wasmOut;
-  }
+  const wasmOut = await ditherRgbaWasm(
+    src,
+    width,
+    height,
+    options.algorithm,
+    options.levels ?? 2,
+    Boolean(options.grayscale),
+    options.serpentine !== false,
+  );
+  if (wasmOut) return wasmOut;
   return applyDitherRgba(src, width, height, options);
 }
 
