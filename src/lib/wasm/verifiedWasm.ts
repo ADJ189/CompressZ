@@ -8,7 +8,7 @@
  */
 import { sha256 } from "@noble/hashes/sha2.js";
 import { supportsWasmSimd } from "../browserProfile";
-import { WASM_SHA256, type TrustedWasmUrl } from "./wasmChecksums";
+import { WASM_RAW_SHA256, WASM_SHA256, type TrustedWasmUrl } from "./wasmChecksums";
 
 const DEFAULT_MAX_SELF_HOSTED_WASM_BYTES = 4 * 1024 * 1024;
 const TRUSTED_WASM_DIGESTS = new Set<string>(Object.values(WASM_SHA256));
@@ -134,16 +134,31 @@ export async function fetchAndInstantiateTrusted<T extends { cz_alloc: unknown; 
     if (!resp.ok) return null;
     const raw = new Uint8Array(await resp.arrayBuffer());
     if (options.gzip || url.endsWith(".gz")) {
-      const actualHex = bytesToHex(sha256(raw));
-      if (actualHex !== expectedSha256) return null;
-      const decompressed = await gunzipBytes(raw);
-      return await instantiateVerifiedWasm<T>(
-        decompressed as Uint8Array<ArrayBuffer>,
-        {
-          ...options,
-          allowUnlistedDigest: true,
-        },
-      );
+      const expectedRawSha = WASM_RAW_SHA256[url];
+      // Static hosts/proxies (including Vite preview's sirv) may serve `.wasm.gz`
+      // with `Content-Encoding: gzip`, causing `fetch()` to return already-decompressed
+      // WASM bytes (`0x00 0x61 0x73 0x6d`). Verify whichever representation arrived.
+      const isGzipStream = raw.byteLength >= 2 && raw[0] === 0x1f && raw[1] === 0x8b;
+      if (isGzipStream) {
+        const actualHex = bytesToHex(sha256(raw));
+        if (actualHex !== expectedSha256) return null;
+        const decompressed = await gunzipBytes(raw);
+        if (expectedRawSha && bytesToHex(sha256(decompressed)) !== expectedRawSha) {
+          return null;
+        }
+        return await instantiateVerifiedWasm<T>(
+          decompressed as Uint8Array<ArrayBuffer>,
+          {
+            ...options,
+            allowUnlistedDigest: true,
+          },
+        );
+      }
+      if (!expectedRawSha) return null;
+      return await instantiateVerifiedWasm<T>(raw, {
+        ...options,
+        expectedSha256: expectedRawSha,
+      });
     }
     return await instantiateVerifiedWasm<T>(raw, {
       ...options,
