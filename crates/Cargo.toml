@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+  "compressz-ffi",
   "compressz-imaging",
   "compressz-core",
   "compressz-crypto",

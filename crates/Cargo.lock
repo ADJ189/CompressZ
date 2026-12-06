@@ -60,6 +60,7 @@ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 name = "compressz-codecs"
 version = "0.1.0"
 dependencies = [
+ "compressz-ffi",
  "exoquant",
  "png",
  "tiff",
@@ -68,17 +69,28 @@ dependencies = [
 [[package]]
 name = "compressz-core"
 version = "0.1.0"
+dependencies = [
+ "compressz-ffi",
+]
 
 [[package]]
 name = "compressz-crypto"
 version = "0.1.0"
 dependencies = [
  "argon2",
+ "compressz-ffi",
 ]
+
+[[package]]
+name = "compressz-ffi"
+version = "0.1.0"
 
 [[package]]
 name = "compressz-imaging"
 version = "0.2.0"
+dependencies = [
+ "compressz-ffi",
+]
 
 [[package]]
 name = "cpufeatures"
