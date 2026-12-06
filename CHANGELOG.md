@@ -8,6 +8,22 @@ close to ready) with a trailing counter, e.g. `1.12.0-b1`, `1.12.0-b2`.
 The suffix is dropped on the release that ships it (`1.12.0`).
 
 
+## [Unreleased]
+
+### ImageToolbox Phase 1–4 Full Suite Integration
+- **Phase 1 — Formats, EXIF, Compare, Barcodes & Utilities (`types.ts`, `codecs/`, `exif.ts`, `imageCompare.ts`, `barcodes.ts`, `batchRename.ts`, `hashTools.ts`, `base64Tools.ts`)**:
+  - Added pure-TypeScript zero-dependency encoders/decoders for **QOI** (`image/qoi`), **BMP** (`image/bmp`), and multi-resolution PNG-in-**ICO** (`image/x-icon`).
+  - Added lazy worker/module CDN loaders for **JPEG XL** (`@jsquash/jxl`), **OxiPNG** (`@jsquash/oxipng`), **MozJPEG** (`@jsquash/jpeg`), **TIFF** (`utif`), and **Palette PNG / APNG** (`upng-js`) with `EngineWarning` fallback notices.
+  - Added separable multi-kernel RGBA resampling (`nearest`, `bilinear`, `catmull-rom`, `mitchell`, `lanczos2`, `lanczos3`) with optional linear-light gamma-correct downscaling.
+  - Added `/image/exif` (Lossless EXIF & Metadata Lab), `/tools/compare` (Image Compare Pro with 5 view modes, SSIM/PSNR/MAE/RMSE/AE%, animated wipe GIF), `/tools/barcodes` (13 symbologies in SVG/PNG + offline scanner), and `/tools/utilities` (Batch Rename, 12-algo Hash Verifier, Base64/Data URI).
+- **Phase 2 — Image Studio Pro (`filters/`, `imageEdit/`, `ImageStudio.svelte`)**:
+  - Added `/studio/image` with 50 filter passes, Adobe `.cube` 3D LUT trilinear grading, Fritsch-Carlson monotone Tone Curves, live single-context WebGL2 ping-pong GLSL ES 3.00 Shader Studio, 14 dithering algorithms (`Bayer 2x2..16x16`, `IGN`, `Floyd-Steinberg`, `Atkinson`, `Ostromoukhov`, `Stucki`, `Jarvis-Judice-Ninke`, `Sierra`), ASCII Art generator, 4-corner homography perspective warp, 26 vector shape masks, grid splitting, diagonal watermarks, and CRC-32 checksummed LSB Steganography (`CZSG`).
+- **Phase 3 — Collage & Layout Lab + Color & Vector Lab (`layout/`, `color/`, `vector/`, `duplicateFinder.ts`, `LayoutLab.svelte`, `ColorVectorLab.svelte`)**:
+  - Added `/studio/batch` featuring auto-grid Collages, H/V/Grid Stitching, zero-dependency syntax-highlighted SVG Code Snippet Cards (8 themes, 9 languages), 61 Social/Web/App Store/Print export presets, and SHA-256 + perceptual 64-bit `dHash` Duplicate Finder.
+  - Added `/tools/color` (`/tools/vector` alias) featuring OKLCH/HSL/HSV/CMYK conversions, WCAG 2.1 + APCA contrast, 6 color harmonies, K-means palette extraction, **42 palette exporters** (`.ase`, `.aco`, `.act`, `.gpl`, `.pal`, Tailwind v3/v4, CSS/SCSS/OKLCH, Android/Compose, Swift/SwiftUI, Flutter), Histogram Scopes, procedural Fractals/Noise, and cleanroom Raster -> SVG contour tracer.
+- **Phase 4 — AI Vision, Document Scan & Spot-Heal Lab (`aiVision.ts`, `AiVisionLab.svelte`)**:
+  - Added `/ai/images` with instant 0 MB Sobel Document Auto-Perspective Scan and inward Poisson Spot-Heal Inpainting alongside opt-in WebGPU -> ONNX WASM pipelines (`briaai/RMBG-1.4` background removal, `depth-anything-v2-small` depth bokeh, `swin2SR` 2x super-resolution, `slimsam-77-uniform` point segmentation, and `detr-resnet-50` privacy mosaic redaction) with explicit MB disclosures and `transformers-cache` management.
+
 ## [1.15.9] - 2026-12-04
 
 ### Appearance, UI & Engine Enhancements
