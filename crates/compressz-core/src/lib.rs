@@ -2,25 +2,7 @@ pub mod gf_rs;
 pub mod hash;
 pub mod pdf_salvage;
 
-#[no_mangle]
-pub extern "C" fn cz_alloc(len: usize) -> *mut u8 {
-    if len == 0 {
-        return core::ptr::null_mut();
-    }
-    let boxed = vec![0_u8; len].into_boxed_slice();
-    Box::into_raw(boxed) as *mut u8
-}
-
-/// # Safety
-/// `ptr` must have been allocated by `cz_alloc(len)` or a `cz_*` allocator with exact `len`.
-#[no_mangle]
-pub unsafe extern "C" fn cz_free(ptr: *mut u8, len: usize) {
-    if ptr.is_null() || len == 0 {
-        return;
-    }
-    let slice_ptr = core::ptr::slice_from_raw_parts_mut(ptr, len);
-    drop(unsafe { Box::from_raw(slice_ptr) });
-}
+compressz_ffi::export_cz_allocator!();
 
 #[cfg(test)]
 mod tests {

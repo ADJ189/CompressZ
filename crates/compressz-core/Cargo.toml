@@ -7,3 +7,6 @@ description = "Zero-dependency Rust/WASM Reed-Solomon FEC, hashing, and binary p
 
 [lib]
 crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+compressz-ffi = { path = "../compressz-ffi" }

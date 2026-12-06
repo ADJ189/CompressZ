@@ -26,23 +26,27 @@ const GF8_EXP: &[u8; 512] = &GF8_TABLES.0;
 const GF8_LOG: &[u8; 256] = &GF8_TABLES.1;
 
 #[inline]
+fn xor_chunks(dst: &mut [u8], src: &[u8], len: usize) {
+    let chunks = len / 8;
+    for c in 0..chunks {
+        let off = c * 8;
+        let d = u64::from_le_bytes(dst[off..off + 8].try_into().unwrap());
+        let s = u64::from_le_bytes(src[off..off + 8].try_into().unwrap());
+        dst[off..off + 8].copy_from_slice(&(d ^ s).to_le_bytes());
+    }
+    for i in (chunks * 8)..len {
+        dst[i] ^= src[i];
+    }
+}
+
+#[inline]
 pub fn gf8_mul_add_slice(dst: &mut [u8], src: &[u8], factor: u8) {
     let len = dst.len().min(src.len());
     if factor == 0 || len == 0 {
         return;
     }
     if factor == 1 {
-        // Process 8 bytes at a time via chunks
-        let chunks = len / 8;
-        for c in 0..chunks {
-            let off = c * 8;
-            let d = u64::from_le_bytes(dst[off..off + 8].try_into().unwrap());
-            let s = u64::from_le_bytes(src[off..off + 8].try_into().unwrap());
-            dst[off..off + 8].copy_from_slice(&(d ^ s).to_le_bytes());
-        }
-        for i in (chunks * 8)..len {
-            dst[i] ^= src[i];
-        }
+        xor_chunks(dst, src, len);
         return;
     }
 
@@ -81,6 +85,27 @@ fn gf16_tables() -> &'static (Vec<u16>, Vec<u16>) {
     })
 }
 
+#[inline(always)]
+fn gf16_mul_add_word(
+    dst: &mut [u8],
+    src: &[u8],
+    off: usize,
+    log_f: usize,
+    gf16_exp: &[u16],
+    gf16_log: &[u16],
+) {
+    let w = (src[off] as usize) | ((src[off + 1] as usize) << 8);
+    if w != 0 {
+        let mut idx = gf16_log[w] as usize + log_f;
+        if idx >= GF16_ORDER {
+            idx -= GF16_ORDER;
+        }
+        let prod = gf16_exp[idx];
+        dst[off] ^= (prod & 0xff) as u8;
+        dst[off + 1] ^= (prod >> 8) as u8;
+    }
+}
+
 /// Accumulate `dst ^= src * factor` over 16-bit little-endian words in GF(2^16).
 #[inline]
 pub fn gf16_mul_add_slice(dst: &mut [u8], src: &[u8], factor: u16) {
@@ -89,16 +114,7 @@ pub fn gf16_mul_add_slice(dst: &mut [u8], src: &[u8], factor: u16) {
         return;
     }
     if factor == 1 {
-        let chunks = len / 8;
-        for c in 0..chunks {
-            let off = c * 8;
-            let d = u64::from_le_bytes(dst[off..off + 8].try_into().unwrap());
-            let s = u64::from_le_bytes(src[off..off + 8].try_into().unwrap());
-            dst[off..off + 8].copy_from_slice(&(d ^ s).to_le_bytes());
-        }
-        for i in (chunks * 8)..len {
-            dst[i] ^= src[i];
-        }
+        xor_chunks(dst, src, len);
         return;
     }
 
@@ -107,33 +123,29 @@ pub fn gf16_mul_add_slice(dst: &mut [u8], src: &[u8], factor: u16) {
     let mut i = 0_usize;
     while i + 8 <= len {
         for k in (0..8).step_by(2) {
-            let off = i + k;
-            let w = (src[off] as usize) | ((src[off + 1] as usize) << 8);
-            if w != 0 {
-                let mut idx = gf16_log[w] as usize + log_f;
-                if idx >= GF16_ORDER {
-                    idx -= GF16_ORDER;
-                }
-                let prod = gf16_exp[idx];
-                dst[off] ^= (prod & 0xff) as u8;
-                dst[off + 1] ^= (prod >> 8) as u8;
-            }
+            gf16_mul_add_word(dst, src, i + k, log_f, gf16_exp, gf16_log);
         }
         i += 8;
     }
     while i < len {
-        let w = (src[i] as usize) | ((src[i + 1] as usize) << 8);
-        if w != 0 {
-            let mut idx = gf16_log[w] as usize + log_f;
-            if idx >= GF16_ORDER {
-                idx -= GF16_ORDER;
-            }
-            let prod = gf16_exp[idx];
-            dst[i] ^= (prod & 0xff) as u8;
-            dst[i + 1] ^= (prod >> 8) as u8;
-        }
+        gf16_mul_add_word(dst, src, i, log_f, gf16_exp, gf16_log);
         i += 2;
     }
+}
+
+#[inline]
+unsafe fn raw_slice_pair<'a>(
+    dst_ptr: *mut u8,
+    src_ptr: *const u8,
+    len: usize,
+) -> Option<(&'a mut [u8], &'a [u8])> {
+    if dst_ptr.is_null() || src_ptr.is_null() {
+        return None;
+    }
+    Some((
+        unsafe { slice::from_raw_parts_mut(dst_ptr, len) },
+        unsafe { slice::from_raw_parts(src_ptr, len) },
+    ))
 }
 
 /// # Safety
@@ -145,12 +157,9 @@ pub unsafe extern "C" fn cz_gf8_mul_add_slice(
     len: usize,
     factor: u8,
 ) {
-    if dst_ptr.is_null() || src_ptr.is_null() {
-        return;
+    if let Some((dst, src)) = unsafe { raw_slice_pair(dst_ptr, src_ptr, len) } {
+        gf8_mul_add_slice(dst, src, factor);
     }
-    let dst = unsafe { slice::from_raw_parts_mut(dst_ptr, len) };
-    let src = unsafe { slice::from_raw_parts(src_ptr, len) };
-    gf8_mul_add_slice(dst, src, factor);
 }
 
 /// # Safety
@@ -162,12 +171,9 @@ pub unsafe extern "C" fn cz_gf16_mul_add_slice(
     len: usize,
     factor: u16,
 ) {
-    if dst_ptr.is_null() || src_ptr.is_null() {
-        return;
+    if let Some((dst, src)) = unsafe { raw_slice_pair(dst_ptr, src_ptr, len) } {
+        gf16_mul_add_slice(dst, src, factor);
     }
-    let dst = unsafe { slice::from_raw_parts_mut(dst_ptr, len) };
-    let src = unsafe { slice::from_raw_parts(src_ptr, len) };
-    gf16_mul_add_slice(dst, src, factor);
 }
 
 /// Batch-accumulate one `src` slice into `out_count` packed `dst_all` slices (`out_count * len` bytes)
