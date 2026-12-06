@@ -184,8 +184,8 @@ src/lib/                   pure framework-independent TypeScript engines
   color/colorStudio.ts     Color space conversions, WCAG/APCA, 42 palette exporters, scopes & fractals
   vector/tracer.ts         Cleanroom color-quantized Raster → SVG contour tracer
   duplicateFinder.ts       64-bit perceptual dHash & SHA-256 duplicate clustering
-  wasm/imagingWasm.ts      Rust/WASM (`public/wasm/compressz_imaging.wasm`) accelerator + TS fallback
-crates/compressz-imaging/  Zero-dependency Apache-2.0 Rust -> wasm32-unknown-unknown kernels
+  wasm/                    Self-hosted Rust/WASM (`public/wasm/*[_simd].wasm`) bridges (imagingWasm, coreWasm, cryptoWasm, codecsWasm) + TS fallbacks
+crates/                    Rust/WASM workspace: compressz-imaging (pixel/vector), compressz-core (RS FEC/PAR2/CRC32/MD5/PDF), compressz-crypto (Argon2id), compressz-codecs (PNG/APNG/TIFF)
   imageDecode.ts           native decode + lazy heic2any fallback
   batch.ts                 concurrency-limited batch runner
   thumb.ts                 cached preview thumbnails

@@ -100,12 +100,9 @@ privacy-relevant summary is:
 - **@jsquash/jxl** — loaded from `esm.sh` inside a same-origin module worker only
   when encoding or decoding JPEG XL (`.jxl`) images. Image pixels stay in this
   tab; nothing is uploaded.
-- **@jsquash/oxipng** — loaded from `esm.sh` only when OxiPNG lossless PNG
-  optimization is selected. PNG bytes stay in this tab; nothing is uploaded.
-- **utif** — loaded from `esm.sh` only when encoding or decoding TIFF (`.tif`/`.tiff`)
-  images. Image data stays in this tab; nothing is uploaded.
-- **upng-js** — loaded from `esm.sh` only when palette-quantized PNG or APNG
-  frame encoding/splitting is selected. Image data stays in this tab; nothing is uploaded.
+- **@jsquash/oxipng** — self-hosted pure-Rust PNG optimizer (`compressz_codecs.wasm`) runs locally first; loaded from `esm.sh` only as a fallback if self-hosted WASM is unavailable. PNG bytes stay in this tab; nothing is uploaded.
+- **utif** — self-hosted pure-Rust TIFF codec (`compressz_codecs.wasm`) runs locally first; loaded from `esm.sh` only as a fallback if self-hosted WASM is unavailable. Image data stays in this tab; nothing is uploaded.
+- **upng-js** — self-hosted pure-Rust quantized PNG/APNG codec (`compressz_codecs.wasm`) runs locally first; loaded from `esm.sh` only as a fallback if self-hosted WASM is unavailable. Image data stays in this tab; nothing is uploaded.
 - **zxing-wasm** — loaded from `cdn.jsdelivr.net` only when generating QR/1D/2D
   barcodes or scanning barcodes from an image when native `BarcodeDetector` is
   unavailable. All image pixels and payloads stay in this tab; nothing is uploaded.
