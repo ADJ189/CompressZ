@@ -170,10 +170,48 @@ export async function getOfficeWasm(): Promise<CompresszOfficeExports | null> {
   return _exportsPromise;
 }
 
+export interface OfficeWasmConversionOutput {
+  buffer: ArrayBuffer;
+  warnings: string[];
+}
+
+function decodeOfficeSuccessPayload(payload: Uint8Array): OfficeWasmConversionOutput {
+  if (payload.byteLength < 8) {
+    throw new Error("Office WASM returned a truncated output header.");
+  }
+  const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+  const pdfLen = view.getUint32(0, true);
+  const pdfEnd = 4 + pdfLen;
+  if (pdfEnd + 4 > payload.byteLength) {
+    throw new Error("Office WASM returned a truncated PDF payload.");
+  }
+  const pdfCopy = new Uint8Array(pdfLen);
+  pdfCopy.set(payload.subarray(4, pdfEnd));
+
+  const warningCount = view.getUint32(pdfEnd, true);
+  let pos = pdfEnd + 4;
+  const decoder = new TextDecoder();
+  const warnings: string[] = [];
+  for (let i = 0; i < warningCount; i++) {
+    if (pos + 4 > payload.byteLength) {
+      throw new Error("Office WASM returned a truncated warning header.");
+    }
+    const wLen = view.getUint32(pos, true);
+    pos += 4;
+    if (pos + wLen > payload.byteLength) {
+      throw new Error("Office WASM returned a truncated warning message.");
+    }
+    warnings.push(decoder.decode(payload.subarray(pos, pos + wLen)));
+    pos += wLen;
+  }
+
+  return { buffer: pdfCopy.buffer, warnings };
+}
+
 export async function convertOfficeBytesViaWasm(
   inputBytes: Uint8Array,
   formatCode: OfficeFormatCode,
-): Promise<ArrayBuffer> {
+): Promise<OfficeWasmConversionOutput> {
   const exp = await getOfficeWasm();
   if (!exp) {
     throw new Error("Self-hosted Rust/Typst Office WASM failed integrity check or could not be loaded.");
@@ -218,9 +256,7 @@ export async function convertOfficeBytesViaWasm(
       throw new Error(msg);
     }
 
-    const pdfCopy = new Uint8Array(payload.byteLength);
-    pdfCopy.set(payload);
-    return pdfCopy.buffer;
+    return decodeOfficeSuccessPayload(payload);
   } finally {
     if (inPtr) exp.cz_free(inPtr, inputBytes.byteLength);
     if (outLenPtr) exp.cz_free(outLenPtr, 4);
@@ -248,11 +284,19 @@ if (isDedicatedWorker) {
     void (async () => {
       const { id, buffer, formatCode } = event.data;
       try {
-        const pdfBuffer = await convertOfficeBytesViaWasm(
+        const result = await convertOfficeBytesViaWasm(
           new Uint8Array(buffer),
           formatCode,
         );
-        workerScope.postMessage({ id, ok: true, buffer: pdfBuffer }, [pdfBuffer]);
+        workerScope.postMessage(
+          {
+            id,
+            ok: true,
+            buffer: result.buffer,
+            ...(result.warnings.length > 0 ? { warnings: result.warnings } : {}),
+          },
+          [result.buffer],
+        );
       } catch (err) {
         workerScope.postMessage({
           id,

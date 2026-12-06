@@ -10,10 +10,12 @@
 import { readZip, zipSupported } from "../zip";
 import { escapeHtml } from "./common";
 import { convertXlsxToVectorPdf } from "./vectorOfficePdf";
+import type { EngineWarning } from "../types";
 export { escapeHtml };
 
 export interface ExcelToPdfOptions {
   onProgress?: (pct: number) => void;
+  onWarning?: (warning: EngineWarning) => void;
   title?: string;
 }
 

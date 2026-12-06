@@ -4,11 +4,12 @@
  * Converts modern Office archives directly into searchable, selectable vector
  * PDFs using CompressZ's in-memory `zip.ts` + `pdf-lib` (+ `fontkit` / Noto Sans
  * when non-WinAnsi characters are present). Zero HTML rasterisation, zero server
- * uploads, and works offline or as the fast fallback for `compressz-office` WASM.
+ * uploads, and works in browsers, Web Workers, Node, and Deno.
  */
 
 import { readZip, zipSupported } from "../zip";
 import { FONTKIT_ESM, NOTO_SANS_UNICODE_FONT, getPdfLib } from "../pdfLibs";
+import type { EngineWarning } from "../types";
 import {
   MAX_WORKSHEET_CELLS,
   MAX_WORKSHEET_COLS,
@@ -24,25 +25,55 @@ const MAX_OFFICE_ZIP_ENTRIES = 600;
 const MAX_OFFICE_ENTRY_BYTES = 32 * 1024 * 1024;
 const MAX_OFFICE_AGGREGATE_BYTES = 128 * 1024 * 1024;
 
+export interface VectorPdfOptions {
+  title?: string;
+  onProgress?: (pct: number) => void;
+  onWarning?: (warning: EngineWarning) => void;
+}
+
+export interface VectorPdfResult {
+  blob: Blob;
+  warnings: EngineWarning[];
+}
+
 let _cachedNotoBytes: Uint8Array | null = null;
-let _notoFetchAttempted = false;
+let _notoPromise: Promise<Uint8Array | null> | null = null;
+
+export function resetVectorOfficeFontCacheForTesting(): void {
+  _cachedNotoBytes = null;
+  _notoPromise = null;
+}
 
 async function fetchNotoSansBytes(): Promise<Uint8Array | null> {
   if (_cachedNotoBytes) return _cachedNotoBytes;
-  if (_notoFetchAttempted || typeof fetch !== "function") return null;
-  _notoFetchAttempted = true;
-  try {
-    const res = await fetch(NOTO_SANS_UNICODE_FONT);
-    if (!res.ok) return null;
-    _cachedNotoBytes = new Uint8Array(await res.arrayBuffer());
-    return _cachedNotoBytes;
-  } catch {
-    return null;
+  if (typeof fetch !== "function") return null;
+  if (!_notoPromise) {
+    _notoPromise = (async () => {
+      try {
+        const res = await fetch(NOTO_SANS_UNICODE_FONT);
+        if (!res.ok) {
+          _notoPromise = null;
+          return null;
+        }
+        _cachedNotoBytes = new Uint8Array(await res.arrayBuffer());
+        return _cachedNotoBytes;
+      } catch {
+        _notoPromise = null;
+        return null;
+      }
+    })();
   }
+  return _notoPromise;
 }
 
 interface PdfFontLike {
   widthOfTextAtSize: (text: string, size: number) => number;
+  encodeText?: (text: string) => unknown;
+  embedder?: {
+    font?: {
+      hasGlyphForCodePoint?: (codePoint: number) => boolean;
+    };
+  };
 }
 
 interface PdfImageLike {
@@ -73,12 +104,62 @@ function measureTextWidth(font: PdfFontLike, text: string, size: number): number
   }
 }
 
+function isWinAnsiCodePoint(code: number): boolean {
+  return (
+    (code >= 0x20 && code <= 0xff) ||
+    code === 0x2013 ||
+    code === 0x2014 ||
+    code === 0x2018 ||
+    code === 0x2019 ||
+    code === 0x201c ||
+    code === 0x201d ||
+    code === 0x2022 ||
+    code === 0x09 ||
+    code === 0x0a ||
+    code === 0x0d
+  );
+}
+
+function isLikelyNotoLatinSupported(code: number): boolean {
+  // Noto Sans Regular covers Latin, Greek, Cyrillic, Armenian, IPA, punctuation, and general symbols;
+  // it does not cover CJK, Hangul, Kana, Arabic, Hebrew, or Indic/Devanagari scripts.
+  if (code <= 0x052f) return true;
+  if (code >= 0x1e00 && code <= 0x2cff) return true;
+  return false;
+}
+
+function fontSupportsCodePoint(
+  font: PdfFontLike,
+  code: number,
+  isUnicode: boolean,
+): boolean {
+  if (!isUnicode) {
+    return isWinAnsiCodePoint(code);
+  }
+  const fkFont = font.embedder?.font;
+  if (fkFont && typeof fkFont.hasGlyphForCodePoint === "function") {
+    try {
+      return fkFont.hasGlyphForCodePoint(code);
+    } catch {
+      return false;
+    }
+  }
+  if (typeof font.encodeText === "function") {
+    try {
+      font.encodeText(String.fromCodePoint(code));
+      return isLikelyNotoLatinSupported(code);
+    } catch {
+      return false;
+    }
+  }
+  return isLikelyNotoLatinSupported(code);
+}
+
 function needsUnicodeFont(texts: string[]): boolean {
   for (const t of texts) {
-    for (let i = 0; i < t.length; i++) {
-      const code = t.charCodeAt(i);
-      // Outside basic Latin + Latin-1 Supplement (safe WinAnsi subset)
-      if (code > 0xff && code !== 0x2013 && code !== 0x2014 && code !== 0x2018 && code !== 0x2019 && code !== 0x201c && code !== 0x201d && code !== 0x2022) {
+    for (const ch of t) {
+      const code = ch.codePointAt(0) ?? 0;
+      if (!isWinAnsiCodePoint(code)) {
         return true;
       }
     }
@@ -86,29 +167,21 @@ function needsUnicodeFont(texts: string[]): boolean {
   return false;
 }
 
-/** Replace characters not encodable by standard Helvetica WinAnsi so pdf-lib never throws. */
-function safePdfText(text: string, isUnicode: boolean): string {
+/** Replace characters not encodable by the active PDF font so pdf-lib never throws or draws tofu. */
+function safePdfText(text: string, fontSet: FontSet): string {
   if (!text) return "";
-  // Strip control characters except tab/space
+  // Strip control characters except tab/newline/carriage-return
   // eslint-disable-next-line no-control-regex
-  let clean = text.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, " ");
-  if (isUnicode) return clean;
+  const clean = text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, " ");
   let out = "";
-  for (let i = 0; i < clean.length; i++) {
-    const c = clean.charCodeAt(i);
-    if (
-      (c >= 0x20 && c <= 0xff) ||
-      c === 0x2013 ||
-      c === 0x2014 ||
-      c === 0x2018 ||
-      c === 0x2019 ||
-      c === 0x201c ||
-      c === 0x201d ||
-      c === 0x2022
-    ) {
-      out += clean[i];
-    } else if (c === 0x09) {
+  for (const ch of clean) {
+    const c = ch.codePointAt(0) ?? 0;
+    if (c === 0x09) {
       out += "  ";
+    } else if (c === 0x0a || c === 0x0d) {
+      out += ch;
+    } else if (fontSupportsCodePoint(fontSet.regular, c, fontSet.isUnicode)) {
+      out += ch;
     } else {
       out += " ";
     }
@@ -116,12 +189,46 @@ function safePdfText(text: string, isUnicode: boolean): string {
   return out;
 }
 
-async function createFontSet(pdfDoc: PdfDocLike, sampleTexts: string[]): Promise<FontSet> {
+function collectUnsupportedGlyphs(
+  sampleTexts: string[],
+  fontSet: FontSet,
+): { samples: string[]; count: number } {
+  const seen = new Set<string>();
+  const samples: string[] = [];
+  let count = 0;
+
+  for (const text of sampleTexts) {
+    if (!text) continue;
+    // eslint-disable-next-line no-control-regex
+    const clean = text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, " ");
+    for (const ch of clean) {
+      if (ch === "\t" || ch === "\n" || ch === "\r" || ch === " ") continue;
+      const cp = ch.codePointAt(0) ?? 0;
+      if (!fontSupportsCodePoint(fontSet.regular, cp, fontSet.isUnicode)) {
+        count++;
+        if (!seen.has(ch)) {
+          seen.add(ch);
+          if (samples.length < 8) samples.push(ch);
+        }
+      }
+    }
+  }
+
+  return { samples, count };
+}
+
+async function createFontSet(
+  pdfDoc: PdfDocLike,
+  sampleTexts: string[],
+  onWarning?: (warning: EngineWarning) => void,
+): Promise<FontSet> {
   const { StandardFonts } = await getPdfLib();
   const regular = await pdfDoc.embedFont(StandardFonts.Helvetica);
   const bold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
   const italic = await pdfDoc.embedFont(StandardFonts.HelveticaOblique);
   const boldItalic = await pdfDoc.embedFont(StandardFonts.HelveticaBoldOblique);
+
+  let fontSet: FontSet = { regular, bold, italic, boldItalic, isUnicode: false };
 
   if (needsUnicodeFont(sampleTexts)) {
     const notoBytes = await fetchNotoSansBytes();
@@ -131,7 +238,7 @@ async function createFontSet(pdfDoc: PdfDocLike, sampleTexts: string[]): Promise
         const fontkit = fkMod.default ?? fkMod;
         pdfDoc.registerFontkit(fontkit);
         const unicodeFont = await pdfDoc.embedFont(notoBytes, { subset: true });
-        return {
+        fontSet = {
           regular: unicodeFont,
           bold: unicodeFont,
           italic: unicodeFont,
@@ -144,7 +251,25 @@ async function createFontSet(pdfDoc: PdfDocLike, sampleTexts: string[]): Promise
     }
   }
 
-  return { regular, bold, italic, boldItalic, isUnicode: false };
+  const unsupported = collectUnsupportedGlyphs(sampleTexts, fontSet);
+  if (unsupported.count > 0) {
+    const preview = unsupported.samples.join(", ");
+    const warning: EngineWarning = {
+      code: "vector-font-unsupported-glyphs",
+      engine: "vector-native",
+      severity: "warn",
+      message:
+        "Fast Vector Native cannot preserve some characters because no suitable font glyph is available.",
+      detail: `Unsupported characters omitted (${unsupported.count} occurrence(s)): ${preview}`,
+    };
+    if (onWarning) {
+      onWarning(warning);
+    } else {
+      throw new Error(`${warning.message} ${warning.detail}`);
+    }
+  }
+
+  return fontSet;
 }
 
 function parseHexColor(
@@ -160,19 +285,41 @@ function parseHexColor(
   };
 }
 
+function splitLongWord(
+  word: string,
+  font: PdfFontLike,
+  size: number,
+  maxWidth: number,
+): string[] {
+  const chunks: string[] = [];
+  let current = "";
+  for (const ch of word) {
+    const next = current + ch;
+    if (current && measureTextWidth(font, next, size) > maxWidth) {
+      chunks.push(current);
+      current = ch;
+    } else {
+      current = next;
+    }
+  }
+  if (current) chunks.push(current);
+  return chunks;
+}
+
 function wrapLines(
   text: string,
   font: PdfFontLike,
   size: number,
   maxWidth: number,
-  isUnicode: boolean,
+  fontSet: FontSet,
 ): string[] {
-  const normalized = safePdfText(text, isUnicode);
-  if (!normalized.trim()) return [];
-  const paragraphs = normalized.split(/\r?\n/);
+  // Split original line breaks BEFORE safePdfText so Helvetica sanitization cannot collapse \n
+  const rawParagraphs = text.split(/\r?\n/);
+  const sanitizedParagraphs = rawParagraphs.map((para) => safePdfText(para, fontSet));
+  if (sanitizedParagraphs.every((para) => !para.trim())) return [];
   const out: string[] = [];
 
-  for (const para of paragraphs) {
+  for (const para of sanitizedParagraphs) {
     const words = para.split(/\s+/).filter(Boolean);
     if (words.length === 0) {
       out.push("");
@@ -181,12 +328,21 @@ function wrapLines(
     let line = "";
     for (const word of words) {
       const trial = line ? `${line} ${word}` : word;
-      const width = measureTextWidth(font, trial, size);
-      if (width > maxWidth && line) {
+      if (measureTextWidth(font, trial, size) <= maxWidth) {
+        line = trial;
+        continue;
+      }
+      if (line) {
         out.push(line);
+      }
+      if (measureTextWidth(font, word, size) <= maxWidth) {
         line = word;
       } else {
-        line = trial;
+        const parts = splitLongWord(word, font, size, maxWidth);
+        for (let i = 0; i < parts.length - 1; i++) {
+          out.push(parts[i]);
+        }
+        line = parts[parts.length - 1] ?? "";
       }
     }
     if (line) out.push(line);
@@ -220,51 +376,333 @@ async function embedImageEntry(
   return null;
 }
 
-function parseXmlDoc(bytes: Uint8Array): Document {
-  if (typeof DOMParser === "undefined") {
-    throw new Error("OOXML parsing requires DOMParser in this runtime.");
+// ── Headless-safe zero-dependency XML DOM-lite parser ────────────────────────
+
+export interface XmlElementNode {
+  tagName: string;
+  localName: string;
+  attributes: Record<string, string>;
+  children: XmlElementNode[];
+  textParts: string[];
+  getAttribute: (name: string) => string | null;
+  getElementsByTagName: (name: string) => XmlElementNode[];
+  readonly textContent: string;
+}
+
+export interface XmlDocumentNode {
+  children: XmlElementNode[];
+  getElementsByTagName: (name: string) => XmlElementNode[];
+}
+
+function decodeXmlEntities(raw: string): string {
+  if (!raw.includes("&")) return raw;
+  return raw.replace(
+    /&(#x[0-9a-fA-F]+|#\d+|lt|gt|amp|apos|quot);/g,
+    (_m, entity: string) => {
+      if (entity === "lt") return "<";
+      if (entity === "gt") return ">";
+      if (entity === "amp") return "&";
+      if (entity === "apos") return "'";
+      if (entity === "quot") return '"';
+      if (entity.startsWith("#x") || entity.startsWith("#X")) {
+        const cp = Number.parseInt(entity.slice(2), 16);
+        return Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff
+          ? String.fromCodePoint(cp)
+          : "\uFFFD";
+      }
+      if (entity.startsWith("#")) {
+        const cp = Number.parseInt(entity.slice(1), 10);
+        return Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff
+          ? String.fromCodePoint(cp)
+          : "\uFFFD";
+      }
+      return `&${entity};`;
+    },
+  );
+}
+
+function collectNodeText(node: XmlElementNode): string {
+  if (node.children.length === 0) return node.textParts.join("");
+  const stack: Array<{ node: XmlElementNode; idx: number }> = [{ node, idx: 0 }];
+  // Simple recursive descent over XML elements is bounded by practical OOXML depth,
+  // but use an explicit stack to handle arbitrary depth safely.
+  const out: string[] = [];
+  let textIdx = 0;
+  const textQueue: Array<{ node: XmlElementNode; childIdx: number; textIdx: number }> = [
+    { node, childIdx: 0, textIdx: 0 },
+  ];
+  void stack;
+  void textIdx;
+  while (textQueue.length > 0) {
+    const top = textQueue[textQueue.length - 1];
+    if (top.textIdx < top.node.textParts.length && top.childIdx === 0 && top.textIdx === 0) {
+      // Interleaved order isn't tracked separately for mixed text/child nodes in OOXML
+      // because text lives in leaf <t>/<v> nodes; emit own textParts then children.
+      for (const tp of top.node.textParts) out.push(tp);
+      top.textIdx = top.node.textParts.length;
+    }
+    if (top.childIdx < top.node.children.length) {
+      const child = top.node.children[top.childIdx++];
+      textQueue.push({ node: child, childIdx: 0, textIdx: 0 });
+    } else {
+      textQueue.pop();
+    }
   }
-  const xml = new TextDecoder("utf-8").decode(bytes);
-  return new DOMParser().parseFromString(xml, "application/xml");
+  return out.join("");
+}
+
+function queryElements(roots: XmlElementNode[], name: string): XmlElementNode[] {
+  const result: XmlElementNode[] = [];
+  const matchAll = name === "*";
+  const stack: XmlElementNode[] = [];
+  for (let i = roots.length - 1; i >= 0; i--) {
+    stack.push(roots[i]);
+  }
+  while (stack.length > 0) {
+    const cur = stack.pop()!;
+    if (matchAll || cur.tagName === name || cur.localName === name) {
+      result.push(cur);
+    }
+    for (let i = cur.children.length - 1; i >= 0; i--) {
+      stack.push(cur.children[i]);
+    }
+  }
+  return result;
+}
+
+function createXmlElement(
+  tagName: string,
+  attributes: Record<string, string>,
+): XmlElementNode {
+  const colon = tagName.indexOf(":");
+  const lName = colon >= 0 ? tagName.slice(colon + 1) : tagName;
+  const el: XmlElementNode = {
+    tagName,
+    localName: lName,
+    attributes,
+    children: [],
+    textParts: [],
+    getAttribute(name: string) {
+      return Object.prototype.hasOwnProperty.call(attributes, name)
+        ? attributes[name]
+        : null;
+    },
+    getElementsByTagName(name: string) {
+      return queryElements(el.children, name);
+    },
+    get textContent() {
+      return collectNodeText(el);
+    },
+  };
+  return el;
+}
+
+function parseAttributes(raw: string): Record<string, string> {
+  const attrs: Record<string, string> = {};
+  let i = 0;
+  const len = raw.length;
+  while (i < len) {
+    while (i < len && /\s/.test(raw[i])) i++;
+    if (i >= len) break;
+    const nameStart = i;
+    while (i < len && !/[\s=/>]/.test(raw[i])) i++;
+    const name = raw.slice(nameStart, i);
+    if (!name) {
+      i++;
+      continue;
+    }
+    while (i < len && /\s/.test(raw[i])) i++;
+    if (raw[i] !== "=") {
+      attrs[name] = "";
+      continue;
+    }
+    i++; // skip '='
+    while (i < len && /\s/.test(raw[i])) i++;
+    const quote = raw[i];
+    if (quote === '"' || quote === "'") {
+      i++;
+      const valStart = i;
+      const closeIdx = raw.indexOf(quote, i);
+      const valEnd = closeIdx >= 0 ? closeIdx : len;
+      attrs[name] = decodeXmlEntities(raw.slice(valStart, valEnd));
+      i = closeIdx >= 0 ? closeIdx + 1 : len;
+    } else {
+      const valStart = i;
+      while (i < len && !/[\s>]/.test(raw[i])) i++;
+      attrs[name] = decodeXmlEntities(raw.slice(valStart, i));
+    }
+  }
+  return attrs;
+}
+
+function skipDoctype(xml: string, start: number): number {
+  let i = start;
+  let bracketDepth = 0;
+  while (i < xml.length) {
+    const ch = xml[i];
+    if (ch === '"' || ch === "'") {
+      const endQ = xml.indexOf(ch, i + 1);
+      i = endQ >= 0 ? endQ + 1 : xml.length;
+      continue;
+    }
+    if (ch === "[") bracketDepth++;
+    else if (ch === "]" && bracketDepth > 0) bracketDepth--;
+    else if (ch === ">" && bracketDepth === 0) return i + 1;
+    i++;
+  }
+  return xml.length;
+}
+
+function parseXmlDoc(bytes: Uint8Array): XmlDocumentNode {
+  let xml = new TextDecoder("utf-8").decode(bytes);
+  if (xml.charCodeAt(0) === 0xfeff) xml = xml.slice(1);
+
+  const roots: XmlElementNode[] = [];
+  const stack: XmlElementNode[] = [];
+  let i = 0;
+  const len = xml.length;
+
+  while (i < len) {
+    const lt = xml.indexOf("<", i);
+    if (lt < 0) {
+      const tail = xml.slice(i);
+      if (tail && stack.length > 0) {
+        stack[stack.length - 1].textParts.push(decodeXmlEntities(tail));
+      }
+      break;
+    }
+    if (lt > i && stack.length > 0) {
+      stack[stack.length - 1].textParts.push(decodeXmlEntities(xml.slice(i, lt)));
+    }
+
+    if (xml.startsWith("<!--", lt)) {
+      const endComment = xml.indexOf("-->", lt + 4);
+      i = endComment >= 0 ? endComment + 3 : len;
+      continue;
+    }
+    if (xml.startsWith("<![CDATA[", lt)) {
+      const endCdata = xml.indexOf("]]>", lt + 9);
+      const textEnd = endCdata >= 0 ? endCdata : len;
+      if (stack.length > 0) {
+        stack[stack.length - 1].textParts.push(xml.slice(lt + 9, textEnd));
+      }
+      i = endCdata >= 0 ? endCdata + 3 : len;
+      continue;
+    }
+    if (xml.startsWith("<?", lt)) {
+      const endPi = xml.indexOf("?>", lt + 2);
+      i = endPi >= 0 ? endPi + 2 : len;
+      continue;
+    }
+    if (xml.startsWith("<!", lt)) {
+      i = skipDoctype(xml, lt + 2);
+      continue;
+    }
+
+    // Scan tag until '>' outside quotes
+    let j = lt + 1;
+    while (j < len) {
+      const ch = xml[j];
+      if (ch === '"' || ch === "'") {
+        const endQ = xml.indexOf(ch, j + 1);
+        j = endQ >= 0 ? endQ + 1 : len;
+        continue;
+      }
+      if (ch === ">") break;
+      j++;
+    }
+    if (j >= len) break;
+
+    const rawTag = xml.slice(lt + 1, j).trim();
+    i = j + 1;
+    if (!rawTag) continue;
+
+    if (rawTag.startsWith("/")) {
+      const closeName = rawTag.slice(1).trim();
+      for (let s = stack.length - 1; s >= 0; s--) {
+        if (stack[s].tagName === closeName) {
+          stack.length = s;
+          break;
+        }
+      }
+      continue;
+    }
+
+    const selfClosing = rawTag.endsWith("/");
+    const tagBody = selfClosing ? rawTag.slice(0, -1).trim() : rawTag;
+    let nameEnd = 0;
+    while (nameEnd < tagBody.length && !/\s/.test(tagBody[nameEnd])) nameEnd++;
+    const tagName = tagBody.slice(0, nameEnd);
+    if (!tagName) continue;
+    const attrStr = tagBody.slice(nameEnd);
+    const el = createXmlElement(tagName, attrStr ? parseAttributes(attrStr) : {});
+
+    if (stack.length > 0) {
+      stack[stack.length - 1].children.push(el);
+    } else {
+      roots.push(el);
+    }
+    if (!selfClosing) {
+      stack.push(el);
+    }
+  }
+
+  return {
+    children: roots,
+    getElementsByTagName(name: string) {
+      return queryElements(roots, name);
+    },
+  };
 }
 
 function parseRelationships(bytes: Uint8Array | undefined, baseDir: string): Map<string, string> {
   const map = new Map<string, string>();
   if (!bytes) return map;
   const doc = parseXmlDoc(bytes);
-  const rels = Array.from(doc.getElementsByTagName("Relationship"));
+  const rels = doc.getElementsByTagName("Relationship");
+  const normalizedBase = baseDir.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
   for (const rel of rels) {
     const id = rel.getAttribute("Id");
     const target = rel.getAttribute("Target");
     if (!id || !target) continue;
-    const clean = target.replace(/\\/g, "/");
+    let clean = target.replace(/\\/g, "/").replace(/^\.\//, "");
     if (clean.startsWith("/")) {
       map.set(id, clean.slice(1));
     } else if (clean.startsWith("../")) {
-      const parent = baseDir.split("/").slice(0, -1).join("/");
-      const trimmed = clean.replace(/^(?:\.\.\/)+/, "");
-      map.set(id, parent ? `${parent}/${trimmed}` : trimmed);
+      const parts = normalizedBase ? normalizedBase.split("/") : [];
+      while (clean.startsWith("../")) {
+        clean = clean.slice(3);
+        parts.pop();
+      }
+      const prefix = parts.join("/");
+      map.set(id, prefix ? `${prefix}/${clean}` : clean);
+    } else if (
+      normalizedBase &&
+      (clean === normalizedBase || clean.startsWith(`${normalizedBase}/`))
+    ) {
+      map.set(id, clean);
     } else {
-      map.set(id, baseDir ? `${baseDir}/${clean}` : clean);
+      map.set(id, normalizedBase ? `${normalizedBase}/${clean}` : clean);
     }
   }
   return map;
 }
 
-function localName(el: Element): string {
+function localName(el: XmlElementNode): string {
   return el.localName || el.tagName.split(":").pop() || el.tagName;
 }
 
-function childElements(parent: Element, name?: string): Element[] {
-  const out: Element[] = [];
+function childElements(parent: XmlElementNode, name?: string): XmlElementNode[] {
+  if (!name) return parent.children;
+  const out: XmlElementNode[] = [];
   for (let i = 0; i < parent.children.length; i++) {
     const c = parent.children[i];
-    if (!name || localName(c) === name) out.push(c);
+    if (localName(c) === name) out.push(c);
   }
   return out;
 }
 
-function firstChild(parent: Element, name: string): Element | null {
+function firstChild(parent: XmlElementNode, name: string): XmlElementNode | null {
   for (let i = 0; i < parent.children.length; i++) {
     const c = parent.children[i];
     if (localName(c) === name) return c;
@@ -272,7 +710,7 @@ function firstChild(parent: Element, name: string): Element | null {
   return null;
 }
 
-function attrAny(el: Element, name: string): string | null {
+function attrAny(el: XmlElementNode, name: string): string | null {
   return (
     el.getAttribute(name) ??
     el.getAttribute(`w:${name}`) ??
@@ -282,16 +720,31 @@ function attrAny(el: Element, name: string): string | null {
   );
 }
 
-function elementsByLocalName(root: Element | Document, name: string): Element[] {
-  return Array.from(root.getElementsByTagName("*")).filter((e) => localName(e) === name);
+function elementsByLocalName(
+  root: XmlElementNode | XmlDocumentNode,
+  name: string,
+): XmlElementNode[] {
+  return root.getElementsByTagName("*").filter((e) => localName(e) === name);
 }
 
-function firstElementByLocalName(root: Element | Document, name: string): Element | null {
+function firstElementByLocalName(
+  root: XmlElementNode | XmlDocumentNode,
+  name: string,
+): XmlElementNode | null {
   const all = root.getElementsByTagName("*");
   for (let i = 0; i < all.length; i++) {
     if (localName(all[i]) === name) return all[i];
   }
   return null;
+}
+
+function normalizeVectorOptions(
+  progressOrOpts?: ((pct: number) => void) | VectorPdfOptions,
+): VectorPdfOptions {
+  if (typeof progressOrOpts === "function") {
+    return { onProgress: progressOrOpts };
+  }
+  return progressOrOpts ?? {};
 }
 
 async function readOfficeZip(
@@ -426,6 +879,110 @@ function drawTableCell(
   }
 }
 
+function drawPaginatedTableRow(opts: {
+  getPage: () => PdfPageDrawTarget;
+  addPage: () => PdfPageDrawTarget;
+  getCursorY: () => number;
+  setCursorY: (y: number) => void;
+  marginTopY: number;
+  marginBottomY: number;
+  startX: number;
+  colCount: number;
+  colW: number;
+  wrappedCells: string[][];
+  cellPad: number;
+  fontSize: number;
+  lineH: number;
+  getCellStyle: (colIdx: number) => {
+    font: PdfFontLike;
+    fillColor?: unknown;
+    borderColor: unknown;
+    borderWidth: number;
+    textColor: unknown;
+    alignRight?: boolean;
+  };
+}): void {
+  const maxLines = Math.max(1, ...opts.wrappedCells.map((l) => l.length));
+  const fullRowH = maxLines * opts.lineH + opts.cellPad * 2;
+  const usableH = opts.marginTopY - opts.marginBottomY;
+
+  if (fullRowH <= usableH) {
+    if (opts.getCursorY() - fullRowH < opts.marginBottomY) {
+      opts.addPage();
+      opts.setCursorY(opts.marginTopY);
+    }
+    const yTop = opts.getCursorY();
+    const page = opts.getPage();
+    for (let c = 0; c < opts.colCount; c++) {
+      const st = opts.getCellStyle(c);
+      drawTableCell(page, {
+        x: opts.startX + c * opts.colW,
+        yTop,
+        width: opts.colW,
+        height: fullRowH,
+        lines: opts.wrappedCells[c] ?? [],
+        font: st.font,
+        fontSize: opts.fontSize,
+        lineH: opts.lineH,
+        cellPad: opts.cellPad,
+        fillColor: st.fillColor,
+        borderColor: st.borderColor,
+        borderWidth: st.borderWidth,
+        textColor: st.textColor,
+        alignRight: st.alignRight,
+      });
+    }
+    opts.setCursorY(yTop - fullRowH);
+    return;
+  }
+
+  // Row is taller than a single page: split into page-sized fragments across subsequent pages.
+  let lineStart = 0;
+  while (lineStart < maxLines) {
+    let availableH = opts.getCursorY() - opts.marginBottomY;
+    let linesFit = Math.floor((availableH - opts.cellPad * 2) / opts.lineH);
+    if (linesFit < 1) {
+      opts.addPage();
+      opts.setCursorY(opts.marginTopY);
+      availableH = opts.marginTopY - opts.marginBottomY;
+      linesFit = Math.max(1, Math.floor((availableH - opts.cellPad * 2) / opts.lineH));
+    }
+
+    const sliceCount = Math.min(linesFit, maxLines - lineStart);
+    const fragH = sliceCount * opts.lineH + opts.cellPad * 2;
+    const yTop = opts.getCursorY();
+    const page = opts.getPage();
+
+    for (let c = 0; c < opts.colCount; c++) {
+      const st = opts.getCellStyle(c);
+      const cellLines = (opts.wrappedCells[c] ?? []).slice(lineStart, lineStart + sliceCount);
+      drawTableCell(page, {
+        x: opts.startX + c * opts.colW,
+        yTop,
+        width: opts.colW,
+        height: fragH,
+        lines: cellLines,
+        font: st.font,
+        fontSize: opts.fontSize,
+        lineH: opts.lineH,
+        cellPad: opts.cellPad,
+        fillColor: st.fillColor,
+        borderColor: st.borderColor,
+        borderWidth: st.borderWidth,
+        textColor: st.textColor,
+        alignRight: st.alignRight,
+      });
+    }
+
+    opts.setCursorY(yTop - fragH);
+    lineStart += sliceCount;
+    if (lineStart < maxLines) {
+      opts.addPage();
+      opts.setCursorY(opts.marginTopY);
+    }
+  }
+}
+
 // ═══════════════════════════════════════════════════════════════════════════════
 // 1. DOCX → Vector PDF
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -446,6 +1003,22 @@ interface DocxBlock {
   isBullet?: boolean;
   align?: "left" | "center" | "right";
   rows?: string[][];
+}
+
+function collectParagraphRuns(parent: XmlElementNode): XmlElementNode[] {
+  const runs: XmlElementNode[] = [];
+  for (const child of childElements(parent)) {
+    const ln = localName(child);
+    if (ln === "r") {
+      runs.push(child);
+    } else if (ln === "hyperlink" || ln === "smartTag" || ln === "ins" || ln === "sdtContent") {
+      runs.push(...collectParagraphRuns(child));
+    } else if (ln === "sdt") {
+      const content = firstChild(child, "sdtContent");
+      if (content) runs.push(...collectParagraphRuns(content));
+    }
+  }
+  return runs;
 }
 
 export function parseDocxToBlocks(entries: Map<string, Uint8Array>): {
@@ -529,7 +1102,7 @@ export function parseDocxToBlocks(entries: Map<string, Uint8Array>): {
   const blocks: DocxBlock[] = [];
   const allTexts: string[] = [];
 
-  const parseParagraph = (p: Element): DocxBlock[] => {
+  const parseParagraph = (p: XmlElementNode): DocxBlock[] => {
     const out: DocxBlock[] = [];
     const pPr = firstChild(p, "pPr");
     let headingLevel = 0;
@@ -554,8 +1127,7 @@ export function parseDocxToBlocks(entries: Map<string, Uint8Array>): {
     }
 
     const runs: DocxRun[] = [];
-    for (const child of childElements(p)) {
-      if (localName(child) !== "r") continue;
+    for (const child of collectParagraphRuns(p)) {
       const rPr = firstChild(child, "rPr");
       const bold = Boolean((rPr && firstChild(rPr, "b")) || styleBold.get(styleId));
       const italic = Boolean(rPr && firstChild(rPr, "i"));
@@ -645,17 +1217,18 @@ export function parseDocxToBlocks(entries: Map<string, Uint8Array>): {
 
 export async function convertDocxToVectorPdf(
   fileOrBytes: File | Uint8Array,
-  onProgress?: (pct: number) => void,
+  progressOrOpts?: ((pct: number) => void) | VectorPdfOptions,
 ): Promise<Blob> {
-  const entries = await readOfficeZip(fileOrBytes, ".docx", onProgress);
-  onProgress?.(25);
+  const opts = normalizeVectorOptions(progressOrOpts);
+  const entries = await readOfficeZip(fileOrBytes, ".docx", opts.onProgress);
+  opts.onProgress?.(25);
 
   const parsed = parseDocxToBlocks(entries);
   const rels = parseRelationships(entries.get("word/_rels/document.xml.rels"), "word");
   const { PDFDocument, rgb } = await getPdfLib();
   const pdfDoc = await PDFDocument.create();
-  const fonts = await createFontSet(pdfDoc, parsed.allTexts);
-  onProgress?.(45);
+  const fonts = await createFontSet(pdfDoc, parsed.allTexts, opts.onWarning);
+  opts.onProgress?.(45);
 
   const embeddedImages = new Map<string, PdfImageLike>();
   for (const [rId, target] of rels.entries()) {
@@ -697,31 +1270,37 @@ export async function convertDocxToVectorPdf(
 
       for (let r = 0; r < block.rows.length; r++) {
         const row = block.rows[r];
+        const cellFont = r === 0 ? fonts.bold : fonts.regular;
         const wrappedCells = row.map((cell) =>
-          wrapLines(cell, r === 0 ? fonts.bold : fonts.regular, fontSize, colW - cellPad * 2, fonts.isUnicode),
+          wrapLines(cell, cellFont, fontSize, colW - cellPad * 2, fonts),
         );
-        const maxLines = Math.max(1, ...wrappedCells.map((l) => l.length));
-        const rowH = maxLines * lineH + cellPad * 2;
-        ensureSpace(rowH);
-
-        for (let c = 0; c < cols; c++) {
-          drawTableCell(page, {
-            x: parsed.marginLeftPt + c * colW,
-            yTop: cursorY,
-            width: colW,
-            height: rowH,
-            lines: wrappedCells[c] ?? [],
-            font: r === 0 ? fonts.bold : fonts.regular,
-            fontSize,
-            lineH,
-            cellPad,
+        drawPaginatedTableRow({
+          getPage: () => page,
+          addPage: () => {
+            page = pdfDoc.addPage([pageW, pageH]);
+            return page;
+          },
+          getCursorY: () => cursorY,
+          setCursorY: (y) => {
+            cursorY = y;
+          },
+          marginTopY: pageH - parsed.marginTopPt,
+          marginBottomY: parsed.marginBottomPt,
+          startX: parsed.marginLeftPt,
+          colCount: cols,
+          colW,
+          wrappedCells,
+          cellPad,
+          fontSize,
+          lineH,
+          getCellStyle: () => ({
+            font: cellFont,
             fillColor: r === 0 ? rgb(0.94, 0.96, 0.98) : undefined,
             borderColor: rgb(0.78, 0.82, 0.87),
             borderWidth: 0.6,
             textColor: rgb(0.1, 0.12, 0.16),
-          });
-        }
-        cursorY -= rowH;
+          }),
+        });
       }
       cursorY -= 8;
       continue;
@@ -772,7 +1351,7 @@ export async function convertDocxToVectorPdf(
 
       const prefix = block.isBullet ? "• " : "";
       const indent = block.isBullet ? 14 : 0;
-      const lines = wrapLines(prefix + textCombined, font, size, contentW - indent, fonts.isUnicode);
+      const lines = wrapLines(prefix + textCombined, font, size, contentW - indent, fonts);
       if (isHeading) cursorY -= 6;
 
       for (const line of lines) {
@@ -799,10 +1378,10 @@ export async function convertDocxToVectorPdf(
       cursorY -= isHeading ? 6 : 4;
     }
 
-    onProgress?.(45 + Math.round(((i + 1) / parsed.blocks.length) * 50));
+    opts.onProgress?.(45 + Math.round(((i + 1) / parsed.blocks.length) * 50));
   }
 
-  return savePdfBlob(pdfDoc, onProgress);
+  return savePdfBlob(pdfDoc, opts.onProgress);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -834,6 +1413,25 @@ interface PptxSlide {
   rels: Map<string, string>;
 }
 
+interface GroupTransform {
+  offsetX: number;
+  offsetY: number;
+  scaleX: number;
+  scaleY: number;
+}
+
+function applyGroupTransform(
+  box: { x: number; y: number; w: number; h: number },
+  tf: GroupTransform,
+): { x: number; y: number; w: number; h: number } {
+  return {
+    x: tf.offsetX + box.x * tf.scaleX,
+    y: tf.offsetY + box.y * tf.scaleY,
+    w: box.w * tf.scaleX,
+    h: box.h * tf.scaleY,
+  };
+}
+
 export function parsePptxSlides(entries: Map<string, Uint8Array>): {
   slideWidthPt: number;
   slideHeightPt: number;
@@ -855,10 +1453,17 @@ export function parsePptxSlides(entries: Map<string, Uint8Array>): {
       if (Number.isFinite(cy) && cy > 0) slideHeightPt = cy / EMU_PER_PT;
     }
     const rels = parseRelationships(entries.get("ppt/_rels/presentation.xml.rels"), "ppt");
-    for (const sldId of elementsByLocalName(presDoc, "sldId")) {
-      const rId = attrAny(sldId, "id");
+    const sldIds = elementsByLocalName(presDoc, "sldId");
+    const resolvedPaths: string[] = [];
+    for (const sldId of sldIds) {
+      // Must read namespaced r:id (never plain `id`, which is the numeric slide ID)
+      const rId = sldId.getAttribute("r:id");
       const target = rId ? rels.get(rId) : undefined;
-      if (target && entries.has(target)) slidePaths.push(target);
+      if (target && entries.has(target)) resolvedPaths.push(target);
+    }
+    // Use resolved presentation order only when EVERY listed sldId resolves; otherwise fall back.
+    if (sldIds.length > 0 && resolvedPaths.length === sldIds.length) {
+      slidePaths.push(...resolvedPaths);
     }
   }
 
@@ -879,9 +1484,9 @@ export function parsePptxSlides(entries: Map<string, Uint8Array>): {
   const allTexts: string[] = [];
   const slides: PptxSlide[] = [];
 
-  const readXfrm = (spPr: Element | null) => {
-    if (!spPr) return null;
-    const xfrm = firstChild(spPr, "xfrm");
+  const readXfrm = (prEl: XmlElementNode | null) => {
+    if (!prEl) return null;
+    const xfrm = firstChild(prEl, "xfrm");
     if (!xfrm) return null;
     const off = firstChild(xfrm, "off");
     const ext = firstChild(xfrm, "ext");
@@ -893,7 +1498,39 @@ export function parsePptxSlides(entries: Map<string, Uint8Array>): {
     return { x, y, w, h };
   };
 
-  const readSolidFill = (el: Element | null) => {
+  const composeGroupTransform = (
+    grpSp: XmlElementNode,
+    parentTf: GroupTransform,
+  ): GroupTransform => {
+    const grpSpPr = firstChild(grpSp, "grpSpPr");
+    const xfrm = grpSpPr ? firstChild(grpSpPr, "xfrm") : null;
+    if (!xfrm) return parentTf;
+    const off = firstChild(xfrm, "off");
+    const ext = firstChild(xfrm, "ext");
+    const chOff = firstChild(xfrm, "chOff");
+    const chExt = firstChild(xfrm, "chExt");
+    if (!off || !ext) return parentTf;
+
+    const ox = Number(off.getAttribute("x") ?? 0) / EMU_PER_PT;
+    const oy = Number(off.getAttribute("y") ?? 0) / EMU_PER_PT;
+    const ew = Number(ext.getAttribute("cx") ?? 0) / EMU_PER_PT;
+    const eh = Number(ext.getAttribute("cy") ?? 0) / EMU_PER_PT;
+    const cx = chOff ? Number(chOff.getAttribute("x") ?? 0) / EMU_PER_PT : ox;
+    const cy = chOff ? Number(chOff.getAttribute("y") ?? 0) / EMU_PER_PT : oy;
+    const cw = chExt ? Number(chExt.getAttribute("cx") ?? 0) / EMU_PER_PT : ew;
+    const ch = chExt ? Number(chExt.getAttribute("cy") ?? 0) / EMU_PER_PT : eh;
+
+    const sx = cw > 0 && ew > 0 ? ew / cw : 1;
+    const sy = ch > 0 && eh > 0 ? eh / ch : 1;
+    return {
+      scaleX: parentTf.scaleX * sx,
+      scaleY: parentTf.scaleY * sy,
+      offsetX: parentTf.offsetX + (ox - cx * sx) * parentTf.scaleX,
+      offsetY: parentTf.offsetY + (oy - cy * sy) * parentTf.scaleY,
+    };
+  };
+
+  const readSolidFill = (el: XmlElementNode | null) => {
     if (!el) return null;
     const sf = firstChild(el, "solidFill");
     if (!sf) return null;
@@ -901,31 +1538,27 @@ export function parsePptxSlides(entries: Map<string, Uint8Array>): {
     return srgb ? parseHexColor(srgb.getAttribute("val")) : null;
   };
 
-  for (const slidePath of slidePaths) {
-    const sBytes = entries.get(slidePath);
-    if (!sBytes) continue;
-    const doc = parseXmlDoc(sBytes);
-    const baseName = slidePath.split("/").pop()!;
-    const rels = parseRelationships(entries.get(`ppt/slides/_rels/${baseName}.rels`), "ppt/slides");
-
-    const bgEl = firstElementByLocalName(doc, "bg");
-    const bgPr = bgEl ? firstChild(bgEl, "bgPr") : null;
-    const bg = readSolidFill(bgPr);
-
-    const shapes: PptxShape[] = [];
-    const spTree = firstElementByLocalName(doc, "spTree");
-    const nodes = spTree ? childElements(spTree) : Array.from(doc.getElementsByTagName("*"));
-
+  const visitNodes = (
+    nodes: XmlElementNode[],
+    tf: GroupTransform,
+    shapes: PptxShape[],
+  ) => {
     for (const node of nodes) {
       const ln = localName(node);
-      if (ln === "sp") {
+      if (ln === "grpSp") {
+        const childTf = composeGroupTransform(node, tf);
+        visitNodes(childElements(node), childTf, shapes);
+      } else if (ln === "sp") {
         const spPr = firstChild(node, "spPr");
-        const box = readXfrm(spPr) ?? {
-          x: 40,
-          y: 40 + shapes.length * 60,
-          w: slideWidthPt - 80,
-          h: 120,
-        };
+        const rawBox = readXfrm(spPr);
+        const box = rawBox
+          ? applyGroupTransform(rawBox, tf)
+          : {
+              x: 40,
+              y: 40 + shapes.length * 60,
+              w: slideWidthPt - 80,
+              h: 120,
+            };
         const fill = readSolidFill(spPr);
         const lnEl = spPr ? firstChild(spPr, "ln") : null;
         const stroke = readSolidFill(lnEl);
@@ -978,10 +1611,11 @@ export function parsePptxSlides(entries: Map<string, Uint8Array>): {
         }
       } else if (ln === "pic") {
         const spPr = firstChild(node, "spPr");
-        const box = readXfrm(spPr);
+        const rawBox = readXfrm(spPr);
         const blip = firstElementByLocalName(node, "blip");
         const relId = blip ? (blip.getAttribute("r:embed") || blip.getAttribute("embed")) : null;
-        if (box && relId) {
+        if (rawBox && relId) {
+          const box = applyGroupTransform(rawBox, tf);
           shapes.push({
             xPt: box.x,
             yPt: box.y,
@@ -997,12 +1631,13 @@ export function parsePptxSlides(entries: Map<string, Uint8Array>): {
         const ext = xfrm ? firstChild(xfrm, "ext") : null;
         const tbl = firstElementByLocalName(node, "tbl");
         if (tbl) {
-          const box = {
+          const rawBox = {
             x: off ? Number(off.getAttribute("x") ?? 0) / EMU_PER_PT : 40,
             y: off ? Number(off.getAttribute("y") ?? 0) / EMU_PER_PT : 80,
             w: ext ? Number(ext.getAttribute("cx") ?? 0) / EMU_PER_PT : slideWidthPt - 80,
             h: ext ? Number(ext.getAttribute("cy") ?? 0) / EMU_PER_PT : 200,
           };
+          const box = applyGroupTransform(rawBox, tf);
           const tableRows: string[][] = [];
           for (const tr of childElements(tbl, "tr")) {
             const row: string[] = [];
@@ -1029,6 +1664,23 @@ export function parsePptxSlides(entries: Map<string, Uint8Array>): {
         }
       }
     }
+  };
+
+  for (const slidePath of slidePaths) {
+    const sBytes = entries.get(slidePath);
+    if (!sBytes) continue;
+    const doc = parseXmlDoc(sBytes);
+    const baseName = slidePath.split("/").pop()!;
+    const rels = parseRelationships(entries.get(`ppt/slides/_rels/${baseName}.rels`), "ppt/slides");
+
+    const bgEl = firstElementByLocalName(doc, "bg");
+    const bgPr = bgEl ? firstChild(bgEl, "bgPr") : null;
+    const bg = readSolidFill(bgPr);
+
+    const shapes: PptxShape[] = [];
+    const spTree = firstElementByLocalName(doc, "spTree");
+    const nodes = spTree ? childElements(spTree) : doc.getElementsByTagName("*");
+    visitNodes(nodes, { offsetX: 0, offsetY: 0, scaleX: 1, scaleY: 1 }, shapes);
 
     slides.push({ bg, shapes, rels });
   }
@@ -1038,16 +1690,18 @@ export function parsePptxSlides(entries: Map<string, Uint8Array>): {
 
 export async function convertPptxToVectorPdf(
   fileOrBytes: File | Uint8Array,
-  onProgress?: (pct: number) => void,
+  progressOrOpts?: ((pct: number) => void) | VectorPdfOptions,
 ): Promise<Blob> {
-  const entries = await readOfficeZip(fileOrBytes, ".pptx", onProgress);
-  onProgress?.(25);
+  const opts = normalizeVectorOptions(progressOrOpts);
+  const entries = await readOfficeZip(fileOrBytes, ".pptx", opts.onProgress);
+  opts.onProgress?.(25);
 
   const parsed = parsePptxSlides(entries);
   const { PDFDocument, rgb } = await getPdfLib();
   const pdfDoc = await PDFDocument.create();
-  const fonts = await createFontSet(pdfDoc, parsed.allTexts);
+  const fonts = await createFontSet(pdfDoc, parsed.allTexts, opts.onWarning);
   const imageCache = new Map<string, PdfImageLike>();
+  let omittedTableLines = 0;
 
   for (let s = 0; s < parsed.slides.length; s++) {
     const slide = parsed.slides[s];
@@ -1103,22 +1757,28 @@ export async function convertPptxToVectorPdf(
         const cols = Math.max(1, ...shape.tableRows.map((r) => r.length));
         const colW = shape.wPt / cols;
         const rowH = Math.max(18, shape.hPt / shape.tableRows.length);
+        const cellPad = 4;
+        const lineH = 12;
+        const maxLinesFit = Math.max(1, Math.floor((rowH - cellPad * 2) / lineH));
         for (let r = 0; r < shape.tableRows.length; r++) {
           const yTop = pdfYTop - r * rowH;
           for (let c = 0; c < cols; c++) {
             const cell = shape.tableRows[r][c] ?? "";
             const cellFont = r === 0 ? fonts.bold : fonts.regular;
-            const lines = wrapLines(cell, cellFont, 10, colW - 8, fonts.isUnicode);
+            const lines = wrapLines(cell, cellFont, 10, Math.max(8, colW - 8), fonts);
+            if (lines.length > maxLinesFit) {
+              omittedTableLines += lines.length - maxLinesFit;
+            }
             drawTableCell(page, {
               x: shape.xPt + c * colW,
               yTop,
               width: colW,
               height: rowH,
-              lines: lines.slice(0, 1),
+              lines: lines.slice(0, maxLinesFit),
               font: cellFont,
               fontSize: 10,
-              lineH: 13,
-              cellPad: 4,
+              lineH,
+              cellPad,
               firstBaselineOffset: 13,
               fillColor: r === 0 ? rgb(0.92, 0.94, 0.97) : undefined,
               borderColor: rgb(0.75, 0.78, 0.84),
@@ -1133,7 +1793,7 @@ export async function convertPptxToVectorPdf(
       for (const p of shape.paragraphs) {
         const font = selectFont(fonts, p.bold, p.italic);
         const sz = Math.max(6, Math.min(48, p.sizePt));
-        const lines = wrapLines(p.text, font, sz, Math.max(20, shape.wPt - 10), fonts.isUnicode);
+        const lines = wrapLines(p.text, font, sz, Math.max(20, shape.wPt - 10), fonts);
         const lh = sz * 1.28;
         for (const line of lines) {
           if (curY - sz < pdfYTop - shape.hPt - 4) break;
@@ -1151,10 +1811,19 @@ export async function convertPptxToVectorPdf(
       }
     }
 
-    onProgress?.(30 + Math.round(((s + 1) / parsed.slides.length) * 65));
+    opts.onProgress?.(30 + Math.round(((s + 1) / parsed.slides.length) * 65));
   }
 
-  return savePdfBlob(pdfDoc, onProgress);
+  if (omittedTableLines > 0) {
+    opts.onWarning?.({
+      code: "vector-pptx-table-truncated",
+      engine: "vector-native",
+      severity: "warn",
+      message: `${omittedTableLines} PowerPoint table line${omittedTableLines === 1 ? " was" : "s were"} omitted because cell content exceeded row height.`,
+    });
+  }
+
+  return savePdfBlob(pdfDoc, opts.onProgress);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -1163,7 +1832,7 @@ export async function convertPptxToVectorPdf(
 
 export async function convertXlsxToVectorPdf(
   fileOrBytes: File | Uint8Array,
-  options: { title?: string; onProgress?: (pct: number) => void } = {},
+  options: VectorPdfOptions = {},
 ): Promise<Blob> {
   const entries = await readOfficeZip(fileOrBytes, ".xlsx", options.onProgress);
   options.onProgress?.(20);
@@ -1182,7 +1851,7 @@ export async function convertXlsxToVectorPdf(
     for (const sEl of elementsByLocalName(wbDoc, "sheet")) {
       const state = (sEl.getAttribute("state") || "visible").toLowerCase();
       if (state === "hidden" || state === "veryhidden") continue;
-      const rId = attrAny(sEl, "id");
+      const rId = sEl.getAttribute("r:id") ?? attrAny(sEl, "id");
       const target = rId ? rels.get(rId) : undefined;
       if (target && entries.has(target)) {
         const sheetDoc = parseXmlDoc(entries.get(target)!);
@@ -1213,7 +1882,7 @@ export async function convertXlsxToVectorPdf(
   const allTexts = sheets.flatMap((s) => [s.name, ...s.grid.flat()]);
   const { PDFDocument, rgb } = await getPdfLib();
   const pdfDoc = await PDFDocument.create();
-  const fonts = await createFontSet(pdfDoc, allTexts);
+  const fonts = await createFontSet(pdfDoc, allTexts, options.onWarning);
 
   // Landscape A4 works best for tabular spreadsheets
   const pageW = 841.89;
@@ -1227,6 +1896,12 @@ export async function convertXlsxToVectorPdf(
   for (let sIdx = 0; sIdx < sheets.length; sIdx++) {
     const sheet = sheets[sIdx];
     const maxCols = Math.max(1, ...sheet.grid.map((r) => r.length));
+    const drawnArea = sheet.grid.length * maxCols;
+    if (drawnArea > MAX_WORKSHEET_CELLS) {
+      throw new Error(
+        `Worksheet "${sheet.name}" drawn area (${sheet.grid.length}×${maxCols} = ${drawnArea} cells) exceeds safety limit (${MAX_WORKSHEET_CELLS}).`,
+      );
+    }
     // Split wide spreadsheets into horizontal bands of up to 10 columns
     const maxColsPerBand = Math.min(maxCols, 10);
 
@@ -1239,7 +1914,7 @@ export async function convertXlsxToVectorPdf(
       let cursorY = pageH - margin;
 
       const heading = options.title ? `${options.title} — ${sheet.name}` : sheet.name;
-      page.drawText(safePdfText(heading, fonts.isUnicode), {
+      page.drawText(safePdfText(heading, fonts), {
         x: margin,
         y: cursorY - 14,
         size: 13,
@@ -1250,46 +1925,53 @@ export async function convertXlsxToVectorPdf(
 
       for (let r = 0; r < sheet.grid.length; r++) {
         const row = sheet.grid[r];
+        const cellFont = r === 0 ? fonts.bold : fonts.regular;
         const wrapped: string[][] = [];
         for (let c = colStart; c < colEnd; c++) {
           const val = row[c] ?? "";
-          wrapped.push(wrapLines(val, r === 0 ? fonts.bold : fonts.regular, fontSize, colW - cellPad * 2, fonts.isUnicode));
-        }
-        const maxLines = Math.max(1, ...wrapped.map((l) => l.length));
-        const rowH = maxLines * lineH + cellPad * 2;
-
-        if (cursorY - rowH < margin) {
-          page = pdfDoc.addPage([pageW, pageH]);
-          cursorY = pageH - margin;
+          wrapped.push(wrapLines(val, cellFont, fontSize, colW - cellPad * 2, fonts));
         }
 
-        for (let i = 0; i < bandCols; i++) {
-          const bg =
-            r === 0
-              ? rgb(0.92, 0.95, 0.98)
-              : r % 2 === 1
-                ? rgb(0.98, 0.99, 1)
-                : rgb(1, 1, 1);
-          const rawCell = (row[colStart + i] ?? "").trim();
-          const isNum = r > 0 && /^[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?%?$/.test(rawCell);
-          drawTableCell(page, {
-            x: margin + i * colW,
-            yTop: cursorY,
-            width: colW,
-            height: rowH,
-            lines: wrapped[i],
-            font: r === 0 ? fonts.bold : fonts.regular,
-            fontSize,
-            lineH,
-            cellPad,
-            fillColor: bg,
-            borderColor: rgb(0.8, 0.84, 0.88),
-            borderWidth: 0.5,
-            textColor: rgb(0.1, 0.12, 0.16),
-            alignRight: isNum,
-          });
-        }
-        cursorY -= rowH;
+        const bg =
+          r === 0
+            ? rgb(0.92, 0.95, 0.98)
+            : r % 2 === 1
+              ? rgb(0.98, 0.99, 1)
+              : rgb(1, 1, 1);
+
+        drawPaginatedTableRow({
+          getPage: () => page,
+          addPage: () => {
+            page = pdfDoc.addPage([pageW, pageH]);
+            return page;
+          },
+          getCursorY: () => cursorY,
+          setCursorY: (y) => {
+            cursorY = y;
+          },
+          marginTopY: pageH - margin,
+          marginBottomY: margin,
+          startX: margin,
+          colCount: bandCols,
+          colW,
+          wrappedCells: wrapped,
+          cellPad,
+          fontSize,
+          lineH,
+          getCellStyle: (i) => {
+            const rawCell = (row[colStart + i] ?? "").trim();
+            const isNum =
+              r > 0 && /^[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?%?$/.test(rawCell);
+            return {
+              font: cellFont,
+              fillColor: bg,
+              borderColor: rgb(0.8, 0.84, 0.88),
+              borderWidth: 0.5,
+              textColor: rgb(0.1, 0.12, 0.16),
+              alignRight: isNum,
+            };
+          },
+        });
       }
     }
 
@@ -1299,7 +1981,7 @@ export async function convertXlsxToVectorPdf(
   return savePdfBlob(pdfDoc, options.onProgress);
 }
 
-function extractGridFromSheetDoc(doc: Document, sharedStrings: string[]): string[][] {
+function extractGridFromSheetDoc(doc: XmlDocumentNode, sharedStrings: string[]): string[][] {
   const grid: string[][] = [];
   const rows = elementsByLocalName(doc, "row");
   let fallbackRow = 0;

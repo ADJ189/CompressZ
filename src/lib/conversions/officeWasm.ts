@@ -7,7 +7,8 @@
  * with SHA-256 verification and automatic fallback support.
  */
 
-import { createWorkerBridge } from "../codecs/workerBridge";
+import { createWorkerBridge, WorkerUnavailableError } from "../codecs/workerBridge";
+import type { EngineWarning } from "../types";
 import {
   convertOfficeBytesViaWasm,
   getOfficeWasmSync,
@@ -81,16 +82,35 @@ function resolveOfficeFormatCode(
   throw new Error(`Unsupported Office WASM input format: .${cleanIn}`);
 }
 
+export interface OfficeWasmDetailedResult {
+  pdf: Uint8Array;
+  warnings: EngineWarning[];
+}
+
+function buildOfficeWasmWarnings(rawWarnings: string[]): EngineWarning[] {
+  if (rawWarnings.length === 0) return [];
+  return [
+    {
+      code: "office-wasm-partial",
+      engine: "office-wasm",
+      severity: "warn",
+      message: `Typst Office WASM converted the document with ${rawWarnings.length} compatibility notice${rawWarnings.length === 1 ? "" : "s"}.`,
+      detail: rawWarnings.join("\n"),
+    },
+  ];
+}
+
 /**
  * Convert an OOXML document (`.docx`, `.xlsx`, `.pptx`) to a vector PDF
- * using `compressz_office.wasm.gz` off the main thread.
+ * using `compressz_office.wasm.gz` off the main thread when Workers can run,
+ * returning both the PDF bytes and any non-fatal conversion notices.
  */
-export async function convertWithOfficeWasm(
+export async function convertWithOfficeWasmDetailed(
   fileOrBytes: File | Uint8Array,
   inputExt: string,
   targetExt: string,
   onProgress?: (pct: number, stage: string) => void,
-): Promise<Uint8Array> {
+): Promise<OfficeWasmDetailedResult> {
   const formatCode = resolveOfficeFormatCode(inputExt, targetExt);
 
   _status.loading = true;
@@ -110,6 +130,7 @@ export async function convertWithOfficeWasm(
     onProgress?.(35, _status.stage);
 
     let pdfBuffer: ArrayBuffer;
+    let rawWarnings: string[] = [];
     if (typeof Worker !== "undefined") {
       try {
         const copy = new Uint8Array(inputBytes.byteLength);
@@ -119,12 +140,20 @@ export async function convertWithOfficeWasm(
           [copy.buffer],
         );
         pdfBuffer = res.buffer;
-      } catch {
-        // Fallback to in-thread verified WASM if module Workers are blocked
-        pdfBuffer = await convertOfficeBytesViaWasm(inputBytes, formatCode);
+        rawWarnings = res.warnings ?? [];
+      } catch (workerErr) {
+        if (!(workerErr instanceof WorkerUnavailableError)) {
+          throw workerErr;
+        }
+        // Fallback to in-thread verified WASM only when the Worker cannot start or run
+        const direct = await convertOfficeBytesViaWasm(inputBytes, formatCode);
+        pdfBuffer = direct.buffer;
+        rawWarnings = direct.warnings;
       }
     } else {
-      pdfBuffer = await convertOfficeBytesViaWasm(inputBytes, formatCode);
+      const direct = await convertOfficeBytesViaWasm(inputBytes, formatCode);
+      pdfBuffer = direct.buffer;
+      rawWarnings = direct.warnings;
     }
 
     _status.loaded = true;
@@ -132,11 +161,33 @@ export async function convertWithOfficeWasm(
     _status.downloadProgress = 100;
     _status.stage = "Ready";
     onProgress?.(100, "Done");
-    return new Uint8Array(pdfBuffer);
+    return {
+      pdf: new Uint8Array(pdfBuffer),
+      warnings: buildOfficeWasmWarnings(rawWarnings),
+    };
   } catch (err: unknown) {
     _status.loading = false;
     _status.error = err instanceof Error ? err.message : "Office WASM conversion failed";
     _status.stage = "Error";
     throw new Error(`[Office WASM] ${_status.error}`, { cause: err });
   }
+}
+
+/**
+ * Convert an OOXML document (`.docx`, `.xlsx`, `.pptx`) to a vector PDF
+ * using `compressz_office.wasm.gz` off the main thread.
+ */
+export async function convertWithOfficeWasm(
+  fileOrBytes: File | Uint8Array,
+  inputExt: string,
+  targetExt: string,
+  onProgress?: (pct: number, stage: string) => void,
+): Promise<Uint8Array> {
+  const { pdf } = await convertWithOfficeWasmDetailed(
+    fileOrBytes,
+    inputExt,
+    targetExt,
+    onProgress,
+  );
+  return pdf;
 }
