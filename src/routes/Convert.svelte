@@ -11,7 +11,7 @@
   import { convertPdfToExcel } from "../lib/conversions/pdfToExcel";
   import { convertPdfToPpt } from "../lib/conversions/pdfToPpt";
   import { convertExcelToPdf, convertExcelToCsv } from "../lib/conversions/excelToPdf";
-  import { convertWithLibreOfficeWasm, isLibreOfficeAvailable } from "../lib/conversions/libreOfficeWasm";
+  import { convertWithOfficeWasm, isOfficeWasmAvailable } from "../lib/conversions/officeWasm";
   import { convertPdfToMarkdown } from "../lib/pdfToMarkdown";
   import {
     consumeStagedUniversalFile,
@@ -268,7 +268,9 @@
     }>
   >([]);
   const batchWarnings = $derived(convertedResults.flatMap((r) => r.warnings ?? []));
-  let selectedEngine = $state<"web-native" | "libreoffice">("web-native");
+  let selectedEngine = $state<"vector-native" | "office-wasm">(
+    isOfficeWasmAvailable() ? "office-wasm" : "vector-native",
+  );
 
   // macOS Inspector Advanced State
   let videoCodec = $state<VideoCodec>("h264");
@@ -791,40 +793,28 @@
             formatNote = res.format;
             itemWarnings = res.warnings;
           } else if (cat === "pdf2office") {
-            if (selectedEngine === "libreoffice" && isLibreOfficeAvailable()) {
-              const bytes = new Uint8Array(await file.arrayBuffer());
-              const outBytes = await runScheduled(
+            if (target === "docx") {
+              blob = await runScheduled(
                 { kind: "pdf", label: file.name, bytes: file.size },
-                () => convertWithLibreOfficeWasm(bytes, "pdf", target),
+                () => convertPdfToWord(file),
               );
-              blob = new Blob([new Uint8Array(outBytes)]);
-            } else {
-              if (selectedEngine === "libreoffice" && !isLibreOfficeAvailable()) {
-                toast("LibreOffice WASM not loaded in this runtime. Using fast web-native engine.", "info");
-              }
-              if (target === "docx") {
-                blob = await runScheduled(
-                  { kind: "pdf", label: file.name, bytes: file.size },
-                  () => convertPdfToWord(file),
-                );
-              } else if (target === "xlsx") {
-                blob = await runScheduled(
-                  { kind: "pdf", label: file.name, bytes: file.size },
-                  () => convertPdfToExcel(file),
-                );
-              } else if (target === "pptx") {
-                blob = await runScheduled(
-                  { kind: "pdf", label: file.name, bytes: file.size },
-                  () => convertPdfToPpt(file),
-                );
-              } else if (target === "md") {
-                const bytes = new Uint8Array(await file.arrayBuffer());
-                const mdRes = await runScheduled(
-                  { kind: "pdf", label: file.name, bytes: file.size },
-                  () => convertPdfToMarkdown(bytes, file.name),
-                );
-                blob = new Blob([mdRes.markdown], { type: "text/markdown;charset=utf-8" });
-              }
+            } else if (target === "xlsx") {
+              blob = await runScheduled(
+                { kind: "pdf", label: file.name, bytes: file.size },
+                () => convertPdfToExcel(file),
+              );
+            } else if (target === "pptx") {
+              blob = await runScheduled(
+                { kind: "pdf", label: file.name, bytes: file.size },
+                () => convertPdfToPpt(file),
+              );
+            } else if (target === "md") {
+              const bytes = new Uint8Array(await file.arrayBuffer());
+              const mdRes = await runScheduled(
+                { kind: "pdf", label: file.name, bytes: file.size },
+                () => convertPdfToMarkdown(bytes, file.name),
+              );
+              blob = new Blob([mdRes.markdown], { type: "text/markdown;charset=utf-8" });
             }
           } else if (cat === "pdf2img") {
             const res = await runScheduled(
@@ -839,83 +829,76 @@
             blob = res.blob;
             suffix = "-images";
             itemWarnings = res.warnings;
-          } else if (cat === "docx") {
-            if (target === "pdf") {
-              if (selectedEngine === "libreoffice" && isLibreOfficeAvailable()) {
-                const bytes = new Uint8Array(await file.arrayBuffer());
-                const outBytes = await runScheduled(
-                  { kind: "document", label: file.name, bytes: file.size },
-                  () => convertWithLibreOfficeWasm(bytes, "docx", "pdf"),
-                );
-                blob = new Blob([new Uint8Array(outBytes)], { type: "application/pdf" });
-              } else {
-                if (selectedEngine === "libreoffice" && !isLibreOfficeAvailable()) {
-                  toast("LibreOffice WASM not loaded in this runtime. Using fast web-native engine.", "info");
+          } else if (cat === "docx" || cat === "xlsx" || cat === "pptx") {
+            const convertOfficeViaSelectedEngine = async (
+              ext: "docx" | "xlsx" | "pptx",
+              vectorFallback: () => Promise<Blob>,
+            ): Promise<Blob> => {
+              if (selectedEngine === "office-wasm" && isOfficeWasmAvailable()) {
+                try {
+                  const outBytes = await runScheduled(
+                    { kind: "document", label: file.name, bytes: file.size },
+                    () => convertWithOfficeWasm(file, ext, "pdf"),
+                  );
+                  formatNote = "Typst WASM";
+                  return new Blob([new Uint8Array(outBytes)], { type: "application/pdf" });
+                } catch (wasmErr) {
+                  const detail = wasmErr instanceof Error ? wasmErr.message : String(wasmErr);
+                  itemWarnings = [
+                    ...(itemWarnings ?? []),
+                    {
+                      code: "office-wasm-fallback",
+                      engine: "office-wasm",
+                      severity: "warn",
+                      message:
+                        "Rust/Typst Office WASM fell back to the Fast Vector Native engine for this file.",
+                      detail,
+                    },
+                  ];
                 }
+              }
+              formatNote = "Vector Native";
+              return await runScheduled(
+                { kind: "document", label: file.name, bytes: file.size },
+                vectorFallback,
+              );
+            };
+
+            if (cat === "docx") {
+              if (target === "pdf") {
+                blob = await convertOfficeViaSelectedEngine("docx", () => docxToPdf(file));
+              } else if (target === "html") {
+                const html = await runScheduled(
+                  { kind: "document", label: file.name, bytes: file.size },
+                  () => docxToHtml(file),
+                );
+                blob = new Blob([html], { type: "text/html" });
+              } else {
+                const txt = await runScheduled(
+                  { kind: "document", label: file.name, bytes: file.size },
+                  () => docxToText(file),
+                );
+                blob = new Blob([txt], { type: "text/plain" });
+              }
+            } else if (cat === "xlsx") {
+              if (target === "csv") {
                 blob = await runScheduled(
                   { kind: "document", label: file.name, bytes: file.size },
-                  () => docxToPdf(file),
+                  () => convertExcelToCsv(file),
                 );
-              }
-            } else if (target === "html") {
-              const html = await runScheduled(
-                { kind: "document", label: file.name, bytes: file.size },
-                () => docxToHtml(file),
-              );
-              blob = new Blob([html], { type: "text/html" });
-            } else {
-              const txt = await runScheduled(
-                { kind: "document", label: file.name, bytes: file.size },
-                () => docxToText(file),
-              );
-              blob = new Blob([txt], { type: "text/plain" });
-            }
-          } else if (cat === "xlsx") {
-            if (target === "csv") {
-              blob = await runScheduled(
-                { kind: "document", label: file.name, bytes: file.size },
-                () => convertExcelToCsv(file),
-              );
-            } else if (selectedEngine === "libreoffice" && isLibreOfficeAvailable()) {
-              const bytes = new Uint8Array(await file.arrayBuffer());
-              const outBytes = await runScheduled(
-                { kind: "document", label: file.name, bytes: file.size },
-                () => convertWithLibreOfficeWasm(bytes, "xlsx", "pdf"),
-              );
-              blob = new Blob([new Uint8Array(outBytes)], { type: "application/pdf" });
-            } else {
-              if (selectedEngine === "libreoffice" && !isLibreOfficeAvailable()) {
-                toast("LibreOffice WASM not loaded in this runtime. Using fast web-native engine.", "info");
-              }
-              blob = await runScheduled(
-                { kind: "document", label: file.name, bytes: file.size },
-                () => convertExcelToPdf(file),
-              );
-            }
-          } else if (cat === "pptx") {
-            if (target === "pdf") {
-              if (selectedEngine === "libreoffice" && isLibreOfficeAvailable()) {
-                const bytes = new Uint8Array(await file.arrayBuffer());
-                const outBytes = await runScheduled(
-                  { kind: "document", label: file.name, bytes: file.size },
-                  () => convertWithLibreOfficeWasm(bytes, "pptx", "pdf"),
-                );
-                blob = new Blob([new Uint8Array(outBytes)], { type: "application/pdf" });
               } else {
-                if (selectedEngine === "libreoffice" && !isLibreOfficeAvailable()) {
-                  toast("LibreOffice WASM not loaded in this runtime. Using fast web-native engine.", "info");
-                }
-                blob = await runScheduled(
-                  { kind: "document", label: file.name, bytes: file.size },
-                  () => pptxToPdf(file),
-                );
+                blob = await convertOfficeViaSelectedEngine("xlsx", () => convertExcelToPdf(file));
               }
             } else {
-              const txt = await runScheduled(
-                { kind: "document", label: file.name, bytes: file.size },
-                () => pptxToText(file),
-              );
-              blob = new Blob([txt], { type: "text/plain" });
+              if (target === "pdf") {
+                blob = await convertOfficeViaSelectedEngine("pptx", () => pptxToPdf(file));
+              } else {
+                const txt = await runScheduled(
+                  { kind: "document", label: file.name, bytes: file.size },
+                  () => pptxToText(file),
+                );
+                blob = new Blob([txt], { type: "text/plain" });
+              }
             }
           } else if (cat === "html") {
             const htmlText = await file.text();
@@ -1665,7 +1648,7 @@
             </select>
           </div>
         </div>
-      {:else if activeCat === "pdf2office" || activeCat === "docx" || activeCat === "xlsx" || activeCat === "pptx"}
+      {:else if (activeCat === "docx" || activeCat === "xlsx" || activeCat === "pptx") && targetFormat === "pdf"}
         <div class="cz-mac-inspector-group">
           <div class="cz-mac-prop-row">
             <span class="cz-mac-prop-label">
@@ -1675,43 +1658,42 @@
           <div class="cz-dual-engine-box" role="group" aria-label="Document engine selection">
             <button
               type="button"
-              class="cz-engine-toggle {selectedEngine === 'web-native' ? 'is-selected' : ''}"
-              aria-pressed={selectedEngine === 'web-native'}
-              onclick={() => (selectedEngine = 'web-native')}
+              class="cz-engine-toggle {selectedEngine === 'office-wasm' ? 'is-selected' : ''}"
+              aria-pressed={selectedEngine === 'office-wasm'}
+              onclick={() => {
+                if (!isOfficeWasmAvailable()) {
+                  toast("WebAssembly is unavailable in this runtime. Using Fast Vector Native.", "info");
+                  return;
+                }
+                selectedEngine = 'office-wasm';
+              }}
             >
               <div class="cz-engine-head">
-                <span class="cz-engine-icon"><MacIcon name="zap" size={14} /></span>
-                <span class="cz-engine-name">Fast Web-Native</span>
-                <span class="cz-engine-chip">Default</span>
+                <span class="cz-engine-icon"><MacIcon name="docs" size={14} /></span>
+                <span class="cz-engine-name">Typst Office WASM</span>
+                <span class="cz-engine-chip">{isOfficeWasmAvailable() ? "~16.7MB" : "Unavailable"}</span>
               </div>
-              <div class="cz-engine-desc">Instant startup &bull; Low RAM (~50MB) &bull; Zero Download</div>
+              <div class="cz-engine-desc">Pure-Rust Typst &bull; High Fidelity &bull; Worker WASM</div>
             </button>
 
             <button
               type="button"
-              class="cz-engine-toggle {selectedEngine === 'libreoffice' ? 'is-selected' : ''}"
-              aria-pressed={selectedEngine === 'libreoffice'}
-              onclick={() => {
-                if (!isLibreOfficeAvailable()) {
-                  toast("LibreOffice WASM requires self-hosted bundle environment. Defaulting to fast Web-Native.", "info");
-                  return;
-                }
-                selectedEngine = 'libreoffice';
-              }}
-              title={!isLibreOfficeAvailable() ? "LibreOffice WASM bundle not available in this environment" : ""}
+              class="cz-engine-toggle {selectedEngine === 'vector-native' ? 'is-selected' : ''}"
+              aria-pressed={selectedEngine === 'vector-native'}
+              onclick={() => (selectedEngine = 'vector-native')}
             >
               <div class="cz-engine-head">
-                <span class="cz-engine-icon"><MacIcon name="docs" size={14} /></span>
-                <span class="cz-engine-name">LibreOffice WASM</span>
-                <span class="cz-engine-chip is-heavy">{isLibreOfficeAvailable() ? "~85MB" : "Unavailable"}</span>
+                <span class="cz-engine-icon"><MacIcon name="zap" size={14} /></span>
+                <span class="cz-engine-name">Fast Vector Native</span>
+                <span class="cz-engine-chip">Zero-WASM</span>
               </div>
-              <div class="cz-engine-desc">{isLibreOfficeAvailable() ? "Desktop Fidelity • Complex Equations • On-Demand" : "Not detected in browser bundle; using Web-Native"}</div>
+              <div class="cz-engine-desc">Instant startup &bull; Selectable PDF &bull; Low RAM</div>
             </button>
           </div>
 
-          {#if selectedEngine === 'libreoffice' && isLibreOfficeAvailable()}
+          {#if selectedEngine === 'office-wasm' && isOfficeWasmAvailable()}
             <div class="cz-engine-warning">
-              ⚠️ Downloads ~85 MB WebAssembly runtime on first execution. 100% browser-local processing.
+              Self-hosted Rust/Typst WASM (~16.7 MB gzipped, cached locally) in an isolated Web Worker. 100% offline-capable.
             </div>
           {/if}
         </div>
@@ -2487,10 +2469,6 @@
     background: var(--accent);
     color: white;
     margin-left: auto;
-  }
-  .cz-engine-chip.is-heavy {
-    background: #eab308;
-    color: #1a1a1a;
   }
   .cz-engine-desc {
     font-size: 0.7rem;
