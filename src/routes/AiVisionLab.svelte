@@ -4,12 +4,12 @@
   import { decodeImageBitmap } from "../lib/imageDecode";
   import { makeCanvas, get2D } from "../lib/gpu";
   import { encodeCanvasBlob } from "../lib/canvasEncode";
-  import { warpPerspectiveRgba, type Point2D } from "../lib/imageEdit/geometry";
+  import { warpPerspectiveRgbaAsync, type Point2D } from "../lib/imageEdit/geometry";
   import {
     AI_VISION_MODELS,
-    detectDocumentQuad,
+    detectDocumentQuadAsync,
     inpaintMaskRgbaAsync,
-    applyDepthBokehRgba,
+    applyDepthBokehRgbaAsync,
     runBackgroundRemoval,
     runDepthEstimation,
     runSuperResolution2x,
@@ -102,7 +102,7 @@
         baseRgba = new Uint8ClampedArray(ctx.getImageData(0, 0, w, h).data);
         srcW = w;
         srcH = h;
-        const quad = detectDocumentQuad(baseRgba, w, h);
+        const quad = await detectDocumentQuadAsync(baseRgba, w, h);
         detectedQuad = quad.corners;
         await renderRgbaOut(baseRgba, w, h);
       } finally {
@@ -114,15 +114,15 @@
     }
   }
 
-  function runDocScanFlatten() {
+  async function runDocScanFlatten() {
     if (!baseRgba || !detectedQuad) return;
     if (srcW < 4 || srcH < 4) {
       statusMsg = "Image too small for perspective quad warp (minimum 4x4).";
       return;
     }
     try {
-      const warped = warpPerspectiveRgba(baseRgba, srcW, srcH, detectedQuad, srcW, srcH);
-      void renderRgbaOut(warped, srcW, srcH);
+      const warped = await warpPerspectiveRgbaAsync(baseRgba, srcW, srcH, detectedQuad, srcW, srcH);
+      await renderRgbaOut(warped, srcW, srcH);
       statusMsg = "Document flattened locally (0 MB instant geometric quad warp).";
     } catch (err) {
       statusMsg = err instanceof Error ? err.message : "Could not flatten quad";
@@ -177,7 +177,7 @@
             gray[y * srcW + x] = res.depth.data[(sy * res.depth.width + sx) * res.depth.channels] ?? 128;
           }
         }
-        const bokeh = applyDepthBokehRgba(baseRgba, gray, srcW, srcH, depthFocal, 6);
+        const bokeh = await applyDepthBokehRgbaAsync(baseRgba, gray, srcW, srcH, depthFocal, 6);
         await renderRgbaOut(bokeh, srcW, srcH);
         statusMsg = `Depth bokeh composited via ${res.meta.backend.toUpperCase()}.`;
       } else if (kind === "upscale") {

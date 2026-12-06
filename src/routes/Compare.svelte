@@ -2,7 +2,7 @@
   import { onDestroy } from "svelte";
   import HubHeader from "../components/HubHeader.svelte";
   import { decodeImageBitmap } from "../lib/imageDecode";
-  import { computeComparisonMetrics, renderPixelDiffRgba, type CompareMetrics } from "../lib/imageCompare";
+  import { computeComparisonMetricsAsync, renderPixelDiffRgbaAsync, type CompareMetrics } from "../lib/imageCompare";
   import { makeCanvas, get2D } from "../lib/gpu";
   import { encodeCanvasBlob } from "../lib/canvasEncode";
   import { formatBytes } from "../lib/types";
@@ -78,8 +78,8 @@
         ctxB.drawImage(bmpB, 0, 0, w, h);
         const pxA = ctxA.getImageData(0, 0, w, h).data;
         const pxB = ctxB.getImageData(0, 0, w, h).data;
-        metrics = computeComparisonMetrics(pxA, pxB, w, h);
-        const diffRgba = renderPixelDiffRgba(pxA, pxB, w, h, diffGain);
+        metrics = await computeComparisonMetricsAsync(pxA, pxB, w, h);
+        const diffRgba = await renderPixelDiffRgbaAsync(pxA, pxB, w, h, diffGain);
         const ctxD = get2D(cD, "images");
         ctxD.putImageData(new ImageData(new Uint8ClampedArray(diffRgba), w, h), 0, 0);
         const { blob } = await encodeCanvasBlob(cD, "image/png");

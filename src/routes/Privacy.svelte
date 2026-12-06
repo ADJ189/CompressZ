@@ -54,8 +54,9 @@
     <h2 class="cz-content-heading">3. Runtime Asset Disclosures</h2>
     <p>
       Public runtimes and model weights (e.g. Tesseract language data, TrOCR &amp; ONNX Vision models
-      for optional AI Vision Lab tools, FFmpeg WASM, QPDF WASM, optional 7-Zip WASM, JPEG XL / OxiPNG /
-      MozJPEG / TIFF / UPNG image codecs, and ZXing barcode WASM)
+      for optional AI Vision Lab tools, FFmpeg WASM, QPDF WASM, optional 7-Zip WASM, JPEG XL /
+      MozJPEG image codecs, fallback OxiPNG / TIFF / UPNG codecs when self-hosted Rust WASM is
+      unavailable, and ZXing barcode WASM)
       are downloaded on first use from public CDNs (jsdelivr.net, huggingface.co, esm.sh,
       tessdata.projectnaptha.com, paddlejs.bj.bcebos.com) and cached
       locally. In particular, 7-Zip WASM and QPDF WASM binaries are cached in browser

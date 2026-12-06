@@ -18,7 +18,7 @@
     getShapeMaskPath,
     cropRgba,
     rotateFlipRgba,
-    warpPerspectiveRgba,
+    warpPerspectiveRgbaAsync,
     planImageGridSplit,
     type ShapeMaskId,
   } from "../lib/imageEdit/geometry";
@@ -239,7 +239,7 @@
       { x: (brX / 100) * (srcWidth - 1), y: (brY / 100) * (srcHeight - 1) },
       { x: (blX / 100) * (srcWidth - 1), y: (blY / 100) * (srcHeight - 1) },
     ];
-    const warped = warpPerspectiveRgba(baseRgba, srcWidth, srcHeight, pts, srcWidth, srcHeight);
+    const warped = await warpPerspectiveRgbaAsync(baseRgba, srcWidth, srcHeight, pts, srcWidth, srcHeight);
     workingRgba = warped;
     await renderBufferToPreview(warped, srcWidth, srcHeight);
   }

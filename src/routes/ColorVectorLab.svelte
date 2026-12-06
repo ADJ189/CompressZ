@@ -12,13 +12,13 @@
     PALETTE_FORMATS,
     exportPalette,
     computeImageScopesAsync,
-    renderProceduralRgba,
+    renderProceduralRgbaAsync,
     type HarmonyMode,
     type PaletteEntry,
     type PaletteFormatId,
     type ProceduralKind,
   } from "../lib/color/colorStudio";
-  import { traceRgbaToSvg } from "../lib/vector/tracer";
+  import { traceRgbaToSvgAsync } from "../lib/vector/tracer";
   import { optimizeSvg } from "../lib/optimizeSvg";
   import { navigate } from "../router";
   import { toast } from "../toast";
@@ -98,7 +98,7 @@
         const maxBar = Math.max(1, ...bars);
         histBins = bars.map((b) => Math.round((b / maxBar) * 100));
 
-        const traced = traceRgbaToSvg(rgba, w, h, { colors: traceColors, smoothPasses: 1 });
+        const traced = await traceRgbaToSvgAsync(rgba, w, h, { colors: traceColors, smoothPasses: 1 });
         tracedSvg = traced.svg;
         tracedStats = `${traced.pathCount} quantized color layers (${w}x${h} lattice)`;
       } finally {
@@ -126,7 +126,7 @@
 
   async function generateFractal() {
     const w = 360, h = 240;
-    const rgba = renderProceduralRgba(fractalKind, w, h, { iterations: 48, scale: 1 });
+    const rgba = await renderProceduralRgbaAsync(fractalKind, w, h, { iterations: 48, scale: 1 });
     const c = makeCanvas(w, h);
     try {
       get2D(c, "images").putImageData(new ImageData(new Uint8ClampedArray(rgba), w, h), 0, 0);
