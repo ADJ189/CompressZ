@@ -1,6 +1,7 @@
 import { getConfiguredTransformersModule, probeWebGpu, type AiBackend } from "./aiEngine.ts";
 import { toErrorMessage } from "./engineError.ts";
 import { runScheduled } from "./resourceManager.ts";
+import { inpaintHarmonicWasm } from "./wasm/imagingWasm.ts";
 import type { EngineWarning } from "./types.ts";
 import type { Point2D } from "./imageEdit/geometry.ts";
 
@@ -287,6 +288,18 @@ export function inpaintMaskRgba(
     out[o + 2] = Math.max(0, Math.min(255, Math.round(bufB[p])));
   }
   return out;
+}
+
+/** Async entry point delegating inward harmonic Spot-Heal inpainting to Rust WASM when loaded. */
+export async function inpaintMaskRgbaAsync(
+  src: Uint8ClampedArray,
+  mask: Uint8Array,
+  width: number,
+  height: number,
+  iterations = 18,
+): Promise<Uint8ClampedArray> {
+  const wasmOut = await inpaintHarmonicWasm(src, mask, width, height, iterations);
+  return wasmOut ?? inpaintMaskRgba(src, mask, width, height, iterations);
 }
 
 /**

@@ -229,9 +229,11 @@ async function getZXing(): Promise<ZXingWasmModule> {
           mod.prepareZXingModule({
             overrides: {
               locateFile: (path: string, prefix: string) => {
-                const match = path.match(/_(.+?)\.wasm$/);
-                if (match) {
-                  return `https://cdn.jsdelivr.net/npm/zxing-wasm@${ZXING_WASM_VERSION}/dist/${match[1]}/${path}`;
+                const fileNameStart = path.lastIndexOf("/") + 1;
+                const underIdx = path.indexOf("_", fileNameStart);
+                if (underIdx >= 0 && path.endsWith(".wasm") && path.length > underIdx + 6) {
+                  const flavor = path.slice(underIdx + 1, -5);
+                  return `https://cdn.jsdelivr.net/npm/zxing-wasm@${ZXING_WASM_VERSION}/dist/${flavor}/${path}`;
                 }
                 return prefix + path;
               },
