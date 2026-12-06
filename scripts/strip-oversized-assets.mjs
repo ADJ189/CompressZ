@@ -25,34 +25,39 @@ import { fileURLToPath } from "node:url";
 // `new URL(...).pathname` yields "/C:/..." on Windows, which fs then treats as
 // an invalid root and silently skips every oversized asset. fileURLToPath is
 // the platform-correct conversion.
-const DIST_DIR = fileURLToPath(new URL("../dist/assets", import.meta.url));
+const DIST_DIRS = [
+  fileURLToPath(new URL("../dist/assets", import.meta.url)),
+  fileURLToPath(new URL("../dist/wasm", import.meta.url)),
+];
 const CLOUDFLARE_PAGES_LIMIT = 25 * 1024 * 1024; // 25 MiB, Cloudflare Pages' hard per-file cap
 const SAFETY_MARGIN = 1 * 1024 * 1024; // strip anything within 1MiB of the cap too
 const THRESHOLD = CLOUDFLARE_PAGES_LIMIT - SAFETY_MARGIN;
 
 async function main() {
-  let entries;
-  try {
-    entries = await readdir(DIST_DIR);
-  } catch {
-    console.warn(
-      `[strip-oversized-assets] ${DIST_DIR} not found, skipping (did the build produce no assets?)`,
-    );
-    return;
-  }
-
   let removed = 0;
-  for (const name of entries) {
-    const path = join(DIST_DIR, name);
-    const st = await stat(path);
-    if (!st.isFile() || st.size <= THRESHOLD) continue;
+  for (const dir of DIST_DIRS) {
+    let entries;
+    try {
+      entries = await readdir(dir);
+    } catch {
+      console.warn(
+        `[strip-oversized-assets] ${dir} not found, skipping (did the build produce no assets?)`,
+      );
+      continue;
+    }
 
-    const mb = (st.size / (1024 * 1024)).toFixed(1);
-    console.log(
-      `[strip-oversized-assets] Removing ${name} (${mb}MiB — exceeds Cloudflare Pages' 25MiB per-file limit)`,
-    );
-    await unlink(path);
-    removed++;
+    for (const name of entries) {
+      const path = join(dir, name);
+      const st = await stat(path);
+      if (!st.isFile() || st.size <= THRESHOLD) continue;
+
+      const mb = (st.size / (1024 * 1024)).toFixed(1);
+      console.log(
+        `[strip-oversized-assets] Removing ${name} (${mb}MiB — exceeds Cloudflare Pages' 25MiB per-file limit)`,
+      );
+      await unlink(path);
+      removed++;
+    }
   }
 
   if (removed === 0) {

@@ -9,6 +9,7 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSyn
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { gzipSync } from "node:zlib";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const CRATES_DIR = join(ROOT, "crates");
@@ -16,11 +17,13 @@ const MANIFEST = join(CRATES_DIR, "Cargo.toml");
 const OUT_DIR = join(ROOT, "public", "wasm");
 
 const CRATES = [
-  { pkg: "compressz-imaging", wasmName: "compressz_imaging" },
-  { pkg: "compressz-core", wasmName: "compressz_core" },
-  { pkg: "compressz-crypto", wasmName: "compressz_crypto" },
-  { pkg: "compressz-codecs", wasmName: "compressz_codecs" },
+  { pkg: "compressz-imaging", wasmName: "compressz_imaging", simd: true, gzip: false },
+  { pkg: "compressz-core", wasmName: "compressz_core", simd: true, gzip: false },
+  { pkg: "compressz-crypto", wasmName: "compressz_crypto", simd: true, gzip: false },
+  { pkg: "compressz-codecs", wasmName: "compressz_codecs", simd: true, gzip: false },
+  { pkg: "compressz-office", wasmName: "compressz_office", simd: false, gzip: true },
 ];
+const MAX_WASM_ASSET_BYTES = 24 * 1024 * 1024;
 
 const cargoCandidates = [
   join(homedir(), ".cargo", "bin", process.platform === "win32" ? "cargo.exe" : "cargo"),
@@ -52,18 +55,30 @@ function resolveWindowsMsvcEnv(baseEnv) {
   if (msvcVerDir) {
     const linkDir = join(msvcVerDir, "bin", "Hostx64", "x64");
     const msvcLib = join(msvcVerDir, "lib", "x64");
+    const msvcInc = join(msvcVerDir, "include");
     if (existsSync(join(linkDir, "link.exe"))) {
       env.PATH = `${linkDir};${env.PATH || ""}`;
       const libParts = [msvcLib];
-      const wkBase = "C:\\Program Files (x86)\\Windows Kits\\10\\Lib";
-      if (existsSync(wkBase)) {
-        const sdkVersions = readdirSync(wkBase).filter((d) => /^\d+\./.test(d)).sort().reverse();
+      const incParts = [msvcInc];
+      const wkLibBase = "C:\\Program Files (x86)\\Windows Kits\\10\\Lib";
+      if (existsSync(wkLibBase)) {
+        const sdkVersions = readdirSync(wkLibBase).filter((d) => /^\d+\./.test(d)).sort().reverse();
         if (sdkVersions.length > 0) {
-          libParts.push(join(wkBase, sdkVersions[0], "um", "x64"));
-          libParts.push(join(wkBase, sdkVersions[0], "ucrt", "x64"));
+          libParts.push(join(wkLibBase, sdkVersions[0], "um", "x64"));
+          libParts.push(join(wkLibBase, sdkVersions[0], "ucrt", "x64"));
+        }
+      }
+      const wkIncBase = "C:\\Program Files (x86)\\Windows Kits\\10\\Include";
+      if (existsSync(wkIncBase)) {
+        const sdkVersions = readdirSync(wkIncBase).filter((d) => /^\d+\./.test(d)).sort().reverse();
+        if (sdkVersions.length > 0) {
+          incParts.push(join(wkIncBase, sdkVersions[0], "ucrt"));
+          incParts.push(join(wkIncBase, sdkVersions[0], "um"));
+          incParts.push(join(wkIncBase, sdkVersions[0], "shared"));
         }
       }
       env.LIB = [env.LIB, ...libParts].filter(Boolean).join(";");
+      env.INCLUDE = [env.INCLUDE, ...incParts].filter(Boolean).join(";");
     }
   }
   return env;
@@ -99,19 +114,21 @@ if (process.argv.includes("--test")) {
 const checksumEntries = [];
 
 function buildVariant(simd) {
+  const activeCrates = CRATES.filter((c) => !simd || c.simd);
   const targetDir = simd ? join(CRATES_DIR, "target-simd") : join(CRATES_DIR, "target");
   const env = { ...baseEnv };
   if (simd) {
     env.RUSTFLAGS = [env.RUSTFLAGS, "-C target-feature=+simd128"].filter(Boolean).join(" ");
   }
 
+  const pkgArgs = activeCrates.flatMap((c) => ["-p", c.pkg]);
   execFileSync(
     cargoBin,
     [
       "build",
       "--manifest-path",
       MANIFEST,
-      "--workspace",
+      ...pkgArgs,
       "--target",
       "wasm32-unknown-unknown",
       "--target-dir",
@@ -121,16 +138,27 @@ function buildVariant(simd) {
     { cwd: ROOT, stdio: "inherit", env },
   );
 
-  for (const { wasmName } of CRATES) {
+  for (const { wasmName, gzip } of activeCrates) {
     const builtWasm = join(targetDir, "wasm32-unknown-unknown", "release", `${wasmName}.wasm`);
     const suffix = simd ? "_simd.wasm" : ".wasm";
-    const fileName = `${wasmName}${suffix}`;
+    const fileName = gzip ? `${wasmName}${suffix}.gz` : `${wasmName}${suffix}`;
     const outWasm = join(OUT_DIR, fileName);
-    copyFileSync(builtWasm, outWasm);
+    if (gzip) {
+      const rawBuf = readFileSync(builtWasm);
+      const gzBuf = gzipSync(rawBuf, { level: 9 });
+      writeFileSync(outWasm, gzBuf);
+    } else {
+      copyFileSync(builtWasm, outWasm);
+    }
     const buf = readFileSync(outWasm);
     const sha256Hex = createHash("sha256").update(buf).digest("hex");
     checksumEntries.push([`/wasm/${fileName}`, sha256Hex]);
     const bytes = statSync(outWasm).size;
+    if (bytes >= MAX_WASM_ASSET_BYTES) {
+      throw new Error(
+        `[build:wasm] ${fileName} is ${(bytes / (1024 * 1024)).toFixed(2)} MiB, exceeding the 24 MiB Cloudflare Pages safety ceiling.`,
+      );
+    }
     console.log(`[build:wasm] Wrote ${outWasm} (${(bytes / 1024).toFixed(1)} KiB, sha256:${sha256Hex.slice(0, 12)}…)`);
   }
 }
