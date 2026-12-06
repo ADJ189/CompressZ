@@ -1,3 +1,5 @@
+import { warpPerspectiveWasm } from "../wasm/imagingWasm.ts";
+
 export interface Point2D {
   x: number;
   y: number;
@@ -265,6 +267,27 @@ export function warpPerspectiveRgba(
     }
   }
   return out;
+}
+
+/** Async Rust/WASM accelerated perspective warp with TS fallback. */
+export async function warpPerspectiveRgbaAsync(
+  src: Uint8ClampedArray,
+  srcW: number,
+  srcH: number,
+  srcQuad: readonly [Point2D, Point2D, Point2D, Point2D],
+  dstW: number,
+  dstH: number,
+): Promise<Uint8ClampedArray> {
+  const dstRect: [Point2D, Point2D, Point2D, Point2D] = [
+    { x: 0, y: 0 },
+    { x: dstW - 1, y: 0 },
+    { x: dstW - 1, y: dstH - 1 },
+    { x: 0, y: dstH - 1 },
+  ];
+  const H = computeHomography(dstRect, srcQuad);
+  const wasmOut = await warpPerspectiveWasm(src, srcW, srcH, dstW, dstH, H);
+  if (wasmOut) return wasmOut;
+  return warpPerspectiveRgba(src, srcW, srcH, srcQuad, dstW, dstH);
 }
 
 export interface GridTileSpec {
