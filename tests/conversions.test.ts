@@ -28,10 +28,16 @@ import {
   gridToCsv,
   convertExcelToCsv,
 } from "../src/lib/conversions/excelToPdf.ts";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import {
-  getLibreOfficeStatus,
-  isLibreOfficeLoaded,
-} from "../src/lib/conversions/libreOfficeWasm.ts";
+  convertWithOfficeWasm,
+  getOfficeWasmStatus,
+  initOfficeWasmFromBytes,
+  isOfficeWasmAvailable,
+  isOfficeWasmLoaded,
+  resetOfficeWasmForTesting,
+} from "../src/lib/conversions/officeWasm.ts";
 import { stripInvalidXml, escapeXml } from "../src/lib/conversions/common.ts";
 
 Deno.test("conversions: pdfToWord generates valid WordprocessingML tags and packages .docx", async () => {
@@ -176,11 +182,61 @@ Deno.test("conversions: excelToPdf shared strings, sheet parser, and XSS sanitiz
   assertEquals(tableHtml.includes("&lt;img src=x onerror=evil()&gt;"), true);
 });
 
-Deno.test("conversions: libreOfficeWasm maintains lazy loading status", () => {
-  assertEquals(isLibreOfficeLoaded(), false);
-  const status = getLibreOfficeStatus();
-  assertEquals(status.loaded, false);
-  assertEquals(status.loading, false);
+Deno.test("conversions: officeWasm loads self-hosted compressz_office.wasm.gz and converts DOCX/XLSX/PPTX to PDF", async () => {
+  resetOfficeWasmForTesting();
+  assertEquals(isOfficeWasmAvailable(), typeof WebAssembly !== "undefined");
+  assertEquals(isOfficeWasmLoaded(), false);
+  const initial = getOfficeWasmStatus();
+  assertEquals(initial.loaded, false);
+  assertEquals(initial.loading, false);
+
+  const gzBytes = await readFile(join(process.cwd(), "public", "wasm", "compressz_office.wasm.gz"));
+  const exp = await initOfficeWasmFromBytes(gzBytes, true);
+  if (!exp) {
+    throw new Error("Expected compressz_office.wasm.gz to instantiate");
+  }
+  assertEquals(isOfficeWasmLoaded(), true);
+
+  const enc = new TextEncoder();
+  const docx = await writeZip([
+    {
+      name: "[Content_Types].xml",
+      data: enc.encode(
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
+      ),
+    },
+    {
+      name: "_rels/.rels",
+      data: enc.encode(
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
+      ),
+    },
+    {
+      name: "word/document.xml",
+      data: enc.encode(
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>CompressZ Typst Office WASM Test</w:t></w:r></w:p></w:body></w:document>',
+      ),
+    },
+  ]);
+
+  const pdfFromDocx = await convertWithOfficeWasm(docx, "docx", "pdf");
+  const docxHdr = new TextDecoder().decode(pdfFromDocx.subarray(0, 5));
+  assertEquals(docxHdr, "%PDF-");
+
+  const xlsx = await packageXlsx([
+    ["Product", "Qty"],
+    ["Widget", "12"],
+  ]);
+  const pdfFromXlsx = await convertWithOfficeWasm(xlsx, "xlsx", "pdf");
+  const xlsxHdr = new TextDecoder().decode(pdfFromXlsx.subarray(0, 5));
+  assertEquals(xlsxHdr, "%PDF-");
+
+  const pptx = await packagePptx([
+    [{ type: "heading" as const, text: "Deck Title", readingOrder: 0, pageNumber: 1, source: "native" as const }],
+  ]);
+  const pdfFromPptx = await convertWithOfficeWasm(pptx, "pptx", "pdf");
+  const pptxHdr = new TextDecoder().decode(pdfFromPptx.subarray(0, 5));
+  assertEquals(pptxHdr, "%PDF-");
 });
 
 Deno.test("conversions: gridToCsv formats 2D grid into properly escaped CSV and neutralizes formulas", () => {
