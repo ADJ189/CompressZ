@@ -40,6 +40,30 @@ fn pack_status_buffer(status: u8, payload: &[u8], out_len_ptr: *mut u32) -> *mut
     out_ptr
 }
 
+fn pack_success_buffer(
+    pdf: &[u8],
+    warnings: &[office2pdf::error::ConvertWarning],
+    out_len_ptr: *mut u32,
+) -> *mut u8 {
+    let Ok(pdf_len) = u32::try_from(pdf.len()) else {
+        return pack_status_buffer(1, b"Generated PDF exceeds 4 GiB ABI limit", out_len_ptr);
+    };
+    let warning_strings: Vec<String> = warnings.iter().map(ToString::to_string).collect();
+    let warnings_bytes: usize = warning_strings.iter().map(|s| 4 + s.len()).sum();
+    let mut payload = Vec::with_capacity(8 + pdf.len() + warnings_bytes);
+    payload.extend_from_slice(&pdf_len.to_le_bytes());
+    payload.extend_from_slice(pdf);
+    let warning_count = u32::try_from(warning_strings.len()).unwrap_or(u32::MAX);
+    payload.extend_from_slice(&warning_count.to_le_bytes());
+    for warning in warning_strings.iter().take(warning_count as usize) {
+        let bytes = warning.as_bytes();
+        let len = u32::try_from(bytes.len()).unwrap_or(0);
+        payload.extend_from_slice(&len.to_le_bytes());
+        payload.extend_from_slice(&bytes[..len as usize]);
+    }
+    pack_status_buffer(0, &payload, out_len_ptr)
+}
+
 /// Register an optional standalone TTF/OTF/TTC font buffer for subsequent conversions.
 /// Returns `1` on success, `0` on invalid/empty input.
 ///
@@ -68,7 +92,7 @@ pub extern "C" fn cz_office_clear_fonts() {
 /// Convert an in-memory OOXML document (`1 = docx`, `2 = xlsx`, `3 = pptx`) to PDF.
 ///
 /// Returns a `cz_alloc`-owned buffer whose first byte is:
-/// - `0`: success; remaining bytes are the output `%PDF-` document.
+/// - `0`: success; payload is `[u32_le pdf_len][pdf_bytes][u32_le warning_count]([u32_le len][utf8_warning])*`.
 /// - `1`: error; remaining bytes are a UTF-8 diagnostic message.
 ///
 /// # Safety
@@ -98,7 +122,7 @@ pub unsafe extern "C" fn cz_office_to_pdf(
     };
 
     match convert_bytes(input, format, &options) {
-        Ok(res) => pack_status_buffer(0, &res.pdf, out_len_ptr),
+        Ok(res) => pack_success_buffer(&res.pdf, &res.warnings, out_len_ptr),
         Err(err) => pack_status_buffer(1, err.to_string().as_bytes(), out_len_ptr),
     }
 }
@@ -177,6 +201,34 @@ mod tests {
         !crc
     }
 
+    fn unpack_success_frame(slice: &[u8]) -> (&[u8], Vec<String>) {
+        assert_eq!(
+            slice[0],
+            0,
+            "expected PDF success, got error: {}",
+            String::from_utf8_lossy(&slice[1..])
+        );
+        assert!(slice.len() >= 9);
+        let pdf_len = u32::from_le_bytes(slice[1..5].try_into().unwrap()) as usize;
+        let pdf_end = 5 + pdf_len;
+        assert!(slice.len() >= pdf_end + 4);
+        let pdf = &slice[5..pdf_end];
+        let warning_count =
+            u32::from_le_bytes(slice[pdf_end..pdf_end + 4].try_into().unwrap()) as usize;
+        let mut warnings = Vec::with_capacity(warning_count);
+        let mut pos = pdf_end + 4;
+        for _ in 0..warning_count {
+            assert!(slice.len() >= pos + 4);
+            let wlen = u32::from_le_bytes(slice[pos..pos + 4].try_into().unwrap()) as usize;
+            pos += 4;
+            assert!(slice.len() >= pos + wlen);
+            warnings.push(String::from_utf8_lossy(&slice[pos..pos + wlen]).into_owned());
+            pos += wlen;
+        }
+        assert_eq!(pos, slice.len());
+        (pdf, warnings)
+    }
+
     #[test]
     fn test_docx_to_pdf_smoke() {
         let ct = br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -208,8 +260,45 @@ mod tests {
         assert!(!out_ptr.is_null());
         assert!(out_len > 5);
         let slice = unsafe { slice::from_raw_parts(out_ptr, out_len as usize) };
-        assert_eq!(slice[0], 0, "expected PDF success, got error: {}", String::from_utf8_lossy(&slice[1..]));
-        assert!(slice[1..].starts_with(b"%PDF-"));
+        let (pdf, _warnings) = unpack_success_frame(slice);
+        assert!(pdf.starts_with(b"%PDF-"));
+        unsafe { cz_free(out_ptr, out_len as usize) };
+    }
+
+    #[test]
+    fn test_docx_preserves_conversion_warnings_with_status_zero() {
+        let ct = br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+</Types>"#;
+        let rels = br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>"#;
+        let doc = br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p><w:r><w:t>Section alignment warning test</w:t></w:r></w:p>
+    <w:sectPr><w:vAlign w:val="both"/><w:pgSz w:w="12240" w:h="15840"/></w:sectPr>
+  </w:body>
+</w:document>"#;
+
+        let docx = build_store_zip(&[
+            ("[Content_Types].xml", ct),
+            ("_rels/.rels", rels),
+            ("word/document.xml", doc),
+        ]);
+
+        let mut out_len: u32 = 0;
+        let out_ptr = unsafe { cz_office_to_pdf(1, docx.as_ptr(), docx.len(), &mut out_len) };
+        assert!(!out_ptr.is_null());
+        let slice = unsafe { slice::from_raw_parts(out_ptr, out_len as usize) };
+        let (pdf, warnings) = unpack_success_frame(slice);
+        assert!(pdf.starts_with(b"%PDF-"));
+        assert!(!warnings.is_empty(), "expected conversion warning to be preserved across ABI");
+        assert!(warnings.iter().any(|w| w.contains("vertical justification")));
         unsafe { cz_free(out_ptr, out_len as usize) };
     }
 
@@ -251,8 +340,8 @@ mod tests {
         let out_ptr = unsafe { cz_office_to_pdf(2, xlsx.as_ptr(), xlsx.len(), &mut out_len) };
         assert!(!out_ptr.is_null());
         let slice = unsafe { slice::from_raw_parts(out_ptr, out_len as usize) };
-        assert_eq!(slice[0], 0, "expected XLSX PDF success, got error: {}", String::from_utf8_lossy(&slice[1..]));
-        assert!(slice[1..].starts_with(b"%PDF-"));
+        let (pdf, _warnings) = unpack_success_frame(slice);
+        assert!(pdf.starts_with(b"%PDF-"));
         unsafe { cz_free(out_ptr, out_len as usize) };
     }
 
@@ -295,8 +384,8 @@ mod tests {
         let out_ptr = unsafe { cz_office_to_pdf(3, pptx.as_ptr(), pptx.len(), &mut out_len) };
         assert!(!out_ptr.is_null());
         let slice = unsafe { slice::from_raw_parts(out_ptr, out_len as usize) };
-        assert_eq!(slice[0], 0, "expected PPTX PDF success, got error: {}", String::from_utf8_lossy(&slice[1..]));
-        assert!(slice[1..].starts_with(b"%PDF-"));
+        let (pdf, _warnings) = unpack_success_frame(slice);
+        assert!(pdf.starts_with(b"%PDF-"));
         unsafe { cz_free(out_ptr, out_len as usize) };
     }
 
