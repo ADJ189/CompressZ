@@ -680,6 +680,54 @@ test.describe("conversion matrix", () => {
     expect(bytes.toString("utf8")).toContain("Slide One Header");
   });
 
+  test("Convert: DOCX → PDF (Typst Office WASM & Fast Vector Native)", async ({ page }) => {
+    const { download, bytes } = await runConvertPipeline(page, "DOCX", "PDF Document", fixtures.docx);
+    expect(download.suggestedFilename()).toMatch(/\.pdf$/);
+    expect(bytes.subarray(0, 5).toString("latin1")).toBe("%PDF-");
+    await expect(page.locator("#file-list .cz-card-format-note")).toContainText("Typst WASM");
+    // Unstyled Word documents default to Aptos, so Typst WASM emits a font substitution
+    // notice (`res.warnings`) while still completing without falling back to Vector Native.
+    await expect(page.locator(".cz-warn-banner")).toContainText(/compatibility notice/i);
+    await expect(page.locator("#file-list .cz-card-warn-box")).not.toContainText(
+      /fell back to the Fast Vector Native engine/i,
+    );
+
+    await page.getByRole("button", { name: /Fast Vector Native/i }).click();
+    await page.getByRole("button", { name: "Convert All" }).click();
+    const fallbackDownload = await clickConvertDownload(page, 60_000);
+    expect(fallbackDownload.name).toMatch(/\.pdf$/);
+    expect(fallbackDownload.bytes.subarray(0, 5).toString("latin1")).toBe("%PDF-");
+    await expect(page.locator("#file-list .cz-card-format-note")).toContainText("Vector Native");
+  });
+
+  test("Convert: XLSX → PDF (Typst Office WASM)", async ({ page }) => {
+    const { download, bytes } = await runConvertPipeline(page, "Excel", "PDF Document", fixtures.xlsx);
+    expect(download.suggestedFilename()).toMatch(/\.pdf$/);
+    expect(bytes.subarray(0, 5).toString("latin1")).toBe("%PDF-");
+    await expect(page.locator("#file-list .cz-card-format-note")).toContainText("Typst WASM");
+    await expect(page.locator(".cz-warn-banner")).toHaveCount(0);
+  });
+
+  test("Convert: PPTX → PDF (Typst Office WASM)", async ({ page }) => {
+    const { download, bytes } = await runConvertPipeline(page, "PPTX", "PDF Document", fixtures.pptx);
+    expect(download.suggestedFilename()).toMatch(/\.pdf$/);
+    expect(bytes.subarray(0, 5).toString("latin1")).toBe("%PDF-");
+    await expect(page.locator("#file-list .cz-card-format-note")).toContainText("Typst WASM");
+    await expect(page.locator(".cz-warn-banner")).toHaveCount(0);
+  });
+
+  test("Convert: DOCX → PDF recovers automatically via Fast Vector Native when WASM loading fails", async ({ page }) => {
+    await page.route("**/wasm/compressz_office.wasm.gz", (route) => route.abort());
+    const { download, bytes } = await runConvertPipeline(page, "DOCX", "PDF Document", fixtures.docx);
+    expect(download.suggestedFilename()).toMatch(/\.pdf$/);
+    expect(bytes.subarray(0, 5).toString("latin1")).toBe("%PDF-");
+    await expect(page.locator("#file-list .cz-card-format-note")).toContainText("Vector Native");
+    await expect(page.locator(".cz-warn-banner")).toBeVisible();
+    await expect(page.locator("#file-list .cz-card-warn-box")).toContainText(
+      /fell back to the Fast Vector Native engine/i,
+    );
+  });
+
   test("Convert: forced engine error leaves UI usable", async ({ page }) => {
     await page.goto("/convert");
     await category(page, "Image").click();

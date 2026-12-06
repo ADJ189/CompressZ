@@ -10,6 +10,8 @@ import {
 } from "../src/lib/wasm/coreWasm.ts";
 import { initCryptoWasmFromBytes, argon2idWasm } from "../src/lib/wasm/cryptoWasm.ts";
 import { initCodecsWasmFromBytes } from "../src/lib/wasm/codecsWasm.ts";
+import { createOfficeWasmImports } from "../src/lib/conversions/officeWorker.ts";
+import { fetchAndInstantiateTrusted, gunzipBytes } from "../src/lib/wasm/verifiedWasm.ts";
 import { computeCrc32 } from "../src/lib/wasmMath.ts";
 import { createPar2, md5, repairWithPar2, verifyPar2 } from "../src/lib/par2.ts";
 import { rsDecodeGf8, rsEncodeGf8 } from "../src/lib/reedSolomon.ts";
@@ -141,4 +143,43 @@ Deno.test("verifiedWasm: rejects tampered or untrusted WASM bytes before instant
 
   const garbage = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0xff]);
   assertEquals(await initCoreWasmFromBytes(garbage), null);
+});
+
+Deno.test("verifiedWasm: handles both gzipped and HTTP-decompressed .wasm.gz streams securely", async () => {
+  const gzBytes = await readFile(join(process.cwd(), "public", "wasm", "compressz_office.wasm.gz"));
+  const rawWasm = await gunzipBytes(new Uint8Array(gzBytes));
+  const origFetch = globalThis.fetch;
+
+  try {
+    // 1. Standard raw .wasm.gz response (no Content-Encoding decompression)
+    globalThis.fetch = (async () => new Response(new Uint8Array(gzBytes), { status: 200 })) as typeof fetch;
+    const expGz = await fetchAndInstantiateTrusted("/wasm/compressz_office.wasm.gz", {
+      gzip: true,
+      maxBytes: 64 * 1024 * 1024,
+      imports: createOfficeWasmImports,
+    });
+    assert(expGz !== null, "Expected gzipped compressz_office.wasm.gz to instantiate");
+
+    // 2. HTTP-decompressed response (server sent Content-Encoding: gzip so fetch returns 0x00 0x61 0x73 0x6d)
+    globalThis.fetch = (async () => new Response(new Uint8Array(rawWasm), { status: 200 })) as typeof fetch;
+    const expRaw = await fetchAndInstantiateTrusted("/wasm/compressz_office.wasm.gz", {
+      gzip: true,
+      maxBytes: 64 * 1024 * 1024,
+      imports: createOfficeWasmImports,
+    });
+    assert(expRaw !== null, "Expected transparently decompressed compressz_office.wasm.gz to instantiate");
+
+    // 3. Tampered decompressed payload must still fail raw SHA-256 verification
+    const tampered = new Uint8Array(rawWasm);
+    tampered[tampered.length - 1] ^= 0xff;
+    globalThis.fetch = (async () => new Response(tampered, { status: 200 })) as typeof fetch;
+    const expBad = await fetchAndInstantiateTrusted("/wasm/compressz_office.wasm.gz", {
+      gzip: true,
+      maxBytes: 64 * 1024 * 1024,
+      imports: createOfficeWasmImports,
+    });
+    assertEquals(expBad, null);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
 });

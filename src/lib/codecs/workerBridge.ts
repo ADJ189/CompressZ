@@ -9,6 +9,7 @@ export interface WorkerReply {
   buffer?: ArrayBuffer;
   width?: number;
   height?: number;
+  warnings?: string[];
   error?: string;
 }
 
@@ -16,6 +17,14 @@ export interface WorkerJobResult {
   buffer: ArrayBuffer;
   width?: number;
   height?: number;
+  warnings?: string[];
+}
+
+export class WorkerUnavailableError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = "WorkerUnavailableError";
+  }
 }
 
 interface PendingJob {
@@ -56,13 +65,18 @@ export function createWorkerBridge(
       if (!job) return;
       pendingJobs.delete(msg.id);
       if (msg.ok && msg.buffer) {
-        job.resolve({ buffer: msg.buffer, width: msg.width, height: msg.height });
+        job.resolve({
+          buffer: msg.buffer,
+          width: msg.width,
+          height: msg.height,
+          warnings: msg.warnings,
+        });
       } else {
         job.reject(new Error(msg.error || `${label} worker operation failed`));
       }
     };
     w.onerror = (event: ErrorEvent) => {
-      resetWorker(new Error(event?.message || `${label} worker crashed`));
+      resetWorker(new WorkerUnavailableError(event?.message || `${label} worker crashed`));
     };
     worker = w;
     return w;
@@ -73,7 +87,13 @@ export function createWorkerBridge(
     transfer: ArrayBuffer[],
   ): Promise<WorkerJobResult> {
     const run = async (): Promise<WorkerJobResult> => {
-      const w = getOrCreateWorker();
+      let w: Worker;
+      try {
+        w = getOrCreateWorker();
+      } catch (err) {
+        const message = err instanceof Error ? err.message : `${label} worker failed to start`;
+        throw new WorkerUnavailableError(message, { cause: err });
+      }
       const id = nextJobId++;
       return await new Promise<WorkerJobResult>((resolve, reject) => {
         pendingJobs.set(id, { resolve, reject });
@@ -81,9 +101,10 @@ export function createWorkerBridge(
           w.postMessage({ ...payload, id }, transfer);
         } catch (err) {
           pendingJobs.delete(id);
-          const error = err instanceof Error ? err : new Error(String(err));
-          resetWorker(error);
-          reject(error);
+          const message = err instanceof Error ? err.message : String(err);
+          const wrapped = new WorkerUnavailableError(message, { cause: err });
+          resetWorker(wrapped);
+          reject(wrapped);
         }
       });
     };

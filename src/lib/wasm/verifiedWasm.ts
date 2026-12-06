@@ -1,16 +1,24 @@
 /**
  * verifiedWasm.ts — Integrity-verified loader for self-hosted CompressZ WASM modules.
  *
- * Every `.wasm` binary (whether fetched from `'self'` `/wasm/*` or injected in Node tests)
- * is validated for the WebAssembly magic/version header and verified against the compile-time
- * SHA-256 allowlist (`wasmChecksums.ts`) before `WebAssembly.instantiate` is invoked.
+ * Every `.wasm` (or gzipped `.wasm.gz`) binary fetched from `'self'` `/wasm/*` or
+ * injected in Node tests is validated for the WebAssembly magic/version header and
+ * verified against the compile-time SHA-256 allowlist (`wasmChecksums.ts`) before
+ * `WebAssembly.instantiate` is invoked.
  */
 import { sha256 } from "@noble/hashes/sha2.js";
 import { supportsWasmSimd } from "../browserProfile";
-import { WASM_SHA256, type TrustedWasmUrl } from "./wasmChecksums";
+import { WASM_RAW_SHA256, WASM_SHA256, type TrustedWasmUrl } from "./wasmChecksums";
 
-const MAX_SELF_HOSTED_WASM_BYTES = 4 * 1024 * 1024;
+const DEFAULT_MAX_SELF_HOSTED_WASM_BYTES = 4 * 1024 * 1024;
 const TRUSTED_WASM_DIGESTS = new Set<string>(Object.values(WASM_SHA256));
+
+export interface VerifyWasmOptions {
+  expectedSha256?: string;
+  maxBytes?: number;
+  imports?: WebAssembly.Imports | ((getMemory: () => WebAssembly.Memory | null) => WebAssembly.Imports);
+  allowUnlistedDigest?: boolean;
+}
 
 function toUint8Array(bytes: BufferSource): Uint8Array {
   if (bytes instanceof ArrayBuffer) {
@@ -19,10 +27,10 @@ function toUint8Array(bytes: BufferSource): Uint8Array {
   return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 }
 
-function hasWasmHeader(view: Uint8Array): boolean {
+function hasWasmHeader(view: Uint8Array, maxBytes: number): boolean {
   return (
     view.byteLength >= 8 &&
-    view.byteLength <= MAX_SELF_HOSTED_WASM_BYTES &&
+    view.byteLength <= maxBytes &&
     view[0] === 0x00 &&
     view[1] === 0x61 &&
     view[2] === 0x73 &&
@@ -45,15 +53,19 @@ function bytesToHex(digest: Uint8Array): string {
 function verifyWasmBytes(
   bytes: BufferSource,
   expectedSha256?: string,
+  maxBytes: number = DEFAULT_MAX_SELF_HOSTED_WASM_BYTES,
+  allowUnlistedDigest = false,
 ): Uint8Array<ArrayBuffer> | null {
   const view = toUint8Array(bytes);
-  if (!hasWasmHeader(view)) return null;
+  if (!hasWasmHeader(view, maxBytes)) return null;
 
-  const actualHex = bytesToHex(sha256(view));
-  if (expectedSha256) {
-    if (actualHex !== expectedSha256) return null;
-  } else if (!TRUSTED_WASM_DIGESTS.has(actualHex)) {
-    return null;
+  if (!allowUnlistedDigest) {
+    const actualHex = bytesToHex(sha256(view));
+    if (expectedSha256) {
+      if (actualHex !== expectedSha256) return null;
+    } else if (!TRUSTED_WASM_DIGESTS.has(actualHex)) {
+      return null;
+    }
   }
 
   // Copy verified bytes into an owned, isolated buffer before instantiation.
@@ -62,16 +74,46 @@ function verifyWasmBytes(
   return verified;
 }
 
+export async function gunzipBytes(compressed: Uint8Array): Promise<Uint8Array> {
+  if (typeof DecompressionStream !== "undefined") {
+    const stream = new Blob([compressed as Uint8Array<ArrayBuffer>])
+      .stream()
+      .pipeThrough(new DecompressionStream("gzip"));
+    return new Uint8Array(await new Response(stream).arrayBuffer());
+  }
+  throw new Error("DecompressionStream('gzip') is unavailable in this runtime.");
+}
+
 export async function instantiateVerifiedWasm<T extends { cz_alloc: unknown; memory: unknown }>(
   bytes: BufferSource,
-  expectedSha256?: string,
+  expectedSha256OrOpts?: string | VerifyWasmOptions,
 ): Promise<T | null> {
   if (typeof WebAssembly === "undefined") return null;
-  const verified = verifyWasmBytes(bytes, expectedSha256);
+  const opts: VerifyWasmOptions =
+    typeof expectedSha256OrOpts === "string"
+      ? { expectedSha256: expectedSha256OrOpts }
+      : (expectedSha256OrOpts ?? {});
+  const maxBytes = opts.maxBytes ?? DEFAULT_MAX_SELF_HOSTED_WASM_BYTES;
+
+  const verified = verifyWasmBytes(
+    bytes,
+    opts.expectedSha256,
+    maxBytes,
+    opts.allowUnlistedDigest ?? false,
+  );
   if (!verified) return null;
+
   try {
-    const mod = await WebAssembly.instantiate(verified, {});
+    let memRef: WebAssembly.Memory | null = null;
+    const importObj =
+      typeof opts.imports === "function"
+        ? opts.imports(() => memRef)
+        : (opts.imports ?? {});
+    const mod = await WebAssembly.instantiate(verified, importObj);
     const exp = mod.instance.exports as unknown as T;
+    if (exp.memory instanceof WebAssembly.Memory) {
+      memRef = exp.memory;
+    }
     if (typeof exp.cz_alloc === "function" && exp.memory instanceof WebAssembly.Memory) {
       return exp;
     }
@@ -81,16 +123,47 @@ export async function instantiateVerifiedWasm<T extends { cz_alloc: unknown; mem
   return null;
 }
 
-async function fetchAndInstantiateTrusted<T extends { cz_alloc: unknown; memory: unknown }>(
+export async function fetchAndInstantiateTrusted<T extends { cz_alloc: unknown; memory: unknown }>(
   url: TrustedWasmUrl,
+  options: Omit<VerifyWasmOptions, "expectedSha256" | "allowUnlistedDigest"> & { gzip?: boolean } = {},
 ): Promise<T | null> {
   const expectedSha256 = WASM_SHA256[url];
   if (!expectedSha256) return null;
   try {
     const resp = await fetch(url, { credentials: "same-origin" });
     if (!resp.ok) return null;
-    const buf = await resp.arrayBuffer();
-    return await instantiateVerifiedWasm<T>(buf, expectedSha256);
+    const raw = new Uint8Array(await resp.arrayBuffer());
+    if (options.gzip || url.endsWith(".gz")) {
+      const expectedRawSha = WASM_RAW_SHA256[url];
+      // Static hosts/proxies (including Vite preview's sirv) may serve `.wasm.gz`
+      // with `Content-Encoding: gzip`, causing `fetch()` to return already-decompressed
+      // WASM bytes (`0x00 0x61 0x73 0x6d`). Verify whichever representation arrived.
+      const isGzipStream = raw.byteLength >= 2 && raw[0] === 0x1f && raw[1] === 0x8b;
+      if (isGzipStream) {
+        const actualHex = bytesToHex(sha256(raw));
+        if (actualHex !== expectedSha256) return null;
+        const decompressed = await gunzipBytes(raw);
+        if (expectedRawSha && bytesToHex(sha256(decompressed)) !== expectedRawSha) {
+          return null;
+        }
+        return await instantiateVerifiedWasm<T>(
+          decompressed as Uint8Array<ArrayBuffer>,
+          {
+            ...options,
+            allowUnlistedDigest: true,
+          },
+        );
+      }
+      if (!expectedRawSha) return null;
+      return await instantiateVerifiedWasm<T>(raw, {
+        ...options,
+        expectedSha256: expectedRawSha,
+      });
+    }
+    return await instantiateVerifiedWasm<T>(raw, {
+      ...options,
+      expectedSha256,
+    });
   } catch {
     return null;
   }
@@ -99,13 +172,14 @@ async function fetchAndInstantiateTrusted<T extends { cz_alloc: unknown; memory:
 export async function loadTrustedWasmPair<T extends { cz_alloc: unknown; memory: unknown }>(
   simdUrl: TrustedWasmUrl,
   baselineUrl: TrustedWasmUrl,
+  options: Omit<VerifyWasmOptions, "expectedSha256" | "allowUnlistedDigest"> & { gzip?: boolean } = {},
 ): Promise<T | null> {
   if (typeof WebAssembly === "undefined" || typeof fetch !== "function") {
     return null;
   }
   if (supportsWasmSimd()) {
-    const simd = await fetchAndInstantiateTrusted<T>(simdUrl);
+    const simd = await fetchAndInstantiateTrusted<T>(simdUrl, options);
     if (simd) return simd;
   }
-  return await fetchAndInstantiateTrusted<T>(baselineUrl);
+  return await fetchAndInstantiateTrusted<T>(baselineUrl, options);
 }

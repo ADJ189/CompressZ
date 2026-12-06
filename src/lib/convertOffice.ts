@@ -20,6 +20,11 @@
  */
 import { readZip, zipSupported } from "./zip";
 import { PDFLIB_ESM } from "./pdfLibs";
+import {
+  convertDocxToVectorPdf,
+  convertPptxToVectorPdf,
+  type VectorPdfOptions,
+} from "./conversions/vectorOfficePdf";
 
 const MAMMOTH_ESM =
   "https://cdn.jsdelivr.net/npm/mammoth@1.9.1/mammoth.browser.min.js";
@@ -67,12 +72,9 @@ export async function docxToText(file: File): Promise<string> {
 
 export async function docxToPdf(
   file: File,
-  onProgress?: (pct: number) => void,
+  progressOrOpts?: ((pct: number) => void) | VectorPdfOptions,
 ): Promise<Blob> {
-  onProgress?.(5);
-  const html = await docxToHtml(file);
-  onProgress?.(20);
-  return htmlToPdf(html, onProgress, 20);
+  return convertDocxToVectorPdf(file, progressOrOpts);
 }
 
 // ── PPTX ─────────────────────────────────────────────────────
@@ -228,100 +230,9 @@ export async function pptxToText(file: File): Promise<string> {
 
 export async function pptxToPdf(
   file: File,
-  onProgress?: (pct: number) => void,
+  progressOrOpts?: ((pct: number) => void) | VectorPdfOptions,
 ): Promise<Blob> {
-  onProgress?.(5);
-  const slides = await extractPptxSlides(file);
-  onProgress?.(25);
-
-  const { PDFDocument, StandardFonts, rgb } = (await import(
-    /* @vite-ignore */ PDFLIB_ESM
-  )) as any;
-  const pdfDoc = await PDFDocument.create();
-  const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
-  const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
-
-  const pageW = 792,
-    pageH = 612; // Letter, landscape — matches slide aspect better than portrait
-  const margin = 50;
-  const bodySize = 14,
-    titleSize = 20,
-    lineGap = 20;
-
-  for (let i = 0; i < slides.length; i++) {
-    const page = pdfDoc.addPage([pageW, pageH]);
-    let y = pageH - margin;
-
-    page.drawText(`Slide ${slides[i].index}`, {
-      x: margin,
-      y,
-      size: titleSize,
-      font: fontBold,
-      color: rgb(0.1, 0.1, 0.1),
-    });
-    y -= titleSize + lineGap;
-    page.drawLine({
-      start: { x: margin, y: y + lineGap / 2 },
-      end: { x: pageW - margin, y: y + lineGap / 2 },
-      thickness: 1,
-      color: rgb(0.8, 0.8, 0.8),
-    });
-
-    const maxWidth = pageW - margin * 2;
-    for (const para of slides[i].paragraphs) {
-      for (const line of wrapText(para, font, bodySize, maxWidth)) {
-        if (y < margin + bodySize) break; // slide has more text than one page — best-effort, not paginated further
-        page.drawText(line, {
-          x: margin,
-          y,
-          size: bodySize,
-          font,
-          color: rgb(0.15, 0.15, 0.15),
-        });
-        y -= bodySize + 8;
-      }
-      y -= 6;
-    }
-    if (!slides[i].paragraphs.length) {
-      page.drawText(
-        "(no text content on this slide — images/shapes are not reconstructed)",
-        {
-          x: margin,
-          y,
-          size: bodySize,
-          font,
-          color: rgb(0.6, 0.6, 0.6),
-        },
-      );
-    }
-    onProgress?.(25 + Math.round(((i + 1) / slides.length) * 70));
-  }
-
-  const bytes = await pdfDoc.save();
-  onProgress?.(100);
-  return new Blob([bytes], { type: "application/pdf" });
-}
-
-function wrapText(
-  text: string,
-  font: any,
-  size: number,
-  maxWidth: number,
-): string[] {
-  const words = text.split(/\s+/);
-  const lines: string[] = [];
-  let cur = "";
-  for (const w of words) {
-    const trial = cur ? `${cur} ${w}` : w;
-    if (font.widthOfTextAtSize(trial, size) > maxWidth && cur) {
-      lines.push(cur);
-      cur = w;
-    } else {
-      cur = trial;
-    }
-  }
-  if (cur) lines.push(cur);
-  return lines;
+  return convertPptxToVectorPdf(file, progressOrOpts);
 }
 
 // ── Shared: sanitise untrusted HTML before it touches the live DOM ──

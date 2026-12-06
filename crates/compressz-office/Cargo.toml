@@ -1,0 +1,13 @@
+[package]
+name = "compressz-office"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Self-hosted pure-Rust Office (DOCX/XLSX/PPTX) to vector PDF engine for CompressZ"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+compressz-ffi = { path = "../compressz-ffi" }
+office2pdf = { version = "0.11.1", default-features = false }

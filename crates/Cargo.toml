@@ -6,6 +6,7 @@ members = [
   "compressz-core",
   "compressz-crypto",
   "compressz-codecs",
+  "compressz-office",
 ]
 
 [workspace.package]

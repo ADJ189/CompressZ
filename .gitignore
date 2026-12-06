@@ -12,7 +12,10 @@ blob-report/
 .lighthouseci/
 bench-results/
 .test-dist/
+crates/target/
+crates/target-simd/
 crates/*/target/
+crates/*/target-simd/
 
 # Deno local-only development files
 # Excluded from git repository so Deno never interferes with GitHub Actions or Cloudflare Pages

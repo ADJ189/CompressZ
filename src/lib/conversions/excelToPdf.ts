@@ -8,12 +8,14 @@
  */
 
 import { readZip, zipSupported } from "../zip";
-import { htmlToPdf } from "../convertOffice";
 import { escapeHtml } from "./common";
+import { convertXlsxToVectorPdf } from "./vectorOfficePdf";
+import type { EngineWarning } from "../types";
 export { escapeHtml };
 
 export interface ExcelToPdfOptions {
   onProgress?: (pct: number) => void;
+  onWarning?: (warning: EngineWarning) => void;
   title?: string;
 }
 
@@ -337,26 +339,13 @@ async function extractWorksheetGrids(
 }
 
 /**
- * Convert Excel (.xlsx) file to PDF document.
- * Combines parsed worksheets into structured printable HTML and renders via pdf-lib.
+ * Convert Excel (.xlsx) file to a searchable vector PDF document.
  */
 export async function convertExcelToPdf(
   file: File,
   options: ExcelToPdfOptions = {},
 ): Promise<Blob> {
-  const worksheets = await extractWorksheetGrids(file, options.onProgress);
-  const baseTitle = options.title || file.name.replace(/\.xlsx$/i, "");
-  let combinedHtml = "";
-
-  for (let i = 0; i < worksheets.length; i++) {
-    const { grid, name } = worksheets[i];
-    const sheetTitle = name || (worksheets.length > 1 ? `${baseTitle} — Sheet ${i + 1}` : baseTitle);
-    const pageBreak = i > 0 ? "page-break-before: always; margin-top: 32px;" : "";
-    combinedHtml += `<div style="${pageBreak}">${gridToHtmlTable(grid, sheetTitle)}</div>`;
-  }
-
-  options.onProgress?.(40);
-  return htmlToPdf(combinedHtml, options.onProgress, 40);
+  return convertXlsxToVectorPdf(file, options);
 }
 
 /**

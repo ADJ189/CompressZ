@@ -29,7 +29,7 @@ for your data).
 | **PDF.js** | Renders PDF pages to canvas for compression, OCR, and PDF→image conversion | Apache 2.0 | https://github.com/mozilla/pdf.js |
 | **pdf-lib** | Builds and edits PDFs client-side (structural compression, searchable-PDF output, images→PDF, split, crop, watermark, forms) | MIT | https://github.com/Hopding/pdf-lib |
 | **QPDF WASM** | WebAssembly build of QPDF powering AES-256 encryption, password decryption, and deep xref repair | Apache 2.0 | https://github.com/neslinesli93/qpdf-wasm |
-| **LibreOffice WASM** | On-demand WebAssembly build of LibreOffice for desktop-grade complex document conversions | MPL 2.0 | https://github.com/bentopdf/libreoffice-wasm |
+| **CompressZ Rust Office Core (`crates/compressz-office`)** | Pure-Rust `office2pdf` + Typst WebAssembly engine for DOCX/XLSX/PPTX → vector PDF conversion | Apache 2.0 | https://github.com/developer0hye/office2pdf |
 
 ## Video / Audio / GIF
 
@@ -47,8 +47,8 @@ FFmpeg's own are triggered by using it as a dynamically-loaded library.
 
 | Project | What it does here | License | Link |
 |---|---|---|---|
-| **mammoth.js** | Converts `.docx` to HTML for the Word → PDF/TXT/HTML tool | BSD 2-Clause | https://github.com/mwilliamson/mammoth.js |
-| **html2canvas** | Rasterizes the converted HTML to produce the DOCX → PDF output | MIT | https://github.com/niklasvh/html2canvas |
+| **mammoth.js** | Converts `.docx` to HTML and plain text for the Word → HTML/TXT tool | BSD 2-Clause | https://github.com/mwilliamson/mammoth.js |
+| **html2canvas** | Rasterizes sanitized HTML for the remaining HTML → PDF conversion path | MIT | https://github.com/niklasvh/html2canvas |
 
 ## Local AI & Vision Models
 

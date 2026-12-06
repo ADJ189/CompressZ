@@ -109,16 +109,16 @@
             <td>pdf-lib + QPDF WASM + Canvas Studio</td>
           </tr>
           <tr>
-            <td><strong>Two-Way Office (Fast)</strong></td>
-            <td>Structural OOXML text/table reconstruction</td>
-            <td>Instant (&lt;50ms), 50 MB RAM, offline</td>
-            <td>Native OOXML Generator + zip.ts</td>
+            <td><strong>Two-Way Office (Vector)</strong></td>
+            <td>Structural OOXML &amp; Vector PDF rendering</td>
+            <td>Fast startup, low RAM; offline once cached (PDF → Word loads PDF.js and Vector PDF loads pdf-lib from CDN on first use)</td>
+            <td>Vector OOXML (pdf-lib + zip.ts)</td>
           </tr>
           <tr>
-            <td><strong>Two-Way Office (WASM)</strong></td>
-            <td>Desktop-grade LibreOffice WASM layout</td>
-            <td>~85–110 MB WASM, 2 GiB memory ceiling</td>
-            <td>@bentopdf/libreoffice-wasm</td>
+            <td><strong>Office → PDF (Typst WASM)</strong></td>
+            <td>Self-hosted pure-Rust Typst layout engine</td>
+            <td>~16.7 MB gzipped WASM, offline-capable</td>
+            <td>compressz-office (office2pdf + Typst)</td>
           </tr>
           <tr>
             <td><strong>PDF to Markdown & OCR</strong></td>

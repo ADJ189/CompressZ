@@ -5,10 +5,11 @@
  */
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { gzipSync } from "node:zlib";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const CRATES_DIR = join(ROOT, "crates");
@@ -16,11 +17,14 @@ const MANIFEST = join(CRATES_DIR, "Cargo.toml");
 const OUT_DIR = join(ROOT, "public", "wasm");
 
 const CRATES = [
-  { pkg: "compressz-imaging", wasmName: "compressz_imaging" },
-  { pkg: "compressz-core", wasmName: "compressz_core" },
-  { pkg: "compressz-crypto", wasmName: "compressz_crypto" },
-  { pkg: "compressz-codecs", wasmName: "compressz_codecs" },
+  { pkg: "compressz-imaging", wasmName: "compressz_imaging", simd: true, gzip: false },
+  { pkg: "compressz-core", wasmName: "compressz_core", simd: true, gzip: false },
+  { pkg: "compressz-crypto", wasmName: "compressz_crypto", simd: true, gzip: false },
+  { pkg: "compressz-codecs", wasmName: "compressz_codecs", simd: true, gzip: false },
+  { pkg: "compressz-office", wasmName: "compressz_office", simd: false, gzip: true },
 ];
+const MAX_WASM_UNCOMPRESSED_BYTES = 64 * 1024 * 1024;
+const MAX_WASM_ASSET_BYTES = 24 * 1024 * 1024;
 
 const cargoCandidates = [
   join(homedir(), ".cargo", "bin", process.platform === "win32" ? "cargo.exe" : "cargo"),
@@ -52,18 +56,30 @@ function resolveWindowsMsvcEnv(baseEnv) {
   if (msvcVerDir) {
     const linkDir = join(msvcVerDir, "bin", "Hostx64", "x64");
     const msvcLib = join(msvcVerDir, "lib", "x64");
+    const msvcInc = join(msvcVerDir, "include");
     if (existsSync(join(linkDir, "link.exe"))) {
       env.PATH = `${linkDir};${env.PATH || ""}`;
       const libParts = [msvcLib];
-      const wkBase = "C:\\Program Files (x86)\\Windows Kits\\10\\Lib";
-      if (existsSync(wkBase)) {
-        const sdkVersions = readdirSync(wkBase).filter((d) => /^\d+\./.test(d)).sort().reverse();
+      const incParts = [msvcInc];
+      const wkLibBase = "C:\\Program Files (x86)\\Windows Kits\\10\\Lib";
+      if (existsSync(wkLibBase)) {
+        const sdkVersions = readdirSync(wkLibBase).filter((d) => /^\d+\./.test(d)).sort().reverse();
         if (sdkVersions.length > 0) {
-          libParts.push(join(wkBase, sdkVersions[0], "um", "x64"));
-          libParts.push(join(wkBase, sdkVersions[0], "ucrt", "x64"));
+          libParts.push(join(wkLibBase, sdkVersions[0], "um", "x64"));
+          libParts.push(join(wkLibBase, sdkVersions[0], "ucrt", "x64"));
+        }
+      }
+      const wkIncBase = "C:\\Program Files (x86)\\Windows Kits\\10\\Include";
+      if (existsSync(wkIncBase)) {
+        const sdkVersions = readdirSync(wkIncBase).filter((d) => /^\d+\./.test(d)).sort().reverse();
+        if (sdkVersions.length > 0) {
+          incParts.push(join(wkIncBase, sdkVersions[0], "ucrt"));
+          incParts.push(join(wkIncBase, sdkVersions[0], "um"));
+          incParts.push(join(wkIncBase, sdkVersions[0], "shared"));
         }
       }
       env.LIB = [env.LIB, ...libParts].filter(Boolean).join(";");
+      env.INCLUDE = [env.INCLUDE, ...incParts].filter(Boolean).join(";");
     }
   }
   return env;
@@ -96,22 +112,24 @@ if (process.argv.includes("--test")) {
   process.exit(0);
 }
 
-const checksumEntries = [];
+const stagedOutputs = [];
 
 function buildVariant(simd) {
+  const activeCrates = CRATES.filter((c) => !simd || c.simd);
   const targetDir = simd ? join(CRATES_DIR, "target-simd") : join(CRATES_DIR, "target");
   const env = { ...baseEnv };
   if (simd) {
     env.RUSTFLAGS = [env.RUSTFLAGS, "-C target-feature=+simd128"].filter(Boolean).join(" ");
   }
 
+  const pkgArgs = activeCrates.flatMap((c) => ["-p", c.pkg]);
   execFileSync(
     cargoBin,
     [
       "build",
       "--manifest-path",
       MANIFEST,
-      "--workspace",
+      ...pkgArgs,
       "--target",
       "wasm32-unknown-unknown",
       "--target-dir",
@@ -121,31 +139,58 @@ function buildVariant(simd) {
     { cwd: ROOT, stdio: "inherit", env },
   );
 
-  for (const { wasmName } of CRATES) {
+  for (const { wasmName, gzip } of activeCrates) {
     const builtWasm = join(targetDir, "wasm32-unknown-unknown", "release", `${wasmName}.wasm`);
+    const rawBuf = readFileSync(builtWasm);
+    if (rawBuf.byteLength > MAX_WASM_UNCOMPRESSED_BYTES) {
+      throw new Error(
+        `[build:wasm] ${wasmName}.wasm raw size is ${(rawBuf.byteLength / (1024 * 1024)).toFixed(2)} MiB, exceeding the 64 MiB browser loader ceiling.`,
+      );
+    }
     const suffix = simd ? "_simd.wasm" : ".wasm";
-    const fileName = `${wasmName}${suffix}`;
+    // Note: `.wasm.gz` assets are served with `Cache-Control: no-cache` in `public/_headers`
+    // (never under `/*.wasm.gz` immutable) so updated bytes always revalidate.
+    const fileName = gzip ? `${wasmName}${suffix}.gz` : `${wasmName}${suffix}`;
     const outWasm = join(OUT_DIR, fileName);
-    copyFileSync(builtWasm, outWasm);
-    const buf = readFileSync(outWasm);
-    const sha256Hex = createHash("sha256").update(buf).digest("hex");
-    checksumEntries.push([`/wasm/${fileName}`, sha256Hex]);
-    const bytes = statSync(outWasm).size;
-    console.log(`[build:wasm] Wrote ${outWasm} (${(bytes / 1024).toFixed(1)} KiB, sha256:${sha256Hex.slice(0, 12)}…)`);
+    const outBuf = gzip ? gzipSync(rawBuf, { level: 9 }) : rawBuf;
+    const bytes = outBuf.byteLength;
+    if (bytes >= MAX_WASM_ASSET_BYTES) {
+      throw new Error(
+        `[build:wasm] ${fileName} is ${(bytes / (1024 * 1024)).toFixed(2)} MiB, exceeding the 24 MiB Cloudflare Pages safety ceiling.`,
+      );
+    }
+    const sha256Hex = createHash("sha256").update(outBuf).digest("hex");
+    const rawSha256Hex = gzip ? createHash("sha256").update(rawBuf).digest("hex") : null;
+    stagedOutputs.push({ outWasm, fileName, outBuf, sha256Hex, rawSha256Hex, bytes });
   }
 }
 
 buildVariant(false);
 buildVariant(true);
 
+const checksumEntries = [];
+const rawChecksumEntries = [];
+for (const { outWasm, fileName, outBuf, sha256Hex, rawSha256Hex, bytes } of stagedOutputs) {
+  writeFileSync(outWasm, outBuf);
+  checksumEntries.push([`/wasm/${fileName}`, sha256Hex]);
+  if (rawSha256Hex) {
+    rawChecksumEntries.push([`/wasm/${fileName}`, rawSha256Hex]);
+  }
+  console.log(`[build:wasm] Wrote ${outWasm} (${(bytes / 1024).toFixed(1)} KiB, sha256:${sha256Hex.slice(0, 12)}…)`);
+}
+
 const checksumsPath = join(ROOT, "src", "lib", "wasm", "wasmChecksums.ts");
 const checksumLines = checksumEntries
   .sort((a, b) => a[0].localeCompare(b[0]))
   .map(([url, hex]) => `  ${JSON.stringify(url)}: ${JSON.stringify(hex)},`)
   .join("\n");
+const rawChecksumLines = rawChecksumEntries
+  .sort((a, b) => a[0].localeCompare(b[0]))
+  .map(([url, hex]) => `  ${JSON.stringify(url)}: ${JSON.stringify(hex)},`)
+  .join("\n");
 writeFileSync(
   checksumsPath,
-  `// Auto-generated by scripts/build-wasm.mjs — do not edit manually.\nexport const WASM_SHA256 = {\n${checksumLines}\n} as const;\n\nexport type TrustedWasmUrl = keyof typeof WASM_SHA256;\n`,
+  `// Auto-generated by scripts/build-wasm.mjs — do not edit manually.\nexport const WASM_SHA256 = {\n${checksumLines}\n} as const;\n\nexport type TrustedWasmUrl = keyof typeof WASM_SHA256;\n\nexport const WASM_RAW_SHA256: Partial<Record<TrustedWasmUrl, string>> = {\n${rawChecksumLines}\n};\n`,
   "utf8",
 );
 console.log(`[build:wasm] Wrote ${checksumsPath}`);
