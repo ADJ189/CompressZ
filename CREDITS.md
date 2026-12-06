@@ -85,6 +85,7 @@ FFmpeg's own are triggered by using it as a dynamically-loaded library.
 | **@noble/hashes** | Audited pure-TypeScript Argon2id (RFC 9106), HKDF-SHA512, and SHA-256/SHA-512 primitives for CZ26 Vault key derivation and FEC verification | MIT | https://github.com/paulmillr/noble-hashes |
 | **@noble/ciphers** | Audited pure-TypeScript XChaCha20-Poly1305 authenticated encryption for CZ26 Vault | MIT | https://github.com/paulmillr/noble-ciphers |
 | **Cleanroom PAR2 & Reed-Solomon (`par2.ts`, `reedSolomon.ts`)** | Pure-TypeScript GF(2^8) embedded Vault FEC and GF(2^16) PAR2 create/verify/repair engine | Apache 2.0 | In-repo (`src/lib/`) |
+| **CompressZ Rust Imaging Core (`crates/compressz-imaging`)** | Zero-dependency Rust -> `wasm32-unknown-unknown` WASM kernels (Lanczos-3 resample, harmonic Spot-Heal inpaint, Floyd-Steinberg dither, RGB/Luma histograms, dHash64) | Apache 2.0 | In-repo (`crates/compressz-imaging/`) |
 
 ## Build & Test Tooling
 

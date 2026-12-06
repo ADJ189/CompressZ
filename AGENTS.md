@@ -184,6 +184,8 @@ src/lib/                   pure framework-independent TypeScript engines
   color/colorStudio.ts     Color space conversions, WCAG/APCA, 42 palette exporters, scopes & fractals
   vector/tracer.ts         Cleanroom color-quantized Raster → SVG contour tracer
   duplicateFinder.ts       64-bit perceptual dHash & SHA-256 duplicate clustering
+  wasm/imagingWasm.ts      Rust/WASM (`public/wasm/compressz_imaging.wasm`) accelerator + TS fallback
+crates/compressz-imaging/  Zero-dependency Apache-2.0 Rust -> wasm32-unknown-unknown kernels
   imageDecode.ts           native decode + lazy heic2any fallback
   batch.ts                 concurrency-limited batch runner
   thumb.ts                 cached preview thumbnails

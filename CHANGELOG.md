@@ -10,6 +10,13 @@ The suffix is dropped on the release that ships it (`1.12.0`).
 
 ## [Unreleased]
 
+### Rust WASM Imaging Core & WebGL2 3D LUT Acceleration
+- **Zero-Dependency Rust -> WASM Imaging Core (`crates/compressz-imaging/`, `public/wasm/compressz_imaging.wasm`, `src/lib/wasm/imagingWasm.ts`)**:
+  - Compiled zero-dependency Apache-2.0 Rust kernels to a self-hosted **34.5 KiB** `wasm32-unknown-unknown` binary (`npm run build:wasm`, no Rust toolchain required in CI) with seamless automatic fallback to pure TypeScript.
+  - Accelerated separable **Lanczos-3 resampling** (`resample.ts`, `compressImage.ts`), inward **Poisson/Harmonic Spot-Heal inpainting** (`aiVision.ts`), serpentine **Floyd-Steinberg dithering** (`ditherAscii.ts`), **256-bin R/G/B/Luma histograms** (`colorStudio.ts`), and bit-exact **dHash64** (`duplicateFinder.ts`).
+- **WebGL2 `sampler3D` `.cube` LUT & Tone Curve GPU Passes (`src/lib/filters/shaderPipeline.ts`)**:
+  - Upgraded `ShaderPipeline` to upload 1D Tone Curves as `256×1` RGBA textures and `.cube` 3D LUTs directly into WebGL2 `gl.TEXTURE_3D` (`sampler3D`) for hardware-interpolated GPU grading alongside GLSL ES 3.00 fragment passes.
+
 ### ImageToolbox Phase 1–4 Full Suite Integration
 - **Phase 1 — Formats, EXIF, Compare, Barcodes & Utilities (`types.ts`, `codecs/`, `exif.ts`, `imageCompare.ts`, `barcodes.ts`, `batchRename.ts`, `hashTools.ts`, `base64Tools.ts`)**:
   - Added pure-TypeScript zero-dependency encoders/decoders for **QOI** (`image/qoi`), **BMP** (`image/bmp`), and multi-resolution PNG-in-**ICO** (`image/x-icon`).
