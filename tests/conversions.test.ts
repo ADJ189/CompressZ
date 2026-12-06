@@ -32,6 +32,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   convertWithOfficeWasm,
+  convertWithOfficeWasmDetailed,
   getOfficeWasmStatus,
   initOfficeWasmFromBytes,
   isOfficeWasmAvailable,
@@ -237,6 +238,33 @@ Deno.test("conversions: officeWasm loads self-hosted compressz_office.wasm.gz an
   const pdfFromPptx = await convertWithOfficeWasm(pptx, "pptx", "pdf");
   const pptxHdr = new TextDecoder().decode(pdfFromPptx.subarray(0, 5));
   assertEquals(pptxHdr, "%PDF-");
+
+  // Warnings from office2pdf (e.g. unsupported section vertical justification) survive ABI with valid PDF
+  const docxWithWarning = await writeZip([
+    {
+      name: "[Content_Types].xml",
+      data: enc.encode(
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
+      ),
+    },
+    {
+      name: "_rels/.rels",
+      data: enc.encode(
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
+      ),
+    },
+    {
+      name: "word/document.xml",
+      data: enc.encode(
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Warning ABI test</w:t></w:r></w:p><w:sectPr><w:vAlign w:val="both"/><w:pgSz w:w="12240" w:h="15840"/></w:sectPr></w:body></w:document>',
+      ),
+    },
+  ]);
+  const detailed = await convertWithOfficeWasmDetailed(docxWithWarning, "docx", "pdf");
+  assertEquals(new TextDecoder().decode(detailed.pdf.subarray(0, 5)), "%PDF-");
+  assertEquals(detailed.warnings.length, 1);
+  assertEquals(detailed.warnings[0].code, "office-wasm-partial");
+  assertEquals(detailed.warnings[0].detail?.includes("vertical justification"), true);
 });
 
 Deno.test("conversions: gridToCsv formats 2D grid into properly escaped CSV and neutralizes formulas", () => {
