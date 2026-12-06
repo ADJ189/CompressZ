@@ -94,8 +94,21 @@ privacy-relevant summary is:
   tab; nothing is uploaded.
 - **@jsquash/jpeg** and **@jsquash/webp** — loaded from `esm.sh` only when the
   browser's own canvas encoder cannot produce bytes (some virtualized/restricted
-  WebKit sessions can draw to a canvas but not read it back). The already-decoded
-  pixels are handed to the WASM encoder inside this tab; nothing is uploaded.
+  WebKit sessions can draw to a canvas but not read it back) or when MozJPEG
+  encoding is explicitly selected. The already-decoded pixels are handed to the
+  WASM encoder inside this tab; nothing is uploaded.
+- **@jsquash/jxl** — loaded from `esm.sh` inside a same-origin module worker only
+  when encoding or decoding JPEG XL (`.jxl`) images. Image pixels stay in this
+  tab; nothing is uploaded.
+- **@jsquash/oxipng** — loaded from `esm.sh` only when OxiPNG lossless PNG
+  optimization is selected. PNG bytes stay in this tab; nothing is uploaded.
+- **utif** — loaded from `esm.sh` only when encoding or decoding TIFF (`.tif`/`.tiff`)
+  images. Image data stays in this tab; nothing is uploaded.
+- **upng-js** — loaded from `esm.sh` only when palette-quantized PNG or APNG
+  frame encoding/splitting is selected. Image data stays in this tab; nothing is uploaded.
+- **zxing-wasm** — loaded from `cdn.jsdelivr.net` only when generating QR/1D/2D
+  barcodes or scanning barcodes from an image when native `BarcodeDetector` is
+  unavailable. All image pixels and payloads stay in this tab; nothing is uploaded.
 - **onnxruntime-web** — loaded from `cdn.jsdelivr.net` for local AI
   inference.
 - **QPDF WASM** — loaded from `cdn.jsdelivr.net` for AES-256 PDF encryption,
@@ -170,7 +183,11 @@ file metadata, file contents, or file paths are stored in localStorage. The
 home page's "Pinned & recent" panel stores tool route names only.
 
 Model/binary caches (including `CacheStorage` entries such as
-`compressz-engines-v1` for QPDF and 7-Zip WASM) and temporary OPFS scratch files
+`compressz-engines-v1` for QPDF and 7-Zip WASM, and `transformers-cache` for
+optional local ONNX vision models such as `briaai/RMBG-1.4`,
+`onnx-community/depth-anything-v2-small`, `Xenova/swin2SR-classical-sr-x2-64`,
+`Xenova/slimsam-77-uniform`, and `Xenova/detr-resnet-50` downloadable on demand
+from `huggingface.co` / `cdn-lfs.huggingface.co`) and temporary OPFS scratch files
 (`cz-tmp`, retained up to 60 seconds after fallback Blob downloads or until
 cleared/unmounted, with 10-minute stale sweeps if the tab is closed early) are
 managed by your browser's HTTP, `CacheStorage`, OPFS, and IndexedDB storage and
