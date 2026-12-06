@@ -149,7 +149,7 @@ src/style.css              app stylesheet: tokens + floor rules
 src/styles/workbench.css   scoped utility styles (`.cz-*`)
 src/lib/                   pure framework-independent TypeScript engines
   pdfTools/                modular PDF suite utilities (split, organize, crop, watermark, forms, redact, security, repair)
-  conversions/             multi-format conversions (pdfToWord, pdfToExcel, pdfToPpt, excelToPdf, libreOfficeWasm, common)
+  conversions/             multi-format conversions (pdfToWord, pdfToExcel, pdfToPpt, excelToPdf, officeWasm, officeWorker, vectorOfficePdf, common)
   archives.ts              multi-file archive packing & unpacking (.tar.gz, .tgz, .tar, .zip, .7z, CHECKSUMS.sha256)
   sevenZip.ts / sevenZipWorker.ts  lazy CDN 7z-wasm bridge & worker execution
   reedSolomon.ts / par2.ts / recoveryWorker.ts  GF(2^8)/GF(2^16) Reed-Solomon FEC & PAR2 create/verify/repair
@@ -185,7 +185,7 @@ src/lib/                   pure framework-independent TypeScript engines
   vector/tracer.ts         Cleanroom color-quantized Raster → SVG contour tracer
   duplicateFinder.ts       64-bit perceptual dHash & SHA-256 duplicate clustering
   wasm/                    Self-hosted Rust/WASM (`public/wasm/*[_simd].wasm`) bridges (imagingWasm, coreWasm, cryptoWasm, codecsWasm) + TS fallbacks
-crates/                    Rust/WASM workspace: compressz-imaging (pixel/vector), compressz-core (RS FEC/PAR2/CRC32/MD5/PDF), compressz-crypto (Argon2id), compressz-codecs (PNG/APNG/TIFF)
+crates/                    Rust/WASM workspace: compressz-imaging (pixel/vector), compressz-core (RS FEC/PAR2/CRC32/MD5/PDF), compressz-crypto (Argon2id), compressz-codecs (PNG/APNG/TIFF), compressz-office (office2pdf/Typst Office→PDF)
   imageDecode.ts           native decode + lazy heic2any fallback
   batch.ts                 concurrency-limited batch runner
   thumb.ts                 cached preview thumbnails

@@ -15,8 +15,8 @@ Because computation takes place entirely on client hardware within the browser s
 | **Image Compression** | Canvas texture limits (16384x16384 px) | 100 MB per image, 150 images per batch | OffscreenCanvas + WASM SSIM Guard |
 | **PDF Merging & Shrink** | In-memory document buffers & vector trees | 200 MB per document, 500 pages per merge | pdf-lib + PDF.js parser |
 | **PDF Suite & Studio**  | True redaction (300 DPI raster purge), AES-256 | 150 MB per document, interactive forms | pdf-lib + QPDF WASM (off-thread worker) + Canvas Studio |
-| **Two-Way Office (Fast)**| Structural OOXML text/table reconstruction | Instant (<50ms), 50 MB RAM, offline | Native OOXML Generator + zip.ts |
-| **Two-Way Office (WASM)**| Desktop-grade LibreOffice WASM layout | ~85–110 MB WASM, 2 GiB memory ceiling | @bentopdf/libreoffice-wasm |
+| **Two-Way Office (Vector)**| Structural OOXML & selectable Vector PDF | Instant (<100ms), low RAM, offline | Vector OOXML (`pdf-lib` + `zip.ts`) |
+| **Office → PDF (Typst WASM)**| Pure-Rust Typst layout & embedded fonts | ~16.7 MB gzipped WASM (`compressz_office.wasm.gz`), offline | `compressz-office` (`office2pdf` + Typst) |
 | **PDF to Markdown & OCR**| Working RAM during figure crop extraction | 100 pages per document (multilingual) | Tesseract.js WASM + layout analyzer |
 | **Archives & 7-Zip**     | 32-bit WASM heap for `.7z`; classic ZIP 4 GiB cap | Zip64 + `streamZip`/`streamTar` >4 GiB; `.7z` 128–256 MB total input/extracted limit (16–32 MB LZMA2 dictionary cap) | `zip.ts` (Zip64) + `CompressionStream` + lazy CDN `7z-wasm` |
 | **Encrypted Vault**      | Browser RAM if whole buffer encrypted at once | Unlimited size via 4 MiB chunked `CZ25S` with `showSaveFilePicker` or OPFS; browser RAM limits file size when neither disk-backed path is available | WebCrypto AES-256-GCM + PBKDF2-SHA256 |

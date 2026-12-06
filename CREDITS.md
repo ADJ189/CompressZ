@@ -29,7 +29,7 @@ for your data).
 | **PDF.js** | Renders PDF pages to canvas for compression, OCR, and PDF→image conversion | Apache 2.0 | https://github.com/mozilla/pdf.js |
 | **pdf-lib** | Builds and edits PDFs client-side (structural compression, searchable-PDF output, images→PDF, split, crop, watermark, forms) | MIT | https://github.com/Hopding/pdf-lib |
 | **QPDF WASM** | WebAssembly build of QPDF powering AES-256 encryption, password decryption, and deep xref repair | Apache 2.0 | https://github.com/neslinesli93/qpdf-wasm |
-| **LibreOffice WASM** | On-demand WebAssembly build of LibreOffice for desktop-grade complex document conversions | MPL 2.0 | https://github.com/bentopdf/libreoffice-wasm |
+| **CompressZ Rust Office Core (`crates/compressz-office`)** | Pure-Rust `office2pdf` + Typst WebAssembly engine for DOCX/XLSX/PPTX → vector PDF conversion | Apache 2.0 | https://github.com/developer0hye/office2pdf |
 
 ## Video / Audio / GIF
 
