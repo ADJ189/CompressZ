@@ -56,3 +56,22 @@ updates:
       prefix: "chore(ci)"
       include: "scope"
 
+  # Cargo (Rust / WASM crates)
+  - package-ecosystem: "cargo"
+    directory: "/crates"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "UTC"
+    open-pull-requests-limit: 5
+    reviewers:
+      - "ADJ189"
+    labels:
+      - "dependencies"
+      - "rust"
+      - "automated"
+    commit-message:
+      prefix: "chore(rust)"
+      include: "scope"
+
