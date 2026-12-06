@@ -1122,7 +1122,7 @@ export async function convertXlsxToVectorPdf(
   if (sheets.length === 0) {
     const keys = [...entries.keys()]
       .filter((k) => /^xl\/worksheets\/sheet\d+\.xml$/i.test(k))
-      .sort();
+      .sort((a, b) => a.localeCompare(b));
     for (let i = 0; i < keys.length; i++) {
       const sheetDoc = parseXmlDoc(entries.get(keys[i])!);
       sheets.push({
