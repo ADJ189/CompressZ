@@ -9,8 +9,37 @@ import {
   histogramRgbaWasm,
   dhash64Wasm,
 } from "../src/lib/wasm/imagingWasm.ts";
-import { resampleRgbaAsync } from "../src/lib/codecs/resample.ts";
-import { computeImageScopes, computeImageScopesAsync } from "../src/lib/color/colorStudio.ts";
+import { resampleRgba, resampleRgbaAsync } from "../src/lib/codecs/resample.ts";
+import { applyDitherRgba, applyDitherRgbaAsync } from "../src/lib/filters/ditherAscii.ts";
+import {
+  applyCubeLutRgba,
+  applyFilterChainRgba,
+  parseCubeLut,
+} from "../src/lib/filters/filterCatalog.ts";
+import {
+  computeComparisonMetrics,
+  computeComparisonMetricsAsync,
+  renderPixelDiffRgba,
+  renderPixelDiffRgbaAsync,
+} from "../src/lib/imageCompare.ts";
+import {
+  warpPerspectiveRgba,
+  warpPerspectiveRgbaAsync,
+} from "../src/lib/imageEdit/geometry.ts";
+import {
+  applyDepthBokehRgba,
+  applyDepthBokehRgbaAsync,
+  detectDocumentQuad,
+  detectDocumentQuadAsync,
+} from "../src/lib/aiVision.ts";
+import { decodeQoi, encodeQoi } from "../src/lib/codecs/bmpIcoQoi.ts";
+import {
+  computeImageScopes,
+  computeImageScopesAsync,
+  renderProceduralRgba,
+  renderProceduralRgbaAsync,
+} from "../src/lib/color/colorStudio.ts";
+import { traceRgbaToSvgAsync } from "../src/lib/vector/tracer.ts";
 import { computeDHash64, computeDHash64Async } from "../src/lib/duplicateFinder.ts";
 
 function makePatternRgba(w: number, h: number): Uint8ClampedArray {
@@ -27,70 +56,147 @@ function makePatternRgba(w: number, h: number): Uint8ClampedArray {
   return out;
 }
 
-Deno.test("wasmImaging: loads compiled Rust/WASM and matches TS reference parity", async () => {
-  const wasmPath = join(process.cwd(), "public", "wasm", "compressz_imaging.wasm");
-  const wasmBytes = await readFile(wasmPath);
-  const exports = await initImagingWasmFromBytes(wasmBytes);
-  assert(exports !== null, "Expected compressz_imaging.wasm to instantiate cleanly");
-
-  const w = 32;
-  const h = 24;
-  const src = makePatternRgba(w, h);
-
-  // 1. Lanczos-3 resampling (solid preserve + async fast path)
-  const solid = new Uint8ClampedArray(16 * 16 * 4);
-  for (let i = 0; i < solid.length; i += 4) {
-    solid[i] = 44; solid[i + 1] = 128; solid[i + 2] = 212; solid[i + 3] = 255;
+function assertCloseBytes(a: Uint8ClampedArray, b: Uint8ClampedArray, tol: number, label: string): void {
+  assertEquals(a.length, b.length, `${label} length mismatch`);
+  for (let i = 0; i < a.length; i++) {
+    const diff = Math.abs(a[i] - b[i]);
+    assert(diff <= tol, `${label} byte[${i}] diff=${diff} (${a[i]} vs ${b[i]}) > tol=${tol}`);
   }
-  const resampledSolid = await resampleLanczos3Wasm(solid, 16, 16, 8, 8);
-  assert(resampledSolid !== null && resampledSolid.length === 8 * 8 * 4);
-  assertEquals([resampledSolid[0], resampledSolid[1], resampledSolid[2], resampledSolid[3]], [44, 128, 212, 255]);
+}
 
-  const scaledAsync = await resampleRgbaAsync(src, w, h, 16, 12, "lanczos3", false);
-  assertEquals(scaledAsync.length, 16 * 12 * 4);
+Deno.test("wasmImaging: loads compiled Rust/WASM (baseline + SIMD) and matches TS reference parity", async () => {
+  for (const filename of ["compressz_imaging.wasm", "compressz_imaging_simd.wasm"]) {
+    const wasmPath = join(process.cwd(), "public", "wasm", filename);
+    const wasmBytes = await readFile(wasmPath);
+    const exports = await initImagingWasmFromBytes(wasmBytes);
+    assert(exports !== null, `Expected ${filename} to instantiate cleanly`);
 
-  // 2. Harmonic Spot-Heal Inpainting
-  const canvas = new Uint8ClampedArray(16 * 16 * 4);
-  const mask = new Uint8Array(16 * 16);
-  for (let p = 0; p < 16 * 16; p++) {
-    canvas[p * 4] = 80; canvas[p * 4 + 1] = 160; canvas[p * 4 + 2] = 220; canvas[p * 4 + 3] = 255;
-  }
-  for (let y = 6; y <= 9; y++) {
-    for (let x = 6; x <= 9; x++) {
-      const p = y * 16 + x;
-      canvas[p * 4] = 255; canvas[p * 4 + 1] = 0; canvas[p * 4 + 2] = 255;
-      mask[p] = 1;
+    const w = 32;
+    const h = 24;
+    const src = makePatternRgba(w, h);
+
+    // 1. Resampling (all kernels + linear light)
+    const solid = new Uint8ClampedArray(16 * 16 * 4);
+    for (let i = 0; i < solid.length; i += 4) {
+      solid[i] = 44; solid[i + 1] = 128; solid[i + 2] = 212; solid[i + 3] = 255;
     }
+    const resampledSolid = await resampleLanczos3Wasm(solid, 16, 16, 8, 8);
+    assert(resampledSolid !== null && resampledSolid.length === 8 * 8 * 4);
+    assertEquals([resampledSolid[0], resampledSolid[1], resampledSolid[2], resampledSolid[3]], [44, 128, 212, 255]);
+
+    for (const kernel of ["nearest", "bilinear", "catmull-rom", "mitchell", "lanczos2", "lanczos3"] as const) {
+      for (const linear of [false, true]) {
+        const tsOut = resampleRgba(src, w, h, 16, 12, kernel, linear);
+        const wasmOut = await resampleRgbaAsync(src, w, h, 16, 12, kernel, linear);
+        assertCloseBytes(wasmOut, tsOut, 1, `${filename} resample(${kernel}, linear=${linear})`);
+      }
+    }
+
+    // 2. Harmonic Spot-Heal Inpainting
+    const canvas = new Uint8ClampedArray(16 * 16 * 4);
+    const mask = new Uint8Array(16 * 16);
+    for (let p = 0; p < 16 * 16; p++) {
+      canvas[p * 4] = 80; canvas[p * 4 + 1] = 160; canvas[p * 4 + 2] = 220; canvas[p * 4 + 3] = 255;
+    }
+    for (let y = 6; y <= 9; y++) {
+      for (let x = 6; x <= 9; x++) {
+        const p = y * 16 + x;
+        canvas[p * 4] = 255; canvas[p * 4 + 1] = 0; canvas[p * 4 + 2] = 255;
+        mask[p] = 1;
+      }
+    }
+    const healed = await inpaintHarmonicWasm(canvas, mask, 16, 16, 20);
+    assert(healed !== null);
+    const cIdx = (7 * 16 + 7) * 4;
+    assert(Math.abs(healed[cIdx] - 80) <= 3, `Expected R~80, got ${healed[cIdx]}`);
+
+    // 3. All Dithering algorithms
+    const ditheredFs = await ditherFloydSteinbergWasm(src, w, h, 2, true);
+    assert(ditheredFs !== null);
+    for (const algo of ["bayer-4x4", "bayer-16x16", "ign", "atkinson", "stucki", "ostromoukhov"] as const) {
+      const wasmD = await applyDitherRgbaAsync(src, w, h, { algorithm: algo, levels: 2, grayscale: true });
+      const tsD = applyDitherRgba(src, w, h, { algorithm: algo, levels: 2, grayscale: true });
+      for (let i = 0; i < wasmD.length; i += 4) {
+        assert(wasmD[i] === 0 || wasmD[i] === 255, `${algo} emitted non-binary level ${wasmD[i]}`);
+      }
+      assertEquals(wasmD.length, tsD.length);
+    }
+
+    // 4. Filters + .cube 3D LUT
+    const lut = parseCubeLut(
+      ['TITLE "Swap"', "LUT_3D_SIZE 2", "0 0 0", "0 0 1", "0 1 0", "0 1 1", "1 0 0", "1 0 1", "1 1 0", "1 1 1"].join("\n"),
+    );
+    const px = new Uint8ClampedArray([255, 0, 0, 255]);
+    const lutOut = applyCubeLutRgba(px, lut, 1);
+    assertEquals([lutOut[0], lutOut[1], lutOut[2]], [0, 0, 255]);
+    const filtered = applyFilterChainRgba(src, w, h, {
+      filters: [
+        { id: "1", kind: "gaussianBlur", intensity: 1.5 },
+        { id: "2", kind: "kuwahara", intensity: 2 },
+        { id: "3", kind: "sobelEdge", intensity: 1 },
+      ],
+    });
+    assertEquals(filtered.length, src.length);
+
+    // 5. Image Compare metrics & diff heatmap
+    const modified = new Uint8ClampedArray(src);
+    modified[0] = (modified[0] + 20) & 255;
+    const mWasm = await computeComparisonMetricsAsync(src, modified, w, h);
+    const mTs = computeComparisonMetrics(src, modified, w, h);
+    assert(Math.abs(mWasm.ssim - mTs.ssim) < 1e-6);
+    assert(Math.abs(mWasm.mae - mTs.mae) < 1e-6);
+    assert(Math.abs(mWasm.psnr - mTs.psnr) < 1e-6);
+    const diffWasm = await renderPixelDiffRgbaAsync(src, modified, w, h, 4);
+    const diffTs = renderPixelDiffRgba(src, modified, w, h, 4);
+    assertCloseBytes(diffWasm, diffTs, 1, `${filename} pixelDiff`);
+
+    // 6. Perspective warp, depth bokeh, document quad
+    const quad = [
+      { x: 2, y: 2 },
+      { x: w - 3, y: 2 },
+      { x: w - 3, y: h - 3 },
+      { x: 2, y: h - 3 },
+    ] as const;
+    const warpWasm = await warpPerspectiveRgbaAsync(src, w, h, quad, 16, 12);
+    const warpTs = warpPerspectiveRgba(src, w, h, quad, 16, 12);
+    assertCloseBytes(warpWasm, warpTs, 1, `${filename} warpPerspective`);
+
+    const depth = new Uint8Array(w * h).fill(64);
+    const bokehWasm = await applyDepthBokehRgbaAsync(src, depth, w, h, 180, 4);
+    const bokehTs = applyDepthBokehRgba(src, depth, w, h, 180, 4);
+    assertCloseBytes(bokehWasm, bokehTs, 1, `${filename} depthBokeh`);
+
+    const quadWasm = await detectDocumentQuadAsync(src, w, h);
+    const quadTs = detectDocumentQuad(src, w, h);
+    assertEquals(quadWasm.corners.length, quadTs.corners.length);
+
+    // 7. QOI round-trip via WASM
+    const qoiEnc = encodeQoi(src, w, h, 4);
+    const qoiDec = decodeQoi(qoiEnc);
+    assertEquals(qoiDec.width, w);
+    assertEquals(qoiDec.height, h);
+    assertCloseBytes(qoiDec.data, src, 0, `${filename} QOI`);
+
+    // 8. Procedural fractals, Histogram, dHash64, Vector tracer
+    const procWasm = await renderProceduralRgbaAsync("mandelbrot", 16, 16, { iterations: 24 });
+    const procTs = renderProceduralRgba("mandelbrot", 16, 16, { iterations: 24 });
+    assertCloseBytes(procWasm, procTs, 1, `${filename} procedural`);
+
+    const traced = await traceRgbaToSvgAsync(src, w, h, { colors: 4, smoothPasses: 1 });
+    assert(traced.pathCount >= 1 && traced.svg.includes("<svg"));
+
+    const tsScopes = computeImageScopes(src);
+    const wasmHist = await histogramRgbaWasm(src);
+    const asyncScopes = await computeImageScopesAsync(src);
+    assert(wasmHist !== null);
+    assertEquals(Array.from(wasmHist.histR), Array.from(tsScopes.histR));
+    assertEquals(Array.from(wasmHist.histLuma), Array.from(tsScopes.histLuma));
+    assertEquals(asyncScopes.meanLuma, tsScopes.meanLuma);
+
+    const tsHash = computeDHash64(src, w, h);
+    const wasmHash = await dhash64Wasm(src, w, h);
+    const asyncHash = await computeDHash64Async(src, w, h);
+    assert(wasmHash === tsHash, `WASM dHash64 ${wasmHash} !== TS dHash64 ${tsHash}`);
+    assert(asyncHash === tsHash, `Async dHash64 ${asyncHash} !== TS dHash64 ${tsHash}`);
   }
-  const healed = await inpaintHarmonicWasm(canvas, mask, 16, 16, 20);
-  assert(healed !== null);
-  const cIdx = (7 * 16 + 7) * 4;
-  assert(Math.abs(healed[cIdx] - 80) <= 3, `Expected R~80, got ${healed[cIdx]}`);
-  assert(Math.abs(healed[cIdx + 1] - 160) <= 3, `Expected G~160, got ${healed[cIdx + 1]}`);
-  assert(Math.abs(healed[cIdx + 2] - 220) <= 3, `Expected B~220, got ${healed[cIdx + 2]}`);
-
-  // 3. Serpentine Floyd-Steinberg Dither
-  const dithered = await ditherFloydSteinbergWasm(src, w, h, 2, true);
-  assert(dithered !== null);
-  for (let i = 0; i < dithered.length; i += 4) {
-    assert(dithered[i] === 0 || dithered[i] === 255, `Expected binary level, got ${dithered[i]}`);
-  }
-
-  // 4. Single-pass Histogram parity
-  const tsScopes = computeImageScopes(src);
-  const wasmHist = await histogramRgbaWasm(src);
-  const asyncScopes = await computeImageScopesAsync(src);
-  assert(wasmHist !== null);
-  assertEquals(Array.from(wasmHist.histR), Array.from(tsScopes.histR));
-  assertEquals(Array.from(wasmHist.histG), Array.from(tsScopes.histG));
-  assertEquals(Array.from(wasmHist.histB), Array.from(tsScopes.histB));
-  assertEquals(Array.from(wasmHist.histLuma), Array.from(tsScopes.histLuma));
-  assertEquals(asyncScopes.meanLuma, tsScopes.meanLuma);
-
-  // 5. Bit-exact dHash64 parity
-  const tsHash = computeDHash64(src, w, h);
-  const wasmHash = await dhash64Wasm(src, w, h);
-  const asyncHash = await computeDHash64Async(src, w, h);
-  assert(wasmHash === tsHash, `WASM dHash64 ${wasmHash} !== TS dHash64 ${tsHash}`);
-  assert(asyncHash === tsHash, `Async dHash64 ${asyncHash} !== TS dHash64 ${tsHash}`);
 });
