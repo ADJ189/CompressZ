@@ -125,9 +125,20 @@ Deno.test("wasmCodecs: compressz_codecs PNG optimizer, quantized PNG/APNG, and T
     assertEquals(split.frames.length, 2);
 
     const tif = await encodeTiffBytes(rgba, w, h);
-    const decTif = await decodeTiffBytes(tif);
-    assertEquals(decTif.width, w);
-    assertEquals(decTif.height, h);
-    assertEquals(Array.from(decTif.data), Array.from(rgba));
+    const decTif = decodeTiffBytes(tif);
+    assertEquals((await decTif).width, w);
+    assertEquals((await decTif).height, h);
+    assertEquals(Array.from((await decTif).data), Array.from(rgba));
   }
+});
+
+Deno.test("verifiedWasm: rejects tampered or untrusted WASM bytes before instantiation", async () => {
+  const validBytes = await readFile(join(process.cwd(), "public", "wasm", "compressz_core.wasm"));
+  const tampered = new Uint8Array(validBytes);
+  tampered[tampered.length - 1] ^= 0xff;
+  const res = await initCoreWasmFromBytes(tampered);
+  assertEquals(res, null);
+
+  const garbage = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0xff]);
+  assertEquals(await initCoreWasmFromBytes(garbage), null);
 });
