@@ -294,34 +294,24 @@ function parseJpegSegments(bytes: Uint8Array): {
   return { segments, tailStart: bytes.length };
 }
 
+function matchesAsciiSig(payload: Uint8Array, sig: string): boolean {
+  if (payload.length < sig.length) return false;
+  for (let i = 0; i < sig.length; i++) {
+    if (payload[i] !== sig.charCodeAt(i)) return false;
+  }
+  return true;
+}
+
 function isExifApp1(payload: Uint8Array): boolean {
-  return (
-    payload.length >= 6 &&
-    payload[0] === 0x45 &&
-    payload[1] === 0x78 &&
-    payload[2] === 0x69 &&
-    payload[3] === 0x66 &&
-    payload[4] === 0x00 &&
-    payload[5] === 0x00
-  );
+  return matchesAsciiSig(payload, "Exif\0\0");
 }
 
 function isXmpApp1(payload: Uint8Array): boolean {
-  const sig = "http://ns.adobe.com/xap/1.0/\0";
-  if (payload.length < sig.length) return false;
-  for (let i = 0; i < sig.length; i++) {
-    if (payload[i] !== sig.charCodeAt(i)) return false;
-  }
-  return true;
+  return matchesAsciiSig(payload, "http://ns.adobe.com/xap/1.0/\0");
 }
 
 function isIccApp2(payload: Uint8Array): boolean {
-  const sig = "ICC_PROFILE\0";
-  if (payload.length < sig.length) return false;
-  for (let i = 0; i < sig.length; i++) {
-    if (payload[i] !== sig.charCodeAt(i)) return false;
-  }
-  return true;
+  return matchesAsciiSig(payload, "ICC_PROFILE\0");
 }
 
 // ── PNG & WebP Chunk Helpers ───────────────────────────────────────────

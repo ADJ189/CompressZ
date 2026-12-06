@@ -1,3 +1,5 @@
+import { dhash64Wasm } from "./wasm/imagingWasm.ts";
+
 export interface DuplicateCandidate {
   id: string;
   name: string;
@@ -52,6 +54,16 @@ export function computeDHash64(
     }
   }
   return hash;
+}
+
+/** Async entry point computing perceptual 64-bit dHash via Rust WASM with TS fallback. */
+export async function computeDHash64Async(
+  src: Uint8ClampedArray,
+  width: number,
+  height: number,
+): Promise<bigint> {
+  const wasmHash = await dhash64Wasm(src, width, height);
+  return wasmHash ?? computeDHash64(src, width, height);
 }
 
 export function hammingDistance64(a: bigint, b: bigint): number {

@@ -18,7 +18,7 @@ import { encodeBmp, encodeIcoFromPngs, encodeQoi } from "./codecs/bmpIcoQoi";
 import { encodeJxlWasm } from "./codecs/jxlCodec";
 import { encodeMozjpegWasm } from "./codecs/mozjpegCodec";
 import { optimizePngWasm } from "./codecs/oxipngCodec";
-import { resampleRgba } from "./codecs/resample";
+import { resampleRgba, resampleRgbaAsync } from "./codecs/resample";
 import { encodeQuantizedPng, encodeTiffBytes } from "./codecs/tiffApngCodec";
 import { canvasToImageData, encodeCanvasBlob, type CanvasEncodeResult } from "./canvasEncode";
 import {
@@ -115,7 +115,7 @@ export async function compressImage(
       }
       sctx.drawImage(bitmap, 0, 0, srcBounds.width, srcBounds.height);
       const srcRgba = sctx.getImageData(0, 0, srcBounds.width, srcBounds.height).data;
-      const dstRgba = resampleRgba(
+      const dstRgba = await resampleRgbaAsync(
         srcRgba,
         srcBounds.width,
         srcBounds.height,
