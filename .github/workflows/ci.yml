@@ -65,7 +65,7 @@ jobs:
           components: clippy
 
       - name: Cache Cargo registry & targets
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
