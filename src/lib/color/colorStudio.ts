@@ -1,3 +1,5 @@
+import { histogramRgbaWasm } from "../wasm/imagingWasm.ts";
+
 export interface RgbColor {
   r: number; // 0..255
   g: number; // 0..255
@@ -636,15 +638,32 @@ export function parsePaletteText(text: string): PaletteEntry[] {
   }
   const gplRows = text.split(/\r?\n/);
   const out: PaletteEntry[] = [];
+  const parseByteToken = (tok: string): number | null => {
+    if (tok.length === 0 || tok.length > 3) return null;
+    for (let i = 0; i < tok.length; i++) {
+      const code = tok.charCodeAt(i);
+      if (code < 48 || code > 57) return null;
+    }
+    return Math.min(255, Number.parseInt(tok, 10));
+  };
+
   for (const row of gplRows) {
-    const m = row.trim().match(/^(\d{1,3})\s+(\d{1,3})\s+(\d{1,3})(?:\s+(.+))?$/);
-    if (m) {
-      const rgb = {
-        r: Math.min(255, Number.parseInt(m[1], 10)),
-        g: Math.min(255, Number.parseInt(m[2], 10)),
-        b: Math.min(255, Number.parseInt(m[3], 10)),
-      };
-      out.push({ name: m[4]?.trim() || `Color ${out.length + 1}`, hex: rgbToHex(rgb), rgb });
+    const trimmed = row.trim();
+    if (!trimmed) continue;
+    let cursor = 0;
+    const vals: number[] = [];
+    while (vals.length < 3 && cursor < trimmed.length) {
+      while (cursor < trimmed.length && trimmed.charCodeAt(cursor) <= 32) cursor++;
+      const start = cursor;
+      while (cursor < trimmed.length && trimmed.charCodeAt(cursor) > 32) cursor++;
+      const parsed = parseByteToken(trimmed.slice(start, cursor));
+      if (parsed === null) break;
+      vals.push(parsed);
+    }
+    if (vals.length === 3) {
+      const rgb = { r: vals[0], g: vals[1], b: vals[2] };
+      const label = trimmed.slice(cursor).trim();
+      out.push({ name: label || `Color ${out.length + 1}`, hex: rgbToHex(rgb), rgb });
     }
   }
   return out;
@@ -686,6 +705,22 @@ export function computeImageScopes(src: Uint8ClampedArray): ImageScopes {
     pixelCount,
     meanLuma: pixelCount ? Number((sumLuma / pixelCount).toFixed(2)) : 0,
   };
+}
+
+/** Async entry point accelerating 256-bin R/G/B/Luma histogram via Rust WASM when available. */
+export async function computeImageScopesAsync(src: Uint8ClampedArray): Promise<ImageScopes> {
+  const pixelCount = Math.floor(src.length / 4);
+  const wasmBins = await histogramRgbaWasm(src);
+  if (wasmBins) {
+    let sumLuma = 0;
+    for (let i = 0; i < 256; i++) sumLuma += i * wasmBins.histLuma[i];
+    return {
+      ...wasmBins,
+      pixelCount,
+      meanLuma: pixelCount ? Number((sumLuma / pixelCount).toFixed(2)) : 0,
+    };
+  }
+  return computeImageScopes(src);
 }
 
 export type ProceduralKind = "mandelbrot" | "julia" | "burning-ship" | "perlin-fbm" | "voronoi" | "plasma";
