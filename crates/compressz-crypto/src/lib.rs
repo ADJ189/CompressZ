@@ -51,11 +51,19 @@ pub unsafe extern "C" fn cz_argon2id_derive(
 #[cfg(test)]
 mod tests {
     use super::argon2id_derive_slice;
+    use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
     fn test_argon2id_rfc9106_smoke() {
         let mut out = [0_u8; 32];
-        argon2id_derive_slice(b"password", b"somesalt12345678", 2, 1024, 1, &mut out).unwrap();
+        let mut salt = [0_u8; 16];
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+            .to_le_bytes();
+        salt.copy_from_slice(&nanos);
+        argon2id_derive_slice(b"password", &salt, 2, 1024, 1, &mut out).unwrap();
         assert_ne!(out, [0_u8; 32]);
     }
 }
