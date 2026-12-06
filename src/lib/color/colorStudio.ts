@@ -1,4 +1,4 @@
-import { histogramRgbaWasm } from "../wasm/imagingWasm.ts";
+import { histogramRgbaWasm, renderProceduralWasm } from "../wasm/imagingWasm.ts";
 
 export interface RgbColor {
   r: number; // 0..255
@@ -808,4 +808,21 @@ export function renderProceduralRgba(
     }
   }
   return out;
+}
+
+/** Async Rust/WASM procedural fractal & noise renderer with pure-TS fallback. */
+export async function renderProceduralRgbaAsync(
+  kind: ProceduralKind,
+  width: number,
+  height: number,
+  opts: { scale?: number; iterations?: number; seed?: number } = {},
+): Promise<Uint8ClampedArray> {
+  const w = Math.max(4, Math.round(width));
+  const h = Math.max(4, Math.round(height));
+  const maxIter = Math.max(8, Math.min(128, Math.round(opts.iterations ?? 48)));
+  const scale = opts.scale ?? 1;
+  const seed = opts.seed ?? 1;
+  const wasmOut = await renderProceduralWasm(kind, w, h, scale, maxIter, seed);
+  if (wasmOut) return wasmOut;
+  return renderProceduralRgba(kind, width, height, opts);
 }
