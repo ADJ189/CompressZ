@@ -660,7 +660,16 @@ function parseRelationships(bytes: Uint8Array | undefined, baseDir: string): Map
   if (!bytes) return map;
   const doc = parseXmlDoc(bytes);
   const rels = doc.getElementsByTagName("Relationship");
-  const normalizedBase = baseDir.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+  const normalizedSlashes = baseDir.replace(/\\/g, "/");
+  let baseStart = 0;
+  while (baseStart < normalizedSlashes.length && normalizedSlashes[baseStart] === "/") {
+    baseStart++;
+  }
+  let baseEnd = normalizedSlashes.length;
+  while (baseEnd > baseStart && normalizedSlashes[baseEnd - 1] === "/") {
+    baseEnd--;
+  }
+  const normalizedBase = normalizedSlashes.slice(baseStart, baseEnd);
   for (const rel of rels) {
     const id = rel.getAttribute("Id");
     const target = rel.getAttribute("Target");
