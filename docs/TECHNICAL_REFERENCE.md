@@ -1,6 +1,6 @@
 # CompressZ Technical Reference: Policies, Architecture, UI Specs & Security Audit
 
-Unified operational reference synthesized from `docs/` policies, implemented `docs/superpowers/plans/`, `docs/security/AUDIT-REPORT.md`, and the cross-browser engine audit, aligned with the current codebase (`v1.15.9`).
+Unified operational reference synthesized from `docs/` policies, implemented `docs/superpowers/plans/`, `docs/security/AUDIT-REPORT.md`, and the cross-browser engine audit, aligned with the current codebase (`v1.16.0`).
 
 ---
 
@@ -28,7 +28,7 @@ Unified operational reference synthesized from `docs/` policies, implemented `do
 | **Video** | Transcoding, bitrate budgeting, scaling | WebCodecs + Mediabunny, FFmpeg.wasm, MediaRecorder | Dedicated `blob:` Worker | 1.5 GiB / task |
 | **Audio** | Transcoding, sample-rate conversion, passthrough remux | FFmpeg.wasm (`compressAudio.ts`) | Dedicated `blob:` Worker | 256 MiB / task |
 | **PDF Suite** | Compress, split, merge, watermark, crop, forms, redact, protect, repair | QPDF WASM, `pdf-lib`, PDF.js (`blob:` worker) | Same-origin `blob:` Worker / Virtual FS | 1.0 GiB / task |
-| **Office** | Bidirectional PDF <-> DOCX/XLSX/PPTX | Self-hosted Rust/Typst WASM (`compressz-office`), Vector OOXML (`pdf-lib` + `zip.ts`) | Same-origin `'self'` module Worker (`officeWorker.ts`) | 1.0 GiB / task |
+| **Office** | Bidirectional PDF <-> DOCX/XLSX/PPTX | Self-hosted Rust/Typst WASM (`compressz-office`), Vector OOXML (`pdf-lib` + `zip.ts`) | Same-origin `'self'` module Worker (`officeWorker.ts`) when available; main-thread fallback in `officeWasm.ts` (worker isolation not guaranteed for every conversion) | 1.0 GiB / task |
 | **OCR** | Printed text, math/Greek, English handwriting | Tesseract.js 5, Transformers.js (TrOCR) | Worker / WebGPU | 1.0 GiB / task |
 | **Archive** | Multi-file `.zip` (Zip64), `.7z` (AES-256), `.tar`, `.tar.gz`, `.gz`, `CHECKSUMS.sha256`, `.par2` recovery | `CompressionStream` / `DecompressionStream`, `zip.ts` (Zip64), `tar.ts`, lazy CDN `7z-wasm`, `par2.ts` | Same-origin Workers (`sevenZipWorker.ts`, `recoveryWorker.ts`) / OPFS stream | Zip64 >4 GiB (`streamZip`); `.7z` 128–256 MB capped |
 | **Vault** | Zero-knowledge file encryption/decryption (`CZ26` / legacy `CZ25` & `CZ25S`) | Argon2id + HKDF-SHA512 + WebCrypto AES-256-GCM / XChaCha20-Poly1305 + optional `GF(2^8)` RS FEC | Async WebCrypto / Argon2id | 4 MiB chunks via `showSaveFilePicker` / OPFS |
@@ -64,7 +64,7 @@ Unified operational reference synthesized from `docs/` policies, implemented `do
 - **QPDF WASM (`qpdfWasm.ts`)**: Handles AES-256 encryption, linearization, and recovery inside an emulated virtual FS; preserves the `console.*` bridge across `initQpdf()` and `callMain()` so diagnostics are captured.
 - **Office OOXML (`src/lib/conversions/common.ts`, `pdfToWord.ts`, `pdfToPpt.ts`, `pdfToExcel.ts`)**:
   - `stripInvalidXml()` removes `[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]` prior to entity escaping in `escapeXml()`. All OOXML XML builders must route text through `escapeXml()`.
-  - `compressz-office` (`officeWasm.ts` + `officeWorker.ts`) runs pure-Rust `office2pdf`/Typst inside a same-origin `'self'` module worker using `/wasm/compressz_office.wasm.gz` (SHA-256 verified via `verifiedWasm.ts`), falling back automatically to cleanroom `vectorOfficePdf.ts` with an `EngineWarning` (`office-wasm-fallback`) if WASM loading fails.
+  - `compressz-office` (`officeWasm.ts` + `officeWorker.ts`) runs pure-Rust `office2pdf`/Typst inside a same-origin `'self'` module worker using `/wasm/compressz_office.wasm.gz` (`Cache-Control: no-cache`, SHA-256 verified via `verifiedWasm.ts`) when workers can run, and retries failed worker startup/execution on the main thread in `officeWasm.ts` (so worker isolation is not guaranteed for every conversion). Surfaces `office2pdf` conversion warnings as `EngineWarning` notices (`office-wasm-partial`) and falls back automatically to cleanroom `vectorOfficePdf.ts` (`office-wasm-fallback`) if WASM loading or conversion fails.
 
 ### 2.5 Archives & Cryptography (`zip.ts`, `tar.ts`, `archives.ts`, `fileEncryption.ts`)
 
