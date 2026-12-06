@@ -26,6 +26,14 @@
   const lazyPdfSuite = () => import("../routes/PdfSuite.svelte");
   const lazyArchives = () => import("../routes/Archives.svelte");
   const lazyVault = () => import("../routes/Vault.svelte");
+  const lazyExif = () => import("../routes/ExifEditor.svelte");
+  const lazyCompare = () => import("../routes/Compare.svelte");
+  const lazyBarcodes = () => import("../routes/Barcodes.svelte");
+  const lazyUtilities = () => import("../routes/Utilities.svelte");
+  const lazyImageStudio = () => import("../routes/ImageStudio.svelte");
+  const lazyLayoutLab = () => import("../routes/LayoutLab.svelte");
+  const lazyColorVector = () => import("../routes/ColorVectorLab.svelte");
+  const lazyAiVision = () => import("../routes/AiVisionLab.svelte");
 
   let activeRoute = $state("");
   let toolsOpen = $state(false);
@@ -110,6 +118,14 @@
     if (current === "convert/pdf-markdown") return lazyPdfMarkdown;
     if (current === "tools/archives" || current === "archives") return lazyArchives;
     if (current === "tools/vault" || current === "vault") return lazyVault;
+    if (current === "image/exif") return lazyExif;
+    if (current === "tools/compare") return lazyCompare;
+    if (current === "tools/barcodes") return lazyBarcodes;
+    if (current === "tools/utilities") return lazyUtilities;
+    if (current === "studio/image") return lazyImageStudio;
+    if (current === "studio/batch") return lazyLayoutLab;
+    if (current === "tools/color" || current === "tools/vector") return lazyColorVector;
+    if (current === "ai/images") return lazyAiVision;
     if (current === "about") return lazyAbout;
     if (current === "docs") return lazyDocs;
     if (current === "privacy") return lazyPrivacy;

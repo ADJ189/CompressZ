@@ -108,8 +108,15 @@
       title: "Archives & Vault",
       icon: "archive",
       items: [
+        { route: "studio/image", name: "Image Studio Pro", desc: "GPU filters, .cube LUTs, Tone Curves, GLSL shaders, 14 dithers, warp & LSB stego", icon: "studio", badge: "WebGL2" },
+        { route: "studio/batch", name: "Collage, Stitch & Layout Lab", desc: "Collages, H/V/Grid stitch, 61 social presets, code cards & perceptual duplicate finder", icon: "tools", badge: "61 Presets" },
+        { route: "tools/color", name: "Color, Palettes & SVG Tracer", desc: "OKLCH/WCAG/APCA picker, 42 palette exports (.ase/.aco/CSS/Swift/Kotlin) & raster tracer", icon: "svg", badge: "42 Formats" },
         { route: "tools/archives", name: "Archives & 7-Zip", desc: "Pack, SHA-256 verify & PAR2 repair for ZIP (Zip64), .7z (AES-256), TAR, TAR.GZ & GZ", icon: "archive", badge: "New" },
         { route: "tools/vault", name: "Encrypted Vault", desc: "Zero-knowledge Argon2id + AES-256-GCM / XChaCha20-Poly1305 CZ26 vault with optional Reed-Solomon recovery", icon: "security", badge: "AES-256 / XChaCha20" },
+        { route: "image/exif", name: "EXIF & Metadata Lab", desc: "Losslessly inspect, edit JPEG EXIF, or strip GPS metadata", icon: "metadata", badge: "Lossless" },
+        { route: "tools/compare", name: "Image Compare Pro", desc: "Compare any two images with SSIM, PSNR, MAE, RMSE & pixel diff", icon: "compare", badge: "Metrics" },
+        { route: "tools/barcodes", name: "QR & Barcode Studio", desc: "Scan image barcodes or generate 13 formats as SVG/PNG", icon: "qr", badge: "13 Codes" },
+        { route: "tools/utilities", name: "Batch Rename, Hash & Base64", desc: "Pattern renamer, BLAKE3/SHA-256/CRC-32 verifier & Base64 tool", icon: "tools", badge: "Suite" },
       ],
     },
     {
@@ -117,6 +124,7 @@
       title: "AI & Neural OCR",
       icon: "ocr",
       items: [
+        { route: "ai/images", name: "AI Vision, Doc Scan & Heal", desc: "0 MB Document flatten & spot-heal inpainting + on-device RMBG, Depth Bokeh, 2x SR & MobileSAM", icon: "ocr", badge: "WebGPU" },
         { route: "compress/ocr", name: "Searchable PDF OCR", desc: "Generate searchable PDFs or plain text via Tesseract.js", icon: "ocr", badge: "AI" },
         { route: "compress/ocr?profile=handwriting", name: "Handwriting Recognition", desc: "TrOCR English neural line recognition for handwriting", icon: "studio", badge: "TrOCR" },
       ],
