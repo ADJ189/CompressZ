@@ -78,6 +78,44 @@ export interface StitchPlan {
   placements: StitchPlacement[];
 }
 
+function planStripStitch(
+  items: readonly StitchInputDim[],
+  horizontal: boolean,
+  safeGap: number,
+  matchCrossAxis: boolean,
+): StitchPlan {
+  const targetCross = matchCrossAxis
+    ? Math.max(...items.map((it) => (horizontal ? it.height : it.width)))
+    : 0;
+  let mainCursor = 0;
+  let maxCross = 0;
+  const placements: StitchPlacement[] = [];
+
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    const refDim = horizontal ? it.height : it.width;
+    const scale = matchCrossAxis && refDim > 0 ? targetCross / refDim : 1;
+    const w = Math.max(1, Math.round(it.width * scale));
+    const h = Math.max(1, Math.round(it.height * scale));
+    placements.push({
+      index: i,
+      x: horizontal ? mainCursor : 0,
+      y: horizontal ? 0 : mainCursor,
+      width: w,
+      height: h,
+    });
+    mainCursor += (horizontal ? w : h) + (i < items.length - 1 ? safeGap : 0);
+    const cross = horizontal ? h : w;
+    if (cross > maxCross) maxCross = cross;
+  }
+
+  return {
+    canvasWidth: horizontal ? mainCursor : maxCross,
+    canvasHeight: horizontal ? maxCross : mainCursor,
+    placements,
+  };
+}
+
 export function planStitchLayout(
   items: readonly StitchInputDim[],
   direction: StitchDirection,
@@ -88,42 +126,8 @@ export function planStitchLayout(
   if (items.length === 0) return { canvasWidth: 0, canvasHeight: 0, placements: [] };
   const safeGap = Math.max(0, Math.round(gap));
 
-  if (direction === "horizontal") {
-    const targetH = matchCrossAxis
-      ? Math.max(...items.map((it) => it.height))
-      : 0;
-    let x = 0;
-    let maxH = 0;
-    const placements: StitchPlacement[] = [];
-    for (let i = 0; i < items.length; i++) {
-      const it = items[i];
-      const scale = matchCrossAxis && it.height > 0 ? targetH / it.height : 1;
-      const w = Math.max(1, Math.round(it.width * scale));
-      const h = Math.max(1, Math.round(it.height * scale));
-      placements.push({ index: i, x, y: 0, width: w, height: h });
-      x += w + (i < items.length - 1 ? safeGap : 0);
-      if (h > maxH) maxH = h;
-    }
-    return { canvasWidth: x, canvasHeight: maxH, placements };
-  }
-
-  if (direction === "vertical") {
-    const targetW = matchCrossAxis
-      ? Math.max(...items.map((it) => it.width))
-      : 0;
-    let y = 0;
-    let maxW = 0;
-    const placements: StitchPlacement[] = [];
-    for (let i = 0; i < items.length; i++) {
-      const it = items[i];
-      const scale = matchCrossAxis && it.width > 0 ? targetW / it.width : 1;
-      const w = Math.max(1, Math.round(it.width * scale));
-      const h = Math.max(1, Math.round(it.height * scale));
-      placements.push({ index: i, x: 0, y, width: w, height: h });
-      y += h + (i < items.length - 1 ? safeGap : 0);
-      if (w > maxW) maxW = w;
-    }
-    return { canvasWidth: maxW, canvasHeight: y, placements };
+  if (direction === "horizontal" || direction === "vertical") {
+    return planStripStitch(items, direction === "horizontal", safeGap, matchCrossAxis);
   }
 
   // Grid stitch
@@ -173,72 +177,106 @@ export interface SocialExportPreset {
   height: number;
 }
 
+const PRESET_GROUPS: ReadonlyArray<readonly [string, ReadonlyArray<readonly [string, string, number, number]>]> = [
+  ["Instagram", [
+    ["ig-square", "Post Square (1:1)", 1080, 1080],
+    ["ig-portrait", "Post Portrait (4:5)", 1080, 1350],
+    ["ig-landscape", "Post Landscape (1.91:1)", 1080, 566],
+    ["ig-story", "Story / Reel (9:16)", 1080, 1920],
+    ["ig-profile", "Profile Avatar", 320, 320],
+  ]],
+  ["YouTube", [
+    ["yt-thumb", "Video Thumbnail (16:9)", 1280, 720],
+    ["yt-banner", "Channel Banner", 2560, 1440],
+    ["yt-shorts", "Shorts Cover", 1080, 1920],
+    ["yt-avatar", "Channel Avatar", 800, 800],
+  ]],
+  ["X / Twitter", [
+    ["x-post", "Single Image Post", 1600, 900],
+    ["x-square", "Square Card", 1200, 1200],
+    ["x-header", "Profile Header (3:1)", 1500, 500],
+    ["x-avatar", "Profile Photo", 400, 400],
+  ]],
+  ["TikTok", [
+    ["tt-video", "Vertical Video Cover", 1080, 1920],
+    ["tt-avatar", "Profile Avatar", 200, 200],
+  ]],
+  ["LinkedIn", [
+    ["li-post", "Feed Image", 1200, 627],
+    ["li-square", "Feed Square", 1200, 1200],
+    ["li-company-banner", "Company Cover", 1128, 191],
+    ["li-personal-banner", "Personal Background", 1584, 396],
+    ["li-avatar", "Profile Photo", 400, 400],
+  ]],
+  ["Facebook", [
+    ["fb-feed", "Feed Post", 1200, 630],
+    ["fb-story", "Story", 1080, 1920],
+    ["fb-cover", "Page Cover", 851, 315],
+    ["fb-event", "Event Banner", 1920, 1005],
+    ["fb-avatar", "Profile Picture", 320, 320],
+  ]],
+  ["Pinterest", [
+    ["pin-standard", "Standard Pin (2:3)", 1000, 1500],
+    ["pin-long", "Long Pin (1:2.1)", 1000, 2100],
+    ["pin-square", "Square Pin", 1000, 1000],
+  ]],
+  ["Discord", [
+    ["dc-avatar", "User Avatar", 512, 512],
+    ["dc-banner", "Profile Banner", 600, 240],
+    ["dc-server-icon", "Server Icon", 512, 512],
+    ["dc-server-banner", "Server Banner", 960, 540],
+    ["dc-emoji", "Custom Emoji", 128, 128],
+    ["dc-sticker", "Sticker", 320, 320],
+  ]],
+  ["Twitch", [
+    ["tw-offline", "Offline Screen", 1920, 1080],
+    ["tw-banner", "Profile Banner", 1200, 480],
+    ["tw-emote-lg", "Emote Large", 112, 112],
+  ]],
+  ["Slack", [["sl-emoji", "Custom Emoji", 128, 128]]],
+  ["Web & SEO", [
+    ["web-og", "OpenGraph Meta (1200x630)", 1200, 630],
+    ["web-twitter-lg", "Summary Large Card", 1200, 600],
+    ["web-hero-hd", "Full HD Hero (1080p)", 1920, 1080],
+    ["web-hero-4k", "4K UHD Wallpaper", 3840, 2160],
+  ]],
+  ["Icons", [
+    ["web-apple-touch", "Apple Touch Icon", 180, 180],
+    ["web-pwa-192", "PWA Icon 192px", 192, 192],
+    ["web-pwa-512", "PWA Icon 512px", 512, 512],
+    ["web-favicon-32", "Favicon 32px", 32, 32],
+  ]],
+  ["App Stores", [
+    ["ios-icon-1024", "iOS App Store Icon", 1024, 1024],
+    ["ios-iphone-67", 'iPhone 6.7" Screenshot', 1290, 2796],
+    ["ios-ipad-13", 'iPad 13" Screenshot', 2064, 2752],
+    ["gp-icon-512", "Google Play Icon", 512, 512],
+    ["gp-feature", "Google Play Feature", 1024, 500],
+  ]],
+  ["GitHub", [["gh-social", "Repo Social Preview", 1280, 640]]],
+  ["Product Hunt", [
+    ["ph-gallery", "Gallery Slide", 1270, 760],
+    ["ph-thumb", "Product Thumbnail", 240, 240],
+  ]],
+  ["Substack", [["sub-cover", "Publication Cover", 1456, 819]]],
+  ["Medium", [["med-header", "Article Banner", 1400, 788]]],
+  ["Print (150 DPI)", [
+    ["print-a4-150", "A4 Portrait", 1240, 1754],
+    ["print-letter-150", "US Letter Portrait", 1275, 1650],
+  ]],
+  ["Print (300 DPI)", [
+    ["print-4x6-300", "4x6 Photo Print", 1200, 1800],
+    ["print-5x7-300", "5x7 Photo Print", 1500, 2100],
+    ["print-square-8", "8x8 Square Album", 2400, 2400],
+  ]],
+];
+
 /**
  * 61 Social, Web, App Store, Icon, and Print size presets modeled after ImageToolbox.
  */
-export const SOCIAL_EXPORT_PRESETS: readonly SocialExportPreset[] = [
-  { id: "ig-square", platform: "Instagram", name: "Post Square (1:1)", width: 1080, height: 1080 },
-  { id: "ig-portrait", platform: "Instagram", name: "Post Portrait (4:5)", width: 1080, height: 1350 },
-  { id: "ig-landscape", platform: "Instagram", name: "Post Landscape (1.91:1)", width: 1080, height: 566 },
-  { id: "ig-story", platform: "Instagram", name: "Story / Reel (9:16)", width: 1080, height: 1920 },
-  { id: "ig-profile", platform: "Instagram", name: "Profile Avatar", width: 320, height: 320 },
-  { id: "yt-thumb", platform: "YouTube", name: "Video Thumbnail (16:9)", width: 1280, height: 720 },
-  { id: "yt-banner", platform: "YouTube", name: "Channel Banner", width: 2560, height: 1440 },
-  { id: "yt-shorts", platform: "YouTube", name: "Shorts Cover", width: 1080, height: 1920 },
-  { id: "yt-avatar", platform: "YouTube", name: "Channel Avatar", width: 800, height: 800 },
-  { id: "x-post", platform: "X / Twitter", name: "Single Image Post", width: 1600, height: 900 },
-  { id: "x-square", platform: "X / Twitter", name: "Square Card", width: 1200, height: 1200 },
-  { id: "x-header", platform: "X / Twitter", name: "Profile Header (3:1)", width: 1500, height: 500 },
-  { id: "x-avatar", platform: "X / Twitter", name: "Profile Photo", width: 400, height: 400 },
-  { id: "tt-video", platform: "TikTok", name: "Vertical Video Cover", width: 1080, height: 1920 },
-  { id: "tt-avatar", platform: "TikTok", name: "Profile Avatar", width: 200, height: 200 },
-  { id: "li-post", platform: "LinkedIn", name: "Feed Image", width: 1200, height: 627 },
-  { id: "li-square", platform: "LinkedIn", name: "Feed Square", width: 1200, height: 1200 },
-  { id: "li-company-banner", platform: "LinkedIn", name: "Company Cover", width: 1128, height: 191 },
-  { id: "li-personal-banner", platform: "LinkedIn", name: "Personal Background", width: 1584, height: 396 },
-  { id: "li-avatar", platform: "LinkedIn", name: "Profile Photo", width: 400, height: 400 },
-  { id: "fb-feed", platform: "Facebook", name: "Feed Post", width: 1200, height: 630 },
-  { id: "fb-story", platform: "Facebook", name: "Story", width: 1080, height: 1920 },
-  { id: "fb-cover", platform: "Facebook", name: "Page Cover", width: 851, height: 315 },
-  { id: "fb-event", platform: "Facebook", name: "Event Banner", width: 1920, height: 1005 },
-  { id: "fb-avatar", platform: "Facebook", name: "Profile Picture", width: 320, height: 320 },
-  { id: "pin-standard", platform: "Pinterest", name: "Standard Pin (2:3)", width: 1000, height: 1500 },
-  { id: "pin-long", platform: "Pinterest", name: "Long Pin (1:2.1)", width: 1000, height: 2100 },
-  { id: "pin-square", platform: "Pinterest", name: "Square Pin", width: 1000, height: 1000 },
-  { id: "dc-avatar", platform: "Discord", name: "User Avatar", width: 512, height: 512 },
-  { id: "dc-banner", platform: "Discord", name: "Profile Banner", width: 600, height: 240 },
-  { id: "dc-server-icon", platform: "Discord", name: "Server Icon", width: 512, height: 512 },
-  { id: "dc-server-banner", platform: "Discord", name: "Server Banner", width: 960, height: 540 },
-  { id: "dc-emoji", platform: "Discord", name: "Custom Emoji", width: 128, height: 128 },
-  { id: "dc-sticker", platform: "Discord", name: "Sticker", width: 320, height: 320 },
-  { id: "tw-offline", platform: "Twitch", name: "Offline Screen", width: 1920, height: 1080 },
-  { id: "tw-banner", platform: "Twitch", name: "Profile Banner", width: 1200, height: 480 },
-  { id: "tw-emote-lg", platform: "Twitch", name: "Emote Large", width: 112, height: 112 },
-  { id: "sl-emoji", platform: "Slack", name: "Custom Emoji", width: 128, height: 128 },
-  { id: "web-og", platform: "Web & SEO", name: "OpenGraph Meta (1200x630)", width: 1200, height: 630 },
-  { id: "web-twitter-lg", platform: "Web & SEO", name: "Summary Large Card", width: 1200, height: 600 },
-  { id: "web-hero-hd", platform: "Web & SEO", name: "Full HD Hero (1080p)", width: 1920, height: 1080 },
-  { id: "web-hero-4k", platform: "Web & SEO", name: "4K UHD Wallpaper", width: 3840, height: 2160 },
-  { id: "web-apple-touch", platform: "Icons", name: "Apple Touch Icon", width: 180, height: 180 },
-  { id: "web-pwa-192", platform: "Icons", name: "PWA Icon 192px", width: 192, height: 192 },
-  { id: "web-pwa-512", platform: "Icons", name: "PWA Icon 512px", width: 512, height: 512 },
-  { id: "web-favicon-32", platform: "Icons", name: "Favicon 32px", width: 32, height: 32 },
-  { id: "ios-icon-1024", platform: "App Stores", name: "iOS App Store Icon", width: 1024, height: 1024 },
-  { id: "ios-iphone-67", platform: "App Stores", name: "iPhone 6.7\" Screenshot", width: 1290, height: 2796 },
-  { id: "ios-ipad-13", platform: "App Stores", name: "iPad 13\" Screenshot", width: 2064, height: 2752 },
-  { id: "gp-icon-512", platform: "App Stores", name: "Google Play Icon", width: 512, height: 512 },
-  { id: "gp-feature", platform: "App Stores", name: "Google Play Feature", width: 1024, height: 500 },
-  { id: "gh-social", platform: "GitHub", name: "Repo Social Preview", width: 1280, height: 640 },
-  { id: "ph-gallery", platform: "Product Hunt", name: "Gallery Slide", width: 1270, height: 760 },
-  { id: "ph-thumb", platform: "Product Hunt", name: "Product Thumbnail", width: 240, height: 240 },
-  { id: "sub-cover", platform: "Substack", name: "Publication Cover", width: 1456, height: 819 },
-  { id: "med-header", platform: "Medium", name: "Article Banner", width: 1400, height: 788 },
-  { id: "print-a4-150", platform: "Print (150 DPI)", name: "A4 Portrait", width: 1240, height: 1754 },
-  { id: "print-letter-150", platform: "Print (150 DPI)", name: "US Letter Portrait", width: 1275, height: 1650 },
-  { id: "print-4x6-300", platform: "Print (300 DPI)", name: "4x6 Photo Print", width: 1200, height: 1800 },
-  { id: "print-5x7-300", platform: "Print (300 DPI)", name: "5x7 Photo Print", width: 1500, height: 2100 },
-  { id: "print-square-8", platform: "Print (300 DPI)", name: "8x8 Square Album", width: 2400, height: 2400 },
-];
+export const SOCIAL_EXPORT_PRESETS: readonly SocialExportPreset[] = PRESET_GROUPS.flatMap(
+  ([platform, entries]) => entries.map(([id, name, width, height]) => ({ id, platform, name, width, height })),
+);
 
 export type CodeLanguage = "typescript" | "javascript" | "python" | "rust" | "html" | "css" | "json" | "sql" | "bash";
 
@@ -264,120 +302,33 @@ export interface CodeTheme {
   operator: string;
 }
 
-export const CODE_THEMES: readonly CodeTheme[] = [
-  {
-    id: "midnight-prism",
-    name: "Midnight Prism",
-    bg: "linear-gradient(135deg, #1d2671, #c33764)",
-    cardBg: "#0f172a",
-    fg: "#e2e8f0",
-    muted: "#64748b",
-    keyword: "#c084fc",
-    string: "#86efac",
-    comment: "#64748b",
-    number: "#fbbf24",
-    type: "#38bdf8",
-    operator: "#f472b6",
-  },
-  {
-    id: "nord-frost",
-    name: "Nord Frost",
-    bg: "linear-gradient(135deg, #3b82f6, #14b8a6)",
-    cardBg: "#2e3440",
-    fg: "#eceff4",
-    muted: "#7b88a1",
-    keyword: "#81a1c1",
-    string: "#a3be8c",
-    comment: "#616e88",
-    number: "#b48ead",
-    type: "#88c0d0",
-    operator: "#81a1c1",
-  },
-  {
-    id: "tokyo-night",
-    name: "Tokyo Night",
-    bg: "linear-gradient(135deg, #312e81, #7c3aed)",
-    cardBg: "#1a1b26",
-    fg: "#c0caf5",
-    muted: "#565f89",
-    keyword: "#bb9af7",
-    string: "#9ece6a",
-    comment: "#565f89",
-    number: "#ff9e64",
-    type: "#2ac3de",
-    operator: "#89ddff",
-  },
-  {
-    id: "solarized-light",
-    name: "Daylight Paper",
-    bg: "linear-gradient(135deg, #fde68a, #fca5a5)",
-    cardBg: "#fdf6e3",
-    fg: "#334155",
-    muted: "#94a3b8",
-    keyword: "#859900",
-    string: "#2aa198",
-    comment: "#93a1a1",
-    number: "#d33682",
-    type: "#268bd2",
-    operator: "#cb4b16",
-  },
-  {
-    id: "emerald-noir",
-    name: "Emerald Noir",
-    bg: "linear-gradient(135deg, #064e3b, #0284c7)",
-    cardBg: "#0b1215",
-    fg: "#d1fae5",
-    muted: "#4b636e",
-    keyword: "#34d399",
-    string: "#fde047",
-    comment: "#52796f",
-    number: "#fb923c",
-    type: "#67e8f9",
-    operator: "#a78bfa",
-  },
-  {
-    id: "crimson-ember",
-    name: "Crimson Ember",
-    bg: "linear-gradient(135deg, #7f1d1d, #ea580c)",
-    cardBg: "#181014",
-    fg: "#fef2f2",
-    muted: "#7f5b64",
-    keyword: "#fb7185",
-    string: "#fdba74",
-    comment: "#7f5b64",
-    number: "#facc15",
-    type: "#93c5fd",
-    operator: "#f43f5e",
-  },
-  {
-    id: "monochrome-ink",
-    name: "Monochrome Ink",
-    bg: "linear-gradient(135deg, #e2e8f0, #94a3b8)",
-    cardBg: "#111827",
-    fg: "#f9fafb",
-    muted: "#6b7280",
-    keyword: "#ffffff",
-    string: "#d1d5db",
-    comment: "#6b7280",
-    number: "#e5e7eb",
-    type: "#f3f4f6",
-    operator: "#9ca3af",
-  },
-  {
-    id: "cobalt-studio",
-    name: "Cobalt Studio",
-    bg: "linear-gradient(135deg, #0f172a, #1d4ed8)",
-    cardBg: "#101e36",
-    fg: "#e0f2fe",
-    muted: "#6482a8",
-    keyword: "#ff9d00",
-    string: "#3ad900",
-    comment: "#0088ff",
-    number: "#ff628c",
-    type: "#80ffbb",
-    operator: "#ffee80",
-  },
+const CODE_THEME_TUPLES: ReadonlyArray<readonly [string, string, string, string, string, string, string, string, string, string, string, string]> = [
+  ["midnight-prism", "Midnight Prism", "#1d2671", "#c33764", "#0f172a", "#e2e8f0", "#64748b", "#c084fc", "#86efac", "#64748b", "#fbbf24", "#38bdf8"],
+  ["nord-frost", "Nord Frost", "#3b82f6", "#14b8a6", "#2e3440", "#eceff4", "#7b88a1", "#81a1c1", "#a3be8c", "#616e88", "#b48ead", "#88c0d0"],
+  ["tokyo-night", "Tokyo Night", "#312e81", "#7c3aed", "#1a1b26", "#c0caf5", "#565f89", "#bb9af7", "#9ece6a", "#565f89", "#ff9e64", "#2ac3de"],
+  ["solarized-light", "Daylight Paper", "#fde68a", "#fca5a5", "#fdf6e3", "#334155", "#94a3b8", "#859900", "#2aa198", "#93a1a1", "#d33682", "#268bd2"],
+  ["emerald-noir", "Emerald Noir", "#064e3b", "#0284c7", "#0b1215", "#d1fae5", "#4b636e", "#34d399", "#fde047", "#52796f", "#fb923c", "#67e8f9"],
+  ["crimson-ember", "Crimson Ember", "#7f1d1d", "#ea580c", "#181014", "#fef2f2", "#7f5b64", "#fb7185", "#fdba74", "#7f5b64", "#facc15", "#93c5fd"],
+  ["monochrome-ink", "Monochrome Ink", "#e2e8f0", "#94a3b8", "#111827", "#f9fafb", "#6b7280", "#ffffff", "#d1d5db", "#6b7280", "#e5e7eb", "#f3f4f6"],
+  ["cobalt-studio", "Cobalt Studio", "#0f172a", "#1d4ed8", "#101e36", "#e0f2fe", "#6482a8", "#ff9d00", "#3ad900", "#0088ff", "#ff628c", "#80ffbb"],
 ];
+
+export const CODE_THEMES: readonly CodeTheme[] = CODE_THEME_TUPLES.map(
+  ([id, name, g1, g2, cardBg, fg, muted, keyword, strColor, comment, numColor, typeColor]) => ({
+    id,
+    name,
+    bg: `linear-gradient(135deg, ${g1}, ${g2})`,
+    cardBg,
+    fg,
+    muted,
+    keyword,
+    string: strColor,
+    comment,
+    number: numColor,
+    type: typeColor,
+    operator: typeColor,
+  }),
+);
 
 const KEYWORDS_BY_LANG: Record<CodeLanguage, Set<string>> = {
   typescript: new Set(["const", "let", "var", "function", "return", "import", "from", "export", "type", "interface", "async", "await", "if", "else", "for", "while", "switch", "case", "new", "class", "extends", "true", "false", "null", "undefined"]),
