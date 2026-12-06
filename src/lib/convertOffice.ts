@@ -23,6 +23,7 @@ import { PDFLIB_ESM } from "./pdfLibs";
 import {
   convertDocxToVectorPdf,
   convertPptxToVectorPdf,
+  type VectorPdfOptions,
 } from "./conversions/vectorOfficePdf";
 
 const MAMMOTH_ESM =
@@ -71,9 +72,9 @@ export async function docxToText(file: File): Promise<string> {
 
 export async function docxToPdf(
   file: File,
-  onProgress?: (pct: number) => void,
+  progressOrOpts?: ((pct: number) => void) | VectorPdfOptions,
 ): Promise<Blob> {
-  return convertDocxToVectorPdf(file, onProgress);
+  return convertDocxToVectorPdf(file, progressOrOpts);
 }
 
 // ── PPTX ─────────────────────────────────────────────────────
@@ -229,9 +230,9 @@ export async function pptxToText(file: File): Promise<string> {
 
 export async function pptxToPdf(
   file: File,
-  onProgress?: (pct: number) => void,
+  progressOrOpts?: ((pct: number) => void) | VectorPdfOptions,
 ): Promise<Blob> {
-  return convertPptxToVectorPdf(file, onProgress);
+  return convertPptxToVectorPdf(file, progressOrOpts);
 }
 
 // ── Shared: sanitise untrusted HTML before it touches the live DOM ──
