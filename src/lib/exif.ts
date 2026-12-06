@@ -6,7 +6,13 @@
  * image pixel data (zero quality loss). Pure TypeScript, zero Svelte/DOM imports.
  */
 
-import { crc32Finish, crc32Step } from "./wasmMath";
+import {
+  concatUint8Arrays,
+  isPngSignature,
+  isWebpSignature,
+  makePngChunk,
+  readFourCC,
+} from "./bytes";
 
 export type MetadataContainerFormat = "jpeg" | "png" | "webp" | "unknown";
 
@@ -48,28 +54,8 @@ function readAscii(bytes: Uint8Array, start: number, len: number): string {
 
 function detectContainerFormat(bytes: Uint8Array, mime?: string): MetadataContainerFormat {
   if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xd8) return "jpeg";
-  if (
-    bytes.length >= 8 &&
-    bytes[0] === 0x89 &&
-    bytes[1] === 0x50 &&
-    bytes[2] === 0x4e &&
-    bytes[3] === 0x47
-  ) {
-    return "png";
-  }
-  if (
-    bytes.length >= 12 &&
-    bytes[0] === 0x52 &&
-    bytes[1] === 0x49 &&
-    bytes[2] === 0x46 &&
-    bytes[3] === 0x46 &&
-    bytes[8] === 0x57 &&
-    bytes[9] === 0x45 &&
-    bytes[10] === 0x42 &&
-    bytes[11] === 0x50
-  ) {
-    return "webp";
-  }
+  if (isPngSignature(bytes)) return "png";
+  if (isWebpSignature(bytes)) return "webp";
   if (mime === "image/jpeg") return "jpeg";
   if (mime === "image/png") return "png";
   if (mime === "image/webp") return "webp";
@@ -316,17 +302,6 @@ function isIccApp2(payload: Uint8Array): boolean {
 
 // ── PNG & WebP Chunk Helpers ───────────────────────────────────────────
 
-function makePngChunk(type: string, data: Uint8Array): Uint8Array {
-  const out = new Uint8Array(12 + data.length);
-  const view = new DataView(out.buffer);
-  view.setUint32(0, data.length, false);
-  for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i);
-  out.set(data, 8);
-  const crc = crc32Finish(crc32Step(0xffffffff, out.subarray(4, 8 + data.length)));
-  view.setUint32(8 + data.length, crc, false);
-  return out;
-}
-
 function parsePngChunks(bytes: Uint8Array): Array<{ type: string; data: Uint8Array; raw: Uint8Array }> {
   if (bytes.length < 8) throw new Error("Truncated PNG file");
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -337,12 +312,7 @@ function parsePngChunks(bytes: Uint8Array): Array<{ type: string; data: Uint8Arr
     if (len > MAX_EXIF_BYTES || pos + 12 + len > bytes.length) {
       throw new Error(`Invalid PNG chunk length (${len}) at offset ${pos}`);
     }
-    const type = String.fromCharCode(
-      bytes[pos + 4],
-      bytes[pos + 5],
-      bytes[pos + 6],
-      bytes[pos + 7],
-    );
+    const type = readFourCC(bytes, pos + 4);
     const data = bytes.subarray(pos + 8, pos + 8 + len);
     const raw = bytes.subarray(pos, pos + 12 + len);
     chunks.push({ type, data, raw });
@@ -360,12 +330,7 @@ function parseWebpChunks(
   const chunks: Array<{ fourcc: string; data: Uint8Array }> = [];
   let pos = 12;
   while (pos + 8 <= bytes.length) {
-    const fourcc = String.fromCharCode(
-      bytes[pos],
-      bytes[pos + 1],
-      bytes[pos + 2],
-      bytes[pos + 3],
-    );
+    const fourcc = readFourCC(bytes, pos);
     const size = view.getUint32(pos + 4, true);
     if (size > MAX_EXIF_BYTES || pos + 8 + size > bytes.length) {
       throw new Error(`Invalid WebP chunk "${fourcc}" size (${size}) at offset ${pos}`);
@@ -683,15 +648,3 @@ export function updateJpegExifTags(
 
 /** Helper to safely update a PNG chunk with a valid CRC-32 if ever needed externally. */
 export { makePngChunk };
-
-function concatUint8Arrays(chunks: Uint8Array[]): Uint8Array {
-  let total = 0;
-  for (const c of chunks) total += c.length;
-  const out = new Uint8Array(total);
-  let offset = 0;
-  for (const c of chunks) {
-    out.set(c, offset);
-    offset += c.length;
-  }
-  return out;
-}

@@ -13,6 +13,7 @@ import { hkdf } from "@noble/hashes/hkdf.js";
 import { sha256, sha512 } from "@noble/hashes/sha2.js";
 import { xchacha20poly1305 } from "@noble/ciphers/chacha.js";
 import { resolveExecutionProfile } from "./settings";
+import { concatUint8Arrays } from "./bytes";
 import { computeCrc32 } from "./wasmMath";
 import { rsEncodeGf8, rsDecodeGf8 } from "./reedSolomon";
 import { getCoreWasm } from "./wasm/coreWasm";
@@ -593,14 +594,7 @@ function buildUint32BE(n: number): Uint8Array {
 }
 
 function concatU8(...parts: Uint8Array[]): Uint8Array {
-  const total = parts.reduce((sum, p) => sum + p.length, 0);
-  const out = new Uint8Array(total);
-  let pos = 0;
-  for (const p of parts) {
-    out.set(p, pos);
-    pos += p.length;
-  }
-  return out;
+  return concatUint8Arrays(parts);
 }
 
 async function deriveMasterKeyArgon2id(

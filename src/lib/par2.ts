@@ -9,6 +9,7 @@
  * packet identifiers and slice matching — never for passwords or security.
  */
 
+import { concatUint8Arrays } from "./bytes";
 import { computeCrc32 } from "./wasmMath";
 import {
   getCoreWasm,
@@ -250,14 +251,7 @@ function buildPacket(typeStr: string, setId: Uint8Array, body: Uint8Array): Uint
 }
 
 function concatArrays(parts: Uint8Array[]): Uint8Array {
-  const total = parts.reduce((sum, p) => sum + p.length, 0);
-  const out = new Uint8Array(total);
-  let offset = 0;
-  for (const p of parts) {
-    out.set(p, offset);
-    offset += p.length;
-  }
-  return out;
+  return concatUint8Arrays(parts);
 }
 
 function sanitizePar2Filename(raw: string): string {
