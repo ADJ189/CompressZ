@@ -244,20 +244,22 @@ if (isDedicatedWorker) {
     onmessage: ((event: MessageEvent<OfficeWorkerRequest>) => void) | null;
     postMessage: (message: WorkerReply, transfer?: Transferable[]) => void;
   };
-  workerScope.onmessage = async (event: MessageEvent<OfficeWorkerRequest>) => {
-    const { id, buffer, formatCode } = event.data;
-    try {
-      const pdfBuffer = await convertOfficeBytesViaWasm(
-        new Uint8Array(buffer),
-        formatCode,
-      );
-      workerScope.postMessage({ id, ok: true, buffer: pdfBuffer }, [pdfBuffer]);
-    } catch (err) {
-      workerScope.postMessage({
-        id,
-        ok: false,
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
+  workerScope.onmessage = (event: MessageEvent<OfficeWorkerRequest>) => {
+    void (async () => {
+      const { id, buffer, formatCode } = event.data;
+      try {
+        const pdfBuffer = await convertOfficeBytesViaWasm(
+          new Uint8Array(buffer),
+          formatCode,
+        );
+        workerScope.postMessage({ id, ok: true, buffer: pdfBuffer }, [pdfBuffer]);
+      } catch (err) {
+        workerScope.postMessage({
+          id,
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    })();
   };
 }
