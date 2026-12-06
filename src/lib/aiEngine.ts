@@ -168,29 +168,18 @@ interface LoadAttempt {
   dtype?: "q8" | "fp16" | "fp32";
 }
 
-async function configureTransformersEnv(): Promise<any> {
-  if (_pipelineLoaderOverrideForTesting) {
-    return _pipelineLoaderOverrideForTesting;
-  }
-  const { pipeline, env } = await import("@huggingface/transformers");
-  // Keep everything local: don't let transformers.js probe for a local
-  // model server, and cache fetched model weights in the browser (IndexedDB)
-  // so it's only downloaded once, same trade-off as PaddleOCR/Tesseract.
+export async function probeWebGpu(): Promise<boolean> {
+  return canUseWebGpu();
+}
+
+export async function getConfiguredTransformersModule(): Promise<typeof import("@huggingface/transformers")> {
+  const mod = await import("@huggingface/transformers");
+  const { env } = mod;
   env.allowLocalModels = false;
   env.useBrowserCache = true;
-
-  // onnxruntime-web's WASM binaries (the actual inference runtime, not the
-  // model weights) are ~15-30MB each. The threaded+SIMD+asyncify build in
-  // particular is a *build-time* asset Vite bundles locally by default
-  // (via a `new URL(...)` reference inside onnxruntime-web's loader) —
-  // and at ~26MB it exceeds Cloudflare Pages' 25MiB per-file limit,
-  // failing deployment outright. Pointing wasmPaths at the exact
-  // published onnxruntime-web version on a CDN makes the runtime fetch
-  // these binaries remotely instead, so the (still Vite-bundled, but now
-  // unused) local copy can be stripped from the build output — see
-  // scripts/strip-oversized-assets.mjs, run as part of `npm run build`.
   if (env.backends.onnx?.wasm) {
-    env.backends.onnx.wasm.wasmPaths = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${__ORT_VERSION__}/dist/`;
+    const ortVer = typeof __ORT_VERSION__ !== "undefined" ? __ORT_VERSION__ : "latest";
+    env.backends.onnx.wasm.wasmPaths = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ortVer}/dist/`;
     const execProfile = resolveExecutionProfile();
     const isolated =
       typeof globalThis !== "undefined" &&
@@ -199,6 +188,14 @@ async function configureTransformersEnv(): Promise<any> {
       ? Math.max(1, execProfile.browserProfile.wasm.onnxMaxThreads)
       : 1;
   }
+  return mod;
+}
+
+async function configureTransformersEnv(): Promise<any> {
+  if (_pipelineLoaderOverrideForTesting) {
+    return _pipelineLoaderOverrideForTesting;
+  }
+  const { pipeline } = await getConfiguredTransformersModule();
   return pipeline;
 }
 
