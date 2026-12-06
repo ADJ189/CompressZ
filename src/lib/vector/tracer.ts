@@ -1,3 +1,5 @@
+import { traceRgbaToSvgWasm } from "../wasm/imagingWasm.ts";
+
 export interface TraceOptions {
   colors?: number; // target color layers (2..16)
   alphaThreshold?: number; // ignore pixels with alpha < threshold
@@ -247,4 +249,29 @@ export function traceRgbaToSvg(
     width,
     height,
   };
+}
+
+/** Async Rust/WASM raster-to-SVG tracer with zero-GC packed edge lattice and TS fallback. */
+export async function traceRgbaToSvgAsync(
+  src: Uint8ClampedArray,
+  width: number,
+  height: number,
+  options: TraceOptions = {},
+): Promise<TraceResult> {
+  const k = Math.max(2, Math.min(16, Math.round(options.colors ?? 6)));
+  const alphaMin = options.alphaThreshold ?? 32;
+  const epsilon = options.simplifyEpsilon ?? 0.75;
+  const smoothPasses = Math.max(0, Math.min(2, Math.round(options.smoothPasses ?? 1)));
+  const wasmRes = await traceRgbaToSvgWasm(
+    src,
+    width,
+    height,
+    k,
+    alphaMin,
+    epsilon,
+    smoothPasses,
+    options.background,
+  );
+  if (wasmRes) return wasmRes;
+  return traceRgbaToSvg(src, width, height, options);
 }
