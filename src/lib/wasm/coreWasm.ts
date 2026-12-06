@@ -3,7 +3,7 @@
  * bridge for GF(2^8) & GF(2^16) Reed-Solomon FEC, Slice-by-8 CRC-32, MD5, and
  * zero-string-copy PDF XRef salvage.
  */
-import { supportsWasmSimd } from "../browserProfile";
+import { instantiateVerifiedWasm, loadTrustedWasmPair } from "./verifiedWasm";
 
 export interface CompresszCoreExports extends WebAssembly.Exports {
   memory: WebAssembly.Memory;
@@ -38,19 +38,12 @@ let _exportsSync: CompresszCoreExports | null = null;
 export async function initCoreWasmFromBytes(
   bytes: BufferSource,
 ): Promise<CompresszCoreExports | null> {
-  if (typeof WebAssembly === "undefined") return null;
-  try {
-    const mod = await WebAssembly.instantiate(bytes, {});
-    const exp = mod.instance.exports as CompresszCoreExports;
-    if (typeof exp.cz_alloc === "function" && exp.memory instanceof WebAssembly.Memory) {
-      _exportsSync = exp;
-      _exportsPromise = Promise.resolve(exp);
-      return exp;
-    }
-  } catch {
-    /* ignore */
+  const exp = await instantiateVerifiedWasm<CompresszCoreExports>(bytes);
+  if (exp) {
+    _exportsSync = exp;
+    _exportsPromise = Promise.resolve(exp);
   }
-  return null;
+  return exp;
 }
 
 export function getCoreWasmSync(): CompresszCoreExports | null {
@@ -60,31 +53,14 @@ export function getCoreWasmSync(): CompresszCoreExports | null {
 export async function getCoreWasm(): Promise<CompresszCoreExports | null> {
   if (_exportsSync) return _exportsSync;
   if (_exportsPromise) return _exportsPromise;
-  if (typeof WebAssembly === "undefined" || typeof fetch !== "function") {
-    return null;
-  }
 
   _exportsPromise = (async () => {
-    const url = supportsWasmSimd() ? CORE_WASM_SIMD_URL : CORE_WASM_URL;
-    try {
-      const resp = await fetch(url);
-      if (resp.ok) {
-        return await initCoreWasmFromBytes(await resp.arrayBuffer());
-      }
-    } catch {
-      /* fallback to baseline if simd URL missing */
-    }
-    if (url !== CORE_WASM_URL) {
-      try {
-        const resp = await fetch(CORE_WASM_URL);
-        if (resp.ok) {
-          return await initCoreWasmFromBytes(await resp.arrayBuffer());
-        }
-      } catch {
-        /* ignore */
-      }
-    }
-    return null;
+    const exp = await loadTrustedWasmPair<CompresszCoreExports>(
+      CORE_WASM_SIMD_URL,
+      CORE_WASM_URL,
+    );
+    if (exp) _exportsSync = exp;
+    return exp;
   })();
   return _exportsPromise;
 }

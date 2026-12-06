@@ -4,8 +4,8 @@
  * Zero network/CDN fetches (`'self'` origin). If WebAssembly fails or is unavailable,
  * every caller transparently falls back to the pure-TypeScript reference engines.
  */
-import { supportsWasmSimd } from "../browserProfile";
 import type { ResampleKernel } from "../types";
+import { instantiateVerifiedWasm, loadTrustedWasmPair } from "./verifiedWasm";
 
 export interface CompresszImagingExports {
   memory: WebAssembly.Memory;
@@ -185,19 +185,12 @@ let _exportsSync: CompresszImagingExports | null = null;
 export async function initImagingWasmFromBytes(
   bytes: BufferSource,
 ): Promise<CompresszImagingExports | null> {
-  if (typeof WebAssembly === "undefined") return null;
-  try {
-    const mod = await WebAssembly.instantiate(bytes, {});
-    const exp = mod.instance.exports as unknown as CompresszImagingExports;
-    if (typeof exp.cz_alloc === "function" && exp.memory instanceof WebAssembly.Memory) {
-      _exportsSync = exp;
-      _exportsPromise = Promise.resolve(exp);
-      return exp;
-    }
-  } catch {
-    /* ignore */
+  const exp = await instantiateVerifiedWasm<CompresszImagingExports>(bytes);
+  if (exp) {
+    _exportsSync = exp;
+    _exportsPromise = Promise.resolve(exp);
   }
-  return null;
+  return exp;
 }
 
 export function getImagingWasmSync(): CompresszImagingExports | null {
@@ -207,31 +200,14 @@ export function getImagingWasmSync(): CompresszImagingExports | null {
 export async function getImagingWasm(): Promise<CompresszImagingExports | null> {
   if (_exportsSync) return _exportsSync;
   if (_exportsPromise) return _exportsPromise;
-  if (typeof WebAssembly === "undefined" || typeof fetch !== "function") {
-    return null;
-  }
 
   _exportsPromise = (async () => {
-    const url = supportsWasmSimd() ? WASM_SIMD_URL : WASM_URL;
-    try {
-      const resp = await fetch(url);
-      if (resp.ok) {
-        return await initImagingWasmFromBytes(await resp.arrayBuffer());
-      }
-    } catch {
-      /* fallback */
-    }
-    if (url !== WASM_URL) {
-      try {
-        const resp = await fetch(WASM_URL);
-        if (resp.ok) {
-          return await initImagingWasmFromBytes(await resp.arrayBuffer());
-        }
-      } catch {
-        /* ignore */
-      }
-    }
-    return null;
+    const exp = await loadTrustedWasmPair<CompresszImagingExports>(
+      WASM_SIMD_URL,
+      WASM_URL,
+    );
+    if (exp) _exportsSync = exp;
+    return exp;
   })();
   return _exportsPromise;
 }

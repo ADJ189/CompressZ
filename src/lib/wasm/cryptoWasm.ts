@@ -2,7 +2,7 @@
  * cryptoWasm.ts — Self-hosted Rust/WASM (`public/wasm/compressz_crypto[_simd].wasm`)
  * RFC 9106 Argon2id accelerator for CompressZ Vault (`CZ26`).
  */
-import { supportsWasmSimd } from "../browserProfile";
+import { instantiateVerifiedWasm, loadTrustedWasmPair } from "./verifiedWasm";
 
 export interface CompresszCryptoExports extends WebAssembly.Exports {
   memory: WebAssembly.Memory;
@@ -30,49 +30,25 @@ let _exportsSync: CompresszCryptoExports | null = null;
 export async function initCryptoWasmFromBytes(
   bytes: BufferSource,
 ): Promise<CompresszCryptoExports | null> {
-  if (typeof WebAssembly === "undefined") return null;
-  try {
-    const mod = await WebAssembly.instantiate(bytes, {});
-    const exp = mod.instance.exports as CompresszCryptoExports;
-    if (typeof exp.cz_alloc === "function" && exp.memory instanceof WebAssembly.Memory) {
-      _exportsSync = exp;
-      _exportsPromise = Promise.resolve(exp);
-      return exp;
-    }
-  } catch {
-    /* ignore */
+  const exp = await instantiateVerifiedWasm<CompresszCryptoExports>(bytes);
+  if (exp) {
+    _exportsSync = exp;
+    _exportsPromise = Promise.resolve(exp);
   }
-  return null;
+  return exp;
 }
 
 export async function getCryptoWasm(): Promise<CompresszCryptoExports | null> {
   if (_exportsSync) return _exportsSync;
   if (_exportsPromise) return _exportsPromise;
-  if (typeof WebAssembly === "undefined" || typeof fetch !== "function") {
-    return null;
-  }
 
   _exportsPromise = (async () => {
-    const url = supportsWasmSimd() ? CRYPTO_WASM_SIMD_URL : CRYPTO_WASM_URL;
-    try {
-      const resp = await fetch(url);
-      if (resp.ok) {
-        return await initCryptoWasmFromBytes(await resp.arrayBuffer());
-      }
-    } catch {
-      /* fallback */
-    }
-    if (url !== CRYPTO_WASM_URL) {
-      try {
-        const resp = await fetch(CRYPTO_WASM_URL);
-        if (resp.ok) {
-          return await initCryptoWasmFromBytes(await resp.arrayBuffer());
-        }
-      } catch {
-        /* ignore */
-      }
-    }
-    return null;
+    const exp = await loadTrustedWasmPair<CompresszCryptoExports>(
+      CRYPTO_WASM_SIMD_URL,
+      CRYPTO_WASM_URL,
+    );
+    if (exp) _exportsSync = exp;
+    return exp;
   })();
   return _exportsPromise;
 }

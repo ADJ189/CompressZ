@@ -2,7 +2,7 @@
  * codecsWasm.ts — Self-hosted Rust/WASM (`public/wasm/compressz_codecs[_simd].wasm`)
  * bridge for lossless PNG optimization, quantized PNG/APNG encoding/splitting, and TIFF.
  */
-import { supportsWasmSimd } from "../browserProfile";
+import { instantiateVerifiedWasm, loadTrustedWasmPair } from "./verifiedWasm";
 
 export interface CompresszCodecsExports extends WebAssembly.Exports {
   memory: WebAssembly.Memory;
@@ -32,49 +32,25 @@ let _exportsSync: CompresszCodecsExports | null = null;
 export async function initCodecsWasmFromBytes(
   bytes: BufferSource,
 ): Promise<CompresszCodecsExports | null> {
-  if (typeof WebAssembly === "undefined") return null;
-  try {
-    const mod = await WebAssembly.instantiate(bytes, {});
-    const exp = mod.instance.exports as CompresszCodecsExports;
-    if (typeof exp.cz_alloc === "function" && exp.memory instanceof WebAssembly.Memory) {
-      _exportsSync = exp;
-      _exportsPromise = Promise.resolve(exp);
-      return exp;
-    }
-  } catch {
-    /* ignore */
+  const exp = await instantiateVerifiedWasm<CompresszCodecsExports>(bytes);
+  if (exp) {
+    _exportsSync = exp;
+    _exportsPromise = Promise.resolve(exp);
   }
-  return null;
+  return exp;
 }
 
 export async function getCodecsWasm(): Promise<CompresszCodecsExports | null> {
   if (_exportsSync) return _exportsSync;
   if (_exportsPromise) return _exportsPromise;
-  if (typeof WebAssembly === "undefined" || typeof fetch !== "function") {
-    return null;
-  }
 
   _exportsPromise = (async () => {
-    const url = supportsWasmSimd() ? CODECS_WASM_SIMD_URL : CODECS_WASM_URL;
-    try {
-      const resp = await fetch(url);
-      if (resp.ok) {
-        return await initCodecsWasmFromBytes(await resp.arrayBuffer());
-      }
-    } catch {
-      /* fallback */
-    }
-    if (url !== CODECS_WASM_URL) {
-      try {
-        const resp = await fetch(CODECS_WASM_URL);
-        if (resp.ok) {
-          return await initCodecsWasmFromBytes(await resp.arrayBuffer());
-        }
-      } catch {
-        /* ignore */
-      }
-    }
-    return null;
+    const exp = await loadTrustedWasmPair<CompresszCodecsExports>(
+      CODECS_WASM_SIMD_URL,
+      CODECS_WASM_URL,
+    );
+    if (exp) _exportsSync = exp;
+    return exp;
   })();
   return _exportsPromise;
 }
