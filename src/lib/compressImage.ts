@@ -14,6 +14,12 @@ import {
   supportsWebpCanvasEncode,
 } from "./browserProfile";
 import { encodeAvifWasm } from "./avifEncode";
+import { encodeBmp, encodeIcoFromPngs, encodeQoi } from "./codecs/bmpIcoQoi";
+import { encodeJxlWasm } from "./codecs/jxlCodec";
+import { encodeMozjpegWasm } from "./codecs/mozjpegCodec";
+import { optimizePngWasm } from "./codecs/oxipngCodec";
+import { resampleRgba } from "./codecs/resample";
+import { encodeQuantizedPng, encodeTiffBytes } from "./codecs/tiffApngCodec";
 import { canvasToImageData, encodeCanvasBlob, type CanvasEncodeResult } from "./canvasEncode";
 import {
   computeSsim,
@@ -92,15 +98,51 @@ export async function compressImage(
   // CPU-bound drawImage() scaler. Falls back to plain Canvas2D — silently,
   // same visual result — when WebGL2 is unavailable, the Images GPU
   // toggle is off in Settings, or the GPU draw throws for any reason.
-  let canvas = needsResize
-    ? resizeViaWebGL(
-        bitmap,
+  const useCustomResample =
+    needsResize &&
+    ((options.resampleKernel && options.resampleKernel !== "auto") ||
+      Boolean(options.linearScaling));
+
+  let canvas: HTMLCanvasElement | OffscreenCanvas | null;
+  if (useCustomResample) {
+    const srcBounds = clampCanvasDimensions(origW, origH, execProfile.browserProfile);
+    const srcCanvas = makeCanvas(srcBounds.width, srcBounds.height);
+    try {
+      const sctx = get2D(srcCanvas, "images");
+      if (format === "image/jpeg") {
+        sctx.fillStyle = "#ffffff";
+        sctx.fillRect(0, 0, srcBounds.width, srcBounds.height);
+      }
+      sctx.drawImage(bitmap, 0, 0, srcBounds.width, srcBounds.height);
+      const srcRgba = sctx.getImageData(0, 0, srcBounds.width, srcBounds.height).data;
+      const dstRgba = resampleRgba(
+        srcRgba,
+        srcBounds.width,
+        srcBounds.height,
         w,
         h,
-        "images",
-        format === "image/jpeg" ? "#ffffff" : undefined,
-      )
-    : null;
+        options.resampleKernel ?? "lanczos3",
+        Boolean(options.linearScaling),
+      );
+      canvas = makeCanvas(w, h);
+      const dctx = get2D(canvas, "images");
+      const outData = new ImageData(new Uint8ClampedArray(dstRgba), w, h);
+      dctx.putImageData(outData, 0, 0);
+    } finally {
+      srcCanvas.width = 0;
+      srcCanvas.height = 0;
+    }
+  } else {
+    canvas = needsResize
+      ? resizeViaWebGL(
+          bitmap,
+          w,
+          h,
+          "images",
+          format === "image/jpeg" ? "#ffffff" : undefined,
+        )
+      : null;
+  }
   if (!canvas) {
     canvas = makeCanvas(w, h);
     const ctx = get2D(canvas, "images");
@@ -124,6 +166,7 @@ export async function compressImage(
   let webpFellBack!: boolean;
   let usedWasmFallback!: boolean;
   let avifErrorDetail: string | undefined;
+  let extraWarnings: EngineWarning[];
   let guardCode: string | null = null;
   let guardNote!: string;
   let measured: MeasuredImage | null = null;
@@ -145,6 +188,7 @@ export async function compressImage(
         options.targetSizeKB * 1024,
         onProgress,
         avifSpeed,
+        options,
       );
       blob = searched.blob;
       format = searched.actualFormat;
@@ -152,19 +196,27 @@ export async function compressImage(
       webpFellBack = searched.webpFellBack;
       usedWasmFallback = searched.usedWasmFallback;
       avifErrorDetail = searched.avifErrorDetail;
+      extraWarnings = searched.extraWarnings ?? [];
     } else {
-      const encoded = await encodeWithFallback(canvas, format, requestedQ, avifSpeed);
+      const encoded = await encodeWithFallback(canvas, format, requestedQ, avifSpeed, options);
       blob = encoded.blob;
       format = encoded.actualFormat;
       avifFellBack = encoded.fellBack;
       webpFellBack = encoded.webpFellBack;
       usedWasmFallback = encoded.usedWasmFallback;
       avifErrorDetail = encoded.avifErrorDetail;
+      extraWarnings = encoded.extraWarnings ?? [];
       onProgress?.(95);
     }
 
     guardNote = fallbackNote(avifFellBack && (format === "image/webp" || format === "image/jpeg"), webpFellBack);
-    if (format !== "image/png") {
+    const skipLossyGuard =
+      format === "image/png" ||
+      format === "image/qoi" ||
+      format === "image/bmp" ||
+      format === "image/tiff" ||
+      format === "image/x-icon";
+    if (!skipLossyGuard) {
       measured = await measureEncoded(canvas, w, h, blob);
       if (measured) {
         const base = {
@@ -256,14 +308,17 @@ export async function compressImage(
   throwIfAborted(options.signal);
   onProgress?.(100);
 
-  const warnings = buildImageWarnings({
-    avifFellBack,
-    webpFellBack,
-    usedWasmFallback,
-    avifErrorDetail,
-    guardCode,
-    actualFormat: outFormat,
-  });
+  const warnings = [
+    ...buildImageWarnings({
+      avifFellBack,
+      webpFellBack,
+      usedWasmFallback,
+      avifErrorDetail,
+      guardCode,
+      actualFormat: outFormat,
+    }),
+    ...extraWarnings,
+  ];
 
   return {
     blob,
@@ -558,6 +613,7 @@ interface EncodeAttemptResult {
   webpFellBack: boolean;
   usedWasmFallback: boolean;
   avifErrorDetail?: string;
+  extraWarnings?: EngineWarning[];
 }
 
 async function binarySearch(
@@ -566,10 +622,17 @@ async function binarySearch(
   targetBytes: number,
   onProgress?: (pct: number) => void,
   avifSpeed = 6,
+  options: CompressOptions = {},
 ): Promise<EncodeAttemptResult> {
-  if (format === "image/png") {
+  if (
+    format === "image/png" ||
+    format === "image/qoi" ||
+    format === "image/bmp" ||
+    format === "image/tiff" ||
+    format === "image/x-icon"
+  ) {
     onProgress?.(90);
-    return encodeWithFallback(canvas, format, 1, avifSpeed);
+    return encodeWithFallback(canvas, format, 1, avifSpeed, options);
   }
   let lo = 0.01,
     hi = 0.99,
@@ -578,16 +641,18 @@ async function binarySearch(
   let fellBack = false;
   let webpFellBack = false;
   let avifErrorDetail: string | undefined;
+  let extraWarnings: EngineWarning[] | undefined;
   // Use speed 8 for AVIF search probes to avoid freezing mobile tabs across
   // repeated WASM encodes, then encode the chosen quality at `avifSpeed`.
   const probeSpeed = Math.max(avifSpeed, 8);
   for (let i = 0; i < 10; i++) {
     const mid = (lo + hi) / 2;
-    const res = await encodeWithFallback(canvas, activeFormat, mid, probeSpeed);
+    const res = await encodeWithFallback(canvas, activeFormat, mid, probeSpeed, options);
     activeFormat = res.actualFormat;
     fellBack = fellBack || res.fellBack;
     webpFellBack = webpFellBack || res.webpFellBack;
     avifErrorDetail = avifErrorDetail ?? res.avifErrorDetail;
+    if (res.extraWarnings?.length) extraWarnings = res.extraWarnings;
     onProgress?.(32 + Math.round((i / 14) * 60));
     if (res.blob.size <= targetBytes) {
       best = res;
@@ -595,7 +660,7 @@ async function binarySearch(
     } else hi = mid;
     if (hi - lo < 0.004) break;
   }
-  const chosen = best ?? (await encodeWithFallback(canvas, activeFormat, lo, avifSpeed));
+  const chosen = best ?? (await encodeWithFallback(canvas, activeFormat, lo, avifSpeed, options));
   return {
     blob: chosen.blob,
     actualFormat: chosen.actualFormat,
@@ -606,6 +671,7 @@ async function binarySearch(
     webpFellBack: webpFellBack || chosen.webpFellBack,
     usedWasmFallback: chosen.usedWasmFallback,
     avifErrorDetail: avifErrorDetail ?? chosen.avifErrorDetail,
+    extraWarnings: chosen.extraWarnings ?? extraWarnings,
   };
 }
 
@@ -626,12 +692,261 @@ async function encodeJpegWithWhiteBg(
   }
 }
 
+async function encodeIcoBlob(
+  c: HTMLCanvasElement | OffscreenCanvas,
+  requestedSizes?: number[],
+): Promise<Blob> {
+  const img = canvasToImageData(c);
+  const maxSrc = Math.max(img.width, img.height);
+  const baseSizes = requestedSizes?.length ? requestedSizes : [16, 32, 48, 64, 128, 256];
+  const filtered = [...new Set(baseSizes.filter((s) => s >= 16 && s <= 256 && s <= maxSrc))].sort(
+    (a, b) => a - b,
+  );
+  const sizes = filtered.length ? filtered : [Math.min(256, Math.max(16, maxSrc))];
+
+  const entries: Array<{ width: number; height: number; png: Uint8Array }> = [];
+  for (const size of sizes) {
+    const resized = resampleRgba(img.data, img.width, img.height, size, size, "lanczos3", true);
+    const tile = makeCanvas(size, size);
+    try {
+      const tctx = get2D(tile, "images");
+      tctx.putImageData(new ImageData(new Uint8ClampedArray(resized), size, size), 0, 0);
+      const pngRes = await encode(tile, "image/png", 1);
+      entries.push({
+        width: size,
+        height: size,
+        png: new Uint8Array(await pngRes.blob.arrayBuffer()),
+      });
+    } finally {
+      tile.width = 0;
+      tile.height = 0;
+    }
+  }
+  const ico = encodeIcoFromPngs(entries);
+  return new Blob([ico as BlobPart], { type: "image/x-icon" });
+}
+
 async function encodeWithFallback(
   c: HTMLCanvasElement | OffscreenCanvas,
   fmt: ImageFormat,
   q: number,
   avifSpeed = 6,
+  options: CompressOptions = {},
 ): Promise<EncodeAttemptResult> {
+  if (fmt === "image/qoi") {
+    const img = canvasToImageData(c);
+    const bytes = encodeQoi(img.data, img.width, img.height);
+    return {
+      blob: new Blob([bytes as BlobPart], { type: "image/qoi" }),
+      actualFormat: "image/qoi",
+      fellBack: false,
+      webpFellBack: false,
+      usedWasmFallback: false,
+    };
+  }
+  if (fmt === "image/bmp") {
+    const img = canvasToImageData(c);
+    const bytes = encodeBmp(img.data, img.width, img.height);
+    return {
+      blob: new Blob([bytes as BlobPart], { type: "image/bmp" }),
+      actualFormat: "image/bmp",
+      fellBack: false,
+      webpFellBack: false,
+      usedWasmFallback: false,
+    };
+  }
+  if (fmt === "image/x-icon") {
+    const blob = await encodeIcoBlob(c, options.icoSizes);
+    return {
+      blob,
+      actualFormat: "image/x-icon",
+      fellBack: false,
+      webpFellBack: false,
+      usedWasmFallback: false,
+    };
+  }
+  if (fmt === "image/tiff") {
+    try {
+      const img = canvasToImageData(c);
+      const tiff = await encodeTiffBytes(img.data, img.width, img.height);
+      return {
+        blob: new Blob([tiff as BlobPart], { type: "image/tiff" }),
+        actualFormat: "image/tiff",
+        fellBack: false,
+        webpFellBack: false,
+        usedWasmFallback: false,
+      };
+    } catch (err) {
+      const pngEnc = await encode(c, "image/png", 1);
+      return {
+        blob: pngEnc.blob,
+        actualFormat: "image/png",
+        fellBack: false,
+        webpFellBack: false,
+        usedWasmFallback: pngEnc.usedWasmFallback,
+        extraWarnings: [
+          {
+            code: "tiff-encoder-fallback",
+            engine: "image",
+            severity: "warn",
+            message: "TIFF encoder unavailable; saved as PNG instead.",
+            detail: toErrorMessage(err, "TIFF encode failed"),
+          },
+        ],
+      };
+    }
+  }
+  if (fmt === "image/jxl") {
+    try {
+      const jxlBlob = await encodeJxlWasm(canvasToImageData(c), q);
+      if (jxlBlob.size > 0) {
+        return {
+          blob: jxlBlob,
+          actualFormat: "image/jxl",
+          fellBack: false,
+          webpFellBack: false,
+          usedWasmFallback: false,
+        };
+      }
+      throw new Error("JXL WASM returned an empty buffer");
+    } catch (err) {
+      const jxlDetail = toErrorMessage(err, "JXL WASM failed");
+      if (supportsWebpCanvasEncode()) {
+        const webpEnc = await encode(c, "image/webp", q);
+        if (webpEnc.blob.type === "image/webp") {
+          return {
+            blob: webpEnc.blob,
+            actualFormat: "image/webp",
+            fellBack: false,
+            webpFellBack: false,
+            usedWasmFallback: webpEnc.usedWasmFallback,
+            extraWarnings: [
+              {
+                code: "jxl-wasm-fallback",
+                engine: "image",
+                severity: "warn",
+                message: "JPEG XL WASM encoding failed; saved as WebP instead.",
+                detail: jxlDetail,
+              },
+            ],
+          };
+        }
+      }
+      const jpegEnc = await encodeJpegWithWhiteBg(c, q);
+      return {
+        blob: jpegEnc.blob,
+        actualFormat: "image/jpeg",
+        fellBack: false,
+        webpFellBack: true,
+        usedWasmFallback: jpegEnc.usedWasmFallback,
+        extraWarnings: [
+          {
+            code: "jxl-wasm-fallback",
+            engine: "image",
+            severity: "warn",
+            message: "JPEG XL WASM encoding failed; saved as JPEG instead.",
+            detail: jxlDetail,
+          },
+        ],
+      };
+    }
+  }
+  if (fmt === "image/jpeg" && options.imageEncoder === "mozjpeg") {
+    try {
+      const mozBlob = await encodeMozjpegWasm(canvasToImageData(c), q);
+      return {
+        blob: mozBlob,
+        actualFormat: "image/jpeg",
+        fellBack: false,
+        webpFellBack: false,
+        usedWasmFallback: false,
+      };
+    } catch (err) {
+      const enc = await encode(c, "image/jpeg", q);
+      return {
+        blob: enc.blob,
+        actualFormat: "image/jpeg",
+        fellBack: false,
+        webpFellBack: false,
+        usedWasmFallback: enc.usedWasmFallback,
+        extraWarnings: [
+          {
+            code: "mozjpeg-wasm-fallback",
+            engine: "image",
+            severity: "warn",
+            message: "MozJPEG WASM unavailable; used standard browser JPEG encoder.",
+            detail: toErrorMessage(err, "MozJPEG failed"),
+          },
+        ],
+      };
+    }
+  }
+  if (fmt === "image/png" && options.imageEncoder === "imagequant") {
+    try {
+      const img = canvasToImageData(c);
+      const qPng = await encodeQuantizedPng(img.data, img.width, img.height, q);
+      return {
+        blob: new Blob([qPng as BlobPart], { type: "image/png" }),
+        actualFormat: "image/png",
+        fellBack: false,
+        webpFellBack: false,
+        usedWasmFallback: false,
+      };
+    } catch (err) {
+      const enc = await encode(c, "image/png", 1);
+      return {
+        blob: enc.blob,
+        actualFormat: "image/png",
+        fellBack: false,
+        webpFellBack: false,
+        usedWasmFallback: enc.usedWasmFallback,
+        extraWarnings: [
+          {
+            code: "imagequant-fallback",
+            engine: "image",
+            severity: "warn",
+            message: "Palette PNG quantization unavailable; saved standard lossless PNG.",
+            detail: toErrorMessage(err, "UPNG failed"),
+          },
+        ],
+      };
+    }
+  }
+  if (fmt === "image/png" && options.imageEncoder === "oxipng") {
+    const enc = await encode(c, "image/png", 1);
+    try {
+      const rawBytes = new Uint8Array(await enc.blob.arrayBuffer());
+      const optBytes = await optimizePngWasm(rawBytes, 3);
+      const bestBlob =
+        optBytes.byteLength > 0 && optBytes.byteLength < rawBytes.byteLength
+          ? new Blob([optBytes as BlobPart], { type: "image/png" })
+          : enc.blob;
+      return {
+        blob: bestBlob,
+        actualFormat: "image/png",
+        fellBack: false,
+        webpFellBack: false,
+        usedWasmFallback: enc.usedWasmFallback,
+      };
+    } catch (err) {
+      return {
+        blob: enc.blob,
+        actualFormat: "image/png",
+        fellBack: false,
+        webpFellBack: false,
+        usedWasmFallback: enc.usedWasmFallback,
+        extraWarnings: [
+          {
+            code: "oxipng-wasm-fallback",
+            engine: "image",
+            severity: "warn",
+            message: "OxiPNG optimization unavailable; saved standard PNG.",
+            detail: toErrorMessage(err, "OxiPNG failed"),
+          },
+        ],
+      };
+    }
+  }
   if (fmt === "image/avif" && !supportsAvifEncode()) {
     let avifError: unknown;
     try {
