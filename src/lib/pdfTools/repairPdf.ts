@@ -9,6 +9,7 @@
 import { runQpdfCommand } from "../qpdfWasm";
 import { EngineError, cleanLogLines, summarizeLog, toErrorMessage } from "../engineError";
 import { getPdfLib } from "../pdfLibs";
+import { salvagePdfObjectsWasm } from "../wasm/coreWasm";
 import type { EngineWarning } from "../types";
 
 export interface RepairPdfResult {
@@ -190,7 +191,9 @@ export async function repairCorruptPdf(
   const qpdfNote = qpdfDiagnostic
     ? ` QPDF reported: ${summarizeLog(qpdfDiagnostic)}`
     : "";
-  const { objectOffsets, hasHeader, rootObject } = salvagePdfObjects(pdfBytes);
+  const { objectOffsets, hasHeader, rootObject } =
+    (await salvagePdfObjectsWasm(pdfBytes, MAX_RECOVERABLE_OBJECTS)) ??
+    salvagePdfObjects(pdfBytes);
   if (objectOffsets.size === 0) {
     throw new EngineError(
       `Unable to recover document: no valid PDF objects could be found in the file.${qpdfNote}`,
