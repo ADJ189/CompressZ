@@ -2,6 +2,8 @@
  * oxipngCodec.ts — Lazy-loaded single-threaded OxiPNG lossless PNG optimizer (`@jsquash/oxipng`).
  */
 
+import { createCdnModuleLoader } from "./workerBridge";
+
 export const JSQUASH_OXIPNG_URL = "https://esm.sh/@jsquash/oxipng@2.3.0/optimise.js";
 
 interface OxipngModule {
@@ -11,20 +13,7 @@ interface OxipngModule {
   ) => Promise<ArrayBuffer>;
 }
 
-let _modPromise: Promise<OxipngModule> | null = null;
-let _retryCount = 0;
-
-async function getOxipngModule(): Promise<OxipngModule> {
-  if (!_modPromise) {
-    const url = _retryCount === 0 ? JSQUASH_OXIPNG_URL : `${JSQUASH_OXIPNG_URL}?retry=${_retryCount}`;
-    _modPromise = (import(/* @vite-ignore */ url) as Promise<OxipngModule>).catch((err) => {
-      _modPromise = null;
-      _retryCount += 1;
-      throw err;
-    });
-  }
-  return _modPromise;
-}
+const getOxipngModule = createCdnModuleLoader<OxipngModule>(JSQUASH_OXIPNG_URL);
 
 /** Losslessly optimize PNG bytes with OxiPNG (level 1..4, default 3). */
 export async function optimizePngWasm(

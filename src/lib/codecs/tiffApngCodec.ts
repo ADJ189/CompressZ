@@ -2,6 +2,8 @@
  * tiffApngCodec.ts — Lazy-loaded TIFF (UTIF.js) and Quantized/Animated PNG (UPNG.js) codecs.
  */
 
+import { createCdnModuleLoader } from "./workerBridge";
+
 export const UTIF_CDN_URL = "https://esm.sh/utif@3.1.0";
 export const UPNG_CDN_URL = "https://esm.sh/upng-js@2.1.0";
 
@@ -24,39 +26,8 @@ interface UpngModule {
   ) => ArrayBuffer;
 }
 
-let _utifPromise: Promise<UtifModule> | null = null;
-let _utifRetry = 0;
-
-let _upngPromise: Promise<UpngModule> | null = null;
-let _upngRetry = 0;
-
-async function getUtif(): Promise<UtifModule> {
-  if (!_utifPromise) {
-    const url = _utifRetry === 0 ? UTIF_CDN_URL : `${UTIF_CDN_URL}?retry=${_utifRetry}`;
-    _utifPromise = import(/* @vite-ignore */ url)
-      .then((m: Record<string, unknown>) => (m.default ?? m) as UtifModule)
-      .catch((err) => {
-        _utifPromise = null;
-        _utifRetry += 1;
-        throw err;
-      });
-  }
-  return _utifPromise;
-}
-
-async function getUpng(): Promise<UpngModule> {
-  if (!_upngPromise) {
-    const url = _upngRetry === 0 ? UPNG_CDN_URL : `${UPNG_CDN_URL}?retry=${_upngRetry}`;
-    _upngPromise = import(/* @vite-ignore */ url)
-      .then((m: Record<string, unknown>) => (m.default ?? m) as UpngModule)
-      .catch((err) => {
-        _upngPromise = null;
-        _upngRetry += 1;
-        throw err;
-      });
-  }
-  return _upngPromise;
-}
+const getUtif = createCdnModuleLoader<UtifModule>(UTIF_CDN_URL, (m) => (m.default ?? m) as UtifModule);
+const getUpng = createCdnModuleLoader<UpngModule>(UPNG_CDN_URL, (m) => (m.default ?? m) as UpngModule);
 
 export async function encodeTiffBytes(
   rgba: Uint8ClampedArray | Uint8Array,

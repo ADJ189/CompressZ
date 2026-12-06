@@ -2,6 +2,8 @@
  * mozjpegCodec.ts — Lazy-loaded MozJPEG encoder (`@jsquash/jpeg`) for progressive/trellis JPEG output.
  */
 
+import { createCdnModuleLoader } from "./workerBridge";
+
 export const JSQUASH_MOZJPEG_URL = "https://esm.sh/@jsquash/jpeg@1.6.0";
 
 interface MozjpegModule {
@@ -11,20 +13,7 @@ interface MozjpegModule {
   ) => Promise<ArrayBuffer>;
 }
 
-let _modPromise: Promise<MozjpegModule> | null = null;
-let _retryCount = 0;
-
-async function getMozjpegModule(): Promise<MozjpegModule> {
-  if (!_modPromise) {
-    const url = _retryCount === 0 ? JSQUASH_MOZJPEG_URL : `${JSQUASH_MOZJPEG_URL}?retry=${_retryCount}`;
-    _modPromise = (import(/* @vite-ignore */ url) as Promise<MozjpegModule>).catch((err) => {
-      _modPromise = null;
-      _retryCount += 1;
-      throw err;
-    });
-  }
-  return _modPromise;
-}
+const getMozjpegModule = createCdnModuleLoader<MozjpegModule>(JSQUASH_MOZJPEG_URL);
 
 /** Encode RGBA ImageData to progressive trellis-quantized JPEG via MozJPEG WASM. */
 export async function encodeMozjpegWasm(
