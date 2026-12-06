@@ -9,4 +9,5 @@ description = "Pure-Rust Argon2id WASM accelerator for CompressZ Vault"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+compressz-ffi = { path = "../compressz-ffi" }
 argon2 = { version = "0.5.3", default-features = false, features = ["alloc"] }
