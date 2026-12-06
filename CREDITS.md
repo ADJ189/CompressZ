@@ -47,8 +47,8 @@ FFmpeg's own are triggered by using it as a dynamically-loaded library.
 
 | Project | What it does here | License | Link |
 |---|---|---|---|
-| **mammoth.js** | Converts `.docx` to HTML for the Word → PDF/TXT/HTML tool | BSD 2-Clause | https://github.com/mwilliamson/mammoth.js |
-| **html2canvas** | Rasterizes the converted HTML to produce the DOCX → PDF output | MIT | https://github.com/niklasvh/html2canvas |
+| **mammoth.js** | Converts `.docx` to HTML and plain text for the Word → HTML/TXT tool | BSD 2-Clause | https://github.com/mwilliamson/mammoth.js |
+| **html2canvas** | Rasterizes sanitized HTML for the remaining HTML → PDF conversion path | MIT | https://github.com/niklasvh/html2canvas |
 
 ## Local AI & Vision Models
 
