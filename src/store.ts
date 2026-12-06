@@ -11,10 +11,12 @@
 
 import type {
   FileEntry,
+  ImageEncoderEngine,
   ImageFormat,
   AudioFormat,
   VideoCodec,
   PdfLevel,
+  ResampleKernel,
 } from "./lib/types";
 import { getSettings } from "./lib/settings";
 import type { OcrEngine, OcrLanguage, OcrProfile } from "./lib/ocrEngines";
@@ -71,6 +73,9 @@ export interface ImageState {
   targetSizeKB: number;
   format: ImageFormat;
   maxDim: number;
+  imageEncoder: ImageEncoderEngine;
+  resampleKernel: ResampleKernel;
+  linearScaling: boolean;
 }
 export const imageStore = createStore<ImageState>({
   files: [],
@@ -79,6 +84,9 @@ export const imageStore = createStore<ImageState>({
   targetSizeKB: 200,
   format: engineDefaults.images.format,
   maxDim: engineDefaults.images.maxDim,
+  imageEncoder: "auto",
+  resampleKernel: "auto",
+  linearScaling: false,
 });
 
 // ── Audio Store ───────────────────────────────────────────────
