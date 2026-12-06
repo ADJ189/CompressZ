@@ -1,8 +1,15 @@
 <script lang="ts">
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
   import { formatBytes, type FileEntry } from "../lib/types";
   import { heicPreviewBlob, isHeicFile } from "../lib/imageDecode";
+  import { computeComparisonMetrics, renderPixelDiffRgba, type CompareMetrics } from "../lib/imageCompare";
+  import { getFFmpeg, ffExec } from "../lib/ffmpeg";
+  import { makeCanvas, get2D } from "../lib/gpu";
+  import { encodeCanvasBlob } from "../lib/canvasEncode";
+  import { toast } from "../toast";
   import MacIcon from "./MacIcon.svelte";
+
+  type CompareMode = "slide" | "toggle" | "onion" | "side" | "diff";
 
   interface Props {
     entry: FileEntry | null;
@@ -12,14 +19,22 @@
   }
 
   let { entry, returnFocusTo = null, onClose, onDownload }: Props = $props();
+  let compareMode = $state<CompareMode>("slide");
   let splitPct = $state(50);
+  let onionOpacity = $state(50);
+  let toggleShowOriginal = $state(false);
+  let diffGain = $state(4);
   let origUrl = $state<string | null>(null);
   let compUrl = $state<string | null>(null);
+  let diffUrl = $state<string | null>(null);
+  let metrics = $state<CompareMetrics | null>(null);
+  let exportingGif = $state(false);
   let origLoading = $state(false);
   let origError = $state(false);
   let dialogEl: HTMLDialogElement | undefined = $state();
   let returnFocusEl: HTMLElement | null = null;
   let syncingClose = false;
+  let activeDiffUrl: string | null = null;
 
   const isOpen = $derived(Boolean(entry && entry.compressedBlob));
 
@@ -57,6 +72,12 @@
     if (!current || !blob) {
       origUrl = null;
       compUrl = null;
+      if (activeDiffUrl) {
+        URL.revokeObjectURL(activeDiffUrl);
+        activeDiffUrl = null;
+      }
+      diffUrl = null;
+      metrics = null;
       origLoading = false;
       origError = false;
       if (dialogEl?.open) {
@@ -85,8 +106,18 @@
     let nextOrig: string | null = null;
     const nextComp = URL.createObjectURL(blob);
     splitPct = 50;
+    onionOpacity = 50;
+    toggleShowOriginal = false;
+    compareMode = "slide";
+    metrics = null;
+    if (activeDiffUrl) {
+      URL.revokeObjectURL(activeDiffUrl);
+      activeDiffUrl = null;
+    }
+    diffUrl = null;
     origError = false;
     compUrl = nextComp;
+    const initialGain = untrack(() => diffGain);
 
     if (isHeicFile(current.file)) {
       origUrl = null;
@@ -97,11 +128,13 @@
         const previewSource = decodedBlob ?? current.file;
         nextOrig = URL.createObjectURL(previewSource);
         origUrl = nextOrig;
+        void computeMetricsAndDiff(previewSource, blob, initialGain, () => disposed);
       });
     } else {
       origLoading = false;
       nextOrig = URL.createObjectURL(current.file);
       origUrl = nextOrig;
+      void computeMetricsAndDiff(current.file, blob, initialGain, () => disposed);
     }
 
     void tick().then(() => {
@@ -120,6 +153,10 @@
     return () => {
       disposed = true;
       if (nextOrig) URL.revokeObjectURL(nextOrig);
+      if (activeDiffUrl) {
+        URL.revokeObjectURL(activeDiffUrl);
+        activeDiffUrl = null;
+      }
       URL.revokeObjectURL(nextComp);
     };
   });
@@ -170,6 +207,147 @@
     }
   }
 
+  async function computeMetricsAndDiff(
+    origBlob: Blob,
+    compBlob: Blob,
+    gain: number,
+    isDisposed: () => boolean = () => false,
+  ) {
+    if (typeof createImageBitmap !== "function") return;
+    let bmpA: ImageBitmap | null = null;
+    let bmpB: ImageBitmap | null = null;
+    try {
+      [bmpA, bmpB] = await Promise.all([createImageBitmap(origBlob), createImageBitmap(compBlob)]);
+      if (isDisposed()) return;
+      const maxSide = 512;
+      const scale = Math.min(1, maxSide / Math.max(bmpA.width, bmpA.height, 1));
+      const w = Math.max(1, Math.round(bmpA.width * scale));
+      const h = Math.max(1, Math.round(bmpA.height * scale));
+      const cA = makeCanvas(w, h);
+      const cB = makeCanvas(w, h);
+      const cDiff = makeCanvas(w, h);
+      try {
+        const ctxA = get2D(cA, "images");
+        const ctxB = get2D(cB, "images");
+        ctxA.drawImage(bmpA, 0, 0, w, h);
+        ctxB.drawImage(bmpB, 0, 0, w, h);
+        const pxA = ctxA.getImageData(0, 0, w, h).data;
+        const pxB = ctxB.getImageData(0, 0, w, h).data;
+        if (isDisposed()) return;
+        metrics = computeComparisonMetrics(pxA, pxB, w, h);
+        const diffRgba = renderPixelDiffRgba(pxA, pxB, w, h, gain);
+        const ctxD = get2D(cDiff, "images");
+        ctxD.putImageData(new ImageData(new Uint8ClampedArray(diffRgba), w, h), 0, 0);
+        const { blob } = await encodeCanvasBlob(cDiff, "image/png");
+        if (isDisposed()) return;
+        const nextUrl = URL.createObjectURL(blob);
+        if (activeDiffUrl) URL.revokeObjectURL(activeDiffUrl);
+        activeDiffUrl = nextUrl;
+        diffUrl = nextUrl;
+      } finally {
+        cA.width = 0;
+        cA.height = 0;
+        cB.width = 0;
+        cB.height = 0;
+        cDiff.width = 0;
+        cDiff.height = 0;
+      }
+    } catch {
+      if (!isDisposed()) metrics = null;
+    } finally {
+      bmpA?.close();
+      bmpB?.close();
+    }
+  }
+
+  async function handleExportWipeGif() {
+    if (!entry || !entry.compressedBlob || exportingGif) return;
+    exportingGif = true;
+    try {
+      const origSource = isHeicFile(entry.file)
+        ? ((await heicPreviewBlob(entry.file)) ?? entry.file)
+        : entry.file;
+      const [bmpA, bmpB] = await Promise.all([
+        createImageBitmap(origSource),
+        createImageBitmap(entry.compressedBlob),
+      ]);
+      const maxW = 640;
+      const scale = Math.min(1, maxW / Math.max(bmpA.width, 1));
+      const w = Math.max(2, Math.round(bmpA.width * scale) & ~1);
+      const h = Math.max(2, Math.round(bmpA.height * scale) & ~1);
+      const frameCanvas = makeCanvas(w, h);
+      const ctx = get2D(frameCanvas, "images");
+      const ff = (await getFFmpeg()) as {
+        writeFile: (name: string, data: Uint8Array) => Promise<void>;
+        readFile: (name: string) => Promise<Uint8Array>;
+        deleteFile: (name: string) => Promise<void>;
+      };
+      const totalFrames = 16;
+      const frameNames: string[] = [];
+      try {
+        for (let i = 0; i < totalFrames; i++) {
+          const t = i <= totalFrames / 2 ? i / (totalFrames / 2) : (totalFrames - i) / (totalFrames / 2);
+          const splitX = Math.round(w * t);
+          ctx.clearRect(0, 0, w, h);
+          ctx.drawImage(bmpB, 0, 0, w, h);
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(0, 0, splitX, h);
+          ctx.clip();
+          ctx.drawImage(bmpA, 0, 0, w, h);
+          ctx.restore();
+          ctx.fillStyle = "#10b981";
+          ctx.fillRect(Math.max(0, splitX - 1), 0, 2, h);
+          const pngBlob = await new Promise<Blob>((res, rej) =>
+            frameCanvas instanceof OffscreenCanvas
+              ? frameCanvas.convertToBlob({ type: "image/png" }).then(res, rej)
+              : frameCanvas.toBlob((b) => (b ? res(b) : rej(new Error("Frame blob failed"))), "image/png"),
+          );
+          const fname = `cmp_${String(i).padStart(2, "0")}.png`;
+          frameNames.push(fname);
+          await ff.writeFile(fname, new Uint8Array(await pngBlob.arrayBuffer()));
+        }
+        await ffExec(
+          ff,
+          [
+            "-framerate",
+            "10",
+            "-i",
+            "cmp_%02d.png",
+            "-vf",
+            "split[s0][s1];[s0]palettegen=max_colors=128[p];[s1][p]paletteuse=dither=bayer",
+            "-loop",
+            "0",
+            "compare-wipe.gif",
+          ],
+          "render animated comparison GIF",
+        );
+        const gifData = await ff.readFile("compare-wipe.gif");
+        const gifBlob = new Blob([new Uint8Array(gifData as Uint8Array)], { type: "image/gif" });
+        const url = URL.createObjectURL(gifBlob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `${entry.name.replace(/\.[^/.]+$/, "")}-compare.gif`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 4000);
+        toast("Exported animated before/after GIF", "success");
+      } finally {
+        frameCanvas.width = 0;
+        frameCanvas.height = 0;
+        bmpA.close();
+        bmpB.close();
+        for (const f of frameNames) {
+          await ff.deleteFile(f).catch(() => {});
+        }
+        await ff.deleteFile("compare-wipe.gif").catch(() => {});
+      }
+    } catch (err) {
+      toast(`Wipe GIF export failed: ${err instanceof Error ? err.message : String(err)}`, "error");
+    } finally {
+      exportingGif = false;
+    }
+  }
+
   const savedPct = $derived.by(() => {
     if (!entry || !entry.compressedSize || !entry.originalSize) return 0;
     return Math.round(((entry.originalSize - entry.compressedSize) / entry.originalSize) * 100);
@@ -203,6 +381,14 @@
         <div class="cz-cmp-actions">
           <button
             type="button"
+            class="cz-btn cz-btn-ghost cz-btn-sm cz-btn-pill"
+            disabled={exportingGif}
+            onclick={handleExportWipeGif}
+          >
+            <span>{exportingGif ? "Rendering GIF…" : "Export Wipe GIF"}</span>
+          </button>
+          <button
+            type="button"
             class="cz-btn cz-btn-primary cz-btn-sm cz-btn-pill"
             onclick={() => onDownload(entry)}
           >
@@ -220,43 +406,157 @@
         </div>
       </div>
 
+      <div class="cz-cmp-toolbar">
+        <div class="cz-segmented-track" role="tablist" aria-label="Comparison view mode">
+          {#each [["slide", "Slide"], ["toggle", "Toggle"], ["onion", "Opacity"], ["side", "Side-by-Side"], ["diff", "Pixel Diff"]] as [modeId, modeLabel]}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={compareMode === modeId}
+              class="cz-segmented-item {compareMode === modeId ? 'is-active' : ''}"
+              onclick={() => (compareMode = modeId as CompareMode)}
+            >
+              {modeLabel}
+            </button>
+          {/each}
+        </div>
+        {#if metrics}
+          <div class="cz-cmp-metrics" aria-label="Image similarity metrics">
+            <span>SSIM <strong>{metrics.ssim.toFixed(4)}</strong></span>
+            <span>PSNR <strong>{Number.isFinite(metrics.psnr) ? `${metrics.psnr.toFixed(2)} dB` : "∞"}</strong></span>
+            <span>MAE <strong>{metrics.mae.toFixed(2)}</strong></span>
+            <span>RMSE <strong>{metrics.rmse.toFixed(2)}</strong></span>
+          </div>
+        {/if}
+      </div>
+
       <div class="cz-cmp-stage" style="--split: {splitPct}%;">
-        <img src={compUrl} alt="Compressed preview" class="cz-cmp-img cz-cmp-img-after" />
-        <div class="cz-cmp-before-clip">
-          {#if origUrl && !origError}
+        {#if compareMode === "slide"}
+          <img src={compUrl} alt="Compressed preview" class="cz-cmp-img cz-cmp-img-after" />
+          <div class="cz-cmp-before-clip">
+            {#if origUrl && !origError}
+              <img
+                src={origUrl}
+                alt="Original preview"
+                class="cz-cmp-img cz-cmp-img-before"
+                onerror={() => (origError = true)}
+              />
+            {:else}
+              <div class="cz-cmp-orig-fallback" role="status">
+                {origLoading
+                  ? "Decoding HEIC preview…"
+                  : "Original preview cannot be displayed directly in this browser."}
+              </div>
+            {/if}
+          </div>
+          <div class="cz-cmp-divider" style="left: {splitPct}%;" aria-hidden="true">
+            <span class="cz-cmp-handle">↔</span>
+          </div>
+          <span class="cz-cmp-tag is-left">Original</span>
+          <span class="cz-cmp-tag is-right">Compressed</span>
+        {:else if compareMode === "toggle"}
+          <button
+            type="button"
+            class="cz-cmp-toggle-hit"
+            aria-label="Toggle between original and compressed image"
+            onclick={() => (toggleShowOriginal = !toggleShowOriginal)}
+          >
             <img
-              src={origUrl}
-              alt="Original preview"
-              class="cz-cmp-img cz-cmp-img-before"
-              onerror={() => (origError = true)}
+              src={toggleShowOriginal && origUrl ? origUrl : compUrl}
+              alt={toggleShowOriginal ? "Original preview" : "Compressed preview"}
+              class="cz-cmp-img"
             />
-          {:else}
-            <div class="cz-cmp-orig-fallback" role="status">
-              {origLoading
-                ? "Decoding HEIC preview…"
-                : "Original preview cannot be displayed directly in this browser."}
-            </div>
+          </button>
+          <span class="cz-cmp-tag is-left">
+            {toggleShowOriginal ? "Original (Click to switch)" : "Compressed (Click to switch)"}
+          </span>
+        {:else if compareMode === "onion"}
+          {#if origUrl}
+            <img src={origUrl} alt="Original preview" class="cz-cmp-img" />
           {/if}
-        </div>
-        <div class="cz-cmp-divider" style="left: {splitPct}%;" aria-hidden="true">
-          <span class="cz-cmp-handle">↔</span>
-        </div>
-        <span class="cz-cmp-tag is-left">Original</span>
-        <span class="cz-cmp-tag is-right">Compressed</span>
+          <img
+            src={compUrl}
+            alt="Compressed overlay"
+            class="cz-cmp-img"
+            style="opacity: {onionOpacity / 100};"
+          />
+          <span class="cz-cmp-tag is-left">Original (Base)</span>
+          <span class="cz-cmp-tag is-right">Compressed ({onionOpacity}%)</span>
+        {:else if compareMode === "side"}
+          <div class="cz-cmp-side-grid">
+            <div class="cz-cmp-side-pane">
+              {#if origUrl}
+                <img src={origUrl} alt="Original preview" class="cz-cmp-side-img" />
+              {/if}
+              <span class="cz-cmp-tag is-left">Original</span>
+            </div>
+            <div class="cz-cmp-side-pane">
+              <img src={compUrl} alt="Compressed preview" class="cz-cmp-side-img" />
+              <span class="cz-cmp-tag is-right">Compressed</span>
+            </div>
+          </div>
+        {:else if compareMode === "diff"}
+          {#if diffUrl}
+            <img src={diffUrl} alt="Pixel difference heatmap" class="cz-cmp-img" />
+          {:else}
+            <div class="cz-cmp-orig-fallback" role="status">Computing pixel diff heatmap…</div>
+          {/if}
+          <span class="cz-cmp-tag is-left">Pixel Diff ({diffGain}x gain)</span>
+        {/if}
       </div>
 
       <div class="cz-cmp-controls">
-        <label for="cz-cmp-range" class="cz-cmp-range-label">
-          Split position ({splitPct}%)
-        </label>
-        <input
-          id="cz-cmp-range"
-          type="range"
-          min="0"
-          max="100"
-          bind:value={splitPct}
-          class="cz-cmp-range"
-        />
+        {#if compareMode === "slide"}
+          <label for="cz-cmp-range" class="cz-cmp-range-label">
+            Split position ({splitPct}%)
+          </label>
+          <input
+            id="cz-cmp-range"
+            type="range"
+            min="0"
+            max="100"
+            bind:value={splitPct}
+            class="cz-cmp-range"
+          />
+        {:else if compareMode === "onion"}
+          <label for="cz-cmp-opacity" class="cz-cmp-range-label">
+            Overlay opacity ({onionOpacity}%)
+          </label>
+          <input
+            id="cz-cmp-opacity"
+            type="range"
+            min="0"
+            max="100"
+            bind:value={onionOpacity}
+            class="cz-cmp-range"
+          />
+        {:else if compareMode === "diff"}
+          <label for="cz-cmp-gain" class="cz-cmp-range-label">
+            Diff amplification ({diffGain}x)
+          </label>
+          <input
+            id="cz-cmp-gain"
+            type="range"
+            min="1"
+            max="20"
+            value={diffGain}
+            oninput={(e) => {
+              diffGain = Number((e.target as HTMLInputElement).value);
+              if (entry?.compressedBlob) void computeMetricsAndDiff(entry.file, entry.compressedBlob, diffGain);
+            }}
+            class="cz-cmp-range"
+          />
+        {:else if compareMode === "toggle"}
+          <button
+            type="button"
+            class="cz-btn cz-btn-ghost cz-btn-sm"
+            onclick={() => (toggleShowOriginal = !toggleShowOriginal)}
+          >
+            Showing: {toggleShowOriginal ? "Original" : "Compressed"} — Switch
+          </button>
+        {:else}
+          <span class="cz-cmp-range-label">Side-by-side visual inspection</span>
+        {/if}
       </div>
     </div>
   {/if}
@@ -456,5 +756,55 @@
   .cz-cmp-range {
     flex: 1;
     cursor: ew-resize;
+  }
+  .cz-cmp-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.6rem 1.2rem;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface2);
+    flex-wrap: wrap;
+  }
+  .cz-cmp-metrics {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    font-size: 0.72rem;
+    font-family: var(--mono);
+    color: var(--text-3);
+  }
+  .cz-cmp-metrics strong {
+    color: var(--text);
+  }
+  .cz-cmp-toggle-hit {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    border: none;
+    background: transparent;
+    cursor: pointer;
+  }
+  .cz-cmp-side-grid {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 2px;
+    background: var(--border);
+  }
+  .cz-cmp-side-pane {
+    position: relative;
+    overflow: hidden;
+    background: var(--surface2);
+  }
+  .cz-cmp-side-img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
   }
 </style>

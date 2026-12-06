@@ -145,6 +145,14 @@
         <polyline points="21 8 21 21 3 21 3 8" />
         <rect x="1" y="3" width="22" height="5" />
         <line x1="10" y1="12" x2="14" y2="12" />
+      {:else if name === "compare"}
+        <rect x="3" y="4" width="18" height="16" rx="2" />
+        <line x1="12" y1="2" x2="12" y2="22" />
+      {:else if name === "qr"}
+        <rect x="3" y="3" width="7" height="7" rx="1" />
+        <rect x="14" y="3" width="7" height="7" rx="1" />
+        <rect x="3" y="14" width="7" height="7" rx="1" />
+        <path d="M14 14h3v3h-3zM18 18h3v3h-3zM14 20h2" />
       {:else}
         <circle cx="12" cy="12" r="8" />
       {/if}
@@ -247,6 +255,14 @@
     {:else if name === "repair"}
       <path d="M12 2v20M2 12h20" stroke-width="3" />
       <circle cx="12" cy="12" r="9" />
+    {:else if name === "compare"}
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <line x1="12" y1="2" x2="12" y2="22" />
+    {:else if name === "qr"}
+      <rect x="3" y="3" width="7" height="7" rx="1" />
+      <rect x="14" y="3" width="7" height="7" rx="1" />
+      <rect x="3" y="14" width="7" height="7" rx="1" />
+      <path d="M14 14h3v3h-3zM18 18h3v3h-3zM14 20h2" />
     {:else if name === "word"}
       <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
       <path d="M9 16l2-6 2 6 2-6" />
@@ -440,4 +456,6 @@
   .cz-sq-markdown, .cz-sq-pdf-markdown { background: linear-gradient(135deg, #0a84ff, #30d158); }
   .cz-sq-upload { background: linear-gradient(135deg, #0a84ff, #5e5ce6); }
   .cz-sq-archive { background: linear-gradient(135deg, #ff9f0a, #ff453a); }
+  .cz-sq-compare { background: linear-gradient(135deg, #0a84ff, #30d158); }
+  .cz-sq-qr { background: linear-gradient(135deg, #3a3a3c, #0a84ff); }
 </style>
