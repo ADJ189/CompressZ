@@ -11,6 +11,11 @@
 
 import { computeCrc32 } from "./wasmMath";
 import {
+  getCoreWasm,
+  md5CoreWasmSync,
+  par2AccumulateRecoveryWasm,
+} from "./wasm/coreWasm";
+import {
   generatePar2Bases,
   gf16MulAddSlice,
   gf16Pow,
@@ -112,6 +117,8 @@ export function md5(input: Uint8Array): Uint8Array {
   if (input.length > Math.floor(Number.MAX_SAFE_INTEGER / 8)) {
     throw new Error("Input exceeds maximum safe MD5 byte length.");
   }
+  const wasmDigest = md5CoreWasmSync(input);
+  if (wasmDigest) return wasmDigest;
 
   let a0 = 0x67452301;
   let b0 = 0xefcdab89;
@@ -317,6 +324,7 @@ export async function createPar2(
   if (files.length === 0) {
     throw new Error("Cannot create PAR2 parity: no input files provided.");
   }
+  await getCoreWasm();
   const redundancyPct = opts.redundancyPct ?? 10;
   const totalBytes = files.reduce((sum, f) => sum + f.data.length, 0);
   const sliceSize = chooseSliceSize(totalBytes, opts.blockSize);
@@ -437,17 +445,43 @@ export async function createPar2(
   );
   const bases = generatePar2Bases(dataSliceCount);
   const volumeParts: Uint8Array[] = [];
+  const recExponents = Array.from({ length: recoverySliceCount }, (_, idx) => idx);
+  const recSlices = Array.from({ length: recoverySliceCount }, () => new Uint8Array(sliceSize));
+
+  const usedBatchWasm = await par2AccumulateRecoveryWasm(
+    allDataSlices,
+    bases,
+    recSlices,
+    recExponents,
+    gf16Pow,
+    (done, total) => {
+      if (done === total || done % Math.max(1, Math.floor(total / 8)) === 0) {
+        opts.onProgress?.(
+          (done / total) * 0.95,
+          `Generating PAR2 recovery parity (${done}/${total} slices)...`,
+        );
+      }
+    },
+  );
 
   for (let exp = 0; exp < recoverySliceCount; exp++) {
-    const recSlice = new Uint8Array(sliceSize);
-    for (let d = 0; d < dataSliceCount; d++) {
-      gf16MulAddSlice(recSlice, allDataSlices[d], gf16Pow(bases[d], exp));
+    const recSlice = recSlices[exp];
+    if (!usedBatchWasm) {
+      for (let d = 0; d < dataSliceCount; d++) {
+        gf16MulAddSlice(recSlice, allDataSlices[d], gf16Pow(bases[d], exp));
+      }
+      opts.onProgress?.(
+        (exp + 1) / recoverySliceCount,
+        `Generating PAR2 recovery slice ${exp + 1}/${recoverySliceCount}...`,
+      );
     }
     const recBody = new Uint8Array(4 + sliceSize);
     new DataView(recBody.buffer).setUint32(0, exp, true);
     recBody.set(recSlice, 4);
     volumeParts.push(buildPacket(PKT_TYPE_RECVSLIC, setId, recBody));
-    opts.onProgress?.((exp + 1) / recoverySliceCount, `Generating PAR2 recovery slice ${exp + 1}/${recoverySliceCount}...`);
+  }
+  if (usedBatchWasm) {
+    opts.onProgress?.(1, `Generated ${recoverySliceCount} PAR2 recovery slices.`);
   }
 
   // Include full index metadata (Main, FileDesc, IFSC, Creator) in volume file for standalone recovery
@@ -885,6 +919,7 @@ export async function verifyPar2(
   par2Buffers: Uint8Array[],
   targetFiles: Par2InputFile[],
 ): Promise<Par2VerifyReport> {
+  await getCoreWasm();
   const set = parseRecoverySet(par2Buffers);
   return verifyParsedSet(set, targetFiles).report;
 }
@@ -897,6 +932,7 @@ export async function repairWithPar2(
   targetFiles: Par2InputFile[],
   opts: { onProgress?: (ratio: number, message: string) => void } = {},
 ): Promise<Par2RepairedFile[]> {
+  await getCoreWasm();
   const set = parseRecoverySet(par2Buffers);
   const { report, assignments } = verifyParsedSet(set, targetFiles);
 

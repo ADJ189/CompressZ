@@ -8,6 +8,8 @@
  *   generator, and Vandermonde erasure solver.
  */
 
+import { gf16MulAddWasmSync, gf8MulAddWasmSync } from "./wasm/coreWasm";
+
 // ── GF(2^8) with primitive polynomial 0x11D (x^8 + x^4 + x^3 + x^2 + 1) ────
 
 const GF8_EXP = new Uint8Array(512);
@@ -38,6 +40,7 @@ export function gf8Inv(a: number): number {
 
 function gf8MulAddSlice(dst: Uint8Array, src: Uint8Array, factor: number): void {
   if (factor === 0) return;
+  if (gf8MulAddWasmSync(dst, src, factor)) return;
   if (factor === 1) {
     for (let i = 0; i < dst.length; i++) dst[i] ^= src[i];
     return;
@@ -290,6 +293,7 @@ export function gf16MulAddSlice(
   factor: number,
 ): void {
   if (factor === 0) return;
+  if (gf16MulAddWasmSync(dst, src, factor)) return;
   const len = dst.length;
   if (factor === 1) {
     for (let i = 0; i < len; i++) dst[i] ^= src[i];

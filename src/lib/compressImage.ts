@@ -14,11 +14,11 @@ import {
   supportsWebpCanvasEncode,
 } from "./browserProfile";
 import { encodeAvifWasm } from "./avifEncode";
-import { encodeBmp, encodeIcoFromPngs, encodeQoi } from "./codecs/bmpIcoQoi";
+import { encodeBmp, encodeIcoFromPngs, encodeQoiAsync } from "./codecs/bmpIcoQoi";
 import { encodeJxlWasm } from "./codecs/jxlCodec";
 import { encodeMozjpegWasm } from "./codecs/mozjpegCodec";
 import { optimizePngWasm } from "./codecs/oxipngCodec";
-import { resampleRgba, resampleRgbaAsync } from "./codecs/resample";
+import { resampleRgbaAsync } from "./codecs/resample";
 import { encodeQuantizedPng, encodeTiffBytes } from "./codecs/tiffApngCodec";
 import { canvasToImageData, encodeCanvasBlob, type CanvasEncodeResult } from "./canvasEncode";
 import {
@@ -706,7 +706,7 @@ async function encodeIcoBlob(
 
   const entries: Array<{ width: number; height: number; png: Uint8Array }> = [];
   for (const size of sizes) {
-    const resized = resampleRgba(img.data, img.width, img.height, size, size, "lanczos3", true);
+    const resized = await resampleRgbaAsync(img.data, img.width, img.height, size, size, "lanczos3", true);
     const tile = makeCanvas(size, size);
     try {
       const tctx = get2D(tile, "images");
@@ -735,7 +735,7 @@ async function encodeWithFallback(
 ): Promise<EncodeAttemptResult> {
   if (fmt === "image/qoi") {
     const img = canvasToImageData(c);
-    const bytes = encodeQoi(img.data, img.width, img.height);
+    const bytes = await encodeQoiAsync(img.data, img.width, img.height);
     return {
       blob: new Blob([bytes as BlobPart], { type: "image/qoi" }),
       actualFormat: "image/qoi",

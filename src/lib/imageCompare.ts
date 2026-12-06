@@ -6,6 +6,7 @@
  */
 
 import { computeSsim, sampleLuma } from "./qualityGuard";
+import { compareMetricsWasm, renderPixelDiffWasm } from "./wasm/imagingWasm";
 
 export interface CompareMetrics {
   ssim: number;
@@ -104,4 +105,40 @@ export function renderPixelDiffRgba(
   }
 
   return out;
+}
+
+/** Async Rust/WASM accelerated metrics with pure-TS fallback. */
+export async function computeComparisonMetricsAsync(
+  a: Uint8ClampedArray | Uint8Array,
+  b: Uint8ClampedArray | Uint8Array,
+  width: number,
+  height: number,
+): Promise<CompareMetrics> {
+  if (width <= 0 || height <= 0) {
+    throw new Error(`Invalid comparison dimensions: ${width}x${height}`);
+  }
+  const needed = width * height * 4;
+  if (a.length < needed || b.length < needed) {
+    throw new Error("RGBA buffers are smaller than declared dimensions");
+  }
+  const wasmRes = await compareMetricsWasm(a, b, width, height);
+  if (wasmRes) return wasmRes;
+  return computeComparisonMetrics(a, b, width, height);
+}
+
+/** Async Rust/WASM accelerated false-color pixel difference heatmap with pure-TS fallback. */
+export async function renderPixelDiffRgbaAsync(
+  a: Uint8ClampedArray | Uint8Array,
+  b: Uint8ClampedArray | Uint8Array,
+  width: number,
+  height: number,
+  amplification = 4,
+): Promise<Uint8ClampedArray> {
+  const needed = width * height * 4;
+  if (a.length < needed || b.length < needed) {
+    throw new Error("RGBA buffers are smaller than declared dimensions");
+  }
+  const wasmOut = await renderPixelDiffWasm(a, b, width, height, amplification);
+  if (wasmOut) return wasmOut;
+  return renderPixelDiffRgba(a, b, width, height, amplification);
 }

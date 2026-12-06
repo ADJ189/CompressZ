@@ -1,7 +1,11 @@
 import { getConfiguredTransformersModule, probeWebGpu, type AiBackend } from "./aiEngine.ts";
 import { toErrorMessage } from "./engineError.ts";
 import { runScheduled } from "./resourceManager.ts";
-import { inpaintHarmonicWasm } from "./wasm/imagingWasm.ts";
+import {
+  depthBokehWasm,
+  detectDocQuadWasm,
+  inpaintHarmonicWasm,
+} from "./wasm/imagingWasm.ts";
 import type { EngineWarning } from "./types.ts";
 import type { Point2D } from "./imageEdit/geometry.ts";
 
@@ -175,6 +179,17 @@ export function detectDocumentQuad(
   }
 
   return { corners, confidence: 0.85 };
+}
+
+/** Async Rust/WASM document quad detector with pure-TS fallback. */
+export async function detectDocumentQuadAsync(
+  src: Uint8ClampedArray,
+  width: number,
+  height: number,
+): Promise<DocumentQuadResult> {
+  const wasmRes = await detectDocQuadWasm(src, width, height);
+  if (wasmRes) return wasmRes;
+  return detectDocumentQuad(src, width, height);
 }
 
 /**
@@ -353,6 +368,20 @@ export function applyDepthBokehRgba(
     }
   }
   return out;
+}
+
+/** Async Rust/WASM depth bokeh lens blur with pure-TS fallback. */
+export async function applyDepthBokehRgbaAsync(
+  src: Uint8ClampedArray,
+  depthGray: Uint8Array,
+  width: number,
+  height: number,
+  focalDepth = 180,
+  blurStrength = 6,
+): Promise<Uint8ClampedArray> {
+  const wasmOut = await depthBokehWasm(src, depthGray, width, height, focalDepth, blurStrength);
+  if (wasmOut) return wasmOut;
+  return applyDepthBokehRgba(src, depthGray, width, height, focalDepth, blurStrength);
 }
 
 export interface PrivacyDetectionBox {

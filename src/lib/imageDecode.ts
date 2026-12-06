@@ -19,7 +19,7 @@
  * who never open a HEIC file.
  */
 
-import { decodeBmp, decodeQoi, isBmpBytes, isQoiBytes } from "./codecs/bmpIcoQoi";
+import { decodeBmp, decodeQoiAsync, isBmpBytes, isQoiBytes } from "./codecs/bmpIcoQoi";
 import { decodeJxlWasm } from "./codecs/jxlCodec";
 import { decodeTiffBytes } from "./codecs/tiffApngCodec";
 
@@ -143,7 +143,7 @@ export async function decodeImageBitmap(file: File): Promise<ImageBitmap> {
       const head = new Uint8Array(await file.slice(0, 16).arrayBuffer());
       if (isQoiBytes(head) || QOI_EXT_RE.test(file.name) || file.type === "image/qoi") {
         const bytes = new Uint8Array(await file.arrayBuffer());
-        const dec = decodeQoi(bytes);
+        const dec = await decodeQoiAsync(bytes);
         return await rgbaToBitmap(dec.data, dec.width, dec.height);
       }
       if (isJxlHeader(head) || JXL_EXT_RE.test(file.name) || file.type === "image/jxl") {
