@@ -23,7 +23,8 @@ The suffix is dropped on the release that ships it (`1.12.0`).
   - Updated `package.json` overrides (`"chrome-launcher": "^1.2.3"`) to eliminate transitive `rimraf@3.0.2` / `glob@7.2.3` (**GHSA-c6wh-w8c3-cv3g** / **CVE-2026-144291**, `npm audit` 0 vulnerabilities) with regression test `tests/globIgnore.test.ts`.
   - Replaced hardcoded test literals in `crates/compressz-crypto/src/lib.rs` with runtime-generated ephemeral test bytes and invalid-input coverage.
   - Resolved SonarCloud findings in `officeWorker.ts`, `vectorOfficePdf.ts`, and `.github/workflows/ci.yml` (`dtolnay/rust-toolchain` pinned to full commit SHA).
-
+  - Pinned `tiff` in `crates/compressz-codecs/Cargo.toml` to upstream `image-rs/image-tiff` commit `e27f6fe` (fixing right-edge tile padding corruption when discarding extra samples, verified with a 17×2 RGB8 16×16-tiled unspecified extra-sample regression test and updated to `TiffDecoder::open` + `next_image()` / `DecodingSampleBuffer`), and rebuilt `public/wasm/compressz_codecs[_simd].wasm`.
+  - Hardened `fetchAndInstantiateTrusted()` in `src/lib/wasm/verifiedWasm.ts` to version WASM request URLs with the expected SHA-256 prefix (`?v=<digest>`) and retry digest mismatches once with `cache: "reload"` while keeping strict SHA-256 verification enabled.
 
 ### Rust WASM Imaging Core & WebGL2 3D LUT Acceleration
 - **Zero-Dependency Rust -> WASM Imaging Core (`crates/compressz-imaging/`, `public/wasm/compressz_imaging.wasm`, `src/lib/wasm/imagingWasm.ts`)**:
@@ -45,7 +46,6 @@ The suffix is dropped on the release that ships it (`1.12.0`).
   - Added `/tools/color` (`/tools/vector` alias) featuring OKLCH/HSL/HSV/CMYK conversions, WCAG 2.1 + APCA contrast, 6 color harmonies, K-means palette extraction, **42 palette exporters** (`.ase`, `.aco`, `.act`, `.gpl`, `.pal`, Tailwind v3/v4, CSS/SCSS/OKLCH, Android/Compose, Swift/SwiftUI, Flutter), Histogram Scopes, procedural Fractals/Noise, and cleanroom Raster -> SVG contour tracer.
 - **Phase 4 — AI Vision, Document Scan & Spot-Heal Lab (`aiVision.ts`, `AiVisionLab.svelte`)**:
   - Added `/ai/images` with instant 0 MB Sobel Document Auto-Perspective Scan and inward Poisson Spot-Heal Inpainting alongside opt-in WebGPU -> ONNX WASM pipelines (`briaai/RMBG-1.4` background removal, `depth-anything-v2-small` depth bokeh, `swin2SR` 2x super-resolution, `slimsam-77-uniform` point segmentation, and `detr-resnet-50` privacy mosaic redaction) with explicit MB disclosures and `transformers-cache` management.
-
 
 ## [1.15.9] - 2026-12-04
 
