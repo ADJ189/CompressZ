@@ -717,7 +717,7 @@ test.describe("conversion matrix", () => {
   });
 
   test("Convert: DOCX → PDF recovers automatically via Fast Vector Native when WASM loading fails", async ({ page }) => {
-    await page.route("**/wasm/compressz_office.wasm.gz", (route) => route.abort());
+    await page.route("**/wasm/compressz_office.wasm.gz*", (route) => route.abort());
     const { download, bytes } = await runConvertPipeline(page, "DOCX", "PDF Document", fixtures.docx);
     expect(download.suggestedFilename()).toMatch(/\.pdf$/);
     expect(bytes.subarray(0, 5).toString("latin1")).toBe("%PDF-");
