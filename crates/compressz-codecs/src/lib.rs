@@ -5,7 +5,7 @@ use std::io::Cursor;
 use exoquant::ditherer;
 use exoquant::optimizer::{self, Optimizer};
 use exoquant::{Color, Quantizer, Remapper, SimpleColorSpace};
-use png::{AdaptiveFilterType, BitDepth, ColorType, Compression, Decoder, Encoder, Transformations};
+use png::{BitDepth, ColorType, Compression, Decoder, Encoder, Filter, Transformations};
 use tiff::decoder::{Decoder as TiffDecoder, DecodingResult};
 use tiff::encoder::colortype as tiff_ct;
 use tiff::encoder::TiffEncoder;
@@ -24,7 +24,10 @@ fn decode_png_rgba(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
     let mut decoder = Decoder::new(Cursor::new(bytes));
     decoder.set_transformations(Transformations::EXPAND | Transformations::STRIP_16);
     let mut reader = decoder.read_info().map_err(|e| format!("{e}"))?;
-    let mut buf = vec![0_u8; reader.output_buffer_size()];
+    let buf_size = reader
+        .output_buffer_size()
+        .ok_or_else(|| "PNG buffer size overflow".to_string())?;
+    let mut buf = vec![0_u8; buf_size];
     let info = reader.next_frame(&mut buf).map_err(|e| format!("{e}"))?;
     let raw = &buf[..info.buffer_size()];
     let rgba = match info.color_type {
@@ -129,8 +132,8 @@ pub fn optimize_png_bytes(input: &[u8], level: u32) -> Result<Vec<u8>, String> {
             let mut enc = Encoder::new(&mut out, w, h);
             enc.set_color(ColorType::Indexed);
             enc.set_depth(BitDepth::Eight);
-            enc.set_compression(Compression::Best);
-            enc.set_adaptive_filter(AdaptiveFilterType::Adaptive);
+            enc.set_compression(Compression::High);
+            enc.set_filter(Filter::Adaptive);
             enc.set_palette(plte);
             if let Some(t) = trns {
                 enc.set_trns(t);
@@ -173,8 +176,8 @@ pub fn optimize_png_bytes(input: &[u8], level: u32) -> Result<Vec<u8>, String> {
         let mut enc = Encoder::new(&mut out, w, h);
         enc.set_color(ct);
         enc.set_depth(BitDepth::Eight);
-        enc.set_compression(Compression::Best);
-        enc.set_adaptive_filter(AdaptiveFilterType::Adaptive);
+        enc.set_compression(Compression::High);
+        enc.set_filter(Filter::Adaptive);
         let mut writer = enc.write_header().map_err(|e| format!("{e}"))?;
         writer.write_image_data(&payload).map_err(|e| format!("{e}"))?;
     }
@@ -247,8 +250,8 @@ pub fn encode_png_or_apng_bytes(
     {
         let mut enc = Encoder::new(&mut out, w, h);
         enc.set_depth(BitDepth::Eight);
-        enc.set_compression(Compression::Best);
-        enc.set_adaptive_filter(AdaptiveFilterType::Adaptive);
+        enc.set_compression(Compression::High);
+        enc.set_filter(Filter::Adaptive);
         if frames.len() > 1 {
             enc.set_animated(frames.len() as u32, 0).map_err(|e| format!("{e}"))?;
         }
@@ -306,7 +309,10 @@ pub fn split_apng_frames_bytes(bytes: &[u8]) -> Result<(u32, u32, Vec<Vec<u8>>),
         .max(1);
 
     let mut frames = Vec::with_capacity(num_frames);
-    let mut buf = vec![0_u8; reader.output_buffer_size()];
+    let buf_size = reader
+        .output_buffer_size()
+        .ok_or_else(|| "PNG buffer size overflow".to_string())?;
+    let mut buf = vec![0_u8; buf_size];
     while let Ok(frame_info) = reader.next_frame(&mut buf) {
         let raw = &buf[..frame_info.buffer_size()];
         let rgba = match frame_info.color_type {

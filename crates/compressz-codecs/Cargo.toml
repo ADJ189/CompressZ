@@ -11,5 +11,5 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 compressz-ffi = { path = "../compressz-ffi" }
 exoquant = "0.2.0"
-png = "0.17.16"
-tiff = "0.9.1"
+png = "0.18.1"
+tiff = "0.11.3"
