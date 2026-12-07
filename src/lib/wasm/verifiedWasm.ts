@@ -123,47 +123,84 @@ export async function instantiateVerifiedWasm<T extends { cz_alloc: unknown; mem
   return null;
 }
 
+async function verifyAndInstantiateFetchedWasm<T extends { cz_alloc: unknown; memory: unknown }>(
+  raw: Uint8Array<ArrayBuffer>,
+  url: TrustedWasmUrl,
+  expectedSha256: string,
+  options: Omit<VerifyWasmOptions, "expectedSha256" | "allowUnlistedDigest"> & { gzip?: boolean },
+): Promise<{ exports: T | null; digestMismatch: boolean }> {
+  if (options.gzip || url.endsWith(".gz")) {
+    const expectedRawSha = WASM_RAW_SHA256[url];
+    // Static hosts/proxies (including Vite preview's sirv) may serve `.wasm.gz`
+    // with `Content-Encoding: gzip`, causing `fetch()` to return already-decompressed
+    // WASM bytes (`0x00 0x61 0x73 0x6d`). Verify whichever representation arrived.
+    const isGzipStream = raw.byteLength >= 2 && raw[0] === 0x1f && raw[1] === 0x8b;
+    if (isGzipStream) {
+      if (bytesToHex(sha256(raw)) !== expectedSha256) {
+        return { exports: null, digestMismatch: true };
+      }
+      const decompressed = await gunzipBytes(raw);
+      if (expectedRawSha && bytesToHex(sha256(decompressed)) !== expectedRawSha) {
+        return { exports: null, digestMismatch: true };
+      }
+      const exports = await instantiateVerifiedWasm<T>(
+        decompressed as Uint8Array<ArrayBuffer>,
+        {
+          ...options,
+          allowUnlistedDigest: true,
+        },
+      );
+      return { exports, digestMismatch: false };
+    }
+    if (!expectedRawSha) return { exports: null, digestMismatch: false };
+    if (bytesToHex(sha256(raw)) !== expectedRawSha) {
+      return { exports: null, digestMismatch: true };
+    }
+    const exports = await instantiateVerifiedWasm<T>(raw, {
+      ...options,
+      expectedSha256: expectedRawSha,
+    });
+    return { exports, digestMismatch: false };
+  }
+
+  if (bytesToHex(sha256(raw)) !== expectedSha256) {
+    return { exports: null, digestMismatch: true };
+  }
+  const exports = await instantiateVerifiedWasm<T>(raw, {
+    ...options,
+    expectedSha256,
+  });
+  return { exports, digestMismatch: false };
+}
+
 export async function fetchAndInstantiateTrusted<T extends { cz_alloc: unknown; memory: unknown }>(
   url: TrustedWasmUrl,
   options: Omit<VerifyWasmOptions, "expectedSha256" | "allowUnlistedDigest"> & { gzip?: boolean } = {},
 ): Promise<T | null> {
   const expectedSha256 = WASM_SHA256[url];
   if (!expectedSha256) return null;
+  // Version request URLs with the expected digest so immutable HTTP/CDN caches
+  // cannot serve stale `.wasm` binaries after a digest change.
+  const versionedUrl = `${url}?v=${expectedSha256.slice(0, 16)}`;
+
   try {
-    const resp = await fetch(url, { credentials: "same-origin" });
+    const resp = await fetch(versionedUrl, { credentials: "same-origin" });
     if (!resp.ok) return null;
     const raw = new Uint8Array(await resp.arrayBuffer());
-    if (options.gzip || url.endsWith(".gz")) {
-      const expectedRawSha = WASM_RAW_SHA256[url];
-      // Static hosts/proxies (including Vite preview's sirv) may serve `.wasm.gz`
-      // with `Content-Encoding: gzip`, causing `fetch()` to return already-decompressed
-      // WASM bytes (`0x00 0x61 0x73 0x6d`). Verify whichever representation arrived.
-      const isGzipStream = raw.byteLength >= 2 && raw[0] === 0x1f && raw[1] === 0x8b;
-      if (isGzipStream) {
-        const actualHex = bytesToHex(sha256(raw));
-        if (actualHex !== expectedSha256) return null;
-        const decompressed = await gunzipBytes(raw);
-        if (expectedRawSha && bytesToHex(sha256(decompressed)) !== expectedRawSha) {
-          return null;
-        }
-        return await instantiateVerifiedWasm<T>(
-          decompressed as Uint8Array<ArrayBuffer>,
-          {
-            ...options,
-            allowUnlistedDigest: true,
-          },
-        );
-      }
-      if (!expectedRawSha) return null;
-      return await instantiateVerifiedWasm<T>(raw, {
-        ...options,
-        expectedSha256: expectedRawSha,
-      });
+    const first = await verifyAndInstantiateFetchedWasm<T>(raw, url, expectedSha256, options);
+    if (first.exports || !first.digestMismatch) {
+      return first.exports;
     }
-    return await instantiateVerifiedWasm<T>(raw, {
-      ...options,
-      expectedSha256,
+
+    // Retry once with explicit cache revalidation if a stale response bypassed URL versioning.
+    const revalidated = await fetch(versionedUrl, {
+      credentials: "same-origin",
+      cache: "reload",
     });
+    if (!revalidated.ok) return null;
+    const freshRaw = new Uint8Array(await revalidated.arrayBuffer());
+    const retry = await verifyAndInstantiateFetchedWasm<T>(freshRaw, url, expectedSha256, options);
+    return retry.exports;
   } catch {
     return null;
   }

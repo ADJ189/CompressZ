@@ -5,8 +5,8 @@ use std::io::Cursor;
 use exoquant::ditherer;
 use exoquant::optimizer::{self, Optimizer};
 use exoquant::{Color, Quantizer, Remapper, SimpleColorSpace};
-use png::{AdaptiveFilterType, BitDepth, ColorType, Compression, Decoder, Encoder, Transformations};
-use tiff::decoder::{Decoder as TiffDecoder, DecodingResult};
+use png::{BitDepth, ColorType, Compression, Decoder, Encoder, Filter, Transformations};
+use tiff::decoder::{Decoder as TiffDecoder, DecodingSampleBuffer};
 use tiff::encoder::colortype as tiff_ct;
 use tiff::encoder::TiffEncoder;
 
@@ -24,7 +24,10 @@ fn decode_png_rgba(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
     let mut decoder = Decoder::new(Cursor::new(bytes));
     decoder.set_transformations(Transformations::EXPAND | Transformations::STRIP_16);
     let mut reader = decoder.read_info().map_err(|e| format!("{e}"))?;
-    let mut buf = vec![0_u8; reader.output_buffer_size()];
+    let buf_size = reader
+        .output_buffer_size()
+        .ok_or_else(|| "PNG buffer size overflow".to_string())?;
+    let mut buf = vec![0_u8; buf_size];
     let info = reader.next_frame(&mut buf).map_err(|e| format!("{e}"))?;
     let raw = &buf[..info.buffer_size()];
     let rgba = match info.color_type {
@@ -129,8 +132,8 @@ pub fn optimize_png_bytes(input: &[u8], level: u32) -> Result<Vec<u8>, String> {
             let mut enc = Encoder::new(&mut out, w, h);
             enc.set_color(ColorType::Indexed);
             enc.set_depth(BitDepth::Eight);
-            enc.set_compression(Compression::Best);
-            enc.set_adaptive_filter(AdaptiveFilterType::Adaptive);
+            enc.set_compression(Compression::High);
+            enc.set_filter(Filter::Adaptive);
             enc.set_palette(plte);
             if let Some(t) = trns {
                 enc.set_trns(t);
@@ -173,8 +176,8 @@ pub fn optimize_png_bytes(input: &[u8], level: u32) -> Result<Vec<u8>, String> {
         let mut enc = Encoder::new(&mut out, w, h);
         enc.set_color(ct);
         enc.set_depth(BitDepth::Eight);
-        enc.set_compression(Compression::Best);
-        enc.set_adaptive_filter(AdaptiveFilterType::Adaptive);
+        enc.set_compression(Compression::High);
+        enc.set_filter(Filter::Adaptive);
         let mut writer = enc.write_header().map_err(|e| format!("{e}"))?;
         writer.write_image_data(&payload).map_err(|e| format!("{e}"))?;
     }
@@ -247,8 +250,8 @@ pub fn encode_png_or_apng_bytes(
     {
         let mut enc = Encoder::new(&mut out, w, h);
         enc.set_depth(BitDepth::Eight);
-        enc.set_compression(Compression::Best);
-        enc.set_adaptive_filter(AdaptiveFilterType::Adaptive);
+        enc.set_compression(Compression::High);
+        enc.set_filter(Filter::Adaptive);
         if frames.len() > 1 {
             enc.set_animated(frames.len() as u32, 0).map_err(|e| format!("{e}"))?;
         }
@@ -306,7 +309,10 @@ pub fn split_apng_frames_bytes(bytes: &[u8]) -> Result<(u32, u32, Vec<Vec<u8>>),
         .max(1);
 
     let mut frames = Vec::with_capacity(num_frames);
-    let mut buf = vec![0_u8; reader.output_buffer_size()];
+    let buf_size = reader
+        .output_buffer_size()
+        .ok_or_else(|| "PNG buffer size overflow".to_string())?;
+    let mut buf = vec![0_u8; buf_size];
     while let Ok(frame_info) = reader.next_frame(&mut buf) {
         let raw = &buf[..frame_info.buffer_size()];
         let rgba = match frame_info.color_type {
@@ -350,29 +356,30 @@ pub fn encode_tiff_bytes_rust(rgba: &[u8], w: u32, h: u32) -> Result<Vec<u8>, St
 }
 
 pub fn decode_tiff_bytes_rust(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
-    let mut dec = TiffDecoder::new(Cursor::new(bytes)).map_err(|e| format!("{e}"))?;
+    let mut dec = TiffDecoder::open(Cursor::new(bytes)).map_err(|e| format!("{e}"))?;
+    dec.next_image().map_err(|e| format!("{e}"))?;
     let (w, h) = dec.dimensions().map_err(|e| format!("{e}"))?;
     let ct = dec.colortype().map_err(|e| format!("{e}"))?;
     let img = dec.read_image().map_err(|e| format!("{e}"))?;
 
     let rgba = match (ct, img) {
-        (tiff::ColorType::RGBA(8), DecodingResult::U8(v)) => v,
-        (tiff::ColorType::RGB(8), DecodingResult::U8(v)) => v
+        (tiff::ColorType::RGBA(8), DecodingSampleBuffer::U8(v)) => v,
+        (tiff::ColorType::RGB(8), DecodingSampleBuffer::U8(v)) => v
             .as_chunks::<3>()
             .0
             .iter()
             .flat_map(|c| [c[0], c[1], c[2], 255])
             .collect(),
-        (tiff::ColorType::Gray(8), DecodingResult::U8(v)) => {
+        (tiff::ColorType::Gray(8), DecodingSampleBuffer::U8(v)) => {
             v.into_iter().flat_map(|g| [g, g, g, 255]).collect()
         }
-        (tiff::ColorType::GrayA(8), DecodingResult::U8(v)) => v
+        (tiff::ColorType::GrayA(8), DecodingSampleBuffer::U8(v)) => v
             .as_chunks::<2>()
             .0
             .iter()
             .flat_map(|c| [c[0], c[0], c[0], c[1]])
             .collect(),
-        (_, DecodingResult::U8(v)) => {
+        (_, DecodingSampleBuffer::U8(v)) => {
             let expected = (w as usize) * (h as usize);
             if v.len() == expected * 4 {
                 v
@@ -549,5 +556,111 @@ mod tests {
         let (tw, th, t_rgba) = decode_tiff_bytes_rust(&tif).unwrap();
         assert_eq!((tw, th), (w, h));
         assert_eq!(t_rgba, rgba);
+    }
+
+    fn build_tiled_rgb8_extra_sample_tiff_17x2() -> (Vec<u8>, Vec<u8>) {
+        let w = 17_usize;
+        let h = 2_usize;
+        let tile_w = 16_usize;
+        let tile_h = 16_usize;
+        let tile_bytes = tile_w * tile_h * 4;
+
+        let mut expected_rgba = Vec::with_capacity(w * h * 4);
+        for y in 0..h {
+            for x in 0..w {
+                expected_rgba.extend_from_slice(&[
+                    (10 + x) as u8,
+                    (100 + y * 50) as u8,
+                    (200 - x * 3) as u8,
+                    255,
+                ]);
+            }
+        }
+
+        let mut tile0 = vec![0xDE_u8; tile_bytes];
+        for y in 0..h {
+            for x in 0..tile_w {
+                let dst = (y * tile_w + x) * 4;
+                let src = (y * w + x) * 4;
+                tile0[dst] = expected_rgba[src];
+                tile0[dst + 1] = expected_rgba[src + 1];
+                tile0[dst + 2] = expected_rgba[src + 2];
+                tile0[dst + 3] = 0x55; // unspecified extra sample
+            }
+        }
+
+        let mut tile1 = vec![0xDE_u8; tile_bytes];
+        for y in 0..h {
+            // Column 0 of tile 1 is image x = 16
+            let dst0 = y * tile_w * 4;
+            let src = (y * w + 16) * 4;
+            tile1[dst0] = expected_rgba[src];
+            tile1[dst0 + 1] = expected_rgba[src + 1];
+            tile1[dst0 + 2] = expected_rgba[src + 2];
+            tile1[dst0 + 3] = 0x55;
+            // Columns 1..16 are horizontal right-edge tile padding
+            for x in 1..tile_w {
+                let dst = (y * tile_w + x) * 4;
+                tile1[dst] = 0xAA;
+                tile1[dst + 1] = 0xBB;
+                tile1[dst + 2] = 0xCC;
+                tile1[dst + 3] = 0xDD;
+            }
+        }
+
+        let num_entries: u16 = 12;
+        let ifd_start = 8_u32;
+        let extra_data_start = ifd_start + 2 + u32::from(num_entries) * 12 + 4;
+        let bps_offset = extra_data_start;
+        let tile_offsets_offset = bps_offset + 8;
+        let tile_counts_offset = tile_offsets_offset + 8;
+        let tile0_offset = tile_counts_offset + 8;
+        let tile1_offset = tile0_offset + tile_bytes as u32;
+
+        let mut tif = Vec::with_capacity(tile1_offset as usize + tile_bytes);
+        tif.extend_from_slice(b"II");
+        tif.extend_from_slice(&42_u16.to_le_bytes());
+        tif.extend_from_slice(&ifd_start.to_le_bytes());
+        tif.extend_from_slice(&num_entries.to_le_bytes());
+
+        let mut push_entry = |tag: u16, ty: u16, count: u32, val: u32| {
+            tif.extend_from_slice(&tag.to_le_bytes());
+            tif.extend_from_slice(&ty.to_le_bytes());
+            tif.extend_from_slice(&count.to_le_bytes());
+            tif.extend_from_slice(&val.to_le_bytes());
+        };
+        push_entry(256, 4, 1, w as u32); // ImageWidth
+        push_entry(257, 4, 1, h as u32); // ImageLength
+        push_entry(258, 3, 4, bps_offset); // BitsPerSample
+        push_entry(259, 3, 1, 1); // Compression = None
+        push_entry(262, 3, 1, 2); // PhotometricInterpretation = RGB
+        push_entry(277, 3, 1, 4); // SamplesPerPixel
+        push_entry(284, 3, 1, 1); // PlanarConfiguration = Chunky
+        push_entry(322, 4, 1, tile_w as u32); // TileWidth
+        push_entry(323, 4, 1, tile_h as u32); // TileLength
+        push_entry(324, 4, 2, tile_offsets_offset); // TileOffsets
+        push_entry(325, 4, 2, tile_counts_offset); // TileByteCounts
+        push_entry(338, 3, 1, 0); // ExtraSamples = Unspecified
+        tif.extend_from_slice(&0_u32.to_le_bytes()); // next IFD = 0
+
+        for _ in 0..4 {
+            tif.extend_from_slice(&8_u16.to_le_bytes());
+        }
+        tif.extend_from_slice(&tile0_offset.to_le_bytes());
+        tif.extend_from_slice(&tile1_offset.to_le_bytes());
+        tif.extend_from_slice(&(tile_bytes as u32).to_le_bytes());
+        tif.extend_from_slice(&(tile_bytes as u32).to_le_bytes());
+        tif.extend_from_slice(&tile0);
+        tif.extend_from_slice(&tile1);
+
+        (tif, expected_rgba)
+    }
+
+    #[test]
+    fn test_tiff_tiled_17x2_rgb8_unspecified_extra_sample_no_right_edge_corruption() {
+        let (tif, expected_rgba) = build_tiled_rgb8_extra_sample_tiff_17x2();
+        let (w, h, actual_rgba) = decode_tiff_bytes_rust(&tif).unwrap();
+        assert_eq!((w, h), (17, 2));
+        assert_eq!(actual_rgba, expected_rgba);
     }
 }
