@@ -12,6 +12,7 @@ import { initCryptoWasmFromBytes, argon2idWasm } from "../src/lib/wasm/cryptoWas
 import { initCodecsWasmFromBytes } from "../src/lib/wasm/codecsWasm.ts";
 import { createOfficeWasmImports } from "../src/lib/conversions/officeWorker.ts";
 import { fetchAndInstantiateTrusted, gunzipBytes } from "../src/lib/wasm/verifiedWasm.ts";
+import { WASM_SHA256 } from "../src/lib/wasm/wasmChecksums.ts";
 import { computeCrc32 } from "../src/lib/wasmMath.ts";
 import { createPar2, md5, repairWithPar2, verifyPar2 } from "../src/lib/par2.ts";
 import { rsDecodeGf8, rsEncodeGf8 } from "../src/lib/reedSolomon.ts";
@@ -127,12 +128,108 @@ Deno.test("wasmCodecs: compressz_codecs PNG optimizer, quantized PNG/APNG, and T
     assertEquals(split.frames.length, 2);
 
     const tif = await encodeTiffBytes(rgba, w, h);
-    const decTif = decodeTiffBytes(tif);
-    assertEquals((await decTif).width, w);
-    assertEquals((await decTif).height, h);
-    assertEquals(Array.from((await decTif).data), Array.from(rgba));
+    const decTif = await decodeTiffBytes(tif);
+    assertEquals(decTif.width, w);
+    assertEquals(decTif.height, h);
+    assertEquals(Array.from(decTif.data), Array.from(rgba));
+
+    // Regression: 17x2 RGB8 TIFF with 16x16 tiles and 1 unspecified extra sample (no right-edge tile bleed)
+    const { tifBytes: tiledTif, expectedRgba: tiledExpected } = buildTiledRgb8ExtraSampleTiff17x2();
+    const decTiled = await decodeTiffBytes(tiledTif);
+    assertEquals(decTiled.width, 17);
+    assertEquals(decTiled.height, 2);
+    assertEquals(Array.from(decTiled.data), Array.from(tiledExpected));
   }
 });
+
+function buildTiledRgb8ExtraSampleTiff17x2(): { tifBytes: Uint8Array; expectedRgba: Uint8Array } {
+  const w = 17;
+  const h = 2;
+  const tileW = 16;
+  const tileH = 16;
+  const tileBytes = tileW * tileH * 4;
+  const expectedRgba = new Uint8Array(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const idx = (y * w + x) * 4;
+      expectedRgba[idx] = 10 + x;
+      expectedRgba[idx + 1] = 100 + y * 50;
+      expectedRgba[idx + 2] = 200 - x * 3;
+      expectedRgba[idx + 3] = 255;
+    }
+  }
+  const tile0 = new Uint8Array(tileBytes).fill(0xde);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < tileW; x++) {
+      const dst = (y * tileW + x) * 4;
+      const src = (y * w + x) * 4;
+      tile0[dst] = expectedRgba[src];
+      tile0[dst + 1] = expectedRgba[src + 1];
+      tile0[dst + 2] = expectedRgba[src + 2];
+      tile0[dst + 3] = 0x55;
+    }
+  }
+  const tile1 = new Uint8Array(tileBytes).fill(0xde);
+  for (let y = 0; y < h; y++) {
+    const dst0 = y * tileW * 4;
+    const src = (y * w + 16) * 4;
+    tile1[dst0] = expectedRgba[src];
+    tile1[dst0 + 1] = expectedRgba[src + 1];
+    tile1[dst0 + 2] = expectedRgba[src + 2];
+    tile1[dst0 + 3] = 0x55;
+    for (let x = 1; x < tileW; x++) {
+      const dst = (y * tileW + x) * 4;
+      tile1[dst] = 0xaa;
+      tile1[dst + 1] = 0xbb;
+      tile1[dst + 2] = 0xcc;
+      tile1[dst + 3] = 0xdd;
+    }
+  }
+  const numEntries = 12;
+  const ifdStart = 8;
+  const bpsOffset = ifdStart + 2 + numEntries * 12 + 4;
+  const tileOffsetsOffset = bpsOffset + 8;
+  const tileCountsOffset = tileOffsetsOffset + 8;
+  const tile0Offset = tileCountsOffset + 8;
+  const tile1Offset = tile0Offset + tileBytes;
+  const buf = new ArrayBuffer(tile1Offset + tileBytes);
+  const bytes = new Uint8Array(buf);
+  const dv = new DataView(buf);
+  bytes[0] = 0x49;
+  bytes[1] = 0x49;
+  dv.setUint16(2, 42, true);
+  dv.setUint32(4, ifdStart, true);
+  dv.setUint16(ifdStart, numEntries, true);
+  let pos = ifdStart + 2;
+  const pushEntry = (tag: number, ty: number, count: number, val: number) => {
+    dv.setUint16(pos, tag, true);
+    dv.setUint16(pos + 2, ty, true);
+    dv.setUint32(pos + 4, count, true);
+    dv.setUint32(pos + 8, val, true);
+    pos += 12;
+  };
+  pushEntry(256, 4, 1, w);
+  pushEntry(257, 4, 1, h);
+  pushEntry(258, 3, 4, bpsOffset);
+  pushEntry(259, 3, 1, 1);
+  pushEntry(262, 3, 1, 2);
+  pushEntry(277, 3, 1, 4);
+  pushEntry(284, 3, 1, 1);
+  pushEntry(322, 4, 1, tileW);
+  pushEntry(323, 4, 1, tileH);
+  pushEntry(324, 4, 2, tileOffsetsOffset);
+  pushEntry(325, 4, 2, tileCountsOffset);
+  pushEntry(338, 3, 1, 0);
+  dv.setUint32(pos, 0, true);
+  for (let i = 0; i < 4; i++) dv.setUint16(bpsOffset + i * 2, 8, true);
+  dv.setUint32(tileOffsetsOffset, tile0Offset, true);
+  dv.setUint32(tileOffsetsOffset + 4, tile1Offset, true);
+  dv.setUint32(tileCountsOffset, tileBytes, true);
+  dv.setUint32(tileCountsOffset + 4, tileBytes, true);
+  bytes.set(tile0, tile0Offset);
+  bytes.set(tile1, tile1Offset);
+  return { tifBytes: bytes, expectedRgba };
+}
 
 Deno.test("verifiedWasm: rejects tampered or untrusted WASM bytes before instantiation", async () => {
   const validBytes = await readFile(join(process.cwd(), "public", "wasm", "compressz_core.wasm"));
@@ -179,6 +276,47 @@ Deno.test("verifiedWasm: handles both gzipped and HTTP-decompressed .wasm.gz str
       imports: createOfficeWasmImports,
     });
     assertEquals(expBad, null);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+Deno.test("verifiedWasm: versions fetch URLs with digest and retries mismatches with cache reload", async () => {
+  const validBytes = await readFile(join(process.cwd(), "public", "wasm", "compressz_core.wasm"));
+  const staleBytes = new Uint8Array(validBytes);
+  staleBytes[staleBytes.length - 1] ^= 0xff;
+  const expectedPrefix = WASM_SHA256["/wasm/compressz_core.wasm"].slice(0, 16);
+  const origFetch = globalThis.fetch;
+
+  try {
+    const seen: Array<{ url: string; cache: RequestCache | undefined }> = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      seen.push({ url, cache: init?.cache });
+      if (seen.length === 1) {
+        return new Response(staleBytes, { status: 200 });
+      }
+      return new Response(new Uint8Array(validBytes), { status: 200 });
+    }) as typeof fetch;
+
+    const exp = await fetchAndInstantiateTrusted("/wasm/compressz_core.wasm");
+    assert(exp !== null, "Expected revalidated fetch to instantiate valid WASM");
+    assertEquals(seen.length, 2);
+    assertEquals(seen[0].url, `/wasm/compressz_core.wasm?v=${expectedPrefix}`);
+    assertEquals(seen[0].cache, undefined);
+    assertEquals(seen[1].url, `/wasm/compressz_core.wasm?v=${expectedPrefix}`);
+    assertEquals(seen[1].cache, "reload");
+
+    // Repeated mismatch after cache reload must still fail closed.
+    const failSeen: Array<RequestCache | undefined> = [];
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      failSeen.push(init?.cache);
+      return new Response(staleBytes, { status: 200 });
+    }) as typeof fetch;
+    const failed = await fetchAndInstantiateTrusted("/wasm/compressz_core.wasm");
+    assertEquals(failed, null);
+    assertEquals(failSeen.length, 2);
+    assertEquals(failSeen[1], "reload");
   } finally {
     globalThis.fetch = origFetch;
   }
