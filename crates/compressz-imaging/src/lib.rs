@@ -184,5 +184,18 @@ mod tests {
         sauvola_binarize_slice(&mut doc, 20, 20, 4, 200);
         assert_eq!(doc[(8 * 20 + 9) * 4], 0);
         assert_eq!(doc[0], 255);
+
+        let mut black_block = vec![255_u8; 24 * 24 * 4];
+        for y in 4..20 {
+            for x in 4..20 {
+                let i = (y * 24 + x) * 4;
+                black_block[i] = 0;
+                black_block[i + 1] = 0;
+                black_block[i + 2] = 0;
+            }
+        }
+        sauvola_binarize_slice(&mut black_block, 24, 24, 3, 200);
+        assert_eq!(black_block[(12 * 24 + 12) * 4], 0);
+        assert_eq!(black_block[0], 255);
     }
 }

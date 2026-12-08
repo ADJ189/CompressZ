@@ -632,7 +632,7 @@ pub fn sauvola_binarize_slice(
             let i = (y * w + x) * 4;
             let lum =
                 0.299 * rgba[i] as f64 + 0.587 * rgba[i + 1] as f64 + 0.114 * rgba[i + 2] as f64;
-            let val = if lum < thresh { 0_u8 } else { 255_u8 };
+            let val = if lum <= thresh { 0_u8 } else { 255_u8 };
             rgba[i] = val;
             rgba[i + 1] = val;
             rgba[i + 2] = val;
