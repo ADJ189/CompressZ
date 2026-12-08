@@ -41,6 +41,7 @@
   // PDF Compare State
   let pdfPageNum = $state(1);
   let pdfMaxPages = $state(1);
+  let pdfCheckedPage = $state<number | null>(null);
   let pdfTextDiff = $state<PdfTextDiffLine[]>([]);
   let pdfAdded = $state(0);
   let pdfRemoved = $state(0);
@@ -100,6 +101,7 @@
     const file = files?.[0];
     if (!file) return;
     compareGen++;
+    pdfCheckedPage = null;
     if (file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf")) {
       compareKind = "pdf";
       pdfPageNum = 1;
@@ -138,48 +140,57 @@
         let res = await comparePdfPagePair(bytesA, bytesB, snapPage, snapGain);
         if (myGen !== compareGen) return;
         const maxPages = Math.max(1, res.pageCountA, res.pageCountB);
-        pdfMaxPages = maxPages;
+        let checkedPage = snapPage;
         if (snapPage > maxPages) {
-          pdfPageNum = maxPages;
+          checkedPage = maxPages;
           res = await comparePdfPagePair(bytesA, bytesB, maxPages, snapGain);
           if (myGen !== compareGen) return;
         }
+
+        const [rA, rB, rD] = await Promise.allSettled([
+          res.report.leftRgba && res.report.width > 0 && res.report.height > 0
+            ? rgbaToUrl(res.report.leftRgba, res.report.width, res.report.height)
+            : Promise.resolve(null),
+          res.report.rightRgba && res.report.width > 0 && res.report.height > 0
+            ? rgbaToUrl(res.report.rightRgba, res.report.width, res.report.height)
+            : Promise.resolve(null),
+          res.report.diffRgba && res.report.width > 0 && res.report.height > 0
+            ? rgbaToUrl(res.report.diffRgba, res.report.width, res.report.height)
+            : Promise.resolve(null),
+        ]);
+        const nextA = rA.status === "fulfilled" ? rA.value : null;
+        const nextB = rB.status === "fulfilled" ? rB.value : null;
+        const nextD = rD.status === "fulfilled" ? rD.value : null;
+        if (rA.status === "rejected" || rB.status === "rejected" || rD.status === "rejected") {
+          revoke(nextA);
+          revoke(nextB);
+          revoke(nextD);
+          const rejected = [rA, rB, rD].find(
+            (r): r is PromiseRejectedResult => r.status === "rejected",
+          )!;
+          throw rejected.reason;
+        }
+        if (myGen !== compareGen) {
+          revoke(nextA);
+          revoke(nextB);
+          revoke(nextD);
+          return;
+        }
+
+        pdfMaxPages = maxPages;
+        if (snapPage > maxPages) {
+          pdfPageNum = maxPages;
+        }
+        pdfCheckedPage = checkedPage;
         metrics = res.report.metrics;
         pdfTextDiff = res.report.textDiff;
         pdfAdded = res.report.addedLines;
         pdfRemoved = res.report.removedLines;
         pdfUnchanged = res.report.unchangedLines;
-
-        const nextA =
-          res.report.leftRgba && res.report.width > 0 && res.report.height > 0
-            ? await rgbaToUrl(res.report.leftRgba, res.report.width, res.report.height)
-            : null;
-        if (myGen !== compareGen) {
-          revoke(nextA);
-          return;
-        }
         revoke(urlA);
         urlA = nextA;
-
-        const nextB =
-          res.report.rightRgba && res.report.width > 0 && res.report.height > 0
-            ? await rgbaToUrl(res.report.rightRgba, res.report.width, res.report.height)
-            : null;
-        if (myGen !== compareGen) {
-          revoke(nextB);
-          return;
-        }
         revoke(urlB);
         urlB = nextB;
-
-        const nextD =
-          res.report.diffRgba && res.report.width > 0 && res.report.height > 0
-            ? await rgbaToUrl(res.report.diffRgba, res.report.width, res.report.height)
-            : null;
-        if (myGen !== compareGen) {
-          revoke(nextD);
-          return;
-        }
         revoke(diffUrl);
         diffUrl = nextD;
         return;
@@ -264,7 +275,7 @@
         role="tab"
         aria-selected={compareKind === "image"}
         class="cz-segmented-item {compareKind === 'image' ? 'is-active' : ''}"
-        onclick={() => { compareGen++; compareKind = "image"; fileA = null; fileB = null; revoke(urlA); revoke(urlB); revoke(diffUrl); urlA = null; urlB = null; diffUrl = null; metrics = null; pdfTextDiff = []; }}
+        onclick={() => { compareGen++; compareKind = "image"; fileA = null; fileB = null; revoke(urlA); revoke(urlB); revoke(diffUrl); urlA = null; urlB = null; diffUrl = null; metrics = null; pdfCheckedPage = null; pdfTextDiff = []; }}
       >
         Image Compare (SSIM / Pixel)
       </button>
@@ -273,7 +284,7 @@
         role="tab"
         aria-selected={compareKind === "pdf"}
         class="cz-segmented-item {compareKind === 'pdf' ? 'is-active' : ''}"
-        onclick={() => { compareGen++; compareKind = "pdf"; fileA = null; fileB = null; revoke(urlA); revoke(urlB); revoke(diffUrl); urlA = null; urlB = null; diffUrl = null; metrics = null; pdfPageNum = 1; pdfMaxPages = 1; pdfTextDiff = []; }}
+        onclick={() => { compareGen++; compareKind = "pdf"; fileA = null; fileB = null; revoke(urlA); revoke(urlB); revoke(diffUrl); urlA = null; urlB = null; diffUrl = null; metrics = null; pdfPageNum = 1; pdfMaxPages = 1; pdfCheckedPage = null; pdfTextDiff = []; }}
       >
         PDF Compare (Visual + Text Diff)
       </button>
@@ -397,13 +408,17 @@
         <div class="cz-pro-side">
           {#if urlA}
             <img src={urlA} alt="Reference A" />
+          {:else if compareKind === "pdf" && pdfCheckedPage !== null}
+            <div class="cz-missing-page">Page {pdfCheckedPage} is absent in Reference A</div>
           {:else}
-            <div class="cz-missing-page">Page {pdfPageNum} is absent in Reference A</div>
+            <div class="cz-missing-page">Select Reference {compareKind === "pdf" ? "PDF" : "Image"} A to compare</div>
           {/if}
           {#if urlB}
             <img src={urlB} alt="Candidate B" />
+          {:else if compareKind === "pdf" && pdfCheckedPage !== null}
+            <div class="cz-missing-page">Page {pdfCheckedPage} is absent in Candidate B</div>
           {:else}
-            <div class="cz-missing-page">Page {pdfPageNum} is absent in Candidate B</div>
+            <div class="cz-missing-page">Select Candidate {compareKind === "pdf" ? "PDF" : "Image"} B to compare</div>
           {/if}
         </div>
       </div>

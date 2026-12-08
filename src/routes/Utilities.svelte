@@ -150,10 +150,46 @@
   let diffReport = $state<DataDiffReport>({ lines: [], added: 0, removed: 0, unchanged: 0 });
   let dataDropGen = 0;
 
+  function hasUnsafeJsonInteger(src: string): boolean {
+    let inString = false;
+    for (let i = 0; i < src.length; i++) {
+      const ch = src[i];
+      if (inString) {
+        if (ch === "\\") {
+          i++;
+        } else if (ch === '"') {
+          inString = false;
+        }
+        continue;
+      }
+      if (ch === '"') {
+        inString = true;
+        continue;
+      }
+      if (ch === "-" || (ch >= "0" && ch <= "9")) {
+        const start = i;
+        if (ch === "-") i++;
+        while (i < src.length && src[i] >= "0" && src[i] <= "9") i++;
+        const next = src[i];
+        if (next === "." || next === "e" || next === "E") {
+          while (i < src.length && /[0-9eE+.-]/.test(src[i])) i++;
+          i--;
+          continue;
+        }
+        const token = src.slice(start, i);
+        i--;
+        if (/^-?\d+$/.test(token) && !Number.isSafeInteger(Number(token))) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
   async function runStructuredDiff() {
     let a = diffTextA;
     let b = diffTextB;
-    if (diffNormalizeJson) {
+    if (diffNormalizeJson && !hasUnsafeJsonInteger(a) && !hasUnsafeJsonInteger(b)) {
       const ra = formatAndConvertStructuredData(a, {
         inputFormat: "json",
         outputFormat: "json",
@@ -181,9 +217,15 @@
     const f = files[0];
     if (!f) return;
     const myGen = ++dataDropGen;
-    const text = await f.text();
-    if (myGen === dataDropGen) {
-      dataInput = text;
+    try {
+      const text = await f.text();
+      if (myGen === dataDropGen) {
+        dataInput = text;
+      }
+    } catch (err) {
+      if (myGen === dataDropGen) {
+        toast(err instanceof Error ? err.message : "Failed to read dropped file", "error");
+      }
     }
   }
 </script>
@@ -443,7 +485,15 @@
         </div>
 
         <div class="cz-data-split">
-          <textarea class="cz-textarea cz-mono" rows="10" bind:value={dataInput} aria-label="Structured data input"></textarea>
+          <textarea
+            class="cz-textarea cz-mono"
+            rows="10"
+            bind:value={dataInput}
+            oninput={() => {
+              dataDropGen++;
+            }}
+            aria-label="Structured data input"
+          ></textarea>
           <textarea
             class="cz-textarea cz-mono"
             rows="10"

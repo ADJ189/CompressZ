@@ -267,6 +267,29 @@
   let splitCutAfterPages = $state<Set<number>>(new Set());
   let repairMode = $state<"pdf" | "mp4">("pdf");
   let lastOutput = $state<{ bytes: Uint8Array; filename: string; label: string } | null>(null);
+  let isReviewingOutput = $state<boolean>(false);
+
+  const reviewerMode = $derived(
+    isReviewingOutput
+      ? ("review" as const)
+      : activeTool === "split" ||
+          activeTool === "page-numbers" ||
+          activeTool === "nup" ||
+          activeTool === "watermark" ||
+          activeTool === "forms" ||
+          activeTool === "redact"
+        ? activeTool
+        : ("review" as const),
+  );
+
+  let pageNumTargetPages = $derived.by((): number[] => {
+    if (!totalPages) return [];
+    try {
+      return parseTargetPages(pageNumRange, totalPages);
+    } catch {
+      return [];
+    }
+  });
 
   let syncedSplitCuts = $derived.by((): Set<number> => {
     if (!totalPages || totalPages < 2) return new Set();
@@ -274,7 +297,7 @@
       return new Set(Array.from({ length: totalPages - 1 }, (_, i) => i + 1));
     }
     if (splitMode === "chunk") {
-      const size = Math.max(1, Math.round(splitChunkSize || 1));
+      const size = Math.max(1, Math.floor(Number.isFinite(splitChunkSize) ? splitChunkSize : 1));
       const cuts = new Set<number>();
       for (let p = size; p < totalPages; p += size) cuts.add(p);
       return cuts;
@@ -306,7 +329,7 @@
       return Array.from({ length: totalPages }, (_, i) => `Part ${i + 1}`);
     }
     if (splitMode === "chunk") {
-      const size = Math.max(1, Math.round(splitChunkSize || 1));
+      const size = Math.max(1, Math.floor(Number.isFinite(splitChunkSize) ? splitChunkSize : 1));
       return Array.from({ length: totalPages }, (_, i) => `Part ${Math.floor(i / size) + 1}`);
     }
     try {
@@ -354,7 +377,7 @@
       type: "application/pdf",
     });
     lastOutput = null;
-    await loadFile(f);
+    await loadFile(f, { reviewOutput: true });
     toast(`Loaded "${f.name}" into review stage`, "info");
   }
 
@@ -372,6 +395,9 @@
       stagedUniversalFile.set({ file, targetRoute: "tools/compare", actionId: "compare-pdf" });
       navigate("tools/compare");
       return;
+    }
+    if (next === "security") {
+      securityMode = "protect";
     }
     activeTool = next;
     lastOutput = null;
@@ -712,8 +738,9 @@
     };
   }
 
-  async function loadFile(file: File) {
+  async function loadFile(file: File, options?: { reviewOutput?: boolean }) {
     const mySeq = ++loadSeq;
+    isReviewingOutput = Boolean(options?.reviewOutput);
     await releaseThumbDoc();
     if (mySeq !== loadSeq) return;
     selectedFile = file;
@@ -1273,6 +1300,7 @@
   function applyRouteSubpath(path: string) {
     const match = subToolFromPath(path);
     if (!match) return;
+    isReviewingOutput = false;
     activeTool = match.tool;
     if (match.nup) nupPagesPerSheet = match.nup;
   }
@@ -1349,6 +1377,7 @@
       } else if (id === "markdown") {
         navigate("convert/pdf-markdown");
       } else {
+        isReviewingOutput = false;
         activeTool = id as SubTool;
       }
     }}
@@ -1452,6 +1481,7 @@
               onclick={() => {
                 loadSeq++;
                 void releaseThumbDoc();
+                isReviewingOutput = false;
                 selectedFile = null;
                 suiteWarnings = [];
                 lastOutput = null;
@@ -1520,11 +1550,11 @@
         {/if}
 
         <!-- Stirling-style Live Visual Document Reviewer for visual editing suites -->
-        {#if pdfBytes && totalPages > 0 && (activeTool === "split" || activeTool === "page-numbers" || activeTool === "nup" || activeTool === "watermark" || activeTool === "forms" || activeTool === "redact")}
+        {#if pdfBytes && totalPages > 0 && (isReviewingOutput || activeTool === "split" || activeTool === "page-numbers" || activeTool === "nup" || activeTool === "watermark" || activeTool === "forms" || activeTool === "redact")}
           <PdfDocumentReviewer
             {pdfBytes}
             {totalPages}
-            mode={activeTool}
+            mode={reviewerMode}
             thumbnails={pageThumbnails}
             splitCutAfterPages={syncedSplitCuts}
             splitPartLabels={syncedSplitPartLabels}
@@ -1541,6 +1571,7 @@
               format: pageNumFormat,
               customPattern: pageNumCustomPattern,
               startNumber: pageNumStart,
+              targetPages: pageNumTargetPages,
               batesPrefix,
               batesDigits,
               batesSuffix,
@@ -1558,7 +1589,23 @@
 
         <!-- Tool Workspace -->
         <div class="cz-tool-workspace-panel">
-          {#if activeTool === "studio"}
+          {#if isReviewingOutput}
+            <div class="cz-panel-section">
+              <div class="cz-section-header">
+                <h3>Read-Only Output Review</h3>
+                <p>Inspecting generated PDF output without pending edit overlays.</p>
+              </div>
+              <div class="cz-action-footer">
+                <button
+                  type="button"
+                  class="cz-btn cz-btn-secondary"
+                  onclick={() => (isReviewingOutput = false)}
+                >
+                  Edit Loaded Document
+                </button>
+              </div>
+            </div>
+          {:else if activeTool === "studio"}
             {#if pdfBytes}
               {#key selectedFile ? `${selectedFile.name}-${selectedFile.size}-${selectedFile.lastModified}` : "studio-editor"}
                 <PdfCanvasEditor
@@ -2577,7 +2624,10 @@
                     id="pdf-enc-standard"
                     class="cz-select cz-select-sm"
                     bind:value={encryptionStandard}
-                    onchange={saveProfile}
+                    onchange={(e) => {
+                      encryptionStandard = e.currentTarget.value as PdfEncryptionStandard;
+                      saveProfile();
+                    }}
                   >
                     <option value="aes-256-r6">PDF 2.0 (ISO 32000-2, V=5, R=6) — AES-256</option>
                   </select>
@@ -2599,11 +2649,25 @@
 
                 <div class="cz-permissions-box">
                   <label>
-                    <input type="checkbox" bind:checked={allowPrinting} onchange={saveProfile} />
+                    <input
+                      type="checkbox"
+                      bind:checked={allowPrinting}
+                      onchange={(e) => {
+                        allowPrinting = e.currentTarget.checked;
+                        saveProfile();
+                      }}
+                    />
                     <span>Allow Printing</span>
                   </label>
                   <label>
-                    <input type="checkbox" bind:checked={allowCopying} onchange={saveProfile} />
+                    <input
+                      type="checkbox"
+                      bind:checked={allowCopying}
+                      onchange={(e) => {
+                        allowCopying = e.currentTarget.checked;
+                        saveProfile();
+                      }}
+                    />
                     <span>Allow Text & Graphics Copying</span>
                   </label>
                 </div>
@@ -2669,7 +2733,10 @@
                       id="pdf-redact-render-dpi"
                       class="cz-select cz-select-sm"
                       bind:value={renderDpi}
-                      onchange={saveProfile}
+                      onchange={(e) => {
+                        renderDpi = Number(e.currentTarget.value);
+                        saveProfile();
+                      }}
                     >
                       <option value={150}>150 DPI (Fast)</option>
                       <option value={300}>300 DPI (Standard Archival)</option>

@@ -232,27 +232,35 @@
   }
 
   async function applyInteractiveCrop() {
-    const sourceBase = baseRgba ?? workingRgba;
-    if (!sourceBase || !srcWidth || !srcHeight) return;
+    const source = workingRgba ?? baseRgba;
+    if (!source || !srcWidth || !srcHeight) return;
     const x = Math.max(0, Math.min(srcWidth - 1, Math.round((cropX / 100) * srcWidth)));
     const y = Math.max(0, Math.min(srcHeight - 1, Math.round((cropY / 100) * srcHeight)));
-    const cw = Math.max(1, Math.min(srcWidth - x, Math.round((cropW / 100) * srcWidth)));
-    const ch = Math.max(1, Math.min(srcHeight - y, Math.round((cropH / 100) * srcHeight)));
-    const cropped = cropRgba(sourceBase, srcWidth, x, y, cw, ch);
+    const right = Math.max(
+      x + 1,
+      Math.min(srcWidth, Math.round(((cropX + cropW) / 100) * srcWidth)),
+    );
+    const bottom = Math.max(
+      y + 1,
+      Math.min(srcHeight, Math.round(((cropY + cropH) / 100) * srcHeight)),
+    );
+    const cw = right - x;
+    const ch = bottom - y;
+    const cropped = cropRgba(source, srcWidth, x, y, cw, ch);
     srcWidth = cw;
     srcHeight = ch;
     baseRgba = new Uint8ClampedArray(cropped);
     workingRgba = new Uint8ClampedArray(cropped);
+    // Displayed effects (filters, LUT, tone curve, Sauvola, dither, warp, mask, watermark, shader)
+    // are now baked into the cropped pixels; reset the live effect stack so rerenders don't reapply them.
+    activeFilters = [];
+    lutInfo = null;
+    curveMidLift = 0.5;
     cropX = 0;
     cropY = 0;
     cropW = 100;
     cropH = 100;
-    const hasEffects = activeFilters.length > 0 || Boolean(lutInfo) || Math.abs(curveMidLift - 0.5) > 0.01;
-    if (hasEffects) {
-      await runFilterAndShaderRender();
-    } else {
-      await renderBufferToPreview(workingRgba, srcWidth, srcHeight);
-    }
+    await renderBufferToPreview(workingRgba, srcWidth, srcHeight);
     toast(`Cropped image to ${cw}×${ch}`, "success");
   }
 
