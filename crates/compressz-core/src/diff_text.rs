@@ -34,9 +34,11 @@ fn compute_lcs_dp(a: &[&[u8]], b: &[&[u8]], prefix: usize, suffix: usize, ops: &
         return;
     }
 
-    // Bounded classic DP over trimmed middle slice (safe memory footprint up to 2500x2500 trimmed lines;
-    // above that, emit coarse block alignment fallback without OOM).
-    if n.saturating_mul(m) > 6_250_000 {
+    // Bounded classic DP over trimmed middle slice. Shared `DIFF_LCS_MAX_CELLS = 2_500_000`
+    // cap matches the TypeScript fallback in `structuredData.ts` (~10 MB for a u32/Uint32Array
+    // DP table, vs ~25 MB at 6,250,000 cells) so both backends emit identical diff operations.
+    const DIFF_LCS_MAX_CELLS: usize = 2_500_000;
+    if n.saturating_mul(m) > DIFF_LCS_MAX_CELLS {
         for i in 0..n {
             ops.push(DiffOp {
                 op: 1,

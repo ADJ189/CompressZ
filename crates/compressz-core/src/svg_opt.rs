@@ -332,11 +332,10 @@ fn is_text_preserving_tag(raw_tag: &str) -> Option<(bool, bool)> {
     Some((!is_close, is_close))
 }
 
-fn compact_non_cdata_segment(segment: &str) -> String {
+fn compact_non_cdata_segment(segment: &str, text_depth: &mut usize) -> String {
     let bytes = segment.as_bytes();
     let mut out = String::with_capacity(segment.len());
     let mut i = 0_usize;
-    let mut text_depth = 0_usize;
     while i < bytes.len() {
         if bytes[i] == b'<' {
             // Strip HTML/XML comments outside CDATA.
@@ -371,9 +370,9 @@ fn compact_non_cdata_segment(segment: &str) -> String {
             let raw_tag = &segment[i..=end];
             if let Some((is_open, _is_close)) = is_text_preserving_tag(raw_tag) {
                 if is_open {
-                    text_depth += 1;
+                    *text_depth += 1;
                 } else {
-                    text_depth = text_depth.saturating_sub(1);
+                    *text_depth = text_depth.saturating_sub(1);
                 }
             }
             if raw_tag.starts_with("</") || raw_tag.starts_with("<!") || raw_tag.starts_with("<?") {
@@ -390,7 +389,7 @@ fn compact_non_cdata_segment(segment: &str) -> String {
             i += 1;
         }
         let slice_str = &segment[text_start..i];
-        if text_depth > 0 || !slice_str.chars().all(|c| c.is_whitespace()) {
+        if *text_depth > 0 || !slice_str.chars().all(|c| c.is_whitespace()) {
             out.push_str(slice_str);
         }
     }
@@ -402,11 +401,15 @@ fn compact_non_cdata_segment(segment: &str) -> String {
 pub fn compact_sanitized_svg(svg: &str) -> String {
     let mut out = String::with_capacity(svg.len());
     let mut pos = 0_usize;
+    let mut text_depth = 0_usize;
     while pos < svg.len() {
         if let Some(rel) = svg[pos..].find("<![CDATA[") {
             let cdata_start = pos + rel;
             if cdata_start > pos {
-                out.push_str(&compact_non_cdata_segment(&svg[pos..cdata_start]));
+                out.push_str(&compact_non_cdata_segment(
+                    &svg[pos..cdata_start],
+                    &mut text_depth,
+                ));
             }
             if let Some(end_rel) = svg[cdata_start + 9..].find("]]>") {
                 let end = cdata_start + 9 + end_rel + 3;
@@ -417,7 +420,7 @@ pub fn compact_sanitized_svg(svg: &str) -> String {
                 break;
             }
         } else {
-            out.push_str(&compact_non_cdata_segment(&svg[pos..]));
+            out.push_str(&compact_non_cdata_segment(&svg[pos..], &mut text_depth));
             break;
         }
     }
