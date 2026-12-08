@@ -33,7 +33,15 @@ case "$cmd" in
           ;;
       esac
     elif [[ "${EVENT_NAME:-}" = "push" || "${EVENT_NAME:-}" = "pull_request" ]]; then
-      ALL_MSGS=$(printf '%s\n%s\n%s\n%s' "${HEAD_MSG:-}" "${COMMITS_JSON:-}" "${PR_TITLE:-}" "${PR_LABELS:-}" | tr '[:upper:]' '[:lower:]')
+      LABEL_TOKENS=""
+      for lbl in $(printf '%s' "${PR_LABELS:-}" | tr '[:upper:],' '[:lower:] ' | tr -d '[]"'); do
+        case "$lbl" in
+          safari|run-safari|safari-desktop|safari-mobile|safari-tablet|safari-quick|safari-media|safari-latest|safari-intel)
+            LABEL_TOKENS="$LABEL_TOKENS [$lbl]"
+            ;;
+        esac
+      done
+      ALL_MSGS=$(printf '%s\n%s\n%s\n%s\n%s' "${HEAD_MSG:-}" "${COMMITS_JSON:-}" "${PR_TITLE:-}" "${PR_LABELS:-}" "$LABEL_TOKENS" | tr '[:upper:]' '[:lower:]')
       [[ "$ALL_MSGS" == *"[safari-quick]"* ]] && SUITE="quick"
       [[ "$ALL_MSGS" == *"[safari-media]"* ]] && MEDIA="1"
 
