@@ -24,7 +24,8 @@
     type BrowserProfileSetting,
   } from "../lib/browserProfile";
   import { detectPlatform } from "../lib/platform";
-  import { syncEngineSettingsToStores } from "../store";
+  import { syncEngineSettingsToStores, type EngineSyncScope } from "../store";
+  import { ffHasMT, resetFFmpegWorkerIfIdle } from "../lib/ffmpeg";
   import {
     getThemePreference,
     setThemePreference,
@@ -190,7 +191,8 @@
     }
   });
 
-  function saveChanges(patch: Partial<Settings>) {
+  function saveChanges(patch: Partial<Settings>, engineSyncScope?: EngineSyncScope | false) {
+    const prevThreads = settings.resourceLimits.ffmpegThreads;
     updateSettings((s) => {
       if (patch.resourceMode !== undefined) s.resourceMode = patch.resourceMode;
       if (patch.browserProfile !== undefined) s.browserProfile = patch.browserProfile;
@@ -219,10 +221,21 @@
           audio: { ...s.engines.audio, ...(patch.engines.audio ?? {}) },
           ocr: { ...s.engines.ocr, ...(patch.engines.ocr ?? {}) },
         };
-        syncEngineSettingsToStores();
+        if (engineSyncScope !== false) {
+          syncEngineSettingsToStores(engineSyncScope);
+        }
       }
     });
     settings = getSettings();
+    const hadMT = ffHasMT();
+    const nextThreads = settings.resourceLimits.ffmpegThreads;
+    if (patch.resourceLimits?.ffmpegThreads !== undefined && nextThreads !== prevThreads) {
+      const resetNow = resetFFmpegWorkerIfIdle();
+      if (!resetNow && hadMT && nextThreads === "single") {
+        toast("Single-thread FFmpeg will apply on the next media job", "info");
+        return;
+      }
+    }
     toast("Settings updated", "success");
   }
 
@@ -251,7 +264,22 @@
         throw new Error("Invalid JSON");
       }
       const normalized = mergeSettings(getSettings(), parsed);
-      saveChanges(normalized);
+      const parsedObj = parsed as Record<string, unknown>;
+      const rawEngines =
+        parsedObj.engines &&
+        typeof parsedObj.engines === "object" &&
+        !Array.isArray(parsedObj.engines)
+          ? (parsedObj.engines as Record<string, unknown>)
+          : null;
+      const syncScope: EngineSyncScope | false = rawEngines
+        ? {
+            images: "images" in rawEngines,
+            audio: "audio" in rawEngines,
+            video: "video" in rawEngines,
+            pdf: "pdf" in rawEngines,
+          }
+        : false;
+      saveChanges(normalized, syncScope);
       toast("Imported settings JSON", "success");
     } catch {
       toast("Could not parse settings JSON file", "error");
