@@ -6,6 +6,12 @@
   import { previewBatchRename, type RenameCaseTransform } from "../lib/batchRename";
   import { computeHashes, compareHash, HASH_ALGO_LABELS, type HashAlgoId } from "../lib/hashTools";
   import { bytesToDataUri, decodeBase64Payload } from "../lib/base64Tools";
+  import {
+    diffStructuredText,
+    formatAndConvertStructuredData,
+    type DataDiffReport,
+    type DataFormat,
+  } from "../lib/structuredData";
   import { downloadBatch } from "../lib/batchDownload";
   import { extensionForMime, formatBytes } from "../lib/types";
   import { navigate } from "../router";
@@ -19,13 +25,13 @@
     { id: "tools/utilities", name: "Batch & Hash Tools", icon: "tools", desc: "Rename, Hashes, Base64" },
   ];
 
-  type UtilityTab = "rename" | "hash" | "base64";
+  type UtilityTab = "rename" | "hash" | "base64" | "data";
   let activeTab = $state<UtilityTab>("rename");
 
   function syncTabFromUrl() {
     if (typeof location === "undefined") return;
     const t = new URLSearchParams(location.search).get("tab");
-    if (t === "hash" || t === "base64" || t === "rename") {
+    if (t === "hash" || t === "base64" || t === "rename" || t === "data") {
       activeTab = t;
     }
   }
@@ -120,12 +126,114 @@
     const blob = new Blob([decodedBytes as BlobPart], { type: decodedMime || "application/octet-stream" });
     void downloadBatch([{ name: `decoded.${ext}`, blob }], `decoded.${ext}`);
   }
+
+  // ── Structured Data Formatter & Line Diff ──────────────────────────
+  let dataMode = $state<"format" | "diff">("format");
+  let dataInput = $state('{\n  "project": "CompressZ",\n  "offline": true,\n  "engines": ["Rust WASM", "WebCodecs", "FFmpeg.wasm"]\n}');
+  let dataInFormat = $state<DataFormat | "auto">("auto");
+  let dataOutFormat = $state<DataFormat>("json");
+  let dataMinify = $state(false);
+  let dataSortKeys = $state(false);
+
+  const formattedDataResult = $derived(
+    formatAndConvertStructuredData(dataInput, {
+      inputFormat: dataInFormat,
+      outputFormat: dataOutFormat,
+      minify: dataMinify,
+      sortKeys: dataSortKeys,
+    }),
+  );
+
+  let diffTextA = $state('{\n  "version": "1.0",\n  "compression": "webp",\n  "quality": 82\n}');
+  let diffTextB = $state('{\n  "version": "2.0",\n  "compression": "avif",\n  "quality": 82,\n  "lossless": false\n}');
+  let diffNormalizeJson = $state(true);
+  let diffReport = $state<DataDiffReport>({ lines: [], added: 0, removed: 0, unchanged: 0 });
+  let dataDropGen = 0;
+
+  function hasUnsafeJsonInteger(src: string): boolean {
+    let inString = false;
+    for (let i = 0; i < src.length; i++) {
+      const ch = src[i];
+      if (inString) {
+        if (ch === "\\") {
+          i++;
+        } else if (ch === '"') {
+          inString = false;
+        }
+        continue;
+      }
+      if (ch === '"') {
+        inString = true;
+        continue;
+      }
+      if (ch === "-" || (ch >= "0" && ch <= "9")) {
+        const start = i;
+        if (ch === "-") i++;
+        while (i < src.length && src[i] >= "0" && src[i] <= "9") i++;
+        const next = src[i];
+        if (next === "." || next === "e" || next === "E") {
+          while (i < src.length && /[0-9eE+.-]/.test(src[i])) i++;
+          i--;
+          continue;
+        }
+        const token = src.slice(start, i);
+        i--;
+        if (/^-?\d+$/.test(token) && !Number.isSafeInteger(Number(token))) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  async function runStructuredDiff() {
+    let a = diffTextA;
+    let b = diffTextB;
+    if (diffNormalizeJson && !hasUnsafeJsonInteger(a) && !hasUnsafeJsonInteger(b)) {
+      const ra = formatAndConvertStructuredData(a, {
+        inputFormat: "json",
+        outputFormat: "json",
+        sortKeys: true,
+      });
+      const rb = formatAndConvertStructuredData(b, {
+        inputFormat: "json",
+        outputFormat: "json",
+        sortKeys: true,
+      });
+      if (ra.valid) a = ra.output;
+      if (rb.valid) b = rb.output;
+    }
+    diffReport = await diffStructuredText(a, b);
+  }
+
+  $effect(() => {
+    void diffTextA;
+    void diffTextB;
+    void diffNormalizeJson;
+    void runStructuredDiff();
+  });
+
+  async function handleDataFileDrop(files: File[]) {
+    const f = files[0];
+    if (!f) return;
+    const myGen = ++dataDropGen;
+    try {
+      const text = await f.text();
+      if (myGen === dataDropGen) {
+        dataInput = text;
+      }
+    } catch (err) {
+      if (myGen === dataDropGen) {
+        toast(err instanceof Error ? err.message : "Failed to read dropped file", "error");
+      }
+    }
+  }
 </script>
 
 <div class="cz-page">
   <HubHeader
-    title="Batch, Hash & Base64 Utilities"
-    description="Pattern-based batch file renamer, multi-algorithm checksum calculator & verifier, and Base64 / Data URI encoder-decoder."
+    title="Batch, Hash, Data & Diff Utilities"
+    description="Pattern-based batch file renamer, BLAKE3/SHA-256 checksum verifier, Base64 codec, and JSON/CSV/YAML/XML formatter + diff."
     icon="tools"
     tools={TOOLS}
     activeToolId="tools/utilities"
@@ -160,6 +268,15 @@
         onclick={() => (activeTab = "base64")}
       >
         Base64 / Data URI
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={activeTab === "data"}
+        class="cz-segmented-item {activeTab === 'data' ? 'is-active' : ''}"
+        onclick={() => (activeTab = "data")}
+      >
+        Data Format & Diff
       </button>
     </div>
   </div>
@@ -274,7 +391,7 @@
         </table>
       {/if}
     </div>
-  {:else}
+  {:else if activeTab === "base64"}
     <div class="cz-card cz-util-card">
       <FileDropzone
         accept="*/*"
@@ -313,6 +430,135 @@
           </button>
         {/if}
       </div>
+    </div>
+  {:else if activeTab === "data"}
+    <div class="cz-card cz-util-card">
+      <div class="cz-util-row" style="justify-content:space-between;">
+        <div class="cz-segmented-track" role="tablist" aria-label="Structured data mode">
+          <button type="button" role="tab" aria-selected={dataMode === "format"} class="cz-segmented-item {dataMode === 'format' ? 'is-active' : ''}" onclick={() => (dataMode = "format")}>
+            Format & Convert
+          </button>
+          <button type="button" role="tab" aria-selected={dataMode === "diff"} class="cz-segmented-item {dataMode === 'diff' ? 'is-active' : ''}" onclick={() => (dataMode = "diff")}>
+            Line & JSON Diff (Rust WASM)
+          </button>
+        </div>
+      </div>
+
+      {#if dataMode === "format"}
+        <FileDropzone
+          accept=".json,.csv,.yaml,.yml,.xml,application/json,text/csv,text/xml"
+          icon="🧾"
+          title="Drop JSON, CSV, YAML, or XML file (or paste below)"
+          subtitle="Validates, prettifies, minifies & cross-converts offline"
+          multiple={false}
+          hasFiles={false}
+          onFiles={handleDataFileDrop}
+        />
+        <div class="cz-util-row">
+          <label class="cz-util-field-sm">
+            <span>Input</span>
+            <select class="cz-select-pill" bind:value={dataInFormat}>
+              <option value="auto">Auto-detect ({formattedDataResult.detectedFormat.toUpperCase()})</option>
+              <option value="json">JSON</option>
+              <option value="csv">CSV</option>
+              <option value="yaml">YAML</option>
+              <option value="xml">XML</option>
+            </select>
+          </label>
+          <label class="cz-util-field-sm">
+            <span>Convert To</span>
+            <select class="cz-select-pill" bind:value={dataOutFormat}>
+              <option value="json">JSON</option>
+              <option value="csv">CSV</option>
+              <option value="yaml">YAML</option>
+              <option value="xml">XML</option>
+            </select>
+          </label>
+          <label class="cz-check-inline">
+            <input type="checkbox" bind:checked={dataMinify} />
+            <span>Minify</span>
+          </label>
+          <label class="cz-check-inline">
+            <input type="checkbox" bind:checked={dataSortKeys} />
+            <span>Sort Keys</span>
+          </label>
+        </div>
+
+        <div class="cz-data-split">
+          <textarea
+            class="cz-textarea cz-mono"
+            rows="10"
+            bind:value={dataInput}
+            oninput={() => {
+              dataDropGen++;
+            }}
+            aria-label="Structured data input"
+          ></textarea>
+          <textarea
+            class="cz-textarea cz-mono"
+            rows="10"
+            readonly
+            value={formattedDataResult.valid ? formattedDataResult.output : `Error: ${formattedDataResult.error}`}
+            aria-label="Formatted structured data output"
+          ></textarea>
+        </div>
+
+        <div class="cz-util-row">
+          <button
+            type="button"
+            class="cz-btn cz-btn-primary cz-btn-sm cz-btn-pill"
+            disabled={!formattedDataResult.valid}
+            onclick={async () => {
+              try {
+                if (!navigator.clipboard || typeof navigator.clipboard.writeText !== "function") {
+                  toast("Clipboard API unavailable", "error");
+                  return;
+                }
+                await navigator.clipboard.writeText(formattedDataResult.output);
+                toast("Copied formatted output", "success");
+              } catch {
+                toast("Failed to copy to clipboard", "error");
+              }
+            }}
+          >
+            Copy Output
+          </button>
+          <button
+            type="button"
+            class="cz-btn cz-btn-secondary cz-btn-sm cz-btn-pill"
+            disabled={!formattedDataResult.valid}
+            onclick={() => {
+              const ext = dataOutFormat;
+              const blob = new Blob([formattedDataResult.output], { type: "text/plain;charset=utf-8" });
+              void downloadBatch([{ name: `formatted.${ext}`, blob }], `formatted.${ext}`);
+            }}
+          >
+            Download .{dataOutFormat}
+          </button>
+        </div>
+      {:else}
+        <label class="cz-check-inline">
+          <input type="checkbox" bind:checked={diffNormalizeJson} />
+          <span>Pretty-sort JSON inputs before diffing</span>
+        </label>
+        <div class="cz-data-split">
+          <textarea class="cz-textarea cz-mono" rows="7" bind:value={diffTextA} aria-label="Original text or JSON"></textarea>
+          <textarea class="cz-textarea cz-mono" rows="7" bind:value={diffTextB} aria-label="Modified text or JSON"></textarea>
+        </div>
+        <div class="cz-util-row">
+          <strong style="font-size:0.8rem;">+{diffReport.added} added · -{diffReport.removed} removed · {diffReport.unchanged} unchanged</strong>
+        </div>
+        <div class="cz-data-diff-box">
+          {#each diffReport.lines as l}
+            <div class="cz-data-diff-line is-{l.kind}">
+              <span class="cz-diff-ln">{l.aLineNum ?? ""}</span>
+              <span class="cz-diff-ln">{l.bLineNum ?? ""}</span>
+              <span class="cz-diff-mark">{l.kind === "add" ? "+" : l.kind === "del" ? "-" : " "}</span>
+              <span>{l.text}</span>
+            </div>
+          {/each}
+        </div>
+      {/if}
     </div>
   {/if}
 </div>
@@ -357,6 +603,39 @@
     font-size: 0.84rem;
     font-family: var(--mono);
   }
+  .cz-check-inline {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-size: 0.8rem;
+    color: var(--text);
+  }
+  .cz-data-split {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 0.75rem;
+  }
+  .cz-data-diff-box {
+    max-height: 280px;
+    overflow: auto;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--bg2);
+    font-family: var(--mono);
+    font-size: 0.76rem;
+  }
+  .cz-data-diff-line {
+    display: grid;
+    grid-template-columns: 2.2rem 2.2rem 1.2rem 1fr;
+    gap: 0.35rem;
+    padding: 0.14rem 0.5rem;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .cz-data-diff-line.is-add { background: rgba(22, 163, 74, 0.14); }
+  .cz-data-diff-line.is-del { background: rgba(220, 38, 38, 0.14); }
+  .cz-diff-ln { color: var(--text-3); text-align: right; user-select: none; }
+  .cz-diff-mark { font-weight: 700; user-select: none; }
   .cz-util-table {
     width: 100%;
     border-collapse: collapse;

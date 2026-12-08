@@ -22,6 +22,7 @@ import type {
   ResampleKernel,
   VideoCodec,
 } from "./types";
+import type { ImageDefaultEncoder, ImageDefaultKernel } from "./settings";
 import type { ImagesToPdfOptions } from "./imagesToPdf";
 
 export type PageSizeId = "auto" | "a4" | "letter";
@@ -62,7 +63,33 @@ export interface ImageOptionState {
   icoSizes?: number[];
 }
 
-export function imageOptions(state: ImageOptionState): CompressOptions {
+export interface ImageEngineDefaults {
+  defaultEncoder?: ImageDefaultEncoder;
+  defaultKernel?: ImageDefaultKernel;
+}
+
+export function resolveDefaultImageEncoder(
+  defaultEncoder: ImageDefaultEncoder | undefined,
+  format: ImageFormat,
+): ImageEncoderEngine {
+  if (defaultEncoder === "rust-wasm") {
+    if (format === "image/jpeg") return "mozjpeg";
+    if (format === "image/png") return "oxipng";
+  }
+  return "auto";
+}
+
+export function resolveDefaultResampleKernel(
+  defaultKernel: ImageDefaultKernel | undefined,
+): ResampleKernel {
+  if (!defaultKernel) return "auto";
+  return defaultKernel === "catmullrom" ? "catmull-rom" : defaultKernel;
+}
+
+export function imageOptions(
+  state: ImageOptionState,
+  defaults?: ImageEngineDefaults,
+): CompressOptions {
   const options: CompressOptions = {
     format: state.format,
     quality: qualityToUnit(state.quality),
@@ -72,11 +99,19 @@ export function imageOptions(state: ImageOptionState): CompressOptions {
     options.maxWidth = cap;
     options.maxHeight = cap;
   }
-  if (state.imageEncoder && state.imageEncoder !== "auto") {
-    options.imageEncoder = state.imageEncoder;
+  const effectiveEncoder =
+    state.imageEncoder && state.imageEncoder !== "auto"
+      ? state.imageEncoder
+      : resolveDefaultImageEncoder(defaults?.defaultEncoder, state.format);
+  if (effectiveEncoder !== "auto") {
+    options.imageEncoder = effectiveEncoder;
   }
-  if (state.resampleKernel && state.resampleKernel !== "auto") {
-    options.resampleKernel = state.resampleKernel;
+  const effectiveKernel =
+    state.resampleKernel && state.resampleKernel !== "auto"
+      ? state.resampleKernel
+      : resolveDefaultResampleKernel(defaults?.defaultKernel);
+  if (effectiveKernel !== "auto") {
+    options.resampleKernel = effectiveKernel;
   }
   if (state.linearScaling) {
     options.linearScaling = true;
@@ -145,6 +180,9 @@ export interface VideoOptionState {
   audioTrackMode?: "first" | "all";
   audioDownmix?: boolean;
   subtitleMode?: "none" | "all";
+  muteAudio?: boolean;
+  trimStartSec?: number;
+  trimEndSec?: number;
 }
 
 export function videoOptions(state: VideoOptionState): CompressOptions {
@@ -170,12 +208,41 @@ export function videoOptions(state: VideoOptionState): CompressOptions {
   if (state.tenBit && tenBitCapable) options.videoTenBit = true;
   if (state.proxy) options.videoProxy = true;
   if (state.mode !== "crf" && state.twoPass) options.videoTwoPass = true;
-  if (state.audioPassthrough) options.audioPassthrough = true;
-  if (state.audioTrackMode === "all") options.audioTrackMode = "all";
-  if (state.audioDownmix && !state.audioPassthrough) {
-    options.audioDownmixStereo = true;
+  if (state.muteAudio) {
+    options.muteAudio = true;
+  } else {
+    if (state.audioPassthrough) options.audioPassthrough = true;
+    if (state.audioTrackMode === "all") options.audioTrackMode = "all";
+    if (state.audioDownmix && !state.audioPassthrough) {
+      options.audioDownmixStereo = true;
+    }
   }
   if (state.subtitleMode === "all") options.subtitleMode = "all";
+  const rawStart =
+    typeof state.trimStartSec === "number" &&
+    Number.isFinite(state.trimStartSec) &&
+    state.trimStartSec > 0
+      ? state.trimStartSec
+      : 0;
+  if (rawStart > 0) {
+    options.trimStartSec = Math.round(rawStart * 10) / 10;
+  }
+  if (
+    typeof state.trimEndSec === "number" &&
+    Number.isFinite(state.trimEndSec) &&
+    state.trimEndSec > 0
+  ) {
+    const startSec = options.trimStartSec ?? 0;
+    const roundedEnd = Math.round(state.trimEndSec * 10) / 10;
+    if (state.trimEndSec > rawStart) {
+      if (roundedEnd <= startSec) {
+        throw new Error(
+          `Invalid trim interval: end (${state.trimEndSec}s) collapses to start (${startSec}s) after rounding.`,
+        );
+      }
+      options.trimEndSec = roundedEnd;
+    }
+  }
 
   return options;
 }

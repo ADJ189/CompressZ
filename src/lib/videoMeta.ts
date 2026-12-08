@@ -37,13 +37,19 @@ export function planVideoSize(
   sourceWidth: number,
   sourceHeight: number,
   maxWidth?: number,
+  maxHeight?: number,
 ): PlannedVideoSize {
   const w = Math.max(1, Math.round(sourceWidth));
   const h = Math.max(1, Math.round(sourceHeight));
 
-  const cap = maxWidth && maxWidth > 0 ? even(maxWidth) : undefined;
+  const capW = maxWidth && maxWidth > 0 ? even(maxWidth) : undefined;
+  const capH = maxHeight && maxHeight > 0 ? even(maxHeight) : undefined;
 
-  if (!cap || cap >= w) {
+  const scaleW = capW && capW < w ? capW / w : 1;
+  const scaleH = capH && capH < h ? capH / h : 1;
+  const rawScale = Math.min(scaleW, scaleH);
+
+  if (rawScale >= 1) {
     const targetW = even(w);
     const targetH = even(h);
     const resized = targetW !== w || targetH !== h;
@@ -51,14 +57,13 @@ export function planVideoSize(
     return { width: targetW, height: targetH, resized, scale };
   }
 
-  const scale = cap / w;
-  const targetW = cap;
-  const targetH = even(h * scale);
+  const targetW = capW && scaleW <= scaleH ? capW : even(w * rawScale);
+  const targetH = capH && scaleH < scaleW ? capH : even(h * rawScale);
   return {
     width: targetW,
     height: targetH,
     resized: true,
-    scale,
+    scale: rawScale,
   };
 }
 

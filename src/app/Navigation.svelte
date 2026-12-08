@@ -34,7 +34,8 @@
     { route: "pdf", label: "PDF Suite", icon: "pdf", badge: "Studio" },
     { route: "compress/images", label: "Compress", icon: "compress" },
     { route: "convert", label: "Convert", icon: "convert" },
-    { route: "tools/archives", label: "Archives", icon: "archive", isNew: true },
+    { route: "studio/image", label: "Studio & Labs", icon: "studio", isNew: true },
+    { route: "tools/archives", label: "Archives", icon: "archive" },
     { route: "compress/ocr", label: "AI & OCR", icon: "ocr" },
     { route: "docs", label: "Docs", icon: "docs" },
   ];
@@ -76,6 +77,22 @@
       }
     }
 
+    // Studio & Labs Hub matching
+    if (tabRoute === "studio/image") {
+      if (
+        norm === "studio/image" ||
+        norm === "studio/batch" ||
+        norm === "tools/color" ||
+        norm === "tools/vector" ||
+        norm === "image/exif" ||
+        norm === "tools/compare" ||
+        norm === "tools/barcodes" ||
+        norm === "tools/utilities"
+      ) {
+        return true;
+      }
+    }
+
     // Compress Hub matching
     if (tabRoute === "compress/images") {
       if (
@@ -83,12 +100,7 @@
         norm === "compress/video" ||
         norm === "compress/audio" ||
         norm === "compress/gif" ||
-        norm === "compress" ||
-        norm === "image/exif" ||
-        norm === "studio/image" ||
-        norm === "studio/batch" ||
-        norm === "tools/color" ||
-        norm === "tools/vector"
+        norm === "compress"
       ) {
         return true;
       }
@@ -234,7 +246,8 @@
     position: relative;
     display: flex;
     align-items: center;
-    justify-content: center;
+    justify-content: flex-start;
+    max-width: 100%;
     gap: 0.35rem;
     overflow-x: auto;
     overflow-y: hidden;

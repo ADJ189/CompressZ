@@ -259,10 +259,10 @@
     transform: scale(0.97);
   }
   .cz-hub-tool-chip.is-active {
-    background: var(--brand);
-    color: #fff;
-    border-color: var(--brand);
-    box-shadow: var(--shadow-sm);
+    background: var(--highlight-bg, var(--accent-soft));
+    color: var(--highlight-fg, var(--accent-ink));
+    border-color: var(--highlight-border, var(--brand));
+    box-shadow: 0 0 0 1px var(--highlight-border, var(--brand)), var(--shadow-xs);
   }
   .cz-hub-tool-icon {
     font-size: 0.9rem;

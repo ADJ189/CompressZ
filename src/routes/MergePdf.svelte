@@ -403,8 +403,8 @@
     position: absolute;
     bottom: 2px;
     right: 2px;
-    background: var(--accent);
-    color: #fff;
+    background: var(--accent-solid, var(--accent));
+    color: var(--accent-solid-fg, var(--accent-fg, #ffffff));
     font-size: 0.68rem;
     font-family: var(--mono);
     font-weight: 700;
@@ -476,12 +476,13 @@
     transition: background var(--t), color var(--t);
   }
   .cz-btn-primary {
-    background: var(--accent);
-    color: #fff;
+    background: var(--accent-solid, var(--accent));
+    color: var(--accent-solid-fg, var(--accent-fg, #ffffff));
     border: 1px solid transparent;
   }
   .cz-btn-primary:hover:not(:disabled) {
-    background: var(--accent-2);
+    background: var(--accent);
+    color: var(--accent-fg, #ffffff);
   }
   .cz-btn-secondary {
     background: var(--surface2);
@@ -492,8 +493,8 @@
     background: var(--bg2);
   }
   .cz-btn-success {
-    background: var(--green);
-    color: #fff;
+    background: var(--accent-solid, var(--accent));
+    color: var(--accent-solid-fg, var(--accent-fg, #ffffff));
     border: 1px solid transparent;
   }
   .cz-btn-ghost {

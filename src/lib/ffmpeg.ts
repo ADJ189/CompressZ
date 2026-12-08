@@ -62,10 +62,48 @@ async function classWorkerURL(): Promise<string> {
 let _instance: unknown = null;
 let _loading: Promise<unknown> | null = null;
 let _hasMT = false;
+let _mtFailed = false;
+let _activeJobs = 0;
+
+function wantMultithreadedFFmpeg(): boolean {
+  return (
+    typeof crossOriginIsolated !== "undefined" &&
+    crossOriginIsolated &&
+    resolveExecutionProfile().ffmpegThreaded
+  );
+}
+
+/**
+ * Terminate a loaded FFmpeg worker when its threading mode no longer matches
+ * the active settings and no job is running, so the next job reloads cleanly.
+ * Returns true if an active worker was reset.
+ */
+export function resetFFmpegWorkerIfIdle(): boolean {
+  if (!_instance || _loading || _activeJobs > 0) return false;
+  const wantMT = wantMultithreadedFFmpeg();
+  const mismatch = (_hasMT && !wantMT) || (!_hasMT && wantMT && !_mtFailed);
+  if (!mismatch) return false;
+  try {
+    (_instance as { terminate?: () => void }).terminate?.();
+  } catch {
+    // ignore termination errors
+  }
+  _instance = null;
+  _hasMT = false;
+  _lastProgressHandler = null;
+  return true;
+}
 
 export async function getFFmpeg(): Promise<unknown> {
-  if (_instance) return _instance;
   if (_loading) return _loading;
+  if (_instance) {
+    const wantMT = wantMultithreadedFFmpeg();
+    const mismatch = (_hasMT && !wantMT) || (!_hasMT && wantMT && !_mtFailed);
+    if (!mismatch || _activeJobs > 0) {
+      return _instance;
+    }
+    resetFFmpegWorkerIfIdle();
+  }
 
   _loading = (async () => {
     try {
@@ -123,18 +161,17 @@ export async function getFFmpeg(): Promise<unknown> {
         }
       };
 
-      const wantMT =
-        typeof crossOriginIsolated !== "undefined" &&
-        crossOriginIsolated &&
-        resolveExecutionProfile().ffmpegThreaded;
+      const wantMT = wantMultithreadedFFmpeg();
 
       try {
         if (wantMT) {
           try {
             await tryLoadCore(ff, true);
             _hasMT = true;
+            _mtFailed = false;
           } catch (mtErr) {
             console.warn("[ffmpeg] core-mt failed, falling back to single-threaded core:", mtErr);
+            _mtFailed = true;
             try {
               ff.terminate();
             } catch {
@@ -236,9 +273,11 @@ export function ffJob<T>(job: () => Promise<T>): Promise<T> {
       }
     };
     const before = new Set(await listFiles());
+    _activeJobs++;
     try {
       return await job();
     } finally {
+      _activeJobs = Math.max(0, _activeJobs - 1);
       for (const name of await listFiles()) {
         if (!before.has(name)) await ff.deleteFile(name).catch(() => {});
       }

@@ -10,6 +10,10 @@ import { entryError } from "../lib/engineError";
   import { uid, type FileEntry, type AudioFormat, outputFilename } from "../lib/types";
   import { downloadBatch } from "../lib/batchDownload";
   import CompressHubHeader from "../components/CompressHubHeader.svelte";
+  import QualityControl from "../components/QualityControl.svelte";
+  import BrowserCapabilityNotice from "../components/BrowserCapabilityNotice.svelte";
+  import { getSettings } from "../lib/settings";
+  import { getToolPreference, saveToolPreference } from "../lib/toolPreferences";
   import { toast } from "../toast";
 
   let audioState = $state<AudioState>(audioStore.get());
@@ -23,7 +27,13 @@ import { entryError } from "../lib/engineError";
   });
 
   function updateStore(patch: Partial<AudioState>) {
-    audioStore.update((curr) => ({ ...curr, ...patch }));
+    audioStore.update((curr) => {
+      const next = { ...curr, ...patch };
+      if ((patch.bitrate !== undefined || patch.fmt !== undefined) && getSettings().engines.rememberPerToolQuality) {
+        saveToolPreference("audio", { audioBitrate: next.bitrate, audioFormat: next.fmt });
+      }
+      return next;
+    });
   }
 
   function handleFilesAdded(files: File[]) {
@@ -46,6 +56,24 @@ import { entryError } from "../lib/engineError";
   }
 
   onMount(() => {
+    if (getSettings().engines.rememberPerToolQuality) {
+      const pref = getToolPreference("audio");
+      if (pref) {
+        const patch: Partial<AudioState> = {};
+        if (typeof pref.audioBitrate === "number") patch.bitrate = pref.audioBitrate;
+        if (
+          pref.audioFormat === "mp3" ||
+          pref.audioFormat === "aac" ||
+          pref.audioFormat === "ogg" ||
+          pref.audioFormat === "opus" ||
+          pref.audioFormat === "flac" ||
+          pref.audioFormat === "wav"
+        ) {
+          patch.fmt = pref.audioFormat;
+        }
+        if (Object.keys(patch).length > 0) updateStore(patch);
+      }
+    }
     applyStagedFile();
   });
 
@@ -209,20 +237,23 @@ import { entryError } from "../lib/engineError";
     </div>
 
     <div class="cz-setting-item">
-      <label class="cz-setting-label" for="aud-bitrate">Bitrate</label>
-      <select
-        id="aud-bitrate"
-        class="cz-select"
+      <QualityControl
+        label="Bitrate"
         value={audioState.bitrate}
-        onchange={(e) => updateStore({ bitrate: Number((e.target as HTMLSelectElement).value) })}
-      >
-        <option value="64">64 kbps (Voice / Low)</option>
-        <option value="96">96 kbps (Speech)</option>
-        <option value="128">128 kbps (Standard)</option>
-        <option value="192">192 kbps (Recommended)</option>
-        <option value="256">256 kbps (High quality)</option>
-        <option value="320">320 kbps (Maximum)</option>
-      </select>
+        min={64}
+        max={320}
+        step={32}
+        unit=" kbps"
+        presets={[
+          { label: "Voice (64k)", value: 64 },
+          { label: "Speech (96k)", value: 96 },
+          { label: "Standard (128k)", value: 128 },
+          { label: "Music (192k)", value: 192 },
+          { label: "Max (320k)", value: 320 },
+        ]}
+        losslessNote={audioState.fmt === "flac" || audioState.fmt === "wav" ? "Lossless codec selected — bitrate is ignored." : ""}
+        onChange={(v) => updateStore({ bitrate: v })}
+      />
     </div>
 
     <div class="cz-setting-item">
@@ -259,6 +290,7 @@ import { entryError } from "../lib/engineError";
     </label>
   </div>
 
+  <BrowserCapabilityNotice tool="audio" />
   <FileDropzone
     accept="audio/*"
     icon="🎵"

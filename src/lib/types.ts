@@ -51,6 +51,9 @@ export interface CompressOptions {
   videoTenBit?: boolean; // 10-bit (yuv420p10le) — only meaningful for h265/av1
   videoProxy?: boolean; // edit proxy: all-intra (GOP=1), locked fps, small size
   videoTwoPass?: boolean; // 2-pass encode — only applies when a bitrate target is set (bitrate/targetSize mode)
+  muteAudio?: boolean; // strip audio tracks cleanly during video encode/convert
+  trimStartSec?: number; // clip trim start time in seconds (>= 0)
+  trimEndSec?: number; // clip trim end time in seconds (> trimStartSec)
   // Audio
   audioFormat?: AudioFormat;
   audioBitrate?: number;

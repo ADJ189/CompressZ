@@ -185,9 +185,36 @@ async function videoViaFFmpeg(
       ? Math.round(opts.audioBitrate)
       : defaultAudioBitrateK;
 
+  const trimStart =
+    typeof opts.trimStartSec === "number" && Number.isFinite(opts.trimStartSec) && opts.trimStartSec > 0
+      ? opts.trimStartSec
+      : undefined;
+  const trimEnd =
+    typeof opts.trimEndSec === "number" &&
+    Number.isFinite(opts.trimEndSec) &&
+    opts.trimEndSec > (trimStart ?? 0)
+      ? opts.trimEndSec
+      : undefined;
+  const trimArgs: string[] = [
+    ...(trimStart !== undefined ? ["-ss", String(trimStart)] : []),
+    ...(trimEnd !== undefined ? ["-to", String(trimEnd)] : []),
+  ];
+  const cappedTrimEnd =
+    trimEnd !== undefined
+      ? meta.duration > 0
+        ? Math.min(meta.duration, trimEnd)
+        : trimEnd
+      : undefined;
+  const effectiveDuration =
+    cappedTrimEnd !== undefined
+      ? Math.max(0.5, cappedTrimEnd - (trimStart ?? 0))
+      : trimStart !== undefined
+        ? Math.max(0.5, meta.duration - trimStart)
+        : meta.duration;
+
   if (opts.targetSizeKB && opts.targetSizeKB > 0) {
     // FIX 1: use actual duration instead of hardcoded 60
-    const dur = Math.max(1, meta.duration);
+    const dur = Math.max(1, effectiveDuration);
     const totalBitrateK = Math.round((opts.targetSizeKB * 8) / dur);
     // The total target-size bitrate has to be shared between video and
     // audio — audio is muxed in on top of -b:v, so budgeting the *entire*
@@ -203,11 +230,10 @@ async function videoViaFFmpeg(
     // reserve for all of them, not just one. Only probe the source when we
     // actually need the count (passthrough doesn't need it either, since
     // its reservation is always 0).
-    const audioTrackCount = opts.audioPassthrough
-      ? 0
-      : await probeAudioTrackCount(ff, inN);
+    const audioTrackCount =
+      opts.muteAudio || opts.audioPassthrough ? 0 : await probeAudioTrackCount(ff, inN);
     const audioBitrateK =
-      opts.audioPassthrough || audioTrackCount === 0
+      opts.muteAudio || opts.audioPassthrough || audioTrackCount === 0
         ? 0
         : effectiveAudioBitrateK * (audioTrackMode === "all" ? audioTrackCount : 1);
     const overheadK = Math.round(totalBitrateK * 0.02); // ~2% container/muxing overhead
@@ -280,6 +306,7 @@ async function videoViaFFmpeg(
 
   if (twoPass) {
     const pass1 = [
+      ...trimArgs,
       "-i",
       inN,
       "-map",
@@ -298,15 +325,19 @@ async function videoViaFFmpeg(
     await ffExec(ff, pass1, "run the first video encoding pass");
   }
 
-  // ── Stream mapping: video always, audio per audioTrackMode, subtitles
+  // ── Stream mapping: video always, audio per audioTrackMode/muteAudio, subtitles
   // per subtitleMode. `?` suffixes make a map optional so ffmpeg doesn't
   // error on a file that simply has no subtitle/second audio track. ──
   const mapArgs = ["-map", "0:v:0"];
-  mapArgs.push("-map", audioTrackMode === "all" ? "0:a?" : "0:a:0?");
+  if (!opts.muteAudio) {
+    mapArgs.push("-map", audioTrackMode === "all" ? "0:a?" : "0:a:0?");
+  }
   if (subtitleMode === "all") mapArgs.push("-map", "0:s?");
 
   const audioArgs: string[] = [];
-  if (opts.audioPassthrough) {
+  if (opts.muteAudio) {
+    audioArgs.push("-an");
+  } else if (opts.audioPassthrough) {
     // Copy the audio stream(s) untouched — keeps lossless/surround tracks
     // (TrueHD, DTS, DTS-HD, etc.) intact while the video re-encodes.
     audioArgs.push("-c:a", "copy");
@@ -324,6 +355,7 @@ async function videoViaFFmpeg(
   const subArgs: string[] = subtitleMode === "all" ? ["-c:s", "copy"] : [];
 
   const finalArgs = [
+    ...trimArgs,
     "-i",
     inN,
     ...mapArgs,
@@ -382,14 +414,35 @@ async function videoViaMediaRecorder(
 ): Promise<CompressResult> {
   const meta = await getVideoMeta(file);
   const { width: ow, height: oh, duration } = meta;
+  const trimStart =
+    typeof opts.trimStartSec === "number" && Number.isFinite(opts.trimStartSec) && opts.trimStartSec > 0
+      ? opts.trimStartSec
+      : undefined;
+  const trimEnd =
+    typeof opts.trimEndSec === "number" &&
+    Number.isFinite(opts.trimEndSec) &&
+    opts.trimEndSec > (trimStart ?? 0)
+      ? duration > 0
+        ? Math.min(duration, opts.trimEndSec)
+        : opts.trimEndSec
+      : undefined;
+  if (trimStart !== undefined && duration > 0 && trimStart >= duration) {
+    throw new Error("Trim start time exceeds video duration.");
+  }
+  const effectiveDuration =
+    trimEnd !== undefined
+      ? Math.max(0.5, trimEnd - (trimStart ?? 0))
+      : trimStart !== undefined
+        ? Math.max(0.5, duration - trimStart)
+        : duration;
   // Reserve a typical audio track bitrate (~128kbps, MediaRecorder's usual
   // Opus default) out of the size target before budgeting video, since the
   // audio track is recorded independently on top of videoBitsPerSecond.
-  const DEFAULT_AUDIO_BPS = 128_000;
+  const DEFAULT_AUDIO_BPS = opts.muteAudio ? 0 : 128_000;
   const bitrate = opts.targetSizeKB
     ? Math.max(
         32_000,
-        Math.round((opts.targetSizeKB * 1024 * 8) / Math.max(duration, 1)) -
+        Math.round((opts.targetSizeKB * 1024 * 8) / Math.max(effectiveDuration, 1)) -
           DEFAULT_AUDIO_BPS,
       )
     : (opts.videoBitrate ?? 1_500_000);
@@ -484,29 +537,52 @@ async function videoViaMediaRecorder(
 
     // Try to get audio tracks from the hidden video element (including Firefox mozCaptureStream)
     combinedStream = videoStream;
-    try {
-      const streamable = vid as HTMLVideoElement & {
-        captureStream?: () => MediaStream;
-        mozCaptureStream?: () => MediaStream;
-      };
-      const hasCaptureApi =
-        typeof streamable.captureStream === "function" ||
-        typeof streamable.mozCaptureStream === "function";
-      const vidStream =
-        streamable.captureStream?.() ??
-        streamable.mozCaptureStream?.() ??
-        null;
-      const audioTracks = vidStream?.getAudioTracks() ?? [];
-      if (audioTracks.length > 0) {
-        combinedStream = new MediaStream([
-          ...videoStream.getVideoTracks(),
-          ...audioTracks,
-        ]);
-      } else if (!hasCaptureApi) {
+    if (!opts.muteAudio) {
+      try {
+        const streamable = vid as HTMLVideoElement & {
+          captureStream?: () => MediaStream;
+          mozCaptureStream?: () => MediaStream;
+        };
+        const hasCaptureApi =
+          typeof streamable.captureStream === "function" ||
+          typeof streamable.mozCaptureStream === "function";
+        const vidStream =
+          streamable.captureStream?.() ??
+          streamable.mozCaptureStream?.() ??
+          null;
+        const audioTracks = vidStream?.getAudioTracks() ?? [];
+        if (audioTracks.length > 0) {
+          combinedStream = new MediaStream([
+            ...videoStream.getVideoTracks(),
+            ...audioTracks,
+          ]);
+        } else if (!hasCaptureApi) {
+          audioCaptureLost = true;
+        }
+      } catch {
         audioCaptureLost = true;
       }
-    } catch {
-      audioCaptureLost = true;
+    }
+
+    if (trimStart !== undefined) {
+      await new Promise<void>((resolveSeek, rejectSeek) => {
+        let settled = false;
+        const doneSeek = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(seekTimer);
+          vid.onseeked = null;
+          resolveSeek();
+        };
+        const seekTimer = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          vid.onseeked = null;
+          rejectSeek(new Error(`MediaRecorder fallback timed out seeking to ${trimStart}s`));
+        }, 5000);
+        vid.onseeked = doneSeek;
+        vid.currentTime = trimStart;
+      });
     }
 
     let recorderError: Error | null = null;
@@ -586,8 +662,22 @@ async function videoViaMediaRecorder(
       const drawAndReport = (currentTime: number) => {
         if (!checkRecorder()) return;
         ctx.drawImage(vid, 0, 0, w, h);
-        onProgress?.(5 + Math.round((currentTime / Math.max(duration, 1)) * 90));
+        const relTime = Math.max(0, currentTime - (trimStart ?? 0));
+        onProgress?.(5 + Math.round((relTime / Math.max(effectiveDuration, 1)) * 90));
+        if (trimEnd !== undefined && currentTime >= trimEnd) {
+          vid.pause();
+          finish();
+        }
       };
+
+      if (trimEnd !== undefined) {
+        vid.ontimeupdate = () => {
+          if (!done && vid.currentTime >= trimEnd) {
+            vid.pause();
+            finish();
+          }
+        };
+      }
 
       const rvfc = (vid as any).requestVideoFrameCallback?.bind(vid);
       if (rvfc) {
@@ -614,7 +704,7 @@ async function videoViaMediaRecorder(
       if (mediaEnded) {
         finish();
       } else {
-        playbackTimer = setTimeout(finish, (duration + 5) * 1000);
+        playbackTimer = setTimeout(finish, (effectiveDuration + 5) * 1000);
       }
     });
 

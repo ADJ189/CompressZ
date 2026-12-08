@@ -14,7 +14,7 @@ import { getFFmpeg, ffMountInput, ffHasMT, ffJob, setProgressHandler, ffExec } f
 import { acquireWakeLock } from "./wakeLock";
 import { resolveExecutionProfile } from "./settings";
 import { videoViaWebCodecs } from "./webcodecsVideo";
-import type { EngineWarning, VideoCodec } from "./types";
+import type { AudioFormat, EngineWarning, VideoCodec } from "./types";
 
 export type VideoContainer = "mp4" | "webm" | "mov" | "mkv" | "avi" | "gif";
 
@@ -45,6 +45,8 @@ export interface ConvertVideoOptions {
   fastStart?: boolean;
   stripMetadata?: boolean;
   audioBitrate?: string; // "320k", "192k", "128k", "96k"
+  trimStartSec?: number;
+  trimEndSec?: number;
 }
 
 const VIDEO_MIME: Record<VideoContainer, string> = {
@@ -85,13 +87,10 @@ export async function convertVideo(
   const releaseWake = await acquireWakeLock();
   let webcodecsFallbackWarning: EngineWarning | null = null;
   try {
-    // Fast path via WebCodecs + Mediabunny for simple MP4/WebM requests
+    // Fast path via WebCodecs + Mediabunny for simple MP4/WebM requests (now including scale/fps/mute/trim)
     const canTryWebCodecs =
       (target === "mp4" || target === "webm") &&
-      !options?.muteAudio &&
       !options?.stripMetadata &&
-      (!options?.fps || options.fps === 0) &&
-      (!options?.resolution || options.resolution === "original") &&
       hasValidAudioBitrate;
     if (canTryWebCodecs) {
       const requestedCodec: VideoCodec =
@@ -103,12 +102,30 @@ export async function convertVideo(
         try {
           const crf = options?.crf ?? (target === "webm" ? 24 : 18);
           const quality = Math.max(0.01, Math.min(0.99, 1 - (crf - 18) / 17));
+          const maxHeight =
+            options?.resolution === "1080p"
+              ? 1080
+              : options?.resolution === "720p"
+                ? 720
+                : options?.resolution === "480p"
+                  ? 480
+                  : undefined;
           const native = await videoViaWebCodecs(
             file,
             {
               videoCodec: requestedCodec,
               videoPreset: "fast",
               quality,
+              ...(maxHeight ? { maxHeight } : {}),
+              ...(options?.fps && options.fps > 0 ? { fps: options.fps } : {}),
+              ...(options?.muteAudio ? { muteAudio: true } : {}),
+              ...(typeof options?.trimStartSec === "number" && options.trimStartSec > 0
+                ? { trimStartSec: options.trimStartSec }
+                : {}),
+              ...(typeof options?.trimEndSec === "number" &&
+              options.trimEndSec > (options.trimStartSec ?? 0)
+                ? { trimEndSec: options.trimEndSec }
+                : {}),
               ...(parsedAudioBitrateKbps !== undefined
                 ? { audioBitrate: parsedAudioBitrateKbps }
                 : {}),
@@ -170,6 +187,18 @@ async function runConvertVideo(
   let outN: string;
   let fmtLabel: string;
 
+  const trimArgs: string[] = [];
+  if (typeof options?.trimStartSec === "number" && Number.isFinite(options.trimStartSec) && options.trimStartSec > 0) {
+    trimArgs.push("-ss", String(options.trimStartSec));
+  }
+  if (
+    typeof options?.trimEndSec === "number" &&
+    Number.isFinite(options.trimEndSec) &&
+    options.trimEndSec > (options.trimStartSec ?? 0)
+  ) {
+    trimArgs.push("-to", String(options.trimEndSec));
+  }
+
   try {
     if (target === "gif") {
       outN = "cvout.gif";
@@ -178,6 +207,7 @@ async function runConvertVideo(
       await ffExec(
         ff,
         [
+          ...trimArgs,
           "-i",
           inN,
           "-vf",
@@ -190,6 +220,7 @@ async function runConvertVideo(
       await ffExec(
         ff,
         [
+          ...trimArgs,
           "-i",
           inN,
           "-i",
@@ -205,7 +236,7 @@ async function runConvertVideo(
       fmtLabel = `GIF · ${fps}fps/${scale}px`;
     } else {
       outN = `cvout.${target}`;
-      const args: string[] = ["-i", inN];
+      const args: string[] = [...trimArgs, "-i", inN];
 
       // Video filters: scaling (always produce even width & height for yuv420p) and fps
       const vf: string[] = [];
@@ -336,5 +367,79 @@ async function runConvertVideo(
     ]) {
       await ff.deleteFile(n).catch(() => {});
     }
+  }
+}
+
+export interface ExtractAudioOptions {
+  bitrateKbps?: number;
+  trimStartSec?: number;
+  trimEndSec?: number;
+  stripMetadata?: boolean;
+}
+
+const AUDIO_EXTRACT_SPEC: Record<
+  AudioFormat,
+  { ext: string; mime: string; codecArgs: (kbps: number) => string[] }
+> = {
+  mp3: { ext: "mp3", mime: "audio/mpeg", codecArgs: (k) => ["-c:a", "libmp3lame", "-b:a", `${k}k`] },
+  aac: { ext: "m4a", mime: "audio/mp4", codecArgs: (k) => ["-c:a", "aac", "-b:a", `${k}k`, "-movflags", "+faststart"] },
+  opus: { ext: "opus", mime: "audio/opus", codecArgs: (k) => ["-c:a", "libopus", "-b:a", `${Math.min(256, k)}k`] },
+  ogg: { ext: "ogg", mime: "audio/ogg", codecArgs: (k) => ["-c:a", "libvorbis", "-b:a", `${k}k`] },
+  flac: { ext: "flac", mime: "audio/flac", codecArgs: () => ["-c:a", "flac"] },
+  wav: { ext: "wav", mime: "audio/wav", codecArgs: () => ["-c:a", "pcm_s16le"] },
+};
+
+/**
+ * Extract the audio stream from any video file into MP3/AAC/Opus/OGG/FLAC/WAV via FFmpeg.wasm.
+ */
+export async function extractAudioFromVideo(
+  file: File,
+  targetFormat: AudioFormat,
+  options?: ExtractAudioOptions,
+  onProgress?: (pct: number) => void,
+): Promise<ConvertResult> {
+  const releaseWake = await acquireWakeLock();
+  try {
+    return await ffJob(async () => {
+      const ff = (await getFFmpeg()) as any;
+      onProgress?.(5);
+      setProgressHandler(ff, ({ progress }) =>
+        onProgress?.(5 + Math.round(progress * 90)),
+      );
+      const mounted = await ffMountInput(ff, file, "audex");
+      const spec = AUDIO_EXTRACT_SPEC[targetFormat] ?? AUDIO_EXTRACT_SPEC.mp3;
+      const outN = `audex_out.${spec.ext}`;
+      try {
+        const args: string[] = [];
+        if (typeof options?.trimStartSec === "number" && options.trimStartSec > 0) {
+          args.push("-ss", String(options.trimStartSec));
+        }
+        if (
+          typeof options?.trimEndSec === "number" &&
+          options.trimEndSec > (options.trimStartSec ?? 0)
+        ) {
+          args.push("-to", String(options.trimEndSec));
+        }
+        args.push("-i", mounted.inputPath, "-vn");
+        if (options?.stripMetadata) args.push("-map_metadata", "-1");
+        const kbps = Math.max(64, Math.min(320, Math.round(options?.bitrateKbps ?? 192)));
+        args.push(...spec.codecArgs(kbps), "-y", outN);
+        await ffExec(ff, args, `extract ${targetFormat.toUpperCase()} audio from video`);
+        const data = await ff.readFile(outN);
+        const blob = new Blob([data], { type: spec.mime });
+        onProgress?.(100);
+        return {
+          blob,
+          originalSize: file.size,
+          convertedSize: blob.size,
+          format: `${targetFormat.toUpperCase()} Audio · FFmpeg.wasm${ffHasMT() ? " MT" : ""}`,
+        };
+      } finally {
+        await mounted.cleanup();
+        await ff.deleteFile(outN).catch(() => {});
+      }
+    });
+  } finally {
+    await releaseWake();
   }
 }

@@ -3,8 +3,11 @@
   import HubHeader from "../components/HubHeader.svelte";
   import PageGrid from "../components/PageGrid.svelte";
   import PdfCanvasEditor from "../components/PdfCanvasEditor.svelte";
+  import PdfCropEditor from "../components/PdfCropEditor.svelte";
+  import PdfDocumentReviewer from "../components/PdfDocumentReviewer.svelte";
+  import BrowserCapabilityNotice from "../components/BrowserCapabilityNotice.svelte";
   import SignaturePad from "../components/SignaturePad.svelte";
-  import { splitPdf, type SplitResult } from "../lib/pdfTools/splitPdf";
+  import { parsePageRanges, splitPdf, type SplitResult } from "../lib/pdfTools/splitPdf";
   import {
     removePagesFromPdf,
     parseRemovalRange,
@@ -31,7 +34,11 @@
     type PdfMetadataInfo,
   } from "../lib/pdfTools/metadataPdf";
   import { reorganizePdf, type PageSpec } from "../lib/pdfTools/organizePdf";
-  import { applyPdfCrop } from "../lib/pdfTools/cropPdf";
+  import {
+    applyPdfCrop,
+    applyPerPagePdfCrop,
+    type PageCropSpec,
+  } from "../lib/pdfTools/cropPdf";
   import { applyPdfWatermark } from "../lib/pdfTools/watermarkPdf";
   import { inspectPdfForm, fillPdfForm, type FormFieldInfo } from "../lib/pdfTools/formPdf";
   import { applyTrueRedaction, type RedactionRegion } from "../lib/pdfTools/redactPdf";
@@ -42,7 +49,7 @@
   import PassphraseMeter from "../components/PassphraseMeter.svelte";
   import { openPdfDocument, getPdfLib } from "../lib/pdfLibs";
   import { runScheduled } from "../lib/resourceManager";
-  import { resolveExecutionProfile } from "../lib/settings";
+  import { getSettings, resolveExecutionProfile } from "../lib/settings";
   import { consumeStagedUniversalFile, currentRoute, stagedUniversalFile } from "../store";
   import { formatBytes, type EngineWarning } from "../lib/types";
   import { entryError } from "../lib/engineError";
@@ -248,11 +255,154 @@
   let watermarkTiled = $state<boolean>(false);
   let watermarkColor = $state<string>("#666666");
 
-  // Crop state
+  // Crop state (visual per-page + optional manual margins)
   let cropMarginTop = $state<number>(36);
   let cropMarginBottom = $state<number>(36);
   let cropMarginLeft = $state<number>(36);
   let cropMarginRight = $state<number>(36);
+  let cropManualMode = $state<boolean>(false);
+  let pageCropSpecs = $state<Record<number, PageCropSpec>>({});
+  let cropHardTrimMediaBox = $state<boolean>(false);
+  let cropOutputScope = $state<"reattach-all" | "cropped-only">("reattach-all");
+  let splitCutAfterPages = $state<Set<number>>(new Set());
+  let repairMode = $state<"pdf" | "mp4">("pdf");
+  let lastOutput = $state<{ bytes: Uint8Array; filename: string; label: string } | null>(null);
+  let isReviewingOutput = $state<boolean>(false);
+
+  const reviewerMode = $derived(
+    isReviewingOutput
+      ? ("review" as const)
+      : activeTool === "split" ||
+          activeTool === "page-numbers" ||
+          activeTool === "nup" ||
+          activeTool === "watermark" ||
+          activeTool === "forms" ||
+          activeTool === "redact"
+        ? activeTool
+        : ("review" as const),
+  );
+
+  let pageNumTargetPages = $derived.by((): number[] => {
+    if (!totalPages) return [];
+    try {
+      return parseTargetPages(pageNumRange, totalPages);
+    } catch {
+      return [];
+    }
+  });
+
+  let syncedSplitCuts = $derived.by((): Set<number> => {
+    if (!totalPages || totalPages < 2) return new Set();
+    if (splitMode === "burst") {
+      return new Set(Array.from({ length: totalPages - 1 }, (_, i) => i + 1));
+    }
+    if (splitMode === "chunk") {
+      const size = Math.max(1, Math.floor(Number.isFinite(splitChunkSize) ? splitChunkSize : 1));
+      const cuts = new Set<number>();
+      for (let p = size; p < totalPages; p += size) cuts.add(p);
+      return cuts;
+    }
+    try {
+      const groups = parsePageRanges(splitRanges, totalPages);
+      let cursor = 0;
+      const cuts = new Set<number>();
+      for (let g = 0; g < groups.length; g++) {
+        const grp = groups[g];
+        if (grp.length === 0) return new Set();
+        for (const pIdx of grp) {
+          if (pIdx !== cursor) return new Set();
+          cursor++;
+        }
+        if (g < groups.length - 1 && cursor > 0 && cursor < totalPages) {
+          cuts.add(cursor);
+        }
+      }
+      return cuts;
+    } catch {
+      return new Set();
+    }
+  });
+
+  let syncedSplitPartLabels = $derived.by((): (string | null)[] => {
+    if (!totalPages) return [];
+    if (splitMode === "burst") {
+      return Array.from({ length: totalPages }, (_, i) => `Part ${i + 1}`);
+    }
+    if (splitMode === "chunk") {
+      const size = Math.max(1, Math.floor(Number.isFinite(splitChunkSize) ? splitChunkSize : 1));
+      return Array.from({ length: totalPages }, (_, i) => `Part ${Math.floor(i / size) + 1}`);
+    }
+    try {
+      const groups = parsePageRanges(splitRanges, totalPages);
+      const perPage: (string | null)[] = Array(totalPages).fill(null);
+      groups.forEach((grp, gIdx) => {
+        for (const pIdx of grp) {
+          perPage[pIdx] = perPage[pIdx] ? `${perPage[pIdx]},${gIdx + 1}` : `Part ${gIdx + 1}`;
+        }
+      });
+      return perPage;
+    } catch {
+      return Array(totalPages).fill(null);
+    }
+  });
+
+  function toggleSplitCut(afterPage1Based: number) {
+    if (!totalPages || afterPage1Based < 1 || afterPage1Based >= totalPages) return;
+    const next = new Set(syncedSplitCuts);
+    if (next.has(afterPage1Based)) next.delete(afterPage1Based);
+    else next.add(afterPage1Based);
+    splitCutAfterPages = next;
+
+    const sortedCuts = Array.from(next).sort((a, b) => a - b);
+    const segments: string[] = [];
+    let start = 1;
+    for (const cut of sortedCuts) {
+      segments.push(start === cut ? `${start}` : `${start}-${cut}`);
+      start = cut + 1;
+    }
+    if (start <= totalPages) {
+      segments.push(start === totalPages ? `${start}` : `${start}-${totalPages}`);
+    }
+    splitMode = "ranges";
+    splitRanges = segments.join(", ");
+  }
+
+  function recordPdfOutput(bytes: Uint8Array, filename: string, label: string) {
+    lastOutput = { bytes: new Uint8Array(bytes), filename, label };
+  }
+
+  async function inspectLastOutputInReviewer() {
+    if (!lastOutput) return;
+    const f = new File([new Uint8Array(lastOutput.bytes)], lastOutput.filename, {
+      type: "application/pdf",
+    });
+    lastOutput = null;
+    await loadFile(f, { reviewOutput: true });
+    toast(`Loaded "${f.name}" into review stage`, "info");
+  }
+
+  function sendLastOutputTo(next: "compress" | "compare" | SubTool) {
+    if (!lastOutput) return;
+    const file = new File([new Uint8Array(lastOutput.bytes)], lastOutput.filename, {
+      type: "application/pdf",
+    });
+    if (next === "compress") {
+      stagedUniversalFile.set({ file, targetRoute: "compress/pdf", actionId: "compress-pdf" });
+      navigate("compress/pdf");
+      return;
+    }
+    if (next === "compare") {
+      stagedUniversalFile.set({ file, targetRoute: "tools/compare", actionId: "compare-pdf" });
+      navigate("tools/compare");
+      return;
+    }
+    if (next === "security") {
+      securityMode = "protect";
+    }
+    activeTool = next;
+    lastOutput = null;
+    void loadFile(file);
+  }
 
   // Forms state
   let formFields = $state<FormFieldInfo[]>([]);
@@ -267,8 +417,7 @@
   let securityMode = $state<"protect" | "unlock">("protect");
   let encryptionStandard = $state<PdfEncryptionStandard>("aes-256-r6");
   let pdfPar2Redundancy = $state<0 | Par2RedundancyPct>(0);
-  let renderDpi = $state<number>(300);
-  let advancedDrawerOpen = $state<boolean>(false);
+  let renderDpi = $state<number>(getSettings().engines.pdf.defaultRedactDpi);
 
   function loadSavedProfile() {
     try {
@@ -589,8 +738,9 @@
     };
   }
 
-  async function loadFile(file: File) {
+  async function loadFile(file: File, options?: { reviewOutput?: boolean }) {
     const mySeq = ++loadSeq;
+    isReviewingOutput = Boolean(options?.reviewOutput);
     await releaseThumbDoc();
     if (mySeq !== loadSeq) return;
     selectedFile = file;
@@ -606,6 +756,9 @@
     formFields = [];
     pageThumbnails = {};
     pageSpecs = [];
+    pageCropSpecs = {};
+    splitCutAfterPages = new Set();
+    lastOutput = null;
     removePagesInput = "";
     pagesToRemoveSet = new Set();
     metaTitle = "";
@@ -803,6 +956,10 @@
         right: cropMarginRight,
       },
     };
+    const snapPerPageSpecs = Object.values(pageCropSpecs).map((s) => ({ ...s }));
+    const snapCropHardTrim = cropHardTrimMediaBox;
+    const snapCropScope = cropOutputScope;
+    const snapCropManual = cropManualMode;
     const snapFormUpdates = Object.entries(formValues).map(([name, value]) => ({ name, value }));
     const snapFlattenForm = flattenForm;
     const snapSecurity = {
@@ -901,6 +1058,7 @@
             downloadBlob(result.zipBlob, `${snapBaseName}-split.zip`);
             toast(`Split into ${result.files.length} PDFs (packaged in ZIP)`, "success");
           } else if (result.files.length === 1) {
+            recordPdfOutput(result.files[0].bytes, result.files[0].name, "Split PDF");
             downloadBlob(
               bytesBlob(result.files[0].bytes, "application/pdf"),
               result.files[0].name,
@@ -916,6 +1074,7 @@
               onProgress: (p: number) => (progressPct = p),
             },
           );
+          recordPdfOutput(result.bytes, `${snapBaseName}-pages-removed.pdf`, "Pages Removed");
           downloadBlob(
             bytesBlob(result.bytes, "application/pdf"),
             `${snapBaseName}-pages-removed.pdf`,
@@ -929,6 +1088,7 @@
               onProgress: (p: number) => (progressPct = p),
             },
           );
+          recordPdfOutput(out, `${snapBaseName}-numbered.pdf`, "Page Numbers Added");
           downloadBlob(
             bytesBlob(out, "application/pdf"),
             `${snapBaseName}-numbered.pdf`,
@@ -942,6 +1102,7 @@
               onProgress: (p: number) => (progressPct = p),
             },
           );
+          recordPdfOutput(out, `${snapBaseName}-${snapNup.pagesPerSheet}up.pdf`, `${snapNup.pagesPerSheet}-Up Layout`);
           downloadBlob(
             bytesBlob(out, "application/pdf"),
             `${snapBaseName}-${snapNup.pagesPerSheet}up.pdf`,
@@ -953,6 +1114,7 @@
             snapMeta,
             snapMetaStripAll,
           );
+          recordPdfOutput(out, `${snapBaseName}-${snapMetaStripAll ? "sanitized" : "metadata"}.pdf`, "Metadata Updated");
           downloadBlob(
             bytesBlob(out, "application/pdf"),
             `${snapBaseName}-${snapMetaStripAll ? "sanitized" : "metadata"}.pdf`,
@@ -965,6 +1127,7 @@
           );
         } else if (snapTool === "organize") {
           const out = await reorganizePdf(snapBytes!, snapOrganizeSpecs, (p) => (progressPct = p));
+          recordPdfOutput(out, `${snapBaseName}-organized.pdf`, "Pages Reorganized");
           downloadBlob(
             bytesBlob(out, "application/pdf"),
             `${snapBaseName}-organized.pdf`,
@@ -979,22 +1142,48 @@
             },
             (p) => (progressPct = p),
           );
+          recordPdfOutput(out, `${snapBaseName}-watermarked.pdf`, "Watermarked PDF");
           downloadBlob(
             bytesBlob(out, "application/pdf"),
             `${snapBaseName}-watermarked.pdf`,
           );
           toast("Watermark applied successfully", "success");
         } else if (snapTool === "crop") {
-          const out = await applyPdfCrop(
-            snapBytes!,
-            snapCrop,
-            (p) => (progressPct = p),
-          );
-          downloadBlob(
-            bytesBlob(out, "application/pdf"),
-            `${snapBaseName}-cropped.pdf`,
-          );
-          toast("PDF cropped successfully", "success");
+          if (!snapCropManual && snapPerPageSpecs.length > 0) {
+            const res = await applyPerPagePdfCrop(
+              snapBytes!,
+              {
+                perPage: snapPerPageSpecs,
+                hardTrimMediaBox: snapCropHardTrim,
+                outputScope: snapCropScope,
+              },
+              (p) => (progressPct = p),
+            );
+            const suffix = snapCropScope === "reattach-all" ? "cropped-reattached" : "cropped-extracted";
+            recordPdfOutput(res.bytes, `${snapBaseName}-${suffix}.pdf`, `Cropped ${res.croppedPageIndices.length} page(s)`);
+            downloadBlob(
+              bytesBlob(res.bytes, "application/pdf"),
+              `${snapBaseName}-${suffix}.pdf`,
+            );
+            toast(
+              snapCropScope === "reattach-all"
+                ? `Cropped ${res.croppedPageIndices.length} page(s) & reattached all ${res.totalOutputPages} pages`
+                : `Exported ${res.totalOutputPages} cropped page(s)`,
+              "success",
+            );
+          } else {
+            const out = await applyPdfCrop(
+              snapBytes!,
+              snapCrop,
+              (p) => (progressPct = p),
+            );
+            recordPdfOutput(out, `${snapBaseName}-cropped.pdf`, "Cropped PDF");
+            downloadBlob(
+              bytesBlob(out, "application/pdf"),
+              `${snapBaseName}-cropped.pdf`,
+            );
+            toast("PDF cropped successfully", "success");
+          }
         } else if (snapTool === "forms") {
           const { bytes: out, failed } = await fillPdfForm(
             snapBytes!,
@@ -1002,6 +1191,7 @@
             snapFlattenForm,
             (p) => (progressPct = p),
           );
+          recordPdfOutput(out, `${snapBaseName}-filled.pdf`, "Forms Saved");
           downloadBlob(
             bytesBlob(out, "application/pdf"),
             `${snapBaseName}-filled.pdf`,
@@ -1110,6 +1300,7 @@
   function applyRouteSubpath(path: string) {
     const match = subToolFromPath(path);
     if (!match) return;
+    isReviewingOutput = false;
     activeTool = match.tool;
     if (match.nup) nupPagesPerSheet = match.nup;
   }
@@ -1186,6 +1377,7 @@
       } else if (id === "markdown") {
         navigate("convert/pdf-markdown");
       } else {
+        isReviewingOutput = false;
         activeTool = id as SubTool;
       }
     }}
@@ -1237,16 +1429,37 @@
           </div>
 
           <FileDropzone
-            accept={activeTool === "repair" ? "application/pdf,.pdf,video/mp4,.mp4" : "application/pdf,.pdf"}
+            accept={activeTool === "repair" && repairMode === "mp4" ? "video/mp4,video/quicktime,.mp4,.mov" : "application/pdf,.pdf"}
             multiple={false}
-            title={activeTool === "repair" ? "Drop a PDF or MP4 to Repair File" : `Drop a PDF to ${currentToolMeta.name}`}
+            title={activeTool === "repair" && repairMode === "mp4" ? "Drop an MP4/MOV to Inspect & Repair Header" : `Drop a PDF to ${currentToolMeta.name}`}
             subtitle="or click to browse · Processed locally with zero uploads"
             onFiles={(files) => files[0] && loadFile(files[0])}
           />
+          {#if activeTool === "repair"}
+            <div class="cz-repair-mode-strip">
+              <span>Repair Target:</span>
+              <button
+                type="button"
+                class="cz-chip-btn {repairMode === 'pdf' ? 'is-active' : ''}"
+                onclick={() => (repairMode = "pdf")}
+              >
+                PDF Catalog &amp; XRef
+              </button>
+              <button
+                type="button"
+                class="cz-chip-btn {repairMode === 'mp4' ? 'is-active' : ''}"
+                onclick={() => (repairMode = "mp4")}
+              >
+                MP4 MOOV Header
+              </button>
+            </div>
+          {/if}
         </div>
       </div>
     {:else}
       <div class="cz-suite-active-layout">
+        <BrowserCapabilityNotice tool="pdf" />
+
         <!-- Top File Summary Bar -->
         <div class="cz-suite-file-bar">
           <div class="cz-file-meta-pill">
@@ -1268,8 +1481,12 @@
               onclick={() => {
                 loadSeq++;
                 void releaseThumbDoc();
+                isReviewingOutput = false;
                 selectedFile = null;
                 suiteWarnings = [];
+                lastOutput = null;
+                pageCropSpecs = {};
+                splitCutAfterPages = new Set();
                 pdfBytes = null;
                 totalPages = 0;
                 isFileLoading = false;
@@ -1293,76 +1510,102 @@
           </div>
         </div>
 
-        <!-- Rectangular Collapsible Advanced Options Drawer -->
-        <div class="cz-advanced-drawer {advancedDrawerOpen ? 'is-open' : ''}">
-          <button
-            type="button"
-            class="cz-advanced-drawer-toggle"
-            onclick={() => (advancedDrawerOpen = !advancedDrawerOpen)}
-            aria-expanded={advancedDrawerOpen}
-          >
-            <span class="cz-drawer-title">
-              <MacIcon name="settings" size={14} />
-              <span>Engine & Profile Configuration</span>
-            </span>
-            <span class="cz-drawer-summary">
-              PDF 2.0 AES-256 (R6) · {renderDpi} DPI · {allowPrinting ? "Print: Yes" : "Print: No"}
-            </span>
-            <span class="cz-drawer-chevron" class:is-rotated={advancedDrawerOpen}>
-              <MacIcon name="chevron-down" size={12} />
-            </span>
-          </button>
-
-          {#if advancedDrawerOpen}
-            <div class="cz-advanced-drawer-body">
-              <div class="cz-drawer-grid">
-                <div class="cz-drawer-field">
-                  <label for="pdf-enc-standard">Encryption Standard</label>
-                  <select
-                    id="pdf-enc-standard"
-                    class="cz-select cz-select-sm"
-                    bind:value={encryptionStandard}
-                    onchange={saveProfile}
-                  >
-                    <option value="aes-256-r6">PDF 2.0 (ISO 32000-2, V=5, R=6) — AES-256</option>
-                  </select>
-                </div>
-
-                <div class="cz-drawer-field">
-                  <label for="pdf-render-dpi">Archival Render DPI</label>
-                  <select
-                    id="pdf-render-dpi"
-                    class="cz-select cz-select-sm"
-                    bind:value={renderDpi}
-                    onchange={saveProfile}
-                  >
-                    <option value={150}>150 DPI (Fast / Draft)</option>
-                    <option value={300}>300 DPI (Standard Archival)</option>
-                    <option value={600}>600 DPI (Ultra Fidelity)</option>
-                  </select>
-                </div>
-
-                <div class="cz-drawer-field cz-drawer-field-checks">
-                  <label class="cz-check-label">
-                    <input type="checkbox" bind:checked={allowPrinting} onchange={saveProfile} />
-                    <span>Permit Printing</span>
-                  </label>
-                  <label class="cz-check-label">
-                    <input type="checkbox" bind:checked={allowCopying} onchange={saveProfile} />
-                    <span>Permit Copying</span>
-                  </label>
-                </div>
-              </div>
-              <div class="cz-drawer-footer">
-                <small>Preferences automatically saved to local profile & cached.</small>
-              </div>
+        {#if lastOutput}
+          <div class="cz-review-ready-bar" role="status">
+            <div class="cz-review-ready-text">
+              <strong>✓ {lastOutput.label} Ready</strong>
+              <span>{lastOutput.filename} ({formatBytes(lastOutput.bytes.byteLength)})</span>
             </div>
-          {/if}
-        </div>
+            <div class="cz-review-ready-actions">
+              <button
+                type="button"
+                class="cz-btn cz-btn-primary cz-btn-sm"
+                onclick={inspectLastOutputInReviewer}
+              >
+                Review Output in Viewer
+              </button>
+              <button
+                type="button"
+                class="cz-btn cz-btn-secondary cz-btn-sm"
+                onclick={() => sendLastOutputTo("compress")}
+              >
+                → Compress PDF
+              </button>
+              <button
+                type="button"
+                class="cz-btn cz-btn-secondary cz-btn-sm"
+                onclick={() => sendLastOutputTo("security")}
+              >
+                → Protect
+              </button>
+              <button
+                type="button"
+                class="cz-btn cz-btn-secondary cz-btn-sm"
+                onclick={() => sendLastOutputTo("compare")}
+              >
+                → Compare PDF
+              </button>
+            </div>
+          </div>
+        {/if}
+
+        <!-- Stirling-style Live Visual Document Reviewer for visual editing suites -->
+        {#if pdfBytes && totalPages > 0 && (isReviewingOutput || activeTool === "split" || activeTool === "page-numbers" || activeTool === "nup" || activeTool === "watermark" || activeTool === "forms" || activeTool === "redact")}
+          <PdfDocumentReviewer
+            {pdfBytes}
+            {totalPages}
+            mode={reviewerMode}
+            thumbnails={pageThumbnails}
+            splitCutAfterPages={syncedSplitCuts}
+            splitPartLabels={syncedSplitPartLabels}
+            watermark={{
+              text: watermarkText,
+              opacity: watermarkOpacity,
+              fontSize: 44,
+              rotation: watermarkRotation,
+              colorHex: watermarkColor,
+              tiled: watermarkTiled,
+            }}
+            pageNumbers={{
+              position: pageNumPosition,
+              format: pageNumFormat,
+              customPattern: pageNumCustomPattern,
+              startNumber: pageNumStart,
+              targetPages: pageNumTargetPages,
+              batesPrefix,
+              batesDigits,
+              batesSuffix,
+            }}
+            redactions={redactionList}
+            {nupPagesPerSheet}
+            onNeedThumbnail={(idx) => requestPageThumbnail(idx)}
+            onToggleSplitCut={toggleSplitCut}
+            onAddRedaction={(reg) => {
+              redactionList = [...redactionList, reg];
+              toast(`Added redaction on page ${reg.pageIndex + 1}`, "info");
+            }}
+          />
+        {/if}
 
         <!-- Tool Workspace -->
         <div class="cz-tool-workspace-panel">
-          {#if activeTool === "studio"}
+          {#if isReviewingOutput}
+            <div class="cz-panel-section">
+              <div class="cz-section-header">
+                <h3>Read-Only Output Review</h3>
+                <p>Inspecting generated PDF output without pending edit overlays.</p>
+              </div>
+              <div class="cz-action-footer">
+                <button
+                  type="button"
+                  class="cz-btn cz-btn-secondary"
+                  onclick={() => (isReviewingOutput = false)}
+                >
+                  Edit Loaded Document
+                </button>
+              </div>
+            </div>
+          {:else if activeTool === "studio"}
             {#if pdfBytes}
               {#key selectedFile ? `${selectedFile.name}-${selectedFile.size}-${selectedFile.lastModified}` : "studio-editor"}
                 <PdfCanvasEditor
@@ -2184,39 +2427,70 @@
           {:else if activeTool === "crop"}
             <div class="cz-panel-section">
               <div class="cz-section-header">
-                <h3>Permanent Crop Box</h3>
-                <p>Trim outer margins permanently from MediaBox, CropBox, and BleedBox.</p>
-              </div>
-
-              <div class="cz-crop-inputs-grid">
-                <div class="cz-crop-input-card">
-                  <label for="crop-top">Top (points)</label>
-                  <input id="crop-top" type="number" min="0" bind:value={cropMarginTop} class="cz-input" />
-                </div>
-                <div class="cz-crop-input-card">
-                  <label for="crop-bottom">Bottom (points)</label>
-                  <input id="crop-bottom" type="number" min="0" bind:value={cropMarginBottom} class="cz-input" />
-                </div>
-                <div class="cz-crop-input-card">
-                  <label for="crop-left">Left (points)</label>
-                  <input id="crop-left" type="number" min="0" bind:value={cropMarginLeft} class="cz-input" />
-                </div>
-                <div class="cz-crop-input-card">
-                  <label for="crop-right">Right (points)</label>
-                  <input id="crop-right" type="number" min="0" bind:value={cropMarginRight} class="cz-input" />
+                <h3>Interactive Per-Page Crop &amp; Reattach</h3>
+                <p>Select each page individually to crop visually or auto-crop whitespace via Rust WASM, then reattach seamlessly with uncropped pages.</p>
+                <div class="cz-segmented-track" style="margin-top:0.5rem;">
+                  <button
+                    type="button"
+                    class="cz-segmented-item {!cropManualMode ? 'is-active' : ''}"
+                    onclick={() => (cropManualMode = false)}
+                  >
+                    Visual Per-Page Cropper
+                  </button>
+                  <button
+                    type="button"
+                    class="cz-segmented-item {cropManualMode ? 'is-active' : ''}"
+                    onclick={() => (cropManualMode = true)}
+                  >
+                    Uniform Margin Points
+                  </button>
                 </div>
               </div>
 
-              <div class="cz-action-footer">
-                <button
-                  type="button"
-                  class="cz-btn cz-btn-primary"
-                  disabled={isProcessing || isFileLoading || totalPages === 0}
-                  onclick={handleExecuteTool}
-                >
-                  {isProcessing ? "Cropping…" : "Apply Permanent Crop"}
-                </button>
-              </div>
+              {#if !cropManualMode && pdfBytes && totalPages > 0}
+                <PdfCropEditor
+                  {pdfBytes}
+                  {totalPages}
+                  thumbnails={pageThumbnails}
+                  specs={pageCropSpecs}
+                  bind:hardTrimMediaBox={cropHardTrimMediaBox}
+                  bind:outputScope={cropOutputScope}
+                  {isProcessing}
+                  onNeedThumbnail={(idx) => requestPageThumbnail(idx)}
+                  onSpecsChange={(next) => (pageCropSpecs = next)}
+                  onExecute={handleExecuteTool}
+                />
+              {:else}
+                <div class="cz-crop-inputs-grid">
+                  <div class="cz-crop-input-card">
+                    <label for="crop-top">Top (points)</label>
+                    <input id="crop-top" type="number" min="0" bind:value={cropMarginTop} class="cz-input" />
+                  </div>
+                  <div class="cz-crop-input-card">
+                    <label for="crop-bottom">Bottom (points)</label>
+                    <input id="crop-bottom" type="number" min="0" bind:value={cropMarginBottom} class="cz-input" />
+                  </div>
+                  <div class="cz-crop-input-card">
+                    <label for="crop-left">Left (points)</label>
+                    <input id="crop-left" type="number" min="0" bind:value={cropMarginLeft} class="cz-input" />
+                  </div>
+                  <div class="cz-crop-input-card">
+                    <label for="crop-right">Right (points)</label>
+                    <input id="crop-right" type="number" min="0" bind:value={cropMarginRight} class="cz-input" />
+                  </div>
+                </div>
+
+                <div class="cz-action-footer">
+                  <button
+                    type="button"
+                    class="cz-btn cz-btn-primary"
+                    disabled={isProcessing || isFileLoading || totalPages === 0}
+                    onclick={handleExecuteTool}
+                  >
+                    {isProcessing ? "Cropping…" : "Apply Uniform Crop"}
+                  </button>
+                </div>
+              {/if}
             </div>
           {:else if activeTool === "forms"}
             <div class="cz-panel-section">
@@ -2345,6 +2619,21 @@
                 </div>
 
                 <div class="cz-settings-row">
+                  <label for="pdf-enc-standard">Encryption Standard</label>
+                  <select
+                    id="pdf-enc-standard"
+                    class="cz-select cz-select-sm"
+                    bind:value={encryptionStandard}
+                    onchange={(e) => {
+                      encryptionStandard = e.currentTarget.value as PdfEncryptionStandard;
+                      saveProfile();
+                    }}
+                  >
+                    <option value="aes-256-r6">PDF 2.0 (ISO 32000-2, V=5, R=6) — AES-256</option>
+                  </select>
+                </div>
+
+                <div class="cz-settings-row">
                   <label for="pdf-par2-redundancy">Data Recovery Sidecar (.par2)</label>
                   <select
                     id="pdf-par2-redundancy"
@@ -2360,11 +2649,25 @@
 
                 <div class="cz-permissions-box">
                   <label>
-                    <input type="checkbox" bind:checked={allowPrinting} />
+                    <input
+                      type="checkbox"
+                      bind:checked={allowPrinting}
+                      onchange={(e) => {
+                        allowPrinting = e.currentTarget.checked;
+                        saveProfile();
+                      }}
+                    />
                     <span>Allow Printing</span>
                   </label>
                   <label>
-                    <input type="checkbox" bind:checked={allowCopying} />
+                    <input
+                      type="checkbox"
+                      bind:checked={allowCopying}
+                      onchange={(e) => {
+                        allowCopying = e.currentTarget.checked;
+                        saveProfile();
+                      }}
+                    />
                     <span>Allow Text & Graphics Copying</span>
                   </label>
                 </div>
@@ -2424,6 +2727,23 @@
 
               <div class="cz-redact-workspace">
                 <div class="cz-redact-controls">
+                  <div class="cz-field-group">
+                    <label class="cz-label" for="pdf-redact-render-dpi">Burn-in Raster DPI</label>
+                    <select
+                      id="pdf-redact-render-dpi"
+                      class="cz-select cz-select-sm"
+                      bind:value={renderDpi}
+                      onchange={(e) => {
+                        renderDpi = Number(e.currentTarget.value);
+                        saveProfile();
+                      }}
+                    >
+                      <option value={150}>150 DPI (Fast)</option>
+                      <option value={300}>300 DPI (Standard Archival)</option>
+                      <option value={600}>600 DPI (Ultra Fidelity)</option>
+                    </select>
+                  </div>
+
                   <div class="cz-field-group">
                     <label class="cz-label" for="redact-page-input">Page Number (1 to {totalPages || 1})</label>
                     <input
@@ -2906,10 +3226,10 @@
   }
 
   .cz-btn-primary {
-    background: linear-gradient(180deg, var(--accent) 0%, var(--accent-2, var(--accent)) 100%);
-    color: #ffffff;
-    border: 1px solid rgba(255, 255, 255, 0.15);
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+    background: var(--accent-solid, var(--accent));
+    color: var(--accent-solid-fg, var(--accent-fg, #ffffff));
+    border: 1px solid var(--accent-solid, var(--accent));
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.15);
   }
 
   .cz-btn-primary:hover:not(:disabled) {
@@ -3299,10 +3619,10 @@
     color: var(--text);
   }
   .cz-pos-btn.active {
-    background: var(--accent);
-    color: #ffffff;
-    border-color: var(--accent);
-    font-weight: 600;
+    background: var(--highlight-bg, var(--accent-soft));
+    color: var(--highlight-fg, var(--accent-ink));
+    border-color: var(--highlight-border, var(--accent));
+    font-weight: 700;
   }
   .cz-input-color {
     height: 38px;

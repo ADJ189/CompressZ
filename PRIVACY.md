@@ -1,6 +1,6 @@
 # Privacy Policy
 
-_Last updated: October 2026_
+_Last updated: December 2026_
 
 This is the same privacy policy shown at [/privacy](https://compressz.pages.dev/privacy)
 inside the app. It's mirrored here so it's readable directly from the
@@ -170,6 +170,10 @@ CompressZ stores these keys in your browser's `localStorage`:
   used on the Multi-Format Converter (format names only, never file names).
 - `cz-pdfsuite-profile` — the encryption standard, render DPI and permission
   toggles you last picked in PDF Suite.
+- `cz-tool-prefs-v1` — your per-tool remembered compression quality, bitrates,
+  and preset choices when per-tool quality memory is enabled.
+- `cz-workflow-memory-v1` — local counters of your frequently used tools and
+  multi-step route pairs, stored only on this device to surface smart shortcuts.
 - `cz-telemetry-opt-out` — indicates whether anonymous error diagnostics have been disabled (enabled by default).
 
 These values never leave your device. Contextual suggestions are evaluated

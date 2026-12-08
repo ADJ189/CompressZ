@@ -109,7 +109,7 @@ test.describe("Phase 1 ImageToolbox tools (offline)", () => {
     await page.route(/^https?:\/\/(?!localhost|127\.0\.0\.1)/, (r) => r.abort());
     await page.goto("/tools/compare");
 
-    await expect(page.getByRole("heading", { name: /Image Compare Pro/i })).toBeVisible();
+    await expect(page.getByRole("heading", { name: /Compare Pro/i })).toBeVisible();
     const png = makeTestImage();
     const inputs = page.locator('.cz-cmp-pickers input[type="file"]');
     await inputs.nth(0).setInputFiles({ name: "a.png", mimeType: "image/png", buffer: png });
@@ -129,7 +129,7 @@ test.describe("Phase 1 ImageToolbox tools (offline)", () => {
     await page.route(/^https?:\/\/(?!localhost|127\.0\.0\.1)/, (r) => r.abort());
     await page.goto("/tools/utilities");
 
-    await expect(page.getByRole("heading", { name: /Batch, Hash & Base64 Utilities/i })).toBeVisible();
+    await expect(page.getByRole("heading", { name: /Batch, Hash.*Utilities/i })).toBeVisible();
 
     // Batch Rename
     await page.locator('#dz-mount input[type="file"]').setInputFiles({
