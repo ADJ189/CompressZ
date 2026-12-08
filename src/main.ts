@@ -5,8 +5,14 @@ import App from "./App.svelte";
 import { init as initRouter, navigate } from "./router";
 import { initTheme } from "./lib/theme";
 import { initTelemetry } from "./lib/telemetry";
-import { onSettingsChange, resolveExecutionProfile } from "./lib/settings";
+import {
+  applyAppearanceSettingsDom,
+  getSettings,
+  onSettingsChange,
+  resolveExecutionProfile,
+} from "./lib/settings";
 import { applyBrowserProfileDom } from "./lib/browserProfile";
+import { initResponsiveLayoutEngine } from "./lib/responsiveLayout";
 
 // Anonymous error diagnostics are enabled by default to detect software crashes and issues,
 // with safe storage checks and a live opt-out mechanism in Settings.
@@ -15,12 +21,17 @@ initTelemetry();
 // Initialize theme preference from localStorage/system
 initTheme();
 
-// Apply browser optimization profile attributes/tokens to documentElement
-const initialProfile = resolveExecutionProfile();
+// Apply browser optimization profile and appearance attributes/tokens to documentElement
+const initialSettings = getSettings();
+const initialProfile = resolveExecutionProfile(initialSettings);
 applyBrowserProfileDom(initialProfile.browserProfile, initialProfile.deviceClass);
+applyAppearanceSettingsDom(initialSettings);
+initResponsiveLayoutEngine();
 onSettingsChange(() => {
-  const nextProfile = resolveExecutionProfile();
+  const nextSettings = getSettings();
+  const nextProfile = resolveExecutionProfile(nextSettings);
   applyBrowserProfileDom(nextProfile.browserProfile, nextProfile.deviceClass);
+  applyAppearanceSettingsDom(nextSettings);
 });
 
 // Initialize History API router

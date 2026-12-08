@@ -125,6 +125,9 @@ export interface VideoState {
   audioTrackMode: "first" | "all";
   audioDownmix: boolean;
   subtitleMode: "none" | "all";
+  muteAudio?: boolean;
+  trimStartSec?: number;
+  trimEndSec?: number;
   editingId: string | null;
 }
 export const videoStore = createStore<VideoState>({
@@ -144,6 +147,9 @@ export const videoStore = createStore<VideoState>({
   audioTrackMode: "first",
   audioDownmix: false,
   subtitleMode: "none",
+  muteAudio: false,
+  trimStartSec: undefined,
+  trimEndSec: undefined,
   editingId: null,
 });
 

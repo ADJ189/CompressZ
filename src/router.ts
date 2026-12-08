@@ -41,10 +41,14 @@ function getRouteWithQueryFromPath(path: string): string {
   return route ? `${route}${hashless.slice(qIdx)}` : "";
 }
 
+import { recordWorkflowUse } from "./lib/aiOrganizer";
+import { getSettings } from "./lib/settings";
+
 export function dispatch(path: string) {
   const route = getRouteFromPath(path);
   currentRoute.set(route);
   trackRecent(getRouteWithQueryFromPath(path));
+  recordWorkflowUse("/" + route, getSettings().ai.trackWorkflowHabits);
 
   // Validate route pattern and safely invoke registered handler (allow empty route for home)
   if ((route === "" || /^[a-zA-Z0-9_\-/]+$/.test(route)) && handlers.has(route)) {
