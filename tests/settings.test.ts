@@ -12,6 +12,18 @@ Deno.test("settings: defaultSettings contains valid engine defaults", () => {
   assertEquals(s.engines.pdf.level, "recommended");
   assertEquals(s.engines.video.preset, "fast");
   assertEquals(s.engines.ocr.engine, "tesseract");
+  assertEquals(s.engines.rememberPerToolQuality, true);
+  assertEquals(s.engines.images.defaultEncoder, "auto");
+  assertEquals(s.engines.images.defaultKernel, "lanczos3");
+  assertEquals(s.engines.pdf.defaultRedactDpi, 150);
+  assertEquals(s.engines.ocr.defaultDpi, 200);
+  assertEquals(s.appearance.density, "comfortable");
+  assertEquals(s.appearance.reduceTransparency, false);
+  assertEquals(s.appearance.highContrastAccents, false);
+  assertEquals(s.ai.trackWorkflowHabits, true);
+  assertEquals(s.ai.showFileAnalysisTips, true);
+  assertEquals(s.resourceLimits.ffmpegThreads, "auto");
+  assertEquals(s.resourceLimits.eagerCacheCleanup, false);
 });
 
 Deno.test("settings: resolveExecutionProfile honors resourceMode overrides", () => {

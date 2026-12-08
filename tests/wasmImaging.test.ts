@@ -8,6 +8,9 @@ import {
   ditherFloydSteinbergWasm,
   histogramRgbaWasm,
   dhash64Wasm,
+  detectContentBoundsWasm,
+  sauvolaBinarizeWasm,
+  analyzeContentComplexityWasm,
 } from "../src/lib/wasm/imagingWasm.ts";
 import { resampleRgba, resampleRgbaAsync } from "../src/lib/codecs/resample.ts";
 import { applyDitherRgba, applyDitherRgbaAsync } from "../src/lib/filters/ditherAscii.ts";
@@ -198,5 +201,31 @@ Deno.test("wasmImaging: loads compiled Rust/WASM (baseline + SIMD) and matches T
     const asyncHash = await computeDHash64Async(src, w, h);
     assert(wasmHash === tsHash, `WASM dHash64 ${wasmHash} !== TS dHash64 ${tsHash}`);
     assert(asyncHash === tsHash, `Async dHash64 ${asyncHash} !== TS dHash64 ${tsHash}`);
+
+    // 9. Content bounds, Sauvola binarization, and complexity analysis
+    const sheet = new Uint8ClampedArray(20 * 20 * 4).fill(255);
+    for (let y = 4; y <= 12; y++) {
+      for (let x = 5; x <= 14; x++) {
+        const idx = (y * 20 + x) * 4;
+        sheet[idx] = 20;
+        sheet[idx + 1] = 30;
+        sheet[idx + 2] = 40;
+      }
+    }
+    const bounds = await detectContentBoundsWasm(sheet, 20, 20, 12);
+    assertEquals(bounds, { x: 5, y: 4, width: 10, height: 9 });
+    const complexity = await analyzeContentComplexityWasm(sheet, 20, 20);
+    assert(complexity !== null && complexity.flatUiScore > 0.5);
+    const doc = new Uint8ClampedArray(20 * 20 * 4).fill(255);
+    for (let y = 8; y <= 9; y++) {
+      for (let x = 3; x <= 16; x++) {
+        const idx = (y * 20 + x) * 4;
+        doc[idx] = 20;
+        doc[idx + 1] = 25;
+        doc[idx + 2] = 30;
+      }
+    }
+    const bin = await sauvolaBinarizeWasm(doc, 20, 20, 4, 0.2);
+    assert(bin !== null && bin[(8 * 20 + 9) * 4] === 0 && bin[0] === 255);
   }
 });
