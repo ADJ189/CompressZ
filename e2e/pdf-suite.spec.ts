@@ -307,13 +307,43 @@ test.describe("PDF Suite workstation", () => {
     expect(pdfText).not.toContain("Delete Secret Page 2");
   });
 
+  test("PDF Split stays isolated without encryption options", async ({ page }) => {
+    test.setTimeout(CDN_TIMEOUT);
+    await page.goto("/pdf/split");
+    await upload(page, fixtures.twoPagePdf);
+    await expect(page.locator(".cz-suite-file-bar")).toBeVisible({ timeout: CDN_TIMEOUT });
+    await expect(page.locator("#pdf-enc-standard")).toHaveCount(0);
+    await expect(page.locator(".cz-advanced-drawer")).toHaveCount(0);
+  });
+
+  test("PDF Per-Page Crop crops chosen page and reattaches untouched pages", async ({ page }) => {
+    test.setTimeout(CDN_TIMEOUT);
+    await page.goto("/pdf/crop");
+    await upload(page, fixtures.twoPagePdf);
+    await expect(page.locator(".cz-suite-file-bar")).toBeVisible({ timeout: CDN_TIMEOUT });
+    await expect(page.locator(".cz-crop-wb")).toBeVisible({ timeout: CDN_TIMEOUT });
+
+    // Enable crop frame on page 1, leave page 2 untouched
+    const enableBtn = page.getByRole("button", { name: "Enable Crop Frame" });
+    if (await enableBtn.isVisible()) {
+      await enableBtn.click();
+    }
+    const execBtn = page.getByRole("button", { name: /Crop 1 Page & Reattach All/i });
+    await expect(execBtn).toBeEnabled({ timeout: CDN_TIMEOUT });
+    const { download, bytes } = await triggerDownload(page, () => execBtn.click());
+    expect(bytes.subarray(0, 4).toString("latin1")).toBe("%PDF");
+    expect(download.suggestedFilename()).toMatch(/-cropped-reattached\.pdf$/);
+    const pdfText = extractPdfStreamText(bytes);
+    expect(pdfText).toContain("Page One");
+    expect(pdfText).toContain("Page Two");
+  });
+
   test("PDF Protect enforces PDF 2.0 AES-256 (R=6) only without 128-bit or R5 options", async ({ page }) => {
     test.setTimeout(CDN_TIMEOUT);
     await page.goto("/pdf/protect");
     await upload(page, fixtures.pdf);
     await expect(page.locator(".cz-suite-file-bar")).toBeVisible({ timeout: CDN_TIMEOUT });
 
-    await page.locator(".cz-advanced-drawer-toggle").click();
     const encSelect = page.locator("#pdf-enc-standard");
     await expect(encSelect).toBeVisible();
     await expect(encSelect.locator('option[value="aes-256-r6"]')).toBeAttached();
