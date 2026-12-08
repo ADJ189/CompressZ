@@ -391,7 +391,7 @@ function decodeXmlEntities(text: string): string {
       case "apos":
         return "'";
       default: {
-        const cp = ent.startsWith("#x") ? parseInt(ent.slice(2), 16) : parseInt(ent.slice(1), 10);
+        const cp = ent.startsWith("#x") ? Number.parseInt(ent.slice(2), 16) : Number.parseInt(ent.slice(1), 10);
         if (Number.isInteger(cp) && cp > 0 && cp <= 0x10ffff && (cp < 0xd800 || cp > 0xdfff)) {
           return String.fromCodePoint(cp);
         }
