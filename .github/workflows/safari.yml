@@ -44,7 +44,6 @@ on:
 
 permissions:
   contents: read
-  pull-requests: read
 
 concurrency:
   group: >-
@@ -102,6 +101,9 @@ jobs:
       ))
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       should_run: ${{ steps.trigger.outputs.should_run }}
       macos_runner: ${{ steps.runner.outputs.macos_runner }}
