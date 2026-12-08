@@ -75,8 +75,7 @@ Deno.test("structuredData: formats XML and computes text diff counts", async () 
     "<!<!--x-->--secret--><root><a>1</a></root>",
     { inputFormat: "xml", outputFormat: "json" },
   );
-  assertEquals(nestedMarkers.valid, true);
-  assertEquals(JSON.parse(nestedMarkers.output), { root: { a: "1" } });
+  assertEquals(nestedMarkers.valid, false);
 
   const unclosedComment = formatAndConvertStructuredData("<root><!-- oops</root>", {
     inputFormat: "xml",
@@ -195,4 +194,90 @@ Deno.test("structuredData: handles edge cases across JSON, CSV, YAML, XML, and l
   assertEquals(crDiff.unchanged, 2);
   assertEquals(crDiff.removed, 1);
   assertEquals(crDiff.added, 1);
+
+  // 6. Multiple XML roots rejected, declaration + comment before single root allowed
+  assertEquals(
+    formatAndConvertStructuredData("<a/><a/>", { inputFormat: "xml", outputFormat: "json" }).valid,
+    false,
+  );
+  assertEquals(
+    formatAndConvertStructuredData("<a/><b/>", { inputFormat: "xml", outputFormat: "xml" }).valid,
+    false,
+  );
+  assertEquals(
+    formatAndConvertStructuredData("<?xml version=\"1.0\"?><!-- c --><root/>", {
+      inputFormat: "xml",
+      outputFormat: "json",
+    }).valid,
+    true,
+  );
+
+  // 7. CSV decimals preserve precision/representation when converting
+  const csvDecimals = formatAndConvertStructuredData(
+    "score,half,padded,precise\n98,0.5,1.20,0.1234567890123456789",
+    { inputFormat: "csv", outputFormat: "json" },
+  );
+  assertEquals(csvDecimals.valid, true);
+  assertEquals(JSON.parse(csvDecimals.output), [
+    {
+      score: 98,
+      half: 0.5,
+      padded: "1.20",
+      precise: "0.1234567890123456789",
+    },
+  ]);
+
+  // 8. YAML apostrophe in plain key + sibling mapping at key column after '-'
+  const yamlEdge = formatAndConvertStructuredData(
+    ["owner's: Alice", "items:", "  - user:", "    role: admin", "  -   item:", "      role: guest"].join("\n"),
+    { inputFormat: "yaml", outputFormat: "json" },
+  );
+  assertEquals(yamlEdge.valid, true);
+  assertEquals(JSON.parse(yamlEdge.output), {
+    "owner's": "Alice",
+    items: [
+      { user: {}, role: "admin" },
+      { item: {}, role: "guest" },
+    ],
+  });
+
+  // 9. XML CDATA, xml:space attribute precision, and Object.prototype-named tags
+  const xmlCdata = formatAndConvertStructuredData(
+    `<root><constructor>one</constructor><item><![CDATA[a > b & "c']]></item></root>`,
+    { inputFormat: "xml", outputFormat: "json" },
+  );
+  assertEquals(xmlCdata.valid, true);
+  assertEquals(JSON.parse(xmlCdata.output), {
+    root: {
+      constructor: "one",
+      item: `a > b & "c'`,
+    },
+  });
+
+  const xmlCdataFmt = formatAndConvertStructuredData(
+    `<root><item><![CDATA[a > b & "c']]></item></root>`,
+    { inputFormat: "xml", outputFormat: "xml", minify: true },
+  );
+  assertEquals(xmlCdataFmt.valid, true);
+  assertEquals(xmlCdataFmt.output, `<root><item><![CDATA[a > b & "c']]></item></root>`);
+
+  const xmlSpaceAttrOnly = formatAndConvertStructuredData(
+    `<p title='xml:space="preserve"'><span>A</span> <span>B</span></p>`,
+    { inputFormat: "xml", outputFormat: "xml", minify: true },
+  );
+  assertEquals(xmlSpaceAttrOnly.valid, true);
+  assertEquals(
+    xmlSpaceAttrOnly.output,
+    `<p title='xml:space="preserve"'><span>A</span><span>B</span></p>`,
+  );
+
+  const xmlSpaceDefaultOverride = formatAndConvertStructuredData(
+    `<p xml:space="preserve"><span xml:space="default"><a>1</a> <b>2</b></span></p>`,
+    { inputFormat: "xml", outputFormat: "xml", minify: true },
+  );
+  assertEquals(xmlSpaceDefaultOverride.valid, true);
+  assertEquals(
+    xmlSpaceDefaultOverride.output,
+    `<p xml:space="preserve"><span xml:space="default"><a>1</a><b>2</b></span></p>`,
+  );
 });

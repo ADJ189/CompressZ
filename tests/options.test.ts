@@ -153,6 +153,32 @@ Deno.test("options: 10-bit is only offered to h265/av1", () => {
   assertEquals(trimmedMuted.muteAudio, true);
   assertEquals(trimmedMuted.trimStartSec, 1.5);
   assertEquals(trimmedMuted.trimEndSec, 12.3);
+
+  const shortTrim = videoOptions({
+    mode: "crf",
+    crfQuality: 80,
+    bitrate: 0,
+    targetSizeMB: 0,
+    codec: "h264",
+    preset: "fast",
+    trimStartSec: 1.0,
+    trimEndSec: 1.2,
+  });
+  assertEquals(shortTrim.trimStartSec, 1.0);
+  assertEquals(shortTrim.trimEndSec, 1.2);
+
+  assertThrows(() =>
+    videoOptions({
+      mode: "crf",
+      crfQuality: 80,
+      bitrate: 0,
+      targetSizeMB: 0,
+      codec: "h264",
+      preset: "fast",
+      trimStartSec: 1.06,
+      trimEndSec: 1.09,
+    }),
+  );
 });
 
 Deno.test("options: PDF level and metadata intent", () => {
