@@ -8,7 +8,7 @@
 import type { ResampleKernel } from "../types";
 import { resampleRgbaWasm } from "../wasm/imagingWasm";
 
-const MAX_RESAMPLE_PIXELS = 64_000_000;
+export const MAX_RESAMPLE_PIXELS = 64_000_000;
 
 const SRGB_TO_LINEAR = new Float32Array(256);
 for (let i = 0; i < 256; i++) {
