@@ -1,6 +1,17 @@
 <script lang="ts">
   import { openPdfDocument } from "../lib/pdfLibs";
+  import {
+    formatPageNumber,
+    type PageNumberFormat,
+  } from "../lib/pdfTools/pageNumbersPdf";
   import type { RedactionRegion } from "../lib/pdfTools/redactPdf";
+
+  interface PdfViewportLike {
+    width: number;
+    height: number;
+    convertToPdfPoint(x: number, y: number): [number, number];
+    convertToViewportPoint(x: number, y: number): [number, number];
+  }
 
   interface WatermarkPreviewConfig {
     text: string;
@@ -8,13 +19,17 @@
     fontSize: number;
     rotation: number;
     colorHex: string;
+    tiled?: boolean;
   }
 
   interface PageNumberPreviewConfig {
     position: string;
-    format: string;
+    format: PageNumberFormat;
+    customPattern?: string;
     startNumber: number;
+    batesPrefix?: string;
     batesDigits: number;
+    batesSuffix?: string;
   }
 
   interface Props {
@@ -33,6 +48,7 @@
       | "repair";
     thumbnails: Record<number, string>;
     splitCutAfterPages?: Set<number>; // 1-based page numbers after which a split cut exists
+    splitPartLabels?: (string | null)[];
     watermark?: WatermarkPreviewConfig;
     pageNumbers?: PageNumberPreviewConfig;
     redactions?: RedactionRegion[];
@@ -49,6 +65,7 @@
     mode,
     thumbnails,
     splitCutAfterPages = new Set(),
+    splitPartLabels,
     watermark,
     pageNumbers,
     redactions = [],
@@ -64,18 +81,24 @@
   let canvasEl = $state<HTMLCanvasElement | null>(null);
   let stageWrapEl = $state<HTMLDivElement | null>(null);
   let pageSizePt = $state({ width: 612, height: 792 });
+  let baseViewport = $state<PdfViewportLike | null>(null);
   let isRendering = $state(false);
   let lastKey = "";
+  let renderGen = 0;
+  let activeRenderTask: { cancel?: () => void } | null = null;
 
   // Interactive redaction drag state
   let drawBox = $state<{ x: number; y: number; w: number; h: number } | null>(null);
   let dragOrigin = { x: 0, y: 0 };
 
   let splitPartByPage = $derived.by(() => {
-    const map: number[] = [];
+    if (splitPartLabels && splitPartLabels.length === totalPages) {
+      return splitPartLabels;
+    }
+    const map: string[] = [];
     let part = 1;
     for (let p = 1; p <= totalPages; p++) {
-      map.push(part);
+      map.push(`Part ${part}`);
       if (splitCutAfterPages.has(p)) part++;
     }
     return map;
@@ -88,12 +111,16 @@
   let samplePageLabel = $derived.by(() => {
     if (!pageNumbers) return "";
     const n = pageNumbers.startNumber + activePage;
-    if (pageNumbers.format === "bates") {
-      return String(n).padStart(Math.max(1, pageNumbers.batesDigits), "0");
-    }
-    if (pageNumbers.format === "page-of-total") return `Page ${n} of ${pageNumbers.startNumber + totalPages - 1}`;
-    if (pageNumbers.format === "dash") return `- ${n} -`;
-    return String(n);
+    const total = pageNumbers.startNumber + Math.max(0, totalPages - 1);
+    return formatPageNumber(
+      n,
+      total,
+      pageNumbers.format,
+      pageNumbers.customPattern,
+      pageNumbers.batesPrefix ?? "",
+      pageNumbers.batesDigits,
+      pageNumbers.batesSuffix ?? "",
+    );
   });
 
   async function renderPreview() {
@@ -101,25 +128,46 @@
     const key = `${pdfBytes.byteLength}-${activePage}-${zoom}`;
     if (key === lastKey) return;
     lastKey = key;
+
+    try {
+      activeRenderTask?.cancel?.();
+    } catch {
+      /* ignore */
+    }
+    const myGen = ++renderGen;
+    const targetPage = activePage;
+    const targetBytes = pdfBytes;
     isRendering = true;
     let doc: Awaited<ReturnType<typeof openPdfDocument>> | null = null;
     try {
-      doc = await openPdfDocument(pdfBytes);
-      const page = await doc.getPage(Math.min(doc.numPages, activePage + 1));
-      const baseVp = page.getViewport({ scale: 1 });
+      doc = await openPdfDocument(targetBytes);
+      if (myGen !== renderGen || targetPage !== activePage || targetBytes !== pdfBytes) return;
+      const page = await doc.getPage(Math.min(doc.numPages, targetPage + 1));
+      if (myGen !== renderGen || targetPage !== activePage || targetBytes !== pdfBytes) return;
+      const baseVp = page.getViewport({ scale: 1 }) as unknown as PdfViewportLike;
+      baseViewport = baseVp;
       pageSizePt = { width: Math.round(baseVp.width), height: Math.round(baseVp.height) };
       const vp = page.getViewport({ scale: 1.25 * zoom });
+      if (!canvasEl) return;
       canvasEl.width = Math.max(1, Math.round(vp.width));
       canvasEl.height = Math.max(1, Math.round(vp.height));
       const ctx = canvasEl.getContext("2d");
       if (!ctx) return;
       ctx.fillStyle = "#ffffff";
       ctx.fillRect(0, 0, canvasEl.width, canvasEl.height);
-      await page.render({ canvasContext: ctx, viewport: vp }).promise;
+      const task = page.render({ canvasContext: ctx, viewport: vp });
+      activeRenderTask = task as { cancel?: () => void };
+      await task.promise;
     } catch (err) {
-      console.warn("[PdfDocumentReviewer] render failed:", err);
+      if (myGen === renderGen) {
+        lastKey = "";
+        console.warn("[PdfDocumentReviewer] render failed:", err);
+      }
     } finally {
-      isRendering = false;
+      if (myGen === renderGen) {
+        activeRenderTask = null;
+        isRendering = false;
+      }
       await doc?.destroy().catch(() => {});
     }
   }
@@ -161,10 +209,24 @@
     const box = drawBox;
     drawBox = null;
     if (box.w < 0.015 || box.h < 0.012) return;
-    const pdfX = Math.round(box.x * pageSizePt.width);
-    const pdfW = Math.max(10, Math.round(box.w * pageSizePt.width));
-    const pdfH = Math.max(10, Math.round(box.h * pageSizePt.height));
-    const pdfY = Math.max(0, Math.round((1 - box.y - box.h) * pageSizePt.height));
+    let pdfX: number;
+    let pdfY: number;
+    let pdfW: number;
+    let pdfH: number;
+    const vp = baseViewport;
+    if (vp && typeof vp.convertToPdfPoint === "function") {
+      const [p1x, p1y] = vp.convertToPdfPoint(box.x * vp.width, box.y * vp.height);
+      const [p2x, p2y] = vp.convertToPdfPoint((box.x + box.w) * vp.width, (box.y + box.h) * vp.height);
+      pdfX = Math.round(Math.min(p1x, p2x));
+      pdfY = Math.round(Math.min(p1y, p2y));
+      pdfW = Math.max(10, Math.round(Math.abs(p2x - p1x)));
+      pdfH = Math.max(10, Math.round(Math.abs(p2y - p1y)));
+    } else {
+      pdfX = Math.round(box.x * pageSizePt.width);
+      pdfW = Math.max(10, Math.round(box.w * pageSizePt.width));
+      pdfH = Math.max(10, Math.round(box.h * pageSizePt.height));
+      pdfY = Math.max(0, Math.round((1 - box.y - box.h) * pageSizePt.height));
+    }
     onAddRedaction?.({
       pageIndex: activePage,
       x: pdfX,
@@ -173,6 +235,20 @@
       height: pdfH,
       reason: "[REDACTED]",
     });
+  }
+
+  function redactionBoxStyle(r: RedactionRegion): string {
+    const vp = baseViewport;
+    if (vp && typeof vp.convertToViewportPoint === "function" && vp.width > 0 && vp.height > 0) {
+      const [v1x, v1y] = vp.convertToViewportPoint(r.x, r.y);
+      const [v2x, v2y] = vp.convertToViewportPoint(r.x + r.width, r.y + r.height);
+      const leftPct = (Math.min(v1x, v2x) / vp.width) * 100;
+      const topPct = (Math.min(v1y, v2y) / vp.height) * 100;
+      const widthPct = (Math.abs(v2x - v1x) / vp.width) * 100;
+      const heightPct = (Math.abs(v2y - v1y) / vp.height) * 100;
+      return `left:${leftPct}%;top:${topPct}%;width:${widthPct}%;height:${heightPct}%;`;
+    }
+    return `left:${(r.x / pageSizePt.width) * 100}%;bottom:${(r.y / pageSizePt.height) * 100}%;width:${(r.width / pageSizePt.width) * 100}%;height:${(r.height / pageSizePt.height) * 100}%;`;
   }
 </script>
 
@@ -207,7 +283,7 @@
       {:else if mode === "redact"}
         Drag on preview to draw a redaction box
       {:else if mode === "watermark"}
-        Live watermark preview
+        {watermark?.tiled ? "Live tiled watermark preview" : "Live single-stamp watermark preview"}
       {:else if mode === "page-numbers"}
         Live page number placement preview
       {:else}
@@ -257,7 +333,7 @@
           <div class="cz-rev-thumb-foot">
             <span>#{idx + 1}</span>
             {#if mode === "split"}
-              <span class="cz-rev-part-pill">Part {splitPartByPage[idx]}</span>
+              <span class="cz-rev-part-pill">{splitPartByPage[idx] ?? "Skip"}</span>
             {:else if mode === "nup"}
               <span class="cz-rev-part-pill">S.{Math.floor(idx / Math.max(1, nupPagesPerSheet)) + 1}</span>
             {:else if removedPagesZero.has(idx)}
@@ -296,12 +372,25 @@
         {/if}
 
         {#if mode === "watermark" && watermark?.text}
-          <div
-            class="cz-wm-preview"
-            style={`opacity:${watermark.opacity};color:${watermark.colorHex};font-size:${Math.max(14, Math.round(watermark.fontSize * 0.55))}px;transform:translate(-50%,-50%) rotate(${watermark.rotation}deg);`}
-          >
-            {watermark.text}
-          </div>
+          {#if watermark.tiled}
+            <div class="cz-wm-tiled-preview" aria-hidden="true">
+              {#each Array.from({ length: 9 }) as _cell}
+                <span
+                  class="cz-wm-tile-stamp"
+                  style={`opacity:${watermark.opacity};color:${watermark.colorHex};font-size:${Math.max(11, Math.round(watermark.fontSize * 0.34))}px;transform:rotate(${watermark.rotation}deg);`}
+                >
+                  {watermark.text}
+                </span>
+              {/each}
+            </div>
+          {:else}
+            <div
+              class="cz-wm-preview"
+              style={`opacity:${watermark.opacity};color:${watermark.colorHex};font-size:${Math.max(14, Math.round(watermark.fontSize * 0.55))}px;transform:translate(-50%,-50%) rotate(${watermark.rotation}deg);`}
+            >
+              {watermark.text}
+            </div>
+          {/if}
         {/if}
 
         {#if mode === "page-numbers" && pageNumbers}
@@ -314,7 +403,7 @@
           {#each activePageRedactions as r, rIdx (rIdx)}
             <div
               class="cz-redact-box"
-              style={`left:${(r.x / pageSizePt.width) * 100}%;bottom:${(r.y / pageSizePt.height) * 100}%;width:${(r.width / pageSizePt.width) * 100}%;height:${(r.height / pageSizePt.height) * 100}%;`}
+              style={redactionBoxStyle(r)}
             >
               <span>{r.reason || "REDACTED"}</span>
             </div>
@@ -330,217 +419,3 @@
     </div>
   </div>
 </div>
-
-<style>
-  .cz-rev-shell {
-    border: 1px solid var(--border);
-    border-radius: var(--r-sm);
-    background: var(--surface2);
-    overflow: hidden;
-    margin-bottom: 1rem;
-  }
-  .cz-rev-bar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-    padding: 0.55rem 0.85rem;
-    background: var(--surface);
-    border-bottom: 1px solid var(--border);
-  }
-  .cz-rev-nav {
-    display: flex;
-    align-items: center;
-    gap: 0.4rem;
-  }
-  .cz-rev-label {
-    font-size: 0.8rem;
-    font-weight: 600;
-    color: var(--text);
-  }
-  .cz-rev-label small {
-    font-family: var(--mono);
-    color: var(--text-3);
-  }
-  .cz-rev-mode-hint {
-    font-size: 0.74rem;
-    font-weight: 600;
-    color: var(--accent-ink, var(--accent));
-  }
-  .cz-rev-zoom {
-    display: flex;
-    align-items: center;
-    gap: 0.25rem;
-    font-family: var(--mono);
-    font-size: 0.75rem;
-    color: var(--text-2);
-  }
-  .cz-rev-body {
-    display: flex;
-    flex-direction: column;
-    gap: 0.65rem;
-    padding: 0.75rem;
-  }
-  .cz-rev-thumbs {
-    display: flex;
-    align-items: center;
-    gap: 0.35rem;
-    overflow-x: auto;
-    padding-bottom: 0.3rem;
-  }
-  .cz-rev-thumb {
-    width: 72px;
-    flex-shrink: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 0.2rem;
-    padding: 0.25rem;
-    border: 1.5px solid var(--border);
-    border-radius: 6px;
-    background: var(--surface);
-    cursor: pointer;
-  }
-  .cz-rev-thumb.is-active {
-    border-color: var(--highlight-border, var(--accent));
-    background: var(--highlight-bg, var(--accent-soft));
-  }
-  .cz-rev-thumb.is-removed {
-    opacity: 0.5;
-    border-color: var(--rose);
-  }
-  .cz-rev-thumb-img {
-    width: 100%;
-    aspect-ratio: 1 / 1.3;
-    background: #fff;
-    border-radius: 3px;
-    overflow: hidden;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 0.68rem;
-    color: #555;
-  }
-  .cz-rev-thumb-img img {
-    width: 100%;
-    height: 100%;
-    object-fit: contain;
-  }
-  .cz-rev-thumb-foot {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    font-size: 0.66rem;
-    color: var(--text-2);
-    font-weight: 600;
-  }
-  .cz-rev-part-pill {
-    padding: 0 0.25rem;
-    border-radius: 3px;
-    background: var(--highlight-bg, var(--accent-soft));
-    color: var(--highlight-fg, var(--accent-ink));
-  }
-  .cz-rev-del-pill {
-    color: var(--rose);
-  }
-  .cz-scissor-cut {
-    flex-shrink: 0;
-    width: 24px;
-    height: 64px;
-    border-radius: 6px;
-    border: 1px dashed var(--border-mid);
-    color: var(--text-3);
-    font-size: 0.85rem;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    cursor: pointer;
-  }
-  .cz-scissor-cut.is-cut {
-    border-style: solid;
-    border-color: var(--accent);
-    background: var(--highlight-bg, var(--accent-soft));
-    color: var(--highlight-fg, var(--accent-ink));
-  }
-  .cz-rev-canvas-area {
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    background: var(--bg2);
-    border: 1px solid var(--border);
-    border-radius: var(--r-sm);
-    padding: 0.75rem;
-    max-height: 390px;
-    overflow: auto;
-  }
-  .cz-rev-canvas-frame {
-    position: relative;
-    display: inline-block;
-    max-width: 100%;
-    line-height: 0;
-    box-shadow: var(--shadow-md);
-  }
-  .cz-rev-canvas-frame.is-redact {
-    cursor: crosshair;
-    touch-action: none;
-  }
-  .cz-rev-canvas {
-    display: block;
-    max-width: 100%;
-    height: auto;
-  }
-  .cz-rev-busy {
-    position: absolute;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.35);
-    color: #fff;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 0.82rem;
-  }
-  .cz-wm-preview {
-    position: absolute;
-    left: 50%;
-    top: 50%;
-    font-weight: 800;
-    white-space: nowrap;
-    pointer-events: none;
-    line-height: 1;
-  }
-  .cz-pn-preview {
-    position: absolute;
-    padding: 0.16rem 0.45rem;
-    border-radius: 4px;
-    background: rgba(15, 23, 42, 0.78);
-    color: #fff;
-    font-family: var(--mono);
-    font-size: 0.72rem;
-    line-height: 1.2;
-    pointer-events: none;
-  }
-  .cz-pn-preview.pos-top-left { top: 10px; left: 12px; }
-  .cz-pn-preview.pos-top-center { top: 10px; left: 50%; transform: translateX(-50%); }
-  .cz-pn-preview.pos-top-right { top: 10px; right: 12px; }
-  .cz-pn-preview.pos-bottom-left { bottom: 10px; left: 12px; }
-  .cz-pn-preview.pos-bottom-center { bottom: 10px; left: 50%; transform: translateX(-50%); }
-  .cz-pn-preview.pos-bottom-right { bottom: 10px; right: 12px; }
-
-  .cz-redact-box {
-    position: absolute;
-    background: rgba(12, 12, 16, 0.84);
-    border: 1.5px solid #ef4444;
-    color: #fff;
-    font-size: 0.62rem;
-    font-family: var(--mono);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    overflow: hidden;
-    line-height: 1;
-    pointer-events: none;
-  }
-  .cz-redact-box.is-drawing {
-    background: rgba(239, 68, 68, 0.25);
-  }
-</style>

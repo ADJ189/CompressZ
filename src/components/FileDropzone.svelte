@@ -68,6 +68,51 @@
     }
   }
 
+  const EXT_MIME_MAP: Record<string, string> = {
+    ".pdf": "application/pdf",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".avif": "image/avif",
+    ".gif": "image/gif",
+    ".heic": "image/heic",
+    ".heif": "image/heif",
+    ".jxl": "image/jxl",
+    ".qoi": "image/qoi",
+    ".tif": "image/tiff",
+    ".tiff": "image/tiff",
+    ".bmp": "image/bmp",
+    ".ico": "image/x-icon",
+    ".json": "application/json",
+    ".csv": "text/csv",
+    ".xml": "application/xml",
+    ".yaml": "text/yaml",
+    ".yml": "text/yaml",
+    ".txt": "text/plain",
+  };
+
+  function isMimeCompatibleWithAccept(mime: string, acceptStr: string): boolean {
+    const m = mime.split(";")[0].trim().toLowerCase();
+    if (!m) return false;
+    const tokens = acceptStr
+      .split(",")
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+    if (tokens.length === 0 || tokens.includes("*/*")) {
+      return m.startsWith("image/") || m === "application/pdf";
+    }
+    for (const tok of tokens) {
+      if (tok === m) return true;
+      if (tok.endsWith("/*") && m.startsWith(tok.slice(0, -1))) return true;
+      if (tok.startsWith(".") && EXT_MIME_MAP[tok] === m) return true;
+      if (tok === ".xml" && m === "text/xml") return true;
+      if ((tok === ".yaml" || tok === ".yml") && m === "application/yaml") return true;
+    }
+    return false;
+  }
+
   async function handlePasteClick(e: MouseEvent) {
     e.stopPropagation();
     try {
@@ -82,7 +127,7 @@
       const collected: File[] = [];
       let idx = 0;
       for (const item of items) {
-        const mime = item.types.find((t) => t.startsWith("image/") || t === "application/pdf") ?? item.types[0];
+        const mime = item.types.find((t) => isMimeCompatibleWithAccept(t, accept));
         if (!mime) continue;
         const blob = await item.getType(mime);
         if (blob.size > 0) {

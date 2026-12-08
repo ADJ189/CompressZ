@@ -19,6 +19,7 @@
   let dismissed = $state(false);
   let showTips = $state(getSettings().ai?.showFileAnalysisTips ?? true);
   let lastKey = "";
+  let activeRunToken = 0;
 
   $effect(() => {
     const unsub = onSettingsChange(() => {
@@ -30,20 +31,23 @@
   $effect(() => {
     const key = files.map((f) => `${f.name}:${f.size}:${f.lastModified}`).join("|");
     if (!showTips || files.length === 0) {
+      activeRunToken++;
+      analyzing = false;
       plan = null;
       lastKey = "";
       return;
     }
     if (key === lastKey) return;
     lastKey = key;
+    const runToken = ++activeRunToken;
     dismissed = false;
     analyzing = true;
     void analyzeBatchForWorkflow(files)
       .then((res) => {
-        if (lastKey === key) plan = res;
+        if (runToken === activeRunToken) plan = res;
       })
       .finally(() => {
-        if (lastKey === key) analyzing = false;
+        if (runToken === activeRunToken) analyzing = false;
       });
   });
 </script>
@@ -99,74 +103,3 @@
     {/if}
   </div>
 {/if}
-
-<style>
-  .cz-org-bar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 0.75rem;
-    padding: 0.75rem 0.95rem;
-    border-radius: var(--r-sm);
-    background: var(--highlight-bg, var(--accent-soft));
-    border: 1px solid var(--highlight-border, var(--accent));
-    margin-bottom: 0.85rem;
-  }
-  .cz-org-status {
-    font-size: 0.8rem;
-    color: var(--highlight-fg, var(--accent-ink));
-    font-weight: 600;
-  }
-  .cz-org-body {
-    display: flex;
-    flex-direction: column;
-    gap: 0.2rem;
-    min-width: 0;
-    flex: 1 1 260px;
-  }
-  .cz-org-title-row {
-    display: flex;
-    align-items: center;
-    gap: 0.45rem;
-    flex-wrap: wrap;
-  }
-  .cz-org-badge {
-    font-family: var(--mono);
-    font-size: 0.68rem;
-    font-weight: 700;
-    padding: 0.12rem 0.42rem;
-    border-radius: 9999px;
-    background: var(--accent-solid, var(--accent));
-    color: var(--accent-solid-fg, var(--accent-fg));
-  }
-  .cz-org-headline {
-    font-size: 0.86rem;
-    color: var(--text);
-  }
-  .cz-org-desc {
-    margin: 0;
-    font-size: 0.78rem;
-    color: var(--text-2);
-    line-height: 1.4;
-  }
-  .cz-org-actions {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 0.45rem;
-  }
-  .cz-org-close {
-    width: 26px;
-    height: 26px;
-    border-radius: 6px;
-    color: var(--text-3);
-    font-size: 1.05rem;
-    line-height: 1;
-    cursor: pointer;
-  }
-  .cz-org-close:hover {
-    background: var(--surface);
-    color: var(--text);
-  }
-</style>

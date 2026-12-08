@@ -62,6 +62,7 @@
         <input
           type="number"
           class="cz-qc-num"
+          aria-label={label}
           {min}
           {max}
           {step}
@@ -89,6 +90,7 @@
     <input
       type="range"
       class="cz-qc-slider"
+      aria-label={label}
       {min}
       {max}
       {step}

@@ -48,6 +48,8 @@
   });
   let isRenderingPage = $state(false);
   let lastRenderKey = "";
+  let renderGen = 0;
+  let activeRenderTask: { cancel?: () => void } | null = null;
 
   type DragMode =
     | "move"
@@ -129,28 +131,33 @@
     if (!canvasEl || canvasEl.width === 0 || canvasEl.height === 0) return;
     const ctx = canvasEl.getContext("2d", { willReadFrequently: true });
     if (!ctx) return;
-    const img = ctx.getImageData(0, 0, canvasEl.width, canvasEl.height);
-    const bounds = await detectContentBoundsWasm(img.data, canvasEl.width, canvasEl.height, 14);
+    const targetPage = activePage;
+    const targetDoc = pdfBytes;
+    const w = canvasEl.width;
+    const h = canvasEl.height;
+    const img = ctx.getImageData(0, 0, w, h);
+    const bounds = await detectContentBoundsWasm(img.data, w, h, 14);
+    if (targetPage !== activePage || targetDoc !== pdfBytes) return;
     let box: NormalizedCropRect | null = null;
     if (bounds) {
-      const padX = Math.max(6, Math.round(canvasEl.width * 0.015));
-      const padY = Math.max(6, Math.round(canvasEl.height * 0.015));
+      const padX = Math.max(6, Math.round(w * 0.015));
+      const padY = Math.max(6, Math.round(h * 0.015));
       const x0 = Math.max(0, bounds.x - padX);
       const y0 = Math.max(0, bounds.y - padY);
-      const x1 = Math.min(canvasEl.width, bounds.x + bounds.width + padX);
-      const y1 = Math.min(canvasEl.height, bounds.y + bounds.height + padY);
+      const x1 = Math.min(w, bounds.x + bounds.width + padX);
+      const y1 = Math.min(h, bounds.y + bounds.height + padY);
       box = clampRect({
-        x: x0 / canvasEl.width,
-        y: y0 / canvasEl.height,
-        width: (x1 - x0) / canvasEl.width,
-        height: (y1 - y0) / canvasEl.height,
+        x: x0 / w,
+        y: y0 / h,
+        width: (x1 - x0) / w,
+        height: (y1 - y0) / h,
       });
     }
     if (!box) {
       toast("No uniform margin border detected on this page", "info");
       return;
     }
-    updatePageRect(activePage, box);
+    updatePageRect(targetPage, box);
     toast("Tight content bounds detected via Rust WASM", "success");
   }
 
@@ -159,12 +166,23 @@
     const key = `${pdfBytes.byteLength}-${activePage}-${zoom}`;
     if (key === lastRenderKey) return;
     lastRenderKey = key;
+
+    try {
+      activeRenderTask?.cancel?.();
+    } catch {
+      /* ignore */
+    }
+    const myGen = ++renderGen;
+    const targetPage = activePage;
+    const targetBytes = pdfBytes;
     isRenderingPage = true;
     let doc: Awaited<ReturnType<typeof openPdfDocument>> | null = null;
     try {
-      doc = await openPdfDocument(pdfBytes);
-      const pageNum = Math.min(doc.numPages, Math.max(1, activePage + 1));
+      doc = await openPdfDocument(targetBytes);
+      if (myGen !== renderGen || targetPage !== activePage || targetBytes !== pdfBytes) return;
+      const pageNum = Math.min(doc.numPages, Math.max(1, targetPage + 1));
       const page = await doc.getPage(pageNum);
+      if (myGen !== renderGen || targetPage !== activePage || targetBytes !== pdfBytes) return;
       const baseVp = page.getViewport({ scale: 1 });
       pageSizePt = {
         width: Math.round(baseVp.width),
@@ -173,17 +191,26 @@
       };
       const targetScale = 1.45 * zoom;
       const vp = page.getViewport({ scale: targetScale });
+      if (!canvasEl) return;
       canvasEl.width = Math.max(1, Math.round(vp.width));
       canvasEl.height = Math.max(1, Math.round(vp.height));
       const ctx = canvasEl.getContext("2d", { willReadFrequently: true });
       if (!ctx) return;
       ctx.fillStyle = "#ffffff";
       ctx.fillRect(0, 0, canvasEl.width, canvasEl.height);
-      await page.render({ canvasContext: ctx, viewport: vp }).promise;
+      const task = page.render({ canvasContext: ctx, viewport: vp });
+      activeRenderTask = task as { cancel?: () => void };
+      await task.promise;
     } catch (err) {
-      console.warn("[PdfCropEditor] render failed:", err);
+      if (myGen === renderGen) {
+        lastRenderKey = "";
+        console.warn("[PdfCropEditor] render failed:", err);
+      }
     } finally {
-      isRenderingPage = false;
+      if (myGen === renderGen) {
+        activeRenderTask = null;
+        isRenderingPage = false;
+      }
       await doc?.destroy().catch(() => {});
     }
   }
@@ -489,311 +516,3 @@
     </div>
   </div>
 </div>
-
-<style>
-  .cz-crop-wb {
-    display: flex;
-    flex-direction: column;
-    gap: 0.85rem;
-  }
-  .cz-crop-toolbar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 0.65rem;
-    padding: 0.65rem 0.85rem;
-    background: var(--surface2);
-    border: 1px solid var(--border);
-    border-radius: var(--r-sm);
-  }
-  .cz-crop-toolbar-group {
-    display: flex;
-    align-items: center;
-    gap: 0.45rem;
-    flex-wrap: wrap;
-  }
-  .cz-crop-page-indicator {
-    font-size: 0.82rem;
-    font-weight: 600;
-    color: var(--text);
-  }
-  .cz-crop-page-indicator small {
-    font-family: var(--mono);
-    color: var(--text-3);
-    margin-left: 0.25rem;
-  }
-  .cz-crop-zoom-val {
-    font-family: var(--mono);
-    font-size: 0.78rem;
-    color: var(--text-2);
-    min-width: 3rem;
-    text-align: center;
-  }
-  .cz-crop-split {
-    display: grid;
-    grid-template-columns: 185px minmax(0, 1fr);
-    gap: 0.9rem;
-    align-items: start;
-  }
-  .cz-crop-rail {
-    background: var(--surface2);
-    border: 1px solid var(--border);
-    border-radius: var(--r-sm);
-    padding: 0.65rem;
-    display: flex;
-    flex-direction: column;
-    gap: 0.55rem;
-    max-height: 540px;
-  }
-  .cz-crop-rail-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    font-size: 0.75rem;
-    font-weight: 700;
-    color: var(--text-3);
-    text-transform: uppercase;
-  }
-  .cz-link-btn {
-    color: var(--accent-ink, var(--accent));
-    font-size: 0.75rem;
-    font-weight: 600;
-    cursor: pointer;
-  }
-  .cz-crop-thumb-list {
-    display: flex;
-    flex-direction: column;
-    gap: 0.5rem;
-    overflow-y: auto;
-    padding-right: 0.15rem;
-  }
-  .cz-crop-thumb-item {
-    display: flex;
-    flex-direction: column;
-    gap: 0.3rem;
-    padding: 0.4rem;
-    border-radius: var(--r-xs);
-    border: 1.5px solid var(--border);
-    background: var(--surface);
-    text-align: left;
-    cursor: pointer;
-    flex-shrink: 0;
-  }
-  .cz-crop-thumb-item.is-active {
-    border-color: var(--highlight-border, var(--accent));
-    background: var(--highlight-bg, var(--accent-soft));
-  }
-  .cz-crop-thumb-box {
-    position: relative;
-    width: 100%;
-    aspect-ratio: 1 / 1.3;
-    background: #fff;
-    border-radius: 3px;
-    overflow: hidden;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-  .cz-crop-thumb-box img {
-    width: 100%;
-    height: 100%;
-    object-fit: contain;
-  }
-  .cz-crop-thumb-mini-box {
-    position: absolute;
-    border: 2px solid var(--accent);
-    background: color-mix(in oklab, var(--accent) 18%, transparent);
-    pointer-events: none;
-  }
-  .cz-crop-thumb-meta {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    font-size: 0.74rem;
-    font-weight: 600;
-    color: var(--text-2);
-  }
-  .cz-cropped-badge {
-    font-size: 0.65rem;
-    padding: 0.08rem 0.35rem;
-    border-radius: 4px;
-    background: var(--highlight-bg, var(--accent-soft));
-    color: var(--highlight-fg, var(--accent-ink));
-    border: 1px solid var(--highlight-border, var(--accent));
-  }
-  .cz-raw-badge {
-    font-size: 0.65rem;
-    color: var(--text-3);
-  }
-  .cz-crop-stage {
-    background: var(--bg2);
-    border: 1px solid var(--border);
-    border-radius: var(--r-sm);
-    padding: 1rem;
-    min-height: 400px;
-    max-height: 540px;
-    overflow: auto;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    touch-action: none;
-  }
-  .cz-crop-canvas-wrap {
-    position: relative;
-    display: inline-block;
-    max-width: 100%;
-    box-shadow: var(--shadow-md);
-    line-height: 0;
-  }
-  .cz-crop-canvas {
-    display: block;
-    max-width: 100%;
-    height: auto;
-  }
-  .cz-crop-loading {
-    position: absolute;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.35);
-    color: #fff;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 0.85rem;
-    font-weight: 600;
-  }
-  .cz-crop-overlay-frame {
-    position: absolute;
-    border: 2px solid var(--accent);
-    box-shadow: 0 0 0 9999px rgba(10, 12, 16, 0.48);
-    cursor: move;
-    touch-action: none;
-  }
-  .cz-crop-hud-badge {
-    position: absolute;
-    top: 6px;
-    left: 6px;
-    padding: 0.15rem 0.45rem;
-    border-radius: 4px;
-    background: rgba(12, 14, 18, 0.8);
-    color: #fff;
-    font-family: var(--mono);
-    font-size: 0.68rem;
-    line-height: 1.2;
-    pointer-events: none;
-  }
-  .cz-h {
-    position: absolute;
-    width: 12px;
-    height: 12px;
-    background: var(--surface);
-    border: 2px solid var(--accent);
-    border-radius: 2px;
-    padding: 0;
-    cursor: pointer;
-  }
-  .cz-h.nw { top: -6px; left: -6px; cursor: nwse-resize; }
-  .cz-h.n  { top: -6px; left: calc(50% - 6px); cursor: ns-resize; }
-  .cz-h.ne { top: -6px; right: -6px; cursor: nesw-resize; }
-  .cz-h.e  { top: calc(50% - 6px); right: -6px; cursor: ew-resize; }
-  .cz-h.se { bottom: -6px; right: -6px; cursor: nwse-resize; }
-  .cz-h.s  { bottom: -6px; left: calc(50% - 6px); cursor: ns-resize; }
-  .cz-h.sw { bottom: -6px; left: -6px; cursor: nesw-resize; }
-  .cz-h.w  { top: calc(50% - 6px); left: -6px; cursor: ew-resize; }
-
-  .cz-crop-uncropped-banner {
-    position: absolute;
-    inset: auto 0.75rem 0.75rem 0.75rem;
-    padding: 0.65rem 0.85rem;
-    border-radius: var(--r-sm);
-    background: var(--material-elevated, var(--surface));
-    border: 1px solid var(--border-mid);
-    color: var(--text);
-    font-size: 0.8rem;
-    line-height: 1.35;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.65rem;
-    flex-wrap: wrap;
-    box-shadow: var(--shadow-md);
-  }
-  .cz-crop-footer-bar {
-    display: flex;
-    flex-direction: column;
-    gap: 0.75rem;
-    padding: 0.85rem 1rem;
-    background: var(--surface2);
-    border: 1px solid var(--border);
-    border-radius: var(--r-sm);
-  }
-  .cz-crop-apply-row {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 0.45rem;
-  }
-  .cz-crop-apply-label {
-    font-size: 0.8rem;
-    font-weight: 600;
-    color: var(--text-2);
-  }
-  .cz-chip-btn {
-    padding: 0.3rem 0.7rem;
-    font-size: 0.76rem;
-    font-weight: 600;
-    border-radius: 9999px;
-    border: 1px solid var(--border);
-    background: var(--surface);
-    color: var(--text-2);
-    cursor: pointer;
-  }
-  .cz-chip-btn:hover {
-    border-color: var(--accent);
-    color: var(--text);
-  }
-  .cz-crop-output-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 0.85rem;
-  }
-  .cz-crop-checks {
-    display: flex;
-    flex-direction: column;
-    gap: 0.35rem;
-  }
-  .cz-check-inline {
-    display: flex;
-    align-items: center;
-    gap: 0.45rem;
-    font-size: 0.82rem;
-    color: var(--text-2);
-    cursor: pointer;
-  }
-  @media (max-width: 768px) {
-    .cz-crop-split {
-      grid-template-columns: minmax(0, 1fr);
-    }
-    .cz-crop-rail {
-      max-height: none;
-    }
-    .cz-crop-thumb-list {
-      flex-direction: row;
-      overflow-x: auto;
-    }
-    .cz-crop-thumb-item {
-      width: 96px;
-    }
-    .cz-crop-stage {
-      min-height: 300px;
-    }
-  }
-  @media (pointer: coarse) {
-    .cz-h {
-      width: 18px;
-      height: 18px;
-    }
-  }
-</style>
