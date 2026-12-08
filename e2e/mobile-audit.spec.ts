@@ -6,18 +6,18 @@ const VIEWPORTS = [
   { name: "tablet", width: 768, height: 1024 },
 ];
 
-const ROUTES = [
-  "/",
-  "/compress/images",
-  "/compress/pdf",
-  "/pdf/crop",
-  "/pdf/split",
-  "/convert",
-  "/compress/video",
-  "/compress/ocr",
-  "/studio/image",
-  "/tools/compare",
-  "/tools/utilities",
+const ROUTE_CHECKS: Array<{ route: string; heading: RegExp }> = [
+  { route: "/", heading: /CompressZ|Local/i },
+  { route: "/compress/images", heading: /Compress Images/i },
+  { route: "/compress/pdf", heading: /Compress PDF/i },
+  { route: "/pdf/crop", heading: /Crop PDF|PDF Suite/i },
+  { route: "/pdf/split", heading: /Split PDF|PDF Suite/i },
+  { route: "/convert", heading: /Convert/i },
+  { route: "/compress/video", heading: /Compress Video/i },
+  { route: "/compress/ocr", heading: /OCR/i },
+  { route: "/studio/image", heading: /Image Studio/i },
+  { route: "/tools/compare", heading: /Compare/i },
+  { route: "/tools/utilities", heading: /Utilities|Batch, Hash/i },
 ];
 
 test.describe("Mobile & Tablet Responsive Layout Audit", () => {
@@ -25,9 +25,12 @@ test.describe("Mobile & Tablet Responsive Layout Audit", () => {
     test(`no horizontal page overflow across routes at ${vp.name} (${vp.width}x${vp.height})`, async ({ page }) => {
       test.slow();
       await page.setViewportSize({ width: vp.width, height: vp.height });
-      for (const route of ROUTES) {
+      for (const { route, heading } of ROUTE_CHECKS) {
         await page.goto(route);
         await page.waitForSelector("#page-view");
+        await expect(page.getByRole("heading", { level: 1, name: heading })).toBeVisible({
+          timeout: 15_000,
+        });
         const overflow = await page.evaluate(() => {
           const doc = document.documentElement;
           return {

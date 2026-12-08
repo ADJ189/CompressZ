@@ -336,6 +336,44 @@ test.describe("PDF Suite workstation", () => {
     const pdfText = extractPdfStreamText(bytes);
     expect(pdfText).toContain("Page One");
     expect(pdfText).toContain("Page Two");
+    expect(pdfText.indexOf("Page One")).toBeLessThan(pdfText.indexOf("Page Two"));
+
+    const parsedBoxes = await page.evaluate(async (b64) => {
+      const bin = atob(b64);
+      const arr = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+      const pdfLibUrl: string = "https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/+esm";
+      const mod = (await import(/* @vite-ignore */ pdfLibUrl)) as {
+        PDFDocument: {
+          load(data: Uint8Array): Promise<{
+            getPageCount(): number;
+            getPages(): Array<{
+              getMediaBox(): { x: number; y: number; width: number; height: number };
+              getCropBox(): { x: number; y: number; width: number; height: number };
+              getTrimBox(): { x: number; y: number; width: number; height: number };
+            }>;
+          }>;
+        };
+      };
+      const doc = await mod.PDFDocument.load(arr);
+      const pages = doc.getPages().map((p) => ({
+        media: p.getMediaBox(),
+        crop: p.getCropBox(),
+        trim: p.getTrimBox(),
+      }));
+      return { count: doc.getPageCount(), pages };
+    }, Buffer.from(bytes).toString("base64"));
+
+    expect(parsedBoxes.count).toBe(2);
+    const [p1, p2] = parsedBoxes.pages;
+    expect(p1.crop.width).toBeLessThan(p1.media.width);
+    expect(p1.crop.height).toBeLessThan(p1.media.height);
+    expect(p1.trim.width).toBeCloseTo(p1.crop.width, 1);
+    expect(p1.trim.height).toBeCloseTo(p1.crop.height, 1);
+    expect(p2.crop.width).toBeCloseTo(p2.media.width, 1);
+    expect(p2.crop.height).toBeCloseTo(p2.media.height, 1);
+    expect(p2.trim.width).toBeCloseTo(p2.media.width, 1);
+    expect(p2.trim.height).toBeCloseTo(p2.media.height, 1);
   });
 
   test("PDF Protect enforces PDF 2.0 AES-256 (R=6) only without 128-bit or R5 options", async ({ page }) => {
