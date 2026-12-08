@@ -47,45 +47,79 @@ function diffLinesFallback(aLines: string[], bLines: string[]): PdfTextDiffLine[
   const n = aLines.length;
   const m = bLines.length;
   if (n === 0 && m === 0) return [];
-  if (n * m > 2_500_000) {
-    return [
-      ...aLines.map((text, idx) => ({ kind: "del" as const, aLineNum: idx + 1, bLineNum: null, text })),
-      ...bLines.map((text, idx) => ({ kind: "add" as const, aLineNum: null, bLineNum: idx + 1, text })),
-    ];
+  if (n === m && aLines.every((line, idx) => line === bLines[idx])) {
+    return aLines.map((text, idx) => ({ kind: "eq", aLineNum: idx + 1, bLineNum: idx + 1, text }));
   }
-  const stride = m + 1;
-  const dp = new Uint32Array((n + 1) * stride);
-  for (let i = n - 1; i >= 0; i--) {
-    for (let j = m - 1; j >= 0; j--) {
-      dp[i * stride + j] =
-        aLines[i] === bLines[j]
-          ? dp[(i + 1) * stride + (j + 1)] + 1
-          : Math.max(dp[(i + 1) * stride + j], dp[i * stride + (j + 1)]);
-    }
+
+  const minLen = Math.min(n, m);
+  let prefix = 0;
+  while (prefix < minLen && aLines[prefix] === bLines[prefix]) {
+    prefix++;
   }
+  let suffix = 0;
+  while (suffix + prefix < minLen && aLines[n - 1 - suffix] === bLines[m - 1 - suffix]) {
+    suffix++;
+  }
+
   const out: PdfTextDiffLine[] = [];
-  let i = 0;
-  let j = 0;
-  while (i < n && j < m) {
-    if (aLines[i] === bLines[j]) {
-      out.push({ kind: "eq", aLineNum: i + 1, bLineNum: j + 1, text: aLines[i] });
+  for (let k = 0; k < prefix; k++) {
+    out.push({ kind: "eq", aLineNum: k + 1, bLineNum: k + 1, text: aLines[k] });
+  }
+
+  const remN = n - prefix - suffix;
+  const remM = m - prefix - suffix;
+  if (remN * remM > 2_500_000) {
+    for (let i = 0; i < remN; i++) {
+      out.push({ kind: "del", aLineNum: prefix + i + 1, bLineNum: null, text: aLines[prefix + i] });
+    }
+    for (let j = 0; j < remM; j++) {
+      out.push({ kind: "add", aLineNum: null, bLineNum: prefix + j + 1, text: bLines[prefix + j] });
+    }
+  } else {
+    const stride = remM + 1;
+    const dp = new Uint32Array((remN + 1) * stride);
+    for (let i = remN - 1; i >= 0; i--) {
+      for (let j = remM - 1; j >= 0; j--) {
+        dp[i * stride + j] =
+          aLines[prefix + i] === bLines[prefix + j]
+            ? dp[(i + 1) * stride + (j + 1)] + 1
+            : Math.max(dp[(i + 1) * stride + j], dp[i * stride + (j + 1)]);
+      }
+    }
+    let i = 0;
+    let j = 0;
+    while (i < remN && j < remM) {
+      if (aLines[prefix + i] === bLines[prefix + j]) {
+        out.push({
+          kind: "eq",
+          aLineNum: prefix + i + 1,
+          bLineNum: prefix + j + 1,
+          text: aLines[prefix + i],
+        });
+        i++;
+        j++;
+      } else if (dp[(i + 1) * stride + j] >= dp[i * stride + (j + 1)]) {
+        out.push({ kind: "del", aLineNum: prefix + i + 1, bLineNum: null, text: aLines[prefix + i] });
+        i++;
+      } else {
+        out.push({ kind: "add", aLineNum: null, bLineNum: prefix + j + 1, text: bLines[prefix + j] });
+        j++;
+      }
+    }
+    while (i < remN) {
+      out.push({ kind: "del", aLineNum: prefix + i + 1, bLineNum: null, text: aLines[prefix + i] });
       i++;
-      j++;
-    } else if (dp[(i + 1) * stride + j] >= dp[i * stride + (j + 1)]) {
-      out.push({ kind: "del", aLineNum: i + 1, bLineNum: null, text: aLines[i] });
-      i++;
-    } else {
-      out.push({ kind: "add", aLineNum: null, bLineNum: j + 1, text: bLines[j] });
+    }
+    while (j < remM) {
+      out.push({ kind: "add", aLineNum: null, bLineNum: prefix + j + 1, text: bLines[prefix + j] });
       j++;
     }
   }
-  while (i < n) {
-    out.push({ kind: "del", aLineNum: i + 1, bLineNum: null, text: aLines[i] });
-    i++;
-  }
-  while (j < m) {
-    out.push({ kind: "add", aLineNum: null, bLineNum: j + 1, text: bLines[j] });
-    j++;
+
+  for (let s = 0; s < suffix; s++) {
+    const aIdx = n - suffix + s;
+    const bIdx = m - suffix + s;
+    out.push({ kind: "eq", aLineNum: aIdx + 1, bLineNum: bIdx + 1, text: aLines[aIdx] });
   }
   return out;
 }
@@ -179,8 +213,13 @@ export async function comparePdfPagePair(
   pageCountB: number;
   report: PdfPageCompareReport;
 }> {
-  const [docA, docB] = await Promise.all([openPdfDocument(bytesA), openPdfDocument(bytesB)]);
+  const [resA, resB] = await Promise.allSettled([openPdfDocument(bytesA), openPdfDocument(bytesB)]);
+  const docA = resA.status === "fulfilled" ? resA.value : null;
+  const docB = resB.status === "fulfilled" ? resB.value : null;
   try {
+    if (resA.status === "rejected") throw resA.reason;
+    if (resB.status === "rejected") throw resB.reason;
+    if (!docA || !docB) throw new Error("Failed to open PDF documents for comparison.");
     const pageCountA = docA.numPages;
     const pageCountB = docB.numPages;
     const [a, b] = await Promise.all([
@@ -245,6 +284,9 @@ export async function comparePdfPagePair(
       },
     };
   } finally {
-    await Promise.allSettled([docA.destroy(), docB.destroy()]);
+    await Promise.allSettled([
+      ...(docA ? [docA.destroy()] : []),
+      ...(docB ? [docB.destroy()] : []),
+    ]);
   }
 }

@@ -107,7 +107,14 @@ export function normalizedRectToPdfBox(
       break;
   }
 
-  return calculateCroppedBox(original, { mode: "box", box: raw });
+  const minW = Math.min(original.width, Math.max(1, raw.width));
+  const minH = Math.min(original.height, Math.max(1, raw.height));
+  return {
+    x: Math.max(original.x, Math.min(raw.x, original.x + original.width - minW)),
+    y: Math.max(original.y, Math.min(raw.y, original.y + original.height - minH)),
+    width: minW,
+    height: minH,
+  };
 }
 
 /**
@@ -251,17 +258,13 @@ export async function applyPerPagePdfCrop(
     throw new Error("No pages are marked for cropping. Select at least one page crop before exporting.");
   }
 
-  const outDoc = await PDFDocument.create();
   const croppedPageIndices: number[] = [];
 
-  for (let i = 0; i < indicesToInclude.length; i++) {
-    const srcIdx = indicesToInclude[i];
-    const [copiedPage] = await outDoc.copyPages(srcDoc, [srcIdx]);
+  const applySpecToPage = (page: ReturnType<typeof srcDoc.getPage>, srcIdx: number, idxPos: number) => {
     const spec = specByPage.get(srcIdx);
-
     if (spec) {
-      const origBox = copiedPage.getCropBox();
-      const rotAngle = copiedPage.getRotation().angle;
+      const origBox = page.getCropBox();
+      const rotAngle = page.getRotation().angle;
       let targetBox: CropBoxRect;
 
       if (spec.mode === "normalized-box" && spec.normalizedBox) {
@@ -275,19 +278,33 @@ export async function applyPerPagePdfCrop(
         });
       }
 
-      copiedPage.setCropBox(targetBox.x, targetBox.y, targetBox.width, targetBox.height);
-      copiedPage.setTrimBox(targetBox.x, targetBox.y, targetBox.width, targetBox.height);
+      page.setCropBox(targetBox.x, targetBox.y, targetBox.width, targetBox.height);
+      page.setTrimBox(targetBox.x, targetBox.y, targetBox.width, targetBox.height);
       if (options.hardTrimMediaBox) {
-        copiedPage.setMediaBox(targetBox.x, targetBox.y, targetBox.width, targetBox.height);
+        page.setMediaBox(targetBox.x, targetBox.y, targetBox.width, targetBox.height);
       }
       croppedPageIndices.push(srcIdx);
     }
+    onProgress?.(Math.round(15 + ((idxPos + 1) / indicesToInclude.length) * 75));
+  };
 
-    outDoc.addPage(copiedPage);
-    onProgress?.(Math.round(15 + ((i + 1) / indicesToInclude.length) * 75));
+  let bytes: Uint8Array;
+  if (scope === "reattach-all") {
+    for (let i = 0; i < indicesToInclude.length; i++) {
+      const srcIdx = indicesToInclude[i];
+      applySpecToPage(srcDoc.getPage(srcIdx), srcIdx, i);
+    }
+    bytes = await srcDoc.save();
+  } else {
+    const outDoc = await PDFDocument.create();
+    const copiedPages = await outDoc.copyPages(srcDoc, indicesToInclude);
+    for (let i = 0; i < copiedPages.length; i++) {
+      const copiedPage = copiedPages[i];
+      applySpecToPage(copiedPage, indicesToInclude[i], i);
+      outDoc.addPage(copiedPage);
+    }
+    bytes = await outDoc.save();
   }
-
-  const bytes = await outDoc.save();
   onProgress?.(100);
   return {
     bytes,
