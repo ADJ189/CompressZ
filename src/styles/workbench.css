@@ -39,14 +39,15 @@
   transform: scale(0.98);
 }
 .cz-btn-primary {
-  background: var(--accent);
-  color: var(--accent-fg, #ffffff);
-  border-color: var(--accent);
+  background: var(--accent-solid, var(--accent));
+  color: var(--accent-solid-fg, var(--accent-fg, #ffffff));
+  border-color: var(--accent-solid, var(--accent));
   box-shadow: 0 2px 8px var(--accent-glow);
 }
 .cz-btn-primary:hover:not(:disabled) {
-  background: var(--accent-2);
-  border-color: var(--accent-2);
+  background: var(--accent);
+  color: var(--accent-fg, #ffffff);
+  border-color: var(--accent);
 }
 .cz-btn-secondary {
   background: var(--surface2);
@@ -598,9 +599,73 @@
     height: 2.25rem;
   }
   .cz-wb-chip,
-  .cz-btn-sm {
-    min-height: 38px;
+  .cz-btn-sm,
+  .cz-btn,
+  .cz-segmented-item,
+  .cz-tab,
+  .cz-chip-btn,
+  .cz-select-pill {
+    min-height: 40px;
   }
+}
+
+/* ── Unified Studio/Lab Page Shell & Mobile Overflow Guards ── */
+.cz-page {
+  width: 100%;
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 1.5rem 1.25rem 3rem;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.cz-page > * {
+  min-width: 0;
+  max-width: 100%;
+}
+.cz-tabs {
+  max-width: 100%;
+  min-width: 0;
+}
+.cz-segmented-track {
+  max-width: 100%;
+  min-width: 0;
+}
+@media (max-width: 680px) {
+  .cz-page {
+    padding: 0.9rem 0.75rem 2.25rem;
+  }
+  .cz-segmented-track {
+    display: flex;
+    flex-wrap: wrap;
+    border-radius: var(--r-sm);
+    width: 100%;
+  }
+  .cz-segmented-item {
+    flex: 1 1 auto;
+    min-width: 0;
+    white-space: normal;
+    text-align: center;
+    justify-content: center;
+    line-height: 1.25;
+  }
+}
+
+/* ── Settings-driven Density, Transparency & Contrast Modes ── */
+:root[data-density="compact"] .cz-page,
+:root[data-density="compact"] .cz-workbench {
+  padding-top: 1rem;
+  gap: 1.1rem;
+}
+:root[data-reduce-transparency="true"] .cz-dropzone,
+:root[data-reduce-transparency="true"] #app-header,
+:root[data-reduce-transparency="true"] #tabbar {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  background: var(--surface) !important;
+}
+:root[data-high-contrast="true"] {
+  --border: var(--border-strong);
+  --highlight-border: var(--accent);
 }
 
 @media (max-width: 560px) {
