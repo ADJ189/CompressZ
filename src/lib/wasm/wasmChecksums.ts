@@ -2,8 +2,8 @@
 export const WASM_SHA256 = {
   "/wasm/compressz_codecs_simd.wasm": "1b9c8c834cfe4efd9e411720db467db04799e3a30be02005a7dc4e77250f36f2",
   "/wasm/compressz_codecs.wasm": "e2bad00f52a96dd12c16f3a292ff7041448a685d997e4842cfbe0fc01d819d61",
-  "/wasm/compressz_core_simd.wasm": "4fb1ad551f2924b2bf71cca532f39cab94cf21417b4d6e2269fefeac078b31f1",
-  "/wasm/compressz_core.wasm": "eb4207130ace3bf68df37a91d67a22917197b5bcaeabcb65873689ca0ef1744e",
+  "/wasm/compressz_core_simd.wasm": "c4156f92290534b065acfc0153b2f2f23d919fb8e5434cf1de5b813b4e703f94",
+  "/wasm/compressz_core.wasm": "3c3f8028fb5e41e7d208d1192194f375f741c3eb557e51a4ebdc9c681928bccf",
   "/wasm/compressz_crypto_simd.wasm": "66e378d05841b9bb05d370be937c66c65e67c92a3aa26ba506ab735ba7376464",
   "/wasm/compressz_crypto.wasm": "e22328505a1dc64f26b6323def358ff22fa2d2777ca2e10577119cd2d26ec093",
   "/wasm/compressz_imaging_simd.wasm": "0c1095a170401c3c9acfcf2efeecb016b6caa3edd3c9ccaf37b8e92c51cf6597",
