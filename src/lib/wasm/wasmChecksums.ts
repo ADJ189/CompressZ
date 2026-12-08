@@ -2,17 +2,17 @@
 export const WASM_SHA256 = {
   "/wasm/compressz_codecs_simd.wasm": "8778da1731e5c0cd6b991343cb780261dc607dcc6815f84bb02fd35ff36e837d",
   "/wasm/compressz_codecs.wasm": "09b16270e3d0823562c4ba028be3239bbbe8268a86a7751acd81222a3c4754fc",
-  "/wasm/compressz_core_simd.wasm": "d36dcd11c1de842a9e7ae5100fefe3b6dbaebe4a36fa9ce031cc0971c68f0cea",
-  "/wasm/compressz_core.wasm": "115c68d2309b8f87fbfe5334d08e49942fe72907068d56fe7a69459ebcc44e52",
+  "/wasm/compressz_core_simd.wasm": "3a4e08056f6dc43971e1c04a2a717f76b3395f1d2253de9a5a1d839668826f22",
+  "/wasm/compressz_core.wasm": "f05e64b3ec9553cce7be1558b455a029858c8fcae63063d2f95295ec47dbbdb0",
   "/wasm/compressz_crypto_simd.wasm": "a73c423bd29056a92c595705f6123f646363c40fdc63a62641e1120fa0311824",
   "/wasm/compressz_crypto.wasm": "1d1ef062f39139269449232c342eb9ccae9b9b4cb4b5ae13d69ff464e89c9e02",
-  "/wasm/compressz_imaging_simd.wasm": "edc9c893c8fad26c6b43db6a4d5016d967ccf2556da346e40ed8ae22b9b9be99",
-  "/wasm/compressz_imaging.wasm": "c4cc77c6311bcd909faad696707c548ead05dea42f3551dc00a347f65bc9fafa",
-  "/wasm/compressz_office.wasm.gz": "d796658919eacdbf879b65f32d73ac5cbb1d6bd907442df443d0d74b6da6896b",
+  "/wasm/compressz_imaging_simd.wasm": "d445076e34659332124de61aefa088114eeb25a78764b2b89821710ffb52499e",
+  "/wasm/compressz_imaging.wasm": "cca1eca984e253d216087471453e63e73bbaf2788abb730389dbebb7fd838fab",
+  "/wasm/compressz_office.wasm.gz": "c1f9bc567df80085ed73ffa4a5b48165a8992282480297c49d6296d2898c3a62",
 } as const;
 
 export type TrustedWasmUrl = keyof typeof WASM_SHA256;
 
 export const WASM_RAW_SHA256: Partial<Record<TrustedWasmUrl, string>> = {
-  "/wasm/compressz_office.wasm.gz": "d3a0c72e57c6137f386953263737a5f5f4989f25c34fced49d9d8be999948037",
+  "/wasm/compressz_office.wasm.gz": "6ec64342044e5df5fc417e451c938aaaeba6eafe8cfb7f8e365c4a74d3dcf680",
 };

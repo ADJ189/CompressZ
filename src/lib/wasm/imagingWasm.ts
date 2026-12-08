@@ -125,6 +125,26 @@ export interface CompresszImagingExports {
     h: number,
     outI32Ptr: number,
   ) => void;
+  cz_detect_content_bounds?: (
+    srcPtr: number,
+    w: number,
+    h: number,
+    threshold: number,
+    outRectPtr: number,
+  ) => number;
+  cz_sauvola_binarize?: (
+    rgbaPtr: number,
+    w: number,
+    h: number,
+    radius: number,
+    kMilli: number,
+  ) => void;
+  cz_analyze_content_complexity?: (
+    srcPtr: number,
+    w: number,
+    h: number,
+    outF32Ptr: number,
+  ) => number;
   cz_qoi_encode?: (
     rgbaPtr: number,
     w: number,
@@ -938,5 +958,104 @@ export async function traceRgbaToSvgWasm(
     if (bgPtr) exp.cz_free(bgPtr, bgLen);
     if (lenPtr) exp.cz_free(lenPtr, 4);
     if (outPtr && outLen) exp.cz_free(outPtr, outLen);
+  }
+}
+
+export interface ContentBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface ContentComplexityMetrics {
+  edgeDensity: number;
+  alphaRatio: number;
+  colorDiversity: number;
+  flatUiScore: number;
+}
+
+/** Detect tight non-background bounding box via Rust/WASM (`cz_detect_content_bounds`). */
+export async function detectContentBoundsWasm(
+  src: Uint8ClampedArray | Uint8Array,
+  w: number,
+  h: number,
+  threshold = 14,
+): Promise<ContentBounds | null> {
+  const exp = await getImagingWasm();
+  const len = w * h * 4;
+  if (!exp?.cz_detect_content_bounds || w <= 0 || h <= 0 || src.byteLength < len) return null;
+  let srcPtr = 0;
+  let outPtr = 0;
+  try {
+    srcPtr = allocAndCopy(exp, new Uint8Array(src.buffer, src.byteOffset, len));
+    outPtr = exp.cz_alloc(16);
+    if (!outPtr) return null;
+    const found = exp.cz_detect_content_bounds(srcPtr, w, h, threshold & 0xff, outPtr);
+    if (!found) return null;
+    const rect = new Uint32Array(exp.memory.buffer, outPtr, 4);
+    return { x: rect[0], y: rect[1], width: rect[2], height: rect[3] };
+  } catch {
+    return null;
+  } finally {
+    if (srcPtr) exp.cz_free(srcPtr, len);
+    if (outPtr) exp.cz_free(outPtr, 16);
+  }
+}
+
+/** Adaptive Sauvola binarization via Rust/WASM (`cz_sauvola_binarize`) for OCR preprocessing. */
+export async function sauvolaBinarizeWasm(
+  src: Uint8ClampedArray | Uint8Array,
+  w: number,
+  h: number,
+  radius = 12,
+  k = 0.2,
+): Promise<Uint8ClampedArray | null> {
+  const exp = await getImagingWasm();
+  const len = w * h * 4;
+  if (!exp?.cz_sauvola_binarize || w <= 0 || h <= 0 || src.byteLength < len) return null;
+  let ptr = 0;
+  try {
+    ptr = allocAndCopy(exp, new Uint8Array(src.buffer, src.byteOffset, len));
+    exp.cz_sauvola_binarize(ptr, w, h, radius, Math.round(k * 1000));
+    const out = new Uint8ClampedArray(len);
+    out.set(new Uint8Array(exp.memory.buffer, ptr, len));
+    return out;
+  } catch {
+    return null;
+  } finally {
+    if (ptr) exp.cz_free(ptr, len);
+  }
+}
+
+/** Fast visual complexity analyzer via Rust/WASM (`cz_analyze_content_complexity`). */
+export async function analyzeContentComplexityWasm(
+  src: Uint8ClampedArray | Uint8Array,
+  w: number,
+  h: number,
+): Promise<ContentComplexityMetrics | null> {
+  const exp = await getImagingWasm();
+  const len = w * h * 4;
+  if (!exp?.cz_analyze_content_complexity || w <= 0 || h <= 0 || src.byteLength < len) return null;
+  let srcPtr = 0;
+  let outPtr = 0;
+  try {
+    srcPtr = allocAndCopy(exp, new Uint8Array(src.buffer, src.byteOffset, len));
+    outPtr = exp.cz_alloc(16);
+    if (!outPtr) return null;
+    const ok = exp.cz_analyze_content_complexity(srcPtr, w, h, outPtr);
+    if (!ok) return null;
+    const m = new Float32Array(exp.memory.buffer, outPtr, 4);
+    return {
+      edgeDensity: m[0],
+      alphaRatio: m[1],
+      colorDiversity: m[2],
+      flatUiScore: m[3],
+    };
+  } catch {
+    return null;
+  } finally {
+    if (srcPtr) exp.cz_free(srcPtr, len);
+    if (outPtr) exp.cz_free(outPtr, 16);
   }
 }
