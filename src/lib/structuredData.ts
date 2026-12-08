@@ -45,7 +45,7 @@ function sortJsonKeys(val: unknown): unknown {
   if (Array.isArray(val)) return val.map(sortJsonKeys);
   if (val && typeof val === "object") {
     const out: Record<string, unknown> = {};
-    for (const k of Object.keys(val as Record<string, unknown>).sort()) {
+    for (const k of Object.keys(val as Record<string, unknown>).sort((a, b) => a.localeCompare(b))) {
       out[k] = sortJsonKeys((val as Record<string, unknown>)[k]);
     }
     return out;
@@ -267,6 +267,26 @@ export function serializeSimpleYaml(val: unknown, indent = 0): string {
     .join("\n");
 }
 
+function isXmlOpenOnlyToken(trimmed: string): boolean {
+  if (
+    !trimmed.startsWith("<") ||
+    !trimmed.endsWith(">") ||
+    trimmed.startsWith("</") ||
+    trimmed.startsWith("<!") ||
+    trimmed.startsWith("<?") ||
+    trimmed.endsWith("/>")
+  ) {
+    return false;
+  }
+  const firstGt = trimmed.indexOf(">");
+  if (firstGt <= 1) return false;
+  const header = trimmed.slice(1, firstGt);
+  const tagName = header.split(/\s/, 1)[0];
+  if (!tagName) return false;
+  const closeTag = `</${tagName}>`;
+  return !(trimmed.length >= firstGt + 1 + closeTag.length && trimmed.endsWith(closeTag));
+}
+
 function formatXml(xml: string, minify: boolean): string {
   const compact = xml.replace(/>\s+</g, "><").trim();
   if (!compact.startsWith("<")) {
@@ -279,34 +299,72 @@ function formatXml(xml: string, minify: boolean): string {
   for (const tok of tokens) {
     const trimmed = tok.trim();
     if (!trimmed) continue;
-    if (/^<\//.test(trimmed)) {
+    if (trimmed.startsWith("</")) {
       depth = Math.max(0, depth - 1);
     }
     out.push(`${"  ".repeat(depth)}${trimmed}`);
-    if (/^<[^!?/][^>]*[^/]>$/.test(trimmed) && !/^<([^>\s]+)[^>]*>.*<\/\1>$/.test(trimmed)) {
+    if (isXmlOpenOnlyToken(trimmed)) {
       depth++;
     }
   }
   return out.join("\n");
 }
 
+function stripXmlCommentsAndProcessing(xml: string): string {
+  let out = xml;
+  while (true) {
+    const piStart = out.indexOf("<?");
+    const commentStart = out.indexOf("<!--");
+    if (piStart === -1 && commentStart === -1) break;
+    if (piStart !== -1 && (commentStart === -1 || piStart < commentStart)) {
+      const piEnd = out.indexOf("?>", piStart + 2);
+      if (piEnd === -1) {
+        throw new Error("Unclosed XML processing instruction");
+      }
+      out = out.slice(0, piStart) + out.slice(piEnd + 2);
+    } else {
+      const commentEnd = out.indexOf("-->", commentStart + 4);
+      if (commentEnd === -1) {
+        throw new Error("Unclosed XML comment");
+      }
+      out = out.slice(0, commentStart) + out.slice(commentEnd + 3);
+    }
+  }
+  return out.trim();
+}
+
 function xmlToPlainObject(xml: string): unknown {
-  const cleaned = xml.replace(/<\?[\s\S]*?\?>/g, "").replace(/<!--[\s\S]*?-->/g, "").trim();
-  const tagRe = /<(\/?)([a-zA-Z0-9_:-]+)([^>]*)>/g;
+  const cleaned = stripXmlCommentsAndProcessing(xml);
   const stack: Array<{ tag: string; children: Record<string, unknown>; text: string }> = [
     { tag: "__root", children: {}, text: "" },
   ];
   let lastIndex = 0;
-  let m: RegExpExecArray | null;
-  while ((m = tagRe.exec(cleaned)) !== null) {
-    const textChunk = cleaned.slice(lastIndex, m.index).trim();
+  let scanFrom = 0;
+  while (scanFrom < cleaned.length) {
+    const openIdx = cleaned.indexOf("<", scanFrom);
+    if (openIdx === -1) break;
+    const closeIdx = cleaned.indexOf(">", openIdx + 1);
+    if (closeIdx === -1) break;
+
+    const inside = cleaned.slice(openIdx + 1, closeIdx);
+    const isClose = inside.startsWith("/");
+    const body = isClose ? inside.slice(1) : inside;
+    const nameMatch = /^[a-zA-Z0-9_:-]+/.exec(body);
+    if (!nameMatch) {
+      scanFrom = openIdx + 1;
+      continue;
+    }
+
+    const textChunk = cleaned.slice(lastIndex, openIdx).trim();
     if (textChunk && stack.length > 0) {
       stack[stack.length - 1].text += textChunk;
     }
-    lastIndex = tagRe.lastIndex;
-    const isClose = m[1] === "/";
-    const tag = m[2];
-    const selfClosing = m[3].trim().endsWith("/");
+    lastIndex = closeIdx + 1;
+    scanFrom = closeIdx + 1;
+
+    const tag = nameMatch[0];
+    const rest = body.slice(tag.length);
+    const selfClosing = !isClose && rest.trim().endsWith("/");
     if (!isClose) {
       const node = { tag, children: {}, text: "" };
       if (selfClosing) {
