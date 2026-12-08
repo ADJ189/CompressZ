@@ -467,3 +467,192 @@ pub unsafe extern "C" fn cz_detect_doc_quad(
     let out = unsafe { slice::from_raw_parts_mut(out_i32_ptr, 9) };
     out.copy_from_slice(&detect_doc_quad_slice(src, w, h));
 }
+
+/// Detect tight `[x, y, cw, ch]` content bounds against corner/border background color or alpha.
+pub fn detect_content_bounds_slice(
+    src: &[u8],
+    w: usize,
+    h: usize,
+    threshold: u8,
+) -> Option<[u32; 4]> {
+    if w == 0 || h == 0 || src.len() < w * h * 4 {
+        return None;
+    }
+    let samples = [
+        0,
+        (w - 1) * 4,
+        ((h - 1) * w) * 4,
+        ((h - 1) * w + (w - 1)) * 4,
+        (w / 2) * 4,
+        (((h - 1) * w) + w / 2) * 4,
+    ];
+    let mut transp_corners = 0_usize;
+    let mut sum_r = 0_u32;
+    let mut sum_g = 0_u32;
+    let mut sum_b = 0_u32;
+    for &idx in &samples {
+        if src[idx + 3] < 16 {
+            transp_corners += 1;
+        }
+        sum_r += src[idx] as u32;
+        sum_g += src[idx + 1] as u32;
+        sum_b += src[idx + 2] as u32;
+    }
+    let transparent_bg = transp_corners >= 3;
+    let bg_r = (sum_r / 6) as i32;
+    let bg_g = (sum_g / 6) as i32;
+    let bg_b = (sum_b / 6) as i32;
+    let thresh = threshold.max(1) as i32;
+
+    let mut min_x = w;
+    let mut min_y = h;
+    let mut max_x = 0_usize;
+    let mut max_y = 0_usize;
+    let mut found = false;
+
+    for y in 0..h {
+        let row = &src[y * w * 4..(y + 1) * w * 4];
+        for x in 0..w {
+            let p = &row[x * 4..x * 4 + 4];
+            let active = if transparent_bg {
+                p[3] >= 16
+            } else if p[3] >= 16 {
+                let dr = (p[0] as i32 - bg_r).abs();
+                let dg = (p[1] as i32 - bg_g).abs();
+                let db = (p[2] as i32 - bg_b).abs();
+                dr.max(dg).max(db) > thresh
+            } else {
+                false
+            };
+            if active {
+                found = true;
+                if x < min_x {
+                    min_x = x;
+                }
+                if x > max_x {
+                    max_x = x;
+                }
+                if y < min_y {
+                    min_y = y;
+                }
+                if y > max_y {
+                    max_y = y;
+                }
+            }
+        }
+    }
+
+    if !found || max_x < min_x || max_y < min_y {
+        return None;
+    }
+    Some([
+        min_x as u32,
+        min_y as u32,
+        (max_x - min_x + 1) as u32,
+        (max_y - min_y + 1) as u32,
+    ])
+}
+
+/// # Safety
+/// `src_ptr` covers `w*h*4` bytes; `out_rect_ptr` covers 4 `u32`s `[x, y, cw, ch]`.
+#[no_mangle]
+pub unsafe extern "C" fn cz_detect_content_bounds(
+    src_ptr: *const u8,
+    w: usize,
+    h: usize,
+    threshold: u8,
+    out_rect_ptr: *mut u32,
+) -> i32 {
+    if src_ptr.is_null() || out_rect_ptr.is_null() || w == 0 || h == 0 {
+        return 0;
+    }
+    let src = unsafe { slice::from_raw_parts(src_ptr, w * h * 4) };
+    let out = unsafe { slice::from_raw_parts_mut(out_rect_ptr, 4) };
+    match detect_content_bounds_slice(src, w, h, threshold) {
+        Some(rect) => {
+            out.copy_from_slice(&rect);
+            1
+        }
+        None => 0,
+    }
+}
+
+/// O(W*H) integral-image Sauvola adaptive document binarization in place.
+pub fn sauvola_binarize_slice(
+    rgba: &mut [u8],
+    w: usize,
+    h: usize,
+    radius: usize,
+    k_milli: i32,
+) {
+    let total = w * h;
+    if total == 0 || rgba.len() < total * 4 {
+        return;
+    }
+    let rad = radius.clamp(2, 32);
+    let k = (k_milli as f64) / 1000.0;
+    let stride = w + 1;
+    let mut integ = vec![0.0_f64; (w + 1) * (h + 1)];
+    let mut integ_sq = vec![0.0_f64; (w + 1) * (h + 1)];
+
+    for y in 0..h {
+        let mut row_s = 0.0_f64;
+        let mut row_sq = 0.0_f64;
+        for x in 0..w {
+            let i = (y * w + x) * 4;
+            let lum =
+                0.299 * rgba[i] as f64 + 0.587 * rgba[i + 1] as f64 + 0.114 * rgba[i + 2] as f64;
+            row_s += lum;
+            row_sq += lum * lum;
+            let cur = (y + 1) * stride + (x + 1);
+            let up = y * stride + (x + 1);
+            integ[cur] = integ[up] + row_s;
+            integ_sq[cur] = integ_sq[up] + row_sq;
+        }
+    }
+
+    for y in 0..h {
+        let y0 = y.saturating_sub(rad);
+        let y1 = (y + rad).min(h - 1);
+        for x in 0..w {
+            let x0 = x.saturating_sub(rad);
+            let x1 = (x + rad).min(w - 1);
+            let area = ((x1 - x0 + 1) * (y1 - y0 + 1)) as f64;
+            let a = y0 * stride + x0;
+            let b = y0 * stride + (x1 + 1);
+            let c = (y1 + 1) * stride + x0;
+            let d = (y1 + 1) * stride + (x1 + 1);
+            let sum = integ[d] - integ[b] - integ[c] + integ[a];
+            let sum_sq = integ_sq[d] - integ_sq[b] - integ_sq[c] + integ_sq[a];
+            let mean = sum / area;
+            let var = ((sum_sq / area) - mean * mean).max(0.0);
+            let stddev = var.sqrt();
+            let thresh = mean * (1.0 + k * (stddev / 128.0 - 1.0));
+
+            let i = (y * w + x) * 4;
+            let lum =
+                0.299 * rgba[i] as f64 + 0.587 * rgba[i + 1] as f64 + 0.114 * rgba[i + 2] as f64;
+            let val = if lum < thresh { 0_u8 } else { 255_u8 };
+            rgba[i] = val;
+            rgba[i + 1] = val;
+            rgba[i + 2] = val;
+        }
+    }
+}
+
+/// # Safety
+/// `rgba_ptr` covers `w*h*4` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn cz_sauvola_binarize(
+    rgba_ptr: *mut u8,
+    w: usize,
+    h: usize,
+    radius: usize,
+    k_milli: i32,
+) {
+    if rgba_ptr.is_null() || w == 0 || h == 0 {
+        return;
+    }
+    let rgba = unsafe { slice::from_raw_parts_mut(rgba_ptr, w * h * 4) };
+    sauvola_binarize_slice(rgba, w, h, radius, k_milli);
+}

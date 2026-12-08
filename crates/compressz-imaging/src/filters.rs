@@ -389,3 +389,81 @@ pub unsafe extern "C" fn cz_apply_cube_lut(
         strength,
     );
 }
+
+/// Fast visual complexity analyzer over a bounded `<=96x96` sample grid:
+/// returns `[edge_density, alpha_ratio, color_diversity, flat_ui_score]`.
+pub fn analyze_content_complexity_slice(src: &[u8], w: usize, h: usize) -> [f32; 4] {
+    if w == 0 || h == 0 || src.len() < w * h * 4 {
+        return [0.0; 4];
+    }
+    let scale = (96.0 / w.max(h) as f32).min(1.0);
+    let sw = ((w as f32 * scale).round() as usize).max(4);
+    let sh = ((h as f32 * scale).round() as usize).max(4);
+    let total = sw * sh;
+    let mut luma = vec![0.0_f32; total];
+    let mut seen = [0_u64; 64]; // 4096-bit 4-bit-per-channel color occupancy bitmap
+    let mut alpha_hits = 0_usize;
+
+    for y in 0..sh {
+        let sy = (((y as f32 + 0.5) * h as f32 / sh as f32).floor() as usize).min(h - 1);
+        for x in 0..sw {
+            let sx = (((x as f32 + 0.5) * w as f32 / sw as f32).floor() as usize).min(w - 1);
+            let i = (sy * w + sx) * 4;
+            let r = src[i];
+            let g = src[i + 1];
+            let b = src[i + 2];
+            let a = src[i + 3];
+            if a < 250 {
+                alpha_hits += 1;
+            }
+            luma[y * sw + x] = 0.299 * r as f32 + 0.587 * g as f32 + 0.114 * b as f32;
+            let q = (((r as usize >> 4) << 8) | ((g as usize >> 4) << 4) | (b as usize >> 4)) & 4095;
+            seen[q >> 6] |= 1_u64 << (q & 63);
+        }
+    }
+
+    let unique_buckets: u32 = seen.iter().map(|w| w.count_ones()).sum();
+    let color_diversity = (unique_buckets as f32 / total.min(512) as f32).clamp(0.0, 1.0);
+    let alpha_ratio = alpha_hits as f32 / total as f32;
+
+    let mut edge_hits = 0_usize;
+    let mut inner_count = 0_usize;
+    for y in 1..(sh - 1) {
+        for x in 1..(sw - 1) {
+            let gx = (luma[y * sw + x + 1] - luma[y * sw + x - 1]).abs();
+            let gy = (luma[(y + 1) * sw + x] - luma[(y - 1) * sw + x]).abs();
+            if gx + gy > 42.0 {
+                edge_hits += 1;
+            }
+            inner_count += 1;
+        }
+    }
+    let edge_density = if inner_count > 0 {
+        edge_hits as f32 / inner_count as f32
+    } else {
+        0.0
+    };
+
+    // Flat UI screenshots / graphics: low color diversity (or transparency) relative to photos.
+    let flat_score = ((1.0 - color_diversity) * 0.72 + (alpha_ratio > 0.02) as u8 as f32 * 0.28)
+        .clamp(0.0, 1.0);
+    [edge_density, alpha_ratio, color_diversity, flat_score]
+}
+
+/// # Safety
+/// `src_ptr` covers `w*h*4` bytes; `out_f32_ptr` covers 4 `f32`s.
+#[no_mangle]
+pub unsafe extern "C" fn cz_analyze_content_complexity(
+    src_ptr: *const u8,
+    w: usize,
+    h: usize,
+    out_f32_ptr: *mut f32,
+) -> i32 {
+    if src_ptr.is_null() || out_f32_ptr.is_null() || w == 0 || h == 0 {
+        return 0;
+    }
+    let src = unsafe { slice::from_raw_parts(src_ptr, w * h * 4) };
+    let out = unsafe { slice::from_raw_parts_mut(out_f32_ptr, 4) };
+    out.copy_from_slice(&analyze_content_complexity_slice(src, w, h));
+    1
+}
