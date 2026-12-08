@@ -165,10 +165,11 @@ fn compact_tag_markup(tag: &str) -> String {
     let len = bytes.len();
     let mut i = 0_usize;
     let mut out = String::with_capacity(len);
+    let name_start = i;
     while i < len && !bytes[i].is_ascii_whitespace() && bytes[i] != b'>' {
-        out.push(bytes[i] as char);
         i += 1;
     }
+    out.push_str(&tag[name_start..i]);
     while i < len {
         if bytes[i].is_ascii_whitespace() {
             while i < len && bytes[i].is_ascii_whitespace() {
@@ -307,10 +308,35 @@ fn remove_empty_g_segment(segment: &str) -> String {
     out
 }
 
+fn is_text_preserving_tag(raw_tag: &str) -> Option<(bool, bool)> {
+    let is_close = raw_tag.starts_with("</");
+    let start = if is_close { 2 } else { 1 };
+    let rest = raw_tag.get(start..)?;
+    let end = rest
+        .find(|c: char| c.is_ascii_whitespace() || c == '>' || c == '/')
+        .unwrap_or(rest.len());
+    let name = &rest[..end];
+    let matches = name.eq_ignore_ascii_case("text")
+        || name.eq_ignore_ascii_case("tspan")
+        || name.eq_ignore_ascii_case("textpath")
+        || name.eq_ignore_ascii_case("title")
+        || name.eq_ignore_ascii_case("desc")
+        || name.eq_ignore_ascii_case("style");
+    if !matches {
+        return None;
+    }
+    let self_closing = !is_close && raw_tag.trim_end_matches('>').trim_end().ends_with('/');
+    if self_closing {
+        return None;
+    }
+    Some((!is_close, is_close))
+}
+
 fn compact_non_cdata_segment(segment: &str) -> String {
     let bytes = segment.as_bytes();
     let mut out = String::with_capacity(segment.len());
     let mut i = 0_usize;
+    let mut text_depth = 0_usize;
     while i < bytes.len() {
         if bytes[i] == b'<' {
             // Strip HTML/XML comments outside CDATA.
@@ -343,6 +369,13 @@ fn compact_non_cdata_segment(segment: &str) -> String {
                 break;
             };
             let raw_tag = &segment[i..=end];
+            if let Some((is_open, _is_close)) = is_text_preserving_tag(raw_tag) {
+                if is_open {
+                    text_depth += 1;
+                } else {
+                    text_depth = text_depth.saturating_sub(1);
+                }
+            }
             if raw_tag.starts_with("</") || raw_tag.starts_with("<!") || raw_tag.starts_with("<?") {
                 out.push_str(raw_tag);
             } else {
@@ -351,17 +384,13 @@ fn compact_non_cdata_segment(segment: &str) -> String {
             i = end + 1;
             continue;
         }
-        // Collapse inter-tag whitespace runs while leaving actual visible text intact.
+        // Preserve text slices verbatim inside text-bearing elements; collapse inter-tag whitespace elsewhere.
         let text_start = i;
         while i < bytes.len() && bytes[i] != b'<' {
             i += 1;
         }
         let slice_str = &segment[text_start..i];
-        if slice_str.chars().all(|c| c.is_whitespace()) {
-            if !out.is_empty() && !out.ends_with('>') {
-                out.push(' ');
-            }
-        } else {
+        if text_depth > 0 || !slice_str.chars().all(|c| c.is_whitespace()) {
             out.push_str(slice_str);
         }
     }

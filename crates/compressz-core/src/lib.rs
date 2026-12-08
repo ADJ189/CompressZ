@@ -70,6 +70,14 @@ mod tests {
     }
 
     #[test]
+    fn test_svg_opt_preserves_utf8_tags_and_tspan_spaces() {
+        let input = r#"<svg><é attr="1"/><text><tspan>Hello</tspan> <tspan>World</tspan></text></svg>"#;
+        let out = compact_sanitized_svg(input);
+        assert!(out.contains(r#"<é attr="1"/>"#));
+        assert!(out.contains("<tspan>Hello</tspan> <tspan>World</tspan>"));
+    }
+
+    #[test]
     fn test_pdf_inspect_summary() {
         let sample = b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Page /Resources << /Font <<>> /XObject << /Im1 3 0 R >> >> >>\nendobj\n3 0 obj\n<< /Subtype /Image >>\nstream\nabcdef\nendstream\nendobj\n%%EOF";
         let sum = inspect_pdf_summary_slice(sample);
