@@ -253,7 +253,7 @@ export async function videoViaWebCodecs(
   }
 
   const meta = precomputedMeta ?? (await getVideoMeta(file));
-  const size = planVideoSize(meta.width, meta.height, options.maxWidth);
+  const size = planVideoSize(meta.width, meta.height, options.maxWidth, options.maxHeight);
 
   onProgress?.(3);
   const mb = await loadMediabunny();
