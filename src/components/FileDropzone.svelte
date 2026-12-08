@@ -101,7 +101,7 @@
       .map((s) => s.trim().toLowerCase())
       .filter(Boolean);
     if (tokens.length === 0 || tokens.includes("*/*")) {
-      return m.startsWith("image/") || m === "application/pdf";
+      return true;
     }
     for (const tok of tokens) {
       if (tok === m) return true;

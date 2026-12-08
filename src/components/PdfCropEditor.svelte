@@ -48,8 +48,20 @@
   });
   let isRenderingPage = $state(false);
   let lastRenderKey = "";
+  let lastRenderBytes: Uint8Array | null = null;
+  let renderedDoc = $state<Uint8Array | null>(null);
+  let renderedPage = $state<number>(-1);
   let renderGen = 0;
   let activeRenderTask: { cancel?: () => void } | null = null;
+  let prevSelectionDoc: Uint8Array | null = null;
+  let prevSelectionPage = -1;
+
+  let canAutoCrop = $derived(
+    !isRenderingPage &&
+      renderedDoc === pdfBytes &&
+      renderedPage === activePage &&
+      Boolean(canvasEl),
+  );
 
   type DragMode =
     | "move"
@@ -128,7 +140,7 @@
   }
 
   async function autoCropWhitespace() {
-    if (!canvasEl || canvasEl.width === 0 || canvasEl.height === 0) return;
+    if (!canAutoCrop || !canvasEl || canvasEl.width === 0 || canvasEl.height === 0) return;
     const ctx = canvasEl.getContext("2d", { willReadFrequently: true });
     if (!ctx) return;
     const targetPage = activePage;
@@ -137,7 +149,14 @@
     const h = canvasEl.height;
     const img = ctx.getImageData(0, 0, w, h);
     const bounds = await detectContentBoundsWasm(img.data, w, h, 14);
-    if (targetPage !== activePage || targetDoc !== pdfBytes) return;
+    if (
+      targetPage !== activePage ||
+      targetDoc !== pdfBytes ||
+      renderedDoc !== targetDoc ||
+      renderedPage !== targetPage
+    ) {
+      return;
+    }
     let box: NormalizedCropRect | null = null;
     if (bounds) {
       const padX = Math.max(6, Math.round(w * 0.015));
@@ -164,8 +183,9 @@
   async function renderActivePage() {
     if (!pdfBytes || !canvasEl || totalPages === 0) return;
     const key = `${pdfBytes.byteLength}-${activePage}-${zoom}`;
-    if (key === lastRenderKey) return;
+    if (key === lastRenderKey && pdfBytes === lastRenderBytes) return;
     lastRenderKey = key;
+    lastRenderBytes = pdfBytes;
 
     try {
       activeRenderTask?.cancel?.();
@@ -175,6 +195,8 @@
     const myGen = ++renderGen;
     const targetPage = activePage;
     const targetBytes = pdfBytes;
+    renderedDoc = null;
+    renderedPage = -1;
     isRenderingPage = true;
     let doc: Awaited<ReturnType<typeof openPdfDocument>> | null = null;
     try {
@@ -201,9 +223,13 @@
       const task = page.render({ canvasContext: ctx, viewport: vp });
       activeRenderTask = task as { cancel?: () => void };
       await task.promise;
+      if (myGen !== renderGen || targetPage !== activePage || targetBytes !== pdfBytes) return;
+      renderedDoc = targetBytes;
+      renderedPage = targetPage;
     } catch (err) {
       if (myGen === renderGen) {
         lastRenderKey = "";
+        lastRenderBytes = null;
         console.warn("[PdfCropEditor] render failed:", err);
       }
     } finally {
@@ -222,6 +248,12 @@
     void totalPages;
     if (activePage >= totalPages && totalPages > 0) {
       activePage = 0;
+    }
+    if (pdfBytes !== prevSelectionDoc || activePage !== prevSelectionPage) {
+      prevSelectionDoc = pdfBytes;
+      prevSelectionPage = activePage;
+      renderedDoc = null;
+      renderedPage = -1;
     }
     void renderActivePage();
   });
@@ -307,6 +339,7 @@
       <button
         type="button"
         class="cz-btn cz-btn-secondary cz-btn-sm"
+        disabled={!canAutoCrop || isProcessing}
         onclick={autoCropWhitespace}
         title="Tightly snap to page ink bounds using Rust WASM"
       >
