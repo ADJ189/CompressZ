@@ -75,6 +75,14 @@ mod tests {
         let out = compact_sanitized_svg(input);
         assert!(out.contains(r#"<é attr="1"/>"#));
         assert!(out.contains("<tspan>Hello</tspan> <tspan>World</tspan>"));
+
+        let cdata_input = r#"<svg><text><tspan><![CDATA[Hello]]></tspan> <tspan>World</tspan></text></svg>"#;
+        let cdata_out = compact_sanitized_svg(cdata_input);
+        assert!(cdata_out.contains("<tspan><![CDATA[Hello]]></tspan> <tspan>World</tspan>"));
+
+        let cdata_before_tspan = r#"<svg><text><![CDATA[Hello]]> <tspan>World</tspan></text></svg>"#;
+        let cdata_before_out = compact_sanitized_svg(cdata_before_tspan);
+        assert!(cdata_before_out.contains("<![CDATA[Hello]]> <tspan>World</tspan>"));
     }
 
     #[test]
