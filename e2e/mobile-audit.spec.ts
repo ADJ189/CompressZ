@@ -7,13 +7,13 @@ const VIEWPORTS = [
 ];
 
 const ROUTE_CHECKS: Array<{ route: string; heading: RegExp }> = [
-  { route: "/", heading: /CompressZ|Local/i },
-  { route: "/compress/images", heading: /Compress Images/i },
-  { route: "/compress/pdf", heading: /Compress PDF/i },
+  { route: "/", heading: /Compress anything|CompressZ|Local/i },
+  { route: "/compress/images", heading: /Image Compression|Compress Images/i },
+  { route: "/compress/pdf", heading: /PDF Compressor|Compress PDF/i },
   { route: "/pdf/crop", heading: /Crop PDF|PDF Suite/i },
   { route: "/pdf/split", heading: /Split PDF|PDF Suite/i },
   { route: "/convert", heading: /Convert/i },
-  { route: "/compress/video", heading: /Compress Video/i },
+  { route: "/compress/video", heading: /Video Compressor|Compress Video/i },
   { route: "/compress/ocr", heading: /OCR/i },
   { route: "/studio/image", heading: /Image Studio/i },
   { route: "/tools/compare", heading: /Compare/i },
