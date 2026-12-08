@@ -57,6 +57,40 @@ Deno.test("structuredData: formats XML and computes text diff counts", async () 
   assertEquals(xml.valid, true);
   assert(xml.output.includes("\n  <item>One</item>"));
 
+  const singleLetter = formatAndConvertStructuredData("<a><b>1</b><c/></a>", {
+    inputFormat: "xml",
+    outputFormat: "xml",
+  });
+  assertEquals(singleLetter.valid, true);
+  assertEquals(singleLetter.output, "<a>\n  <b>1</b>\n  <c/>\n</a>");
+
+  const withCommentsAndPi = formatAndConvertStructuredData(
+    '<?xml version="1.0"?><!-- top --><root><!-- c --><k>v</k></root>',
+    { inputFormat: "xml", outputFormat: "json" },
+  );
+  assertEquals(withCommentsAndPi.valid, true);
+  assertEquals(JSON.parse(withCommentsAndPi.output), { root: { k: "v" } });
+
+  const nestedMarkers = formatAndConvertStructuredData(
+    "<!<!--x-->--secret--><root><a>1</a></root>",
+    { inputFormat: "xml", outputFormat: "json" },
+  );
+  assertEquals(nestedMarkers.valid, true);
+  assertEquals(JSON.parse(nestedMarkers.output), { root: { a: "1" } });
+
+  const unclosedComment = formatAndConvertStructuredData("<root><!-- oops</root>", {
+    inputFormat: "xml",
+    outputFormat: "json",
+  });
+  assertEquals(unclosedComment.valid, false);
+
+  const longUnclosedTag = formatAndConvertStructuredData(`<${"a".repeat(2000)}`, {
+    inputFormat: "xml",
+    outputFormat: "json",
+  });
+  assertEquals(longUnclosedTag.valid, true);
+  assertEquals(JSON.parse(longUnclosedTag.output), {});
+
   const diff = await diffStructuredText("a\nb\nc", "a\nx\nc\nd");
   assertEquals(diff.unchanged, 2);
   assertEquals(diff.removed, 1);
