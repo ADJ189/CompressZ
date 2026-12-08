@@ -6,6 +6,8 @@
     subtitle: string;
     multiple?: boolean;
     hasFiles?: boolean;
+    hintChips?: string[];
+    compactLabel?: string;
     onFiles: (files: File[]) => void;
   }
 
@@ -16,11 +18,22 @@
     subtitle,
     multiple = true,
     hasFiles = false,
+    hintChips = [],
+    compactLabel = "Add more files",
     onFiles,
   }: Props = $props();
 
   let isDragActive = $state(false);
   let fileInput: HTMLInputElement;
+
+  let derivedChips = $derived.by(() => {
+    if (hintChips.length > 0) return hintChips.slice(0, 5);
+    const parts = accept
+      .split(",")
+      .map((s) => s.trim().replace(/^\./, "").replace(/^image\//, "").replace(/^video\//, "").replace(/^audio\//, "").replace(/^application\//, "").toUpperCase())
+      .filter((s) => s && s !== "*" && !s.includes("*"));
+    return Array.from(new Set(parts)).slice(0, 4);
+  });
 
   function handleFileSelect(e: Event) {
     const input = e.target as HTMLInputElement;
@@ -28,8 +41,6 @@
     if (files.length > 0) {
       onFiles(files);
     }
-    // Delay clearing input.value so WebKit does not invalidate file references
-    // before the caller reads their ArrayBuffer.
     setTimeout(() => {
       try {
         input.value = "";
@@ -54,6 +65,38 @@
     const files = Array.from(e.dataTransfer?.files ?? []).filter((f) => f.size > 0);
     if (files.length > 0) {
       onFiles(files);
+    }
+  }
+
+  async function handlePasteClick(e: MouseEvent) {
+    e.stopPropagation();
+    try {
+      const clip = navigator.clipboard as Clipboard & {
+        read?: () => Promise<Array<{ types: readonly string[]; getType: (t: string) => Promise<Blob> }>>;
+      };
+      if (!clip?.read) {
+        triggerBrowse();
+        return;
+      }
+      const items = await clip.read();
+      const collected: File[] = [];
+      let idx = 0;
+      for (const item of items) {
+        const mime = item.types.find((t) => t.startsWith("image/") || t === "application/pdf") ?? item.types[0];
+        if (!mime) continue;
+        const blob = await item.getType(mime);
+        if (blob.size > 0) {
+          const ext = mime.split("/")[1]?.split(";")[0] ?? "bin";
+          collected.push(new File([blob], `pasted-${++idx}.${ext}`, { type: mime }));
+        }
+      }
+      if (collected.length > 0) {
+        onFiles(multiple ? collected : [collected[0]]);
+      } else {
+        triggerBrowse();
+      }
+    } catch {
+      triggerBrowse();
     }
   }
 
@@ -85,32 +128,46 @@
 
   {#if !hasFiles}
     <div class="cz-dz-content">
-      <div class="cz-dz-cloud-badge" aria-hidden="true">
-        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"/>
-          <path d="M12 12v9"/><path d="m16 16-4-4-4 4"/>
-        </svg>
+      <div class="cz-dz-squircle" aria-hidden="true">
+        <span class="cz-dz-squircle-icon">{icon}</span>
       </div>
       <div class="cz-dz-headings">
         <h3 class="cz-dz-title">{title}</h3>
         <p class="cz-dz-sub">{subtitle}</p>
       </div>
-      <button
-        type="button"
-        class="cz-btn cz-btn-primary cz-btn-pill"
-        onclick={(e) => { e.stopPropagation(); triggerBrowse(); }}
-      >
-        Select files
-      </button>
+      {#if derivedChips.length > 0}
+        <div class="cz-dz-chips" aria-label="Supported formats">
+          {#each derivedChips as chip (chip)}
+            <span class="cz-dz-chip">{chip}</span>
+          {/each}
+        </div>
+      {/if}
+      <div class="cz-dz-actions">
+        <button
+          type="button"
+          class="cz-btn cz-btn-primary cz-btn-pill"
+          onclick={(e) => { e.stopPropagation(); triggerBrowse(); }}
+        >
+          Choose Files
+        </button>
+        <button
+          type="button"
+          class="cz-btn cz-btn-secondary cz-btn-pill cz-dz-paste-btn"
+          title="Paste an image or file from clipboard"
+          onclick={handlePasteClick}
+        >
+          Paste
+        </button>
+      </div>
     </div>
   {:else}
     <div class="cz-dz-compact">
       <span class="cz-dz-compact-icon" aria-hidden="true">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M12 5v14m-7-7h14"/>
         </svg>
       </span>
-      <span class="cz-dz-compact-text">Add more files</span>
+      <span class="cz-dz-compact-text">{compactLabel}</span>
       <button
         type="button"
         class="cz-btn cz-btn-secondary cz-btn-sm cz-btn-pill"
@@ -124,88 +181,130 @@
 
 <style>
   .cz-dropzone {
+    position: relative;
     border: 1.5px dashed var(--border-mid);
     border-radius: var(--r-xl);
-    background: var(--surface2);
-    padding: 2.25rem 1.5rem;
+    background: var(--material-chrome, var(--surface2));
+    -webkit-backdrop-filter: blur(var(--chrome-blur, 18px)) saturate(1.3);
+    backdrop-filter: blur(var(--chrome-blur, 18px)) saturate(1.3);
+    box-shadow: var(--hairline, none), var(--shadow-sm);
+    padding: 2rem 1.5rem;
     text-align: center;
     cursor: pointer;
-    transition: border-color var(--t), background var(--t);
+    transition: border-color var(--t), background var(--t), box-shadow var(--t), transform var(--t);
   }
   @media (hover: hover) and (pointer: fine) {
     .cz-dropzone:hover {
-      border-color: var(--accent);
-      background: var(--accent-soft);
+      border-color: var(--highlight-border, var(--accent));
+      background: var(--highlight-bg, var(--accent-soft));
+      box-shadow: var(--hairline, none), var(--shadow-md);
     }
   }
   @media (max-width: 640px) {
     .cz-dropzone {
-      padding: 1.5rem 1rem;
+      padding: 1.35rem 1rem;
+      border-radius: var(--r-lg);
     }
     .cz-dropzone.is-compact {
-      padding: 0.75rem 1rem;
+      padding: 0.72rem 0.9rem;
     }
     .cz-btn-pill {
-      min-height: 44px;
+      min-height: 42px;
     }
   }
   .cz-dropzone.is-drag-active {
+    border-style: solid;
     border-color: var(--accent);
-    background: var(--accent-soft);
+    background: var(--highlight-bg, var(--accent-soft));
+    box-shadow: 0 0 0 3px var(--accent-glow), var(--shadow-md);
+    transform: scale(1.005);
   }
   .cz-dropzone.is-compact {
-    padding: 0.85rem 1.25rem;
+    padding: 0.8rem 1.15rem;
     border-radius: var(--r);
   }
   .cz-dz-content {
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 0.75rem;
-    max-width: 480px;
+    gap: 0.7rem;
+    max-width: 490px;
     margin: 0 auto;
   }
-  .cz-dz-cloud-badge {
-    width: 48px;
-    height: 48px;
-    border-radius: 9999px;
-    background: var(--accent-soft);
-    color: var(--accent);
+  .cz-dz-squircle {
+    width: 54px;
+    height: 54px;
+    border-radius: 15px;
+    background: linear-gradient(155deg, var(--surface) 0%, var(--surface3, var(--bg2)) 100%);
+    border: 1px solid var(--border-mid);
+    box-shadow: var(--shadow-sm), inset 0 1px 0 rgba(255, 255, 255, 0.35);
     display: flex;
     align-items: center;
     justify-content: center;
-    border: 1px solid var(--green-border);
-    margin-bottom: 0.25rem;
+  }
+  .cz-dz-squircle-icon {
+    font-size: 1.45rem;
+    line-height: 1;
   }
   .cz-dz-title {
     font-family: var(--display);
-    font-size: 1.05rem;
+    font-size: 1.06rem;
     font-weight: 700;
+    letter-spacing: -0.015em;
     color: var(--text);
   }
   .cz-dz-sub {
     font-size: 0.82rem;
     color: var(--text-3);
-    margin-top: 0.2rem;
+    margin-top: 0.22rem;
+    line-height: 1.45;
+  }
+  .cz-dz-chips {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.35rem;
+  }
+  .cz-dz-chip {
+    font-family: var(--mono);
+    font-size: 0.68rem;
+    font-weight: 600;
+    padding: 0.14rem 0.48rem;
+    border-radius: 9999px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    color: var(--text-3);
+  }
+  .cz-dz-actions {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 0.15rem;
   }
   .cz-btn-pill {
     border-radius: 9999px;
-    padding: 0.45rem 1.25rem;
+    padding: 0.46rem 1.2rem;
+  }
+  .cz-dz-paste-btn {
+    padding: 0.46rem 0.95rem;
   }
   .cz-dz-compact {
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 0.75rem;
+    gap: 0.7rem;
+    flex-wrap: wrap;
   }
   .cz-dz-compact-icon {
     display: flex;
     align-items: center;
     justify-content: center;
-    color: var(--accent);
+    color: var(--accent-ink, var(--accent));
   }
   .cz-dz-compact-text {
-    font-size: 0.86rem;
+    font-size: 0.85rem;
     font-weight: 500;
     color: var(--text-2);
   }

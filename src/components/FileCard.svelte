@@ -304,9 +304,9 @@
   }
   @media (hover: hover) and (pointer: fine) {
     .cz-icon-btn-download:hover {
-      background: var(--accent);
-      color: white;
-      border-color: var(--accent);
+      background: var(--accent-solid, var(--accent));
+      color: var(--accent-solid-fg, var(--accent-fg, #ffffff));
+      border-color: var(--accent-solid, var(--accent));
       transform: scale(1.05);
     }
   }
