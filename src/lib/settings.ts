@@ -352,7 +352,7 @@ export function resolveExecutionProfile(
     maxConcurrentImages,
     maxConcurrentPdfs: maxConcurrentImages,
     maxDecodedImageDimension,
-    ffmpegThreaded: rec.ffmpegThreaded,
+    ffmpegThreaded: s.resourceLimits.ffmpegThreads === 'single' ? false : rec.ffmpegThreaded,
     videoPreset: s.engines.video.preset,
     ffmpegFallbackPreset,
     gpu: rec.gpu,
@@ -478,6 +478,23 @@ function asEnum<T extends string>(
     : fallback;
 }
 
+function asDiscreteNumber<T extends number>(
+  value: unknown,
+  allowed: readonly T[],
+  fallback: T,
+): T {
+  if (typeof value === 'number' && Number.isFinite(value) && (allowed as readonly number[]).includes(value)) {
+    return value as T;
+  }
+  if (typeof value === 'string' && /^\d+$/.test(value.trim())) {
+    const num = parseInt(value.trim(), 10);
+    if ((allowed as readonly number[]).includes(num)) {
+      return num as T;
+    }
+  }
+  return fallback;
+}
+
 /** Clamp a persisted number into a sane range; reject NaN/Infinity/strings. */
 function asInt(value: unknown, min: number, max: number, fallback: number): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
@@ -559,9 +576,11 @@ export function mergeSettings(base: AppSettings, raw: unknown): AppSettings {
       pdf: {
         level: asEnum(pdf.level, PDF_LEVELS, base.engines.pdf.level),
         renderScale: asInt(pdf.renderScale, 1, 4, base.engines.pdf.renderScale),
-        defaultRedactDpi: (REDACT_DPIS as readonly number[]).includes(Number(pdf.defaultRedactDpi))
-          ? (Number(pdf.defaultRedactDpi) as 150 | 300 | 600)
-          : base.engines.pdf.defaultRedactDpi,
+        defaultRedactDpi: asDiscreteNumber(
+          pdf.defaultRedactDpi,
+          REDACT_DPIS,
+          base.engines.pdf.defaultRedactDpi,
+        ),
       },
       video: {
         codec: asEnum(video.codec, VIDEO_CODECS, base.engines.video.codec),
@@ -578,9 +597,11 @@ export function mergeSettings(base: AppSettings, raw: unknown): AppSettings {
       ocr: {
         engine: asEnum(ocr.engine, OCR_ENGINES, base.engines.ocr.engine),
         lang: asLanguage(ocr.lang, base.engines.ocr.lang),
-        defaultDpi: (OCR_DPIS as readonly number[]).includes(Number(ocr.defaultDpi))
-          ? (Number(ocr.defaultDpi) as 150 | 200 | 300)
-          : base.engines.ocr.defaultDpi,
+        defaultDpi: asDiscreteNumber(
+          ocr.defaultDpi,
+          OCR_DPIS,
+          base.engines.ocr.defaultDpi,
+        ),
       },
     },
     appearance: {

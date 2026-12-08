@@ -128,7 +128,7 @@ export function getToolCapabilityNotices(
         id: "webkit-video-profile",
         level: "info",
         title: "Safari Media Optimization",
-        detail: "Safari prioritizes H.264/AAC MP4 fast-path via WebCodecs; WebM/MKV conversions use single-threaded FFmpeg.wasm.",
+        detail: "Safari prioritizes H.264/AAC MP4 fast-path via WebCodecs; WebM/MKV conversions route through FFmpeg.wasm.",
         fallbackPath: "MP4 H.264 fast path + FFmpeg.wasm fallback",
       });
     }

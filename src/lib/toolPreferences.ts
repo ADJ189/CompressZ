@@ -52,11 +52,14 @@ function clampFinite(val: unknown, min: number, max: number): number | undefined
   return Math.max(min, Math.min(max, Math.round(val)));
 }
 
-function sanitizeString(val: unknown, maxLen = 32): string | undefined {
+function sanitizeString(val: unknown, maxLen = 32, allowSlash = false): string | undefined {
   if (typeof val !== "string") return undefined;
   const trimmed = val.trim();
   if (!trimmed || trimmed.length > maxLen) return undefined;
-  if (!/^[a-z0-9._+-]+$/i.test(trimmed)) return undefined;
+  const pattern = allowSlash
+    ? /^[a-z0-9._+-]+(?:\/[a-z0-9._+-]+)?$/i
+    : /^[a-z0-9._+-]+$/i;
+  if (!pattern.test(trimmed)) return undefined;
   return trimmed;
 }
 
@@ -68,7 +71,7 @@ function sanitizeEntry(raw: unknown): ToolPreferenceEntry | null {
   };
   const q = clampFinite(r.quality, 1, 100);
   if (q !== undefined) entry.quality = q;
-  const fmt = sanitizeString(r.format, 24);
+  const fmt = sanitizeString(r.format, 32, true);
   if (fmt) entry.format = fmt;
   const preset = sanitizeString(r.preset, 32);
   if (preset) entry.preset = preset;

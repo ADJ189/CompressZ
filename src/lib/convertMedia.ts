@@ -102,13 +102,13 @@ export async function convertVideo(
         try {
           const crf = options?.crf ?? (target === "webm" ? 24 : 18);
           const quality = Math.max(0.01, Math.min(0.99, 1 - (crf - 18) / 17));
-          const maxWidth =
+          const maxHeight =
             options?.resolution === "1080p"
-              ? 1920
+              ? 1080
               : options?.resolution === "720p"
-                ? 1280
+                ? 720
                 : options?.resolution === "480p"
-                  ? 854
+                  ? 480
                   : undefined;
           const native = await videoViaWebCodecs(
             file,
@@ -116,7 +116,7 @@ export async function convertVideo(
               videoCodec: requestedCodec,
               videoPreset: "fast",
               quality,
-              ...(maxWidth ? { maxWidth } : {}),
+              ...(maxHeight ? { maxHeight } : {}),
               ...(options?.fps && options.fps > 0 ? { fps: options.fps } : {}),
               ...(options?.muteAudio ? { muteAudio: true } : {}),
               ...(typeof options?.trimStartSec === "number" && options.trimStartSec > 0
@@ -187,6 +187,18 @@ async function runConvertVideo(
   let outN: string;
   let fmtLabel: string;
 
+  const trimArgs: string[] = [];
+  if (typeof options?.trimStartSec === "number" && Number.isFinite(options.trimStartSec) && options.trimStartSec > 0) {
+    trimArgs.push("-ss", String(options.trimStartSec));
+  }
+  if (
+    typeof options?.trimEndSec === "number" &&
+    Number.isFinite(options.trimEndSec) &&
+    options.trimEndSec > (options.trimStartSec ?? 0)
+  ) {
+    trimArgs.push("-to", String(options.trimEndSec));
+  }
+
   try {
     if (target === "gif") {
       outN = "cvout.gif";
@@ -195,6 +207,7 @@ async function runConvertVideo(
       await ffExec(
         ff,
         [
+          ...trimArgs,
           "-i",
           inN,
           "-vf",
@@ -207,6 +220,7 @@ async function runConvertVideo(
       await ffExec(
         ff,
         [
+          ...trimArgs,
           "-i",
           inN,
           "-i",
@@ -222,18 +236,7 @@ async function runConvertVideo(
       fmtLabel = `GIF · ${fps}fps/${scale}px`;
     } else {
       outN = `cvout.${target}`;
-      const args: string[] = [];
-      if (typeof options?.trimStartSec === "number" && Number.isFinite(options.trimStartSec) && options.trimStartSec > 0) {
-        args.push("-ss", String(options.trimStartSec));
-      }
-      if (
-        typeof options?.trimEndSec === "number" &&
-        Number.isFinite(options.trimEndSec) &&
-        options.trimEndSec > (options.trimStartSec ?? 0)
-      ) {
-        args.push("-to", String(options.trimEndSec));
-      }
-      args.push("-i", inN);
+      const args: string[] = [...trimArgs, "-i", inN];
 
       // Video filters: scaling (always produce even width & height for yuv420p) and fps
       const vf: string[] = [];

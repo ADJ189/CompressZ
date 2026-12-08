@@ -9,7 +9,11 @@
  *      (`analyzeContentComplexityWasm`) to propose optimal settings & pipeline routes.
  */
 
-import { detectFileTypeAndActions, readFileHeaderBytes } from "./fileRouter";
+import {
+  detectFileTypeAndActions,
+  readFileHeaderBytes,
+  type DetectedCategory,
+} from "./fileRouter";
 import { inspectPdfSummaryWasm } from "./wasm/coreWasm";
 import { analyzeContentComplexityWasm } from "./wasm/imagingWasm";
 
@@ -44,33 +48,37 @@ export interface BatchOptimalPreset {
 }
 
 const MAX_TRACKED_ROUTES = 48;
-const STATIC_NEXT_CHAINS: Record<string, { route: string; reason: string }[]> = {
+const STATIC_NEXT_CHAINS: Record<string, readonly [route: string, reason: string][]> = {
   "/compress/images": [
-    { route: "/image/exif", reason: "Inspect or verify metadata removal" },
-    { route: "/tools/compare", reason: "Check SSIM/PSNR quality vs original" },
-    { route: "/compress/images-to-pdf", reason: "Bundle compressed images into a PDF" },
+    ["/image/exif", "Inspect or verify metadata removal"],
+    ["/tools/compare", "Check SSIM/PSNR quality vs original"],
+    ["/compress/images-to-pdf", "Bundle compressed images into a PDF"],
   ],
   "/compress/pdf": [
-    { route: "/pdf/crop", reason: "Crop margins, watermark, or password-protect" },
-    { route: "/tools/compare", reason: "Compare before/after pages visually" },
+    ["/pdf/crop", "Crop margins, watermark, or password-protect"],
+    ["/tools/compare", "Compare before/after pages visually"],
   ],
   "/pdf-suite": [
-    { route: "/compress/pdf", reason: "Compress output PDF smaller" },
-    { route: "/convert/pdf-markdown", reason: "Extract structured Markdown notes" },
+    ["/compress/pdf", "Compress output PDF smaller"],
+    ["/convert/pdf-markdown", "Extract structured Markdown notes"],
   ],
   "/compress/video": [
-    { route: "/convert", reason: "Extract clean MP3/AAC audio or remux container" },
-    { route: "/compress/gif", reason: "Turn short clip segments into compact animated GIF" },
+    ["/convert", "Extract clean MP3/AAC audio or remux container"],
+    ["/compress/gif", "Turn short clip segments into compact animated GIF"],
   ],
   "/compress/ocr": [
-    { route: "/convert/pdf-markdown", reason: "Export structured Markdown + pipe tables" },
-    { route: "/compress/pdf", reason: "Shrink searchable PDF file size" },
+    ["/convert/pdf-markdown", "Export structured Markdown + pipe tables"],
+    ["/compress/pdf", "Shrink searchable PDF file size"],
   ],
   "/studio/image": [
-    { route: "/compress/images", reason: "Compress styled export to WebP/AVIF" },
-    { route: "/tools/compare", reason: "Verify before/after visual delta" },
+    ["/compress/images", "Compress styled export to WebP/AVIF"],
+    ["/tools/compare", "Verify before/after visual delta"],
   ],
 };
+
+function getStorage(): Storage | undefined {
+  return (globalThis as { localStorage?: Storage }).localStorage;
+}
 
 function sanitizeRouteId(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
@@ -78,6 +86,18 @@ function sanitizeRouteId(raw: unknown): string | null {
   if (!trimmed.startsWith("/") || trimmed.length > 64) return null;
   if (!/^\/[a-z0-9/_-]*$/i.test(trimmed)) return null;
   return trimmed;
+}
+
+function parseRouteCounts(raw: unknown, maxEntries: number): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (!raw || typeof raw !== "object") return out;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>).slice(0, maxEntries)) {
+    const clean = sanitizeRouteId(k);
+    if (clean && typeof v === "number" && Number.isFinite(v) && v > 0) {
+      out[clean] = Math.min(100_000, Math.round(v));
+    }
+  }
+  return out;
 }
 
 export function loadWorkflowMemory(): WorkflowMemoryState {
@@ -89,35 +109,18 @@ export function loadWorkflowMemory(): WorkflowMemoryState {
     updatedAt: 0,
   };
   try {
-    const ls = (globalThis as { localStorage?: Storage }).localStorage;
-    if (!ls) return empty;
-    const raw = ls.getItem(WORKFLOW_MEMORY_STORAGE_KEY);
+    const raw = getStorage()?.getItem(WORKFLOW_MEMORY_STORAGE_KEY);
     if (!raw) return empty;
     const parsed = JSON.parse(raw) as Partial<WorkflowMemoryState>;
     if (!parsed || typeof parsed !== "object") return empty;
 
-    const counts: Record<string, number> = {};
-    if (parsed.counts && typeof parsed.counts === "object") {
-      for (const [k, v] of Object.entries(parsed.counts).slice(0, MAX_TRACKED_ROUTES)) {
-        const clean = sanitizeRouteId(k);
-        if (clean && typeof v === "number" && Number.isFinite(v) && v > 0) {
-          counts[clean] = Math.min(100_000, Math.round(v));
-        }
-      }
-    }
-
+    const counts = parseRouteCounts(parsed.counts, MAX_TRACKED_ROUTES);
     const transitions: Record<string, Record<string, number>> = {};
     if (parsed.transitions && typeof parsed.transitions === "object") {
       for (const [from, map] of Object.entries(parsed.transitions).slice(0, MAX_TRACKED_ROUTES)) {
         const cleanFrom = sanitizeRouteId(from);
-        if (!cleanFrom || !map || typeof map !== "object") continue;
-        const inner: Record<string, number> = {};
-        for (const [to, c] of Object.entries(map as Record<string, unknown>).slice(0, 12)) {
-          const cleanTo = sanitizeRouteId(to);
-          if (cleanTo && typeof c === "number" && Number.isFinite(c) && c > 0) {
-            inner[cleanTo] = Math.min(100_000, Math.round(c));
-          }
-        }
+        if (!cleanFrom) continue;
+        const inner = parseRouteCounts(map, 12);
         if (Object.keys(inner).length > 0) transitions[cleanFrom] = inner;
       }
     }
@@ -135,6 +138,17 @@ export function loadWorkflowMemory(): WorkflowMemoryState {
   } catch {
     return empty;
   }
+}
+
+const workflowListeners = new Set<() => void>();
+
+export function onWorkflowMemoryChange(fn: () => void): () => void {
+  workflowListeners.add(fn);
+  return () => workflowListeners.delete(fn);
+}
+
+function notifyWorkflowMemoryChange(): void {
+  workflowListeners.forEach((fn) => fn());
 }
 
 export function recordWorkflowUse(route: string, enabled = true): WorkflowMemoryState {
@@ -159,21 +173,21 @@ export function recordWorkflowUse(route: string, enabled = true): WorkflowMemory
   };
 
   try {
-    const ls = (globalThis as { localStorage?: Storage }).localStorage;
-    ls?.setItem(WORKFLOW_MEMORY_STORAGE_KEY, JSON.stringify(next));
+    getStorage()?.setItem(WORKFLOW_MEMORY_STORAGE_KEY, JSON.stringify(next));
   } catch {
     /* ignore storage quota failures */
   }
+  notifyWorkflowMemoryChange();
   return next;
 }
 
 export function clearWorkflowMemory(): void {
   try {
-    const ls = (globalThis as { localStorage?: Storage }).localStorage;
-    ls?.removeItem(WORKFLOW_MEMORY_STORAGE_KEY);
+    getStorage()?.removeItem(WORKFLOW_MEMORY_STORAGE_KEY);
   } catch {
     /* ignore */
   }
+  notifyWorkflowMemoryChange();
 }
 
 export function getWorkflowInsights(currentRoute?: string, limit = 6): WorkflowInsight {
@@ -195,12 +209,12 @@ export function getWorkflowInsights(currentRoute?: string, limit = 6): WorkflowI
         });
       }
     }
-    for (const staticNext of STATIC_NEXT_CHAINS[activeKey] ?? []) {
-      const existing = nextMap.get(staticNext.route);
+    for (const [route, reason] of STATIC_NEXT_CHAINS[activeKey] ?? []) {
+      const existing = nextMap.get(route);
       if (existing) {
         existing.score += 4;
       } else {
-        nextMap.set(staticNext.route, { score: 4, reason: staticNext.reason });
+        nextMap.set(route, { score: 4, reason });
       }
     }
   }
@@ -260,6 +274,158 @@ export function buildImageOptimalPlan(metrics: {
   };
 }
 
+const STATIC_CATEGORY_PRESETS: Partial<Record<DetectedCategory, BatchOptimalPreset>> = {
+  svg: {
+    tool: "images",
+    route: "/compress/images?mode=svg",
+    headline: "SVG Vector Optimization",
+    rationale: "Compacts path coordinates and removes editor metadata using Rust WASM linearization.",
+    confidence: 0.92,
+    secondaryRoute: "/convert",
+    secondaryLabel: "Rasterize SVG to PNG/WebP",
+  },
+  video: {
+    tool: "video",
+    route: "/compress/video",
+    headline: "Video Hardware / FFmpeg Pipeline",
+    rationale: "Uses WebCodecs + Mediabunny when compatible, with automatic clip trim & audio extraction support.",
+    confidence: 0.88,
+    suggestedQuality: 72,
+    secondaryRoute: "/convert",
+    secondaryLabel: "Extract Audio Track",
+  },
+  audio: {
+    tool: "audio",
+    route: "/compress/audio",
+    headline: "Audio Compression Pipeline",
+    rationale: "Encode spoken audio efficiently at 96–128 kbps Opus/AAC or music at 192 kbps.",
+    confidence: 0.86,
+    suggestedQuality: 80,
+    secondaryRoute: "/convert",
+    secondaryLabel: "Convert Audio Format",
+  },
+};
+
+async function analyzePdfBatch(first: File, fileCount: number): Promise<BatchOptimalPreset> {
+  try {
+    const sampleCap = Math.min(first.size, 4 * 1024 * 1024);
+    const isTruncated = first.size > sampleCap;
+    const sample = new Uint8Array(await first.slice(0, sampleCap).arrayBuffer());
+    const summary = await inspectPdfSummaryWasm(sample);
+    if (summary) {
+      if (summary.encrypted) {
+        return {
+          tool: "pdf-suite",
+          route: "/pdf/protect",
+          headline: "Encrypted PDF Detected",
+          rationale: "Password protection marker found — open in PDF Unlock before cropping, merging, or compressing.",
+          confidence: 0.96,
+          secondaryRoute: "/pdf/protect",
+          secondaryLabel: "Open Security Tool",
+        };
+      }
+      if (isTruncated) {
+        return {
+          tool: "pdf",
+          route: "/compress/pdf",
+          headline: `Large PDF Batch (${fileCount} file${fileCount > 1 ? "s" : ""})`,
+          rationale: "Inspected initial 4 MiB header sample only — open in Compress PDF or PDF Suite for full-document inspection.",
+          confidence: 0.72,
+          suggestedPdfLevel: "recommended",
+          secondaryRoute: fileCount > 1 ? "/compress/merge-pdf" : "/pdf/split",
+          secondaryLabel: fileCount > 1 ? "Merge PDFs" : "Open PDF Suite",
+        };
+      }
+      if (summary.imageXObjects > 0 && !summary.hasFonts) {
+        return {
+          tool: "ocr",
+          route: "/compress/ocr",
+          headline: `Scanned Image PDF (~${summary.estimatedPages || "?"} pages)`,
+          rationale: `Contains ${summary.imageXObjects} raster image XObjects with minimal embedded fonts — run OCR to make it searchable or shrink at Recommended 150 DPI.`,
+          confidence: 0.9,
+          suggestedPdfLevel: "recommended",
+          suggestedOcrProfile: "printed",
+          secondaryRoute: "/compress/pdf",
+          secondaryLabel: "Compress PDF",
+        };
+      }
+      return {
+        tool: "pdf",
+        route: "/compress/pdf",
+        headline: `Vector / Hybrid PDF v${summary.version} (${summary.estimatedPages || 1}+ pages)`,
+        rationale:
+          summary.imageXObjects > 4
+            ? `Found ${summary.imageXObjects} embedded images — Recommended compression shrinks images while keeping sharp vector text.`
+            : "Mostly vector text & paths — edit/crop/split in PDF Suite or convert to clean Markdown.",
+        confidence: 0.85,
+        suggestedPdfLevel: "recommended",
+        secondaryRoute: "/pdf/crop",
+        secondaryLabel: "Open in PDF Reviewer",
+      };
+    }
+  } catch {
+    /* fall through to generic PDF recommendation */
+  }
+  return {
+    tool: "pdf",
+    route: "/compress/pdf",
+    headline: `PDF Batch (${fileCount} file${fileCount > 1 ? "s" : ""})`,
+    rationale: "Structural Recommended mode optimizes embedded images without rasterizing selectable text.",
+    confidence: 0.8,
+    suggestedPdfLevel: "recommended",
+    secondaryRoute: fileCount > 1 ? "/compress/merge-pdf" : "/pdf/split",
+    secondaryLabel: fileCount > 1 ? "Merge PDFs" : "Open PDF Suite",
+  };
+}
+
+async function analyzeImageBatch(first: File, fileCount: number): Promise<BatchOptimalPreset> {
+  if (typeof createImageBitmap === "function" && typeof document !== "undefined") {
+    try {
+      const bmp = await createImageBitmap(first);
+      const maxSample = 160;
+      const scale = Math.min(1, maxSample / Math.max(bmp.width, bmp.height, 1));
+      const sw = Math.max(8, Math.round(bmp.width * scale));
+      const sh = Math.max(8, Math.round(bmp.height * scale));
+      const c = document.createElement("canvas");
+      c.width = sw;
+      c.height = sh;
+      const ctx = c.getContext("2d", { willReadFrequently: true });
+      const fullW = bmp.width;
+      const fullH = bmp.height;
+      if (ctx) {
+        ctx.drawImage(bmp, 0, 0, sw, sh);
+        bmp.close();
+        const rgba = ctx.getImageData(0, 0, sw, sh).data;
+        const metrics = await analyzeContentComplexityWasm(rgba, sw, sh);
+        if (metrics) {
+          return buildImageOptimalPlan({
+            flatUiScore: metrics.flatUiScore,
+            alphaRatio: metrics.alphaRatio,
+            width: fullW,
+            height: fullH,
+            fileCount,
+          });
+        }
+      } else {
+        bmp.close();
+      }
+    } catch {
+      /* ignore decode errors and use metadata fallback */
+    }
+  }
+  return {
+    tool: "images",
+    route: "/compress/images",
+    headline: `${fileCount} Image${fileCount > 1 ? "s" : ""} Ready`,
+    rationale: "Recommended balanced output: WebP at quality 82 with SSIM quality guard enabled.",
+    confidence: 0.78,
+    suggestedQuality: 82,
+    suggestedFormat: "webp",
+    secondaryRoute: "/studio/image",
+    secondaryLabel: "Crop / Filter in Studio",
+  };
+}
+
 /**
  * Inspect dropped files (first 64–64KB header bytes + Rust WASM PDF/image analyzers)
  * and return an optimal workflow recommendation.
@@ -275,150 +441,11 @@ export async function analyzeBatchForWorkflow(files: readonly File[]): Promise<B
   }
   const detected = detectFileTypeAndActions(first, header);
 
-  if (detected.category === "pdf") {
-    try {
-      const sampleCap = Math.min(first.size, 4 * 1024 * 1024);
-      const sample = new Uint8Array(await first.slice(0, sampleCap).arrayBuffer());
-      const summary = await inspectPdfSummaryWasm(sample);
-      if (summary) {
-        if (summary.encrypted) {
-          return {
-            tool: "pdf-suite",
-            route: "/pdf/protect",
-            headline: "Encrypted PDF Detected",
-            rationale: "Password protection marker found — open in PDF Unlock before cropping, merging, or compressing.",
-            confidence: 0.96,
-            secondaryRoute: "/pdf/protect",
-            secondaryLabel: "Open Security Tool",
-          };
-        }
-        if (summary.imageXObjects > 0 && !summary.hasFonts) {
-          return {
-            tool: "ocr",
-            route: "/compress/ocr",
-            headline: `Scanned Image PDF (~${summary.estimatedPages || "?"} pages)`,
-            rationale: `Contains ${summary.imageXObjects} raster image XObjects with minimal embedded fonts — run OCR to make it searchable or shrink at Recommended 150 DPI.`,
-            confidence: 0.9,
-            suggestedPdfLevel: "recommended",
-            suggestedOcrProfile: "printed",
-            secondaryRoute: "/compress/pdf",
-            secondaryLabel: "Compress PDF",
-          };
-        }
-        return {
-          tool: "pdf",
-          route: "/compress/pdf",
-          headline: `Vector / Hybrid PDF v${summary.version} (${summary.estimatedPages || 1}+ pages)`,
-          rationale:
-            summary.imageXObjects > 4
-              ? `Found ${summary.imageXObjects} embedded images — Recommended compression shrinks images while keeping sharp vector text.`
-              : "Mostly vector text & paths — edit/crop/split in PDF Suite or convert to clean Markdown.",
-          confidence: 0.85,
-          suggestedPdfLevel: "recommended",
-          secondaryRoute: "/pdf/crop",
-          secondaryLabel: "Open in PDF Reviewer",
-        };
-      }
-    } catch {
-      /* fall through to generic PDF recommendation */
-    }
-    return {
-      tool: "pdf",
-      route: "/compress/pdf",
-      headline: `PDF Batch (${files.length} file${files.length > 1 ? "s" : ""})`,
-      rationale: "Structural Recommended mode optimizes embedded images without rasterizing selectable text.",
-      confidence: 0.8,
-      suggestedPdfLevel: "recommended",
-      secondaryRoute: files.length > 1 ? "/compress/merge-pdf" : "/pdf/split",
-      secondaryLabel: files.length > 1 ? "Merge PDFs" : "Open PDF Suite",
-    };
-  }
+  if (detected.category === "pdf") return analyzePdfBatch(first, files.length);
+  if (detected.category === "image") return analyzeImageBatch(first, files.length);
 
-  if (detected.category === "image") {
-    if (typeof createImageBitmap === "function" && typeof document !== "undefined") {
-      try {
-        const bmp = await createImageBitmap(first);
-        const maxSample = 160;
-        const scale = Math.min(1, maxSample / Math.max(bmp.width, bmp.height, 1));
-        const sw = Math.max(8, Math.round(bmp.width * scale));
-        const sh = Math.max(8, Math.round(bmp.height * scale));
-        const c = document.createElement("canvas");
-        c.width = sw;
-        c.height = sh;
-        const ctx = c.getContext("2d", { willReadFrequently: true });
-        const fullW = bmp.width;
-        const fullH = bmp.height;
-        if (ctx) {
-          ctx.drawImage(bmp, 0, 0, sw, sh);
-          bmp.close();
-          const rgba = ctx.getImageData(0, 0, sw, sh).data;
-          const metrics = await analyzeContentComplexityWasm(rgba, sw, sh);
-          if (metrics) {
-            return buildImageOptimalPlan({
-              flatUiScore: metrics.flatUiScore,
-              alphaRatio: metrics.alphaRatio,
-              width: fullW,
-              height: fullH,
-              fileCount: files.length,
-            });
-          }
-        } else {
-          bmp.close();
-        }
-      } catch {
-        /* ignore decode errors and use metadata fallback */
-      }
-    }
-    return {
-      tool: "images",
-      route: "/compress/images",
-      headline: `${files.length} Image${files.length > 1 ? "s" : ""} Ready`,
-      rationale: "Recommended balanced output: WebP at quality 82 with SSIM quality guard enabled.",
-      confidence: 0.78,
-      suggestedQuality: 82,
-      suggestedFormat: "webp",
-      secondaryRoute: "/studio/image",
-      secondaryLabel: "Crop / Filter in Studio",
-    };
-  }
-
-  if (detected.category === "svg") {
-    return {
-      tool: "images",
-      route: "/compress/images?mode=svg",
-      headline: "SVG Vector Optimization",
-      rationale: "Compacts path coordinates and removes editor metadata using Rust WASM linearization.",
-      confidence: 0.92,
-      secondaryRoute: "/convert",
-      secondaryLabel: "Rasterize SVG to PNG/WebP",
-    };
-  }
-
-  if (detected.category === "video") {
-    return {
-      tool: "video",
-      route: "/compress/video",
-      headline: "Video Hardware / FFmpeg Pipeline",
-      rationale: "Uses WebCodecs + Mediabunny when compatible, with automatic clip trim & audio extraction support.",
-      confidence: 0.88,
-      suggestedQuality: 72,
-      secondaryRoute: "/convert",
-      secondaryLabel: "Extract Audio Track",
-    };
-  }
-
-  if (detected.category === "audio") {
-    return {
-      tool: "audio",
-      route: "/compress/audio",
-      headline: "Audio Compression Pipeline",
-      rationale: "Encode spoken audio efficiently at 96–128 kbps Opus/AAC or music at 192 kbps.",
-      confidence: 0.86,
-      suggestedQuality: 80,
-      secondaryRoute: "/convert",
-      secondaryLabel: "Convert Audio Format",
-    };
-  }
+  const staticPreset = STATIC_CATEGORY_PRESETS[detected.category];
+  if (staticPreset) return { ...staticPreset };
 
   if (detected.category === "archive" || files.length > 1) {
     return {

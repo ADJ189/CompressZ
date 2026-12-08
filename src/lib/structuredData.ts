@@ -44,9 +44,15 @@ export function sniffDataFormat(raw: string): DataFormat {
 function sortJsonKeys(val: unknown): unknown {
   if (Array.isArray(val)) return val.map(sortJsonKeys);
   if (val && typeof val === "object") {
+    const src = val as Record<string, unknown>;
     const out: Record<string, unknown> = {};
-    for (const k of Object.keys(val as Record<string, unknown>).sort((a, b) => a.localeCompare(b))) {
-      out[k] = sortJsonKeys((val as Record<string, unknown>)[k]);
+    for (const k of Object.keys(src).sort((a, b) => a.localeCompare(b))) {
+      Object.defineProperty(out, k, {
+        value: sortJsonKeys(src[k]),
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
     }
     return out;
   }
@@ -87,6 +93,9 @@ export function parseCsvRows(input: string): string[][] {
       cell += ch;
     }
   }
+  if (inQuotes) {
+    throw new Error("Unclosed quoted CSV field");
+  }
   if (cell.length > 0 || row.length > 0) {
     row.push(cell);
     rows.push(row);
@@ -103,10 +112,17 @@ export function csvToJsonRecords(input: string): Record<string, unknown>[] {
     const rec: Record<string, unknown> = {};
     for (let c = 0; c < headers.length; c++) {
       const raw = rows[r][c] ?? "";
+      const trimmed = raw.trim();
       if (raw === "true") rec[headers[c]] = true;
       else if (raw === "false") rec[headers[c]] = false;
-      else if (raw !== "" && !Number.isNaN(Number(raw)) && /^-?\d+(\.\d+)?$/.test(raw.trim())) {
-        rec[headers[c]] = Number(raw);
+      else if (
+        trimmed !== "" &&
+        /^-?\d+(\.\d+)?$/.test(trimmed) &&
+        !/^-?0\d/.test(trimmed)
+      ) {
+        const num = Number(trimmed);
+        const isSafe = trimmed.includes(".") ? Number.isFinite(num) : Number.isSafeInteger(num);
+        rec[headers[c]] = isSafe ? num : raw;
       } else {
         rec[headers[c]] = raw;
       }
@@ -147,15 +163,79 @@ export function jsonRecordsToCsv(data: unknown): string {
   return arr.map((row) => (Array.isArray(row) ? row.map(escapeCsvCell).join(",") : escapeCsvCell(row))).join("\n");
 }
 
+function decodeDoubleQuotedYaml(raw: string): string {
+  try {
+    const parsed = JSON.parse(raw);
+    if (typeof parsed === "string") return parsed;
+  } catch {
+    /* fallback to escape-sequence scan below */
+  }
+  return raw.slice(1, -1).replace(/\\(["\\/bfnrt])/g, (_m, ch: string) => {
+    switch (ch) {
+      case "b":
+        return "\b";
+      case "f":
+        return "\f";
+      case "n":
+        return "\n";
+      case "r":
+        return "\r";
+      case "t":
+        return "\t";
+      default:
+        return ch;
+    }
+  });
+}
+
 function parseYamlScalar(raw: string): unknown {
   const t = raw.trim();
   if (t === "" || t === "null" || t === "~") return null;
   if (t === "true") return true;
   if (t === "false") return false;
-  if ((t.startsWith('"') && t.endsWith('"')) || (t.startsWith("'") && t.endsWith("'"))) {
-    return t.slice(1, -1).replace(/\\"/g, '"');
+  if (t.startsWith('"') && t.endsWith('"') && t.length >= 2) {
+    return decodeDoubleQuotedYaml(t);
   }
+  if (t.startsWith("'") && t.endsWith("'") && t.length >= 2) {
+    return t.slice(1, -1).replace(/''/g, "'");
+  }
+  if (t === "[]") return [];
+  if (t === "{}") return {};
   if (/^-?\d+(\.\d+)?$/.test(t)) return Number(t);
+  return t;
+}
+
+function findYamlMappingColon(s: string): number {
+  let quote: '"' | "'" | null = null;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (quote) {
+      if (quote === '"' && ch === "\\") {
+        i++;
+      } else if (quote === "'" && ch === "'" && s[i + 1] === "'") {
+        i++;
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === ":") {
+      return i;
+    }
+  }
+  return -1;
+}
+
+function unquoteYamlKey(rawKey: string): string {
+  const t = rawKey.trim();
+  if (t.startsWith('"') && t.endsWith('"') && t.length >= 2) {
+    return decodeDoubleQuotedYaml(t);
+  }
+  if (t.startsWith("'") && t.endsWith("'") && t.length >= 2) {
+    return t.slice(1, -1).replace(/''/g, "'");
+  }
   return t;
 }
 
@@ -188,29 +268,38 @@ export function parseSimpleYaml(input: string): unknown {
       const rest = trimmed.slice(2).trim();
       const targetArr = Array.isArray(parent) ? parent : null;
       if (!targetArr) throw new Error(`Invalid YAML list item at line ${i + 1}`);
-      const colonIdx = rest.indexOf(":");
-      if (colonIdx > 0 && !rest.startsWith('"') && !rest.startsWith("'")) {
-        const key = rest.slice(0, colonIdx).trim();
+      const colonIdx = findYamlMappingColon(rest);
+      if (colonIdx > 0) {
+        const key = unquoteYamlKey(rest.slice(0, colonIdx));
         const valRaw = rest.slice(colonIdx + 1).trim();
         const itemObj: Record<string, unknown> = {};
+        targetArr.push(itemObj);
+        stack.push({ indent, container: itemObj });
         if (valRaw) {
           itemObj[key] = parseYamlScalar(valRaw);
         } else {
-          itemObj[key] = {};
+          const nextLine = lines[i + 1];
+          const nextIndent = nextLine ? nextLine.search(/\S/) : -1;
+          const nextIsList = nextLine ? nextLine.trim().startsWith("- ") : false;
+          const nested: Record<string, unknown> | unknown[] = nextIsList ? [] : {};
+          itemObj[key] = nested;
+          if (nextIndent > indent) {
+            const nestedIndent =
+              nextIndent > indent + 2 ? indent + 2 : Math.max(indent + 1, nextIndent - 1);
+            stack.push({ indent: nestedIndent, container: nested });
+          }
         }
-        targetArr.push(itemObj);
-        stack.push({ indent, container: itemObj });
       } else {
         targetArr.push(parseYamlScalar(rest));
       }
       continue;
     }
 
-    const colonIdx = trimmed.indexOf(":");
+    const colonIdx = findYamlMappingColon(trimmed);
     if (colonIdx <= 0) {
       throw new Error(`Expected key: value at YAML line ${i + 1}`);
     }
-    const key = trimmed.slice(0, colonIdx).trim().replace(/^["']|["']$/g, "");
+    const key = unquoteYamlKey(trimmed.slice(0, colonIdx));
     const valRaw = trimmed.slice(colonIdx + 1).trim();
     if (Array.isArray(parent)) {
       throw new Error(`Unexpected object mapping inside sequence at line ${i + 1}`);
@@ -234,7 +323,13 @@ export function serializeSimpleYaml(val: unknown, indent = 0): string {
   if (val === null || val === undefined) return "null";
   if (typeof val === "boolean" || typeof val === "number") return String(val);
   if (typeof val === "string") {
-    if (val === "" || /[:#\-\n"{}[\],]/.test(val) || /^(true|false|null|\d)/.test(val)) {
+    if (
+      val === "" ||
+      val === "~" ||
+      /^\s|\s$/.test(val) ||
+      /[:#\-\r\n\t"{}[\],]/.test(val) ||
+      /^(true|false|null|\d)/.test(val)
+    ) {
       return JSON.stringify(val);
     }
     return val;
@@ -267,47 +362,249 @@ export function serializeSimpleYaml(val: unknown, indent = 0): string {
     .join("\n");
 }
 
-function isXmlOpenOnlyToken(trimmed: string): boolean {
-  if (
-    !trimmed.startsWith("<") ||
-    !trimmed.endsWith(">") ||
-    trimmed.startsWith("</") ||
-    trimmed.startsWith("<!") ||
-    trimmed.startsWith("<?") ||
-    trimmed.endsWith("/>")
-  ) {
-    return false;
+function findXmlTagClose(src: string, start: number): number {
+  let quote: '"' | "'" | null = null;
+  for (let i = start; i < src.length; i++) {
+    const ch = src[i];
+    if (quote) {
+      if (ch === quote) quote = null;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === ">") {
+      return i;
+    }
   }
-  const firstGt = trimmed.indexOf(">");
-  if (firstGt <= 1) return false;
-  const header = trimmed.slice(1, firstGt);
-  const tagName = header.split(/\s/, 1)[0];
-  if (!tagName) return false;
-  const closeTag = `</${tagName}>`;
-  return !(trimmed.length >= firstGt + 1 + closeTag.length && trimmed.endsWith(closeTag));
+  return -1;
+}
+
+function decodeXmlEntities(text: string): string {
+  return text.replace(/&(#x[0-9a-fA-F]+|#\d+|lt|gt|amp|quot|apos);/g, (m, ent: string) => {
+    switch (ent) {
+      case "lt":
+        return "<";
+      case "gt":
+        return ">";
+      case "amp":
+        return "&";
+      case "quot":
+        return '"';
+      case "apos":
+        return "'";
+      default: {
+        const cp = ent.startsWith("#x") ? parseInt(ent.slice(2), 16) : parseInt(ent.slice(1), 10);
+        if (Number.isInteger(cp) && cp > 0 && cp <= 0x10ffff && (cp < 0xd800 || cp > 0xdfff)) {
+          return String.fromCodePoint(cp);
+        }
+        return m;
+      }
+    }
+  });
+}
+
+function parseXmlAttributes(attrRaw: string): Record<string, string> {
+  const attrs: Record<string, string> = {};
+  let i = 0;
+  while (i < attrRaw.length) {
+    while (i < attrRaw.length && /\s/.test(attrRaw[i])) i++;
+    if (i >= attrRaw.length) break;
+    const nameStart = i;
+    while (i < attrRaw.length && /[a-zA-Z0-9_.:-]/.test(attrRaw[i])) i++;
+    const name = attrRaw.slice(nameStart, i);
+    if (!name || !/^[a-zA-Z_:]/.test(name)) {
+      throw new Error(`Invalid XML attribute near "${attrRaw.slice(i, i + 16)}"`);
+    }
+    while (i < attrRaw.length && /\s/.test(attrRaw[i])) i++;
+    if (attrRaw[i] !== "=") {
+      throw new Error(`Expected '=' after XML attribute "${name}"`);
+    }
+    i++;
+    while (i < attrRaw.length && /\s/.test(attrRaw[i])) i++;
+    const quote = attrRaw[i];
+    if (quote !== '"' && quote !== "'") {
+      throw new Error(`Expected quoted value for XML attribute "${name}"`);
+    }
+    i++;
+    const valStart = i;
+    const valEnd = attrRaw.indexOf(quote, valStart);
+    if (valEnd === -1) {
+      throw new Error(`Unclosed quote for XML attribute "${name}"`);
+    }
+    attrs[`@${name}`] = decodeXmlEntities(attrRaw.slice(valStart, valEnd));
+    i = valEnd + 1;
+  }
+  return attrs;
+}
+
+type XmlTok =
+  | { kind: "open"; raw: string; tag: string; preserveSpace: boolean }
+  | { kind: "self"; raw: string; preserveSpace: boolean }
+  | { kind: "close"; raw: string; tag: string }
+  | { kind: "decl"; raw: string }
+  | { kind: "text"; raw: string };
+
+function tokenizeXmlForFormat(xml: string): XmlTok[] {
+  const tokens: XmlTok[] = [];
+  let i = 0;
+  let preserveStack: boolean[] = [false];
+  while (i < xml.length) {
+    const open = xml.indexOf("<", i);
+    if (open === -1) {
+      const tail = xml.slice(i);
+      if (tail) tokens.push({ kind: "text", raw: tail });
+      break;
+    }
+    if (open > i) {
+      tokens.push({ kind: "text", raw: xml.slice(i, open) });
+    }
+    if (xml.startsWith("<!--", open)) {
+      const end = xml.indexOf("-->", open + 4);
+      if (end === -1) throw new Error("Unclosed XML comment");
+      tokens.push({ kind: "decl", raw: xml.slice(open, end + 3) });
+      i = end + 3;
+      continue;
+    }
+    if (xml.startsWith("<?", open)) {
+      const end = xml.indexOf("?>", open + 2);
+      if (end === -1) throw new Error("Unclosed XML processing instruction");
+      tokens.push({ kind: "decl", raw: xml.slice(open, end + 2) });
+      i = end + 2;
+      continue;
+    }
+    const close = findXmlTagClose(xml, open + 1);
+    if (close === -1) throw new Error("Unclosed XML tag");
+    const raw = xml.slice(open, close + 1);
+    const curPreserve = preserveStack[preserveStack.length - 1];
+    if (raw.startsWith("</")) {
+      const tag = raw.slice(2, -1).trim();
+      if (preserveStack.length > 1) preserveStack.pop();
+      tokens.push({ kind: "close", raw, tag });
+    } else if (raw.startsWith("<!")) {
+      tokens.push({ kind: "decl", raw });
+    } else {
+      const inner = raw.slice(1, -1);
+      const selfClosing = inner.trim().endsWith("/");
+      const tagMatch = /^[a-zA-Z0-9_:-]+/.exec(inner);
+      const tag = tagMatch ? tagMatch[0] : "";
+      let nextPreserve = curPreserve;
+      if (/\bxml:space\s*=\s*["']preserve["']/.test(inner)) nextPreserve = true;
+      else if (/\bxml:space\s*=\s*["']default["']/.test(inner)) nextPreserve = false;
+      if (selfClosing) {
+        tokens.push({ kind: "self", raw, preserveSpace: nextPreserve });
+      } else {
+        preserveStack.push(nextPreserve);
+        tokens.push({ kind: "open", raw, tag, preserveSpace: nextPreserve });
+      }
+    }
+    i = close + 1;
+  }
+  return tokens;
 }
 
 function formatXml(xml: string, minify: boolean): string {
-  const compact = xml.replace(/>\s+</g, "><").trim();
-  if (!compact.startsWith("<")) {
+  const trimmedInput = xml.trim();
+  if (!trimmedInput.startsWith("<")) {
     throw new Error("XML input must start with '<'");
   }
-  if (minify) return compact;
-  const tokens = compact.replace(/(>)(<)(\/*)/g, "$1\n$2$3").split("\n");
-  let depth = 0;
-  const out: string[] = [];
+  const tokens = tokenizeXmlForFormat(trimmedInput);
+
+  interface FmtFrame {
+    openTok?: XmlTok;
+    preserve: boolean;
+    hasNonWsText: boolean;
+    items: Array<XmlTok | FmtFrame>;
+  }
+  const rootFrame: FmtFrame = { preserve: false, hasNonWsText: false, items: [] };
+  const stack: FmtFrame[] = [rootFrame];
   for (const tok of tokens) {
-    const trimmed = tok.trim();
-    if (!trimmed) continue;
-    if (trimmed.startsWith("</")) {
-      depth = Math.max(0, depth - 1);
-    }
-    out.push(`${"  ".repeat(depth)}${trimmed}`);
-    if (isXmlOpenOnlyToken(trimmed)) {
-      depth++;
+    const top = stack[stack.length - 1];
+    if (tok.kind === "open") {
+      const child: FmtFrame = { openTok: tok, preserve: tok.preserveSpace, hasNonWsText: false, items: [] };
+      top.items.push(child);
+      stack.push(child);
+    } else if (tok.kind === "close") {
+      if (stack.length > 1) {
+        const closed = stack.pop()!;
+        closed.items.push(tok);
+      } else {
+        top.items.push(tok);
+      }
+    } else {
+      if (tok.kind === "text" && tok.raw.trim().length > 0) {
+        top.hasNonWsText = true;
+      }
+      top.items.push(tok);
     }
   }
-  return out.join("\n");
+
+  function renderFrameInline(frame: FmtFrame, stripWsNodes: boolean): string {
+    let s = frame.openTok ? frame.openTok.raw : "";
+    for (const item of frame.items) {
+      if ("items" in item) {
+        s += renderFrameInline(item, !item.preserve && !item.hasNonWsText);
+      } else if (item.kind === "text") {
+        if (!stripWsNodes || item.raw.trim().length > 0) s += item.raw;
+      } else {
+        s += item.raw;
+      }
+    }
+    return s;
+  }
+
+  function renderFramePretty(frame: FmtFrame, depth: number): string[] {
+    if (frame.preserve || frame.hasNonWsText) {
+      return [`${"  ".repeat(depth)}${renderFrameInline(frame, false)}`];
+    }
+    const closeTok =
+      frame.items.length > 0 && !("items" in frame.items[frame.items.length - 1])
+        ? (frame.items[frame.items.length - 1] as XmlTok)
+        : null;
+    const hasClose = closeTok?.kind === "close";
+    const innerItems = hasClose ? frame.items.slice(0, -1) : frame.items;
+    const meaningful = innerItems.filter(
+      (it) => "items" in it || it.kind !== "text" || it.raw.trim().length > 0,
+    );
+    if (!frame.openTok) {
+      return meaningful.flatMap((it) =>
+        "items" in it ? renderFramePretty(it, depth) : [`${"  ".repeat(depth)}${it.raw.trim()}`],
+      );
+    }
+    if (meaningful.length === 0) {
+      return [`${"  ".repeat(depth)}${frame.openTok.raw}${hasClose ? closeTok!.raw : ""}`];
+    }
+    if (
+      meaningful.length === 1 &&
+      !("items" in meaningful[0]) &&
+      meaningful[0].kind === "text"
+    ) {
+      return [
+        `${"  ".repeat(depth)}${frame.openTok.raw}${meaningful[0].raw.trim()}${hasClose ? closeTok!.raw : ""}`,
+      ];
+    }
+    const lines = [`${"  ".repeat(depth)}${frame.openTok.raw}`];
+    for (const it of meaningful) {
+      if ("items" in it) {
+        lines.push(...renderFramePretty(it, depth + 1));
+      } else {
+        lines.push(`${"  ".repeat(depth + 1)}${it.raw.trim()}`);
+      }
+    }
+    if (hasClose) lines.push(`${"  ".repeat(depth)}${closeTok!.raw}`);
+    return lines;
+  }
+
+  if (minify) {
+    return rootFrame.items
+      .map((it) =>
+        "items" in it
+          ? renderFrameInline(it, !it.preserve && !it.hasNonWsText)
+          : it.kind === "text" && it.raw.trim().length === 0
+            ? ""
+            : it.raw,
+      )
+      .join("")
+      .trim();
+  }
+  return renderFramePretty(rootFrame, 0).join("\n");
 }
 
 function stripXmlCommentsAndProcessing(xml: string): string {
@@ -333,29 +630,69 @@ function stripXmlCommentsAndProcessing(xml: string): string {
   return out.trim();
 }
 
-function xmlToPlainObject(xml: string): unknown {
+interface XmlParseNode {
+  tag: string;
+  attrs: Record<string, string>;
+  children: Record<string, unknown>;
+  text: string;
+  hasElementChildren: boolean;
+}
+
+function appendXmlChild(parent: XmlParseNode, tag: string, value: unknown): void {
+  parent.hasElementChildren = true;
+  const existing = parent.children[tag];
+  if (existing !== undefined) {
+    if (Array.isArray(existing)) {
+      existing.push(value);
+    } else {
+      parent.children[tag] = [existing, value];
+    }
+  } else {
+    parent.children[tag] = value;
+  }
+}
+
+function finalizeXmlNode(node: XmlParseNode, allowMixedContent: boolean): unknown {
+  if (node.hasElementChildren && node.text.length > 0 && !allowMixedContent) {
+    throw new Error(`Mixed XML text and child elements in <${node.tag}> are not supported`);
+  }
+  const hasAttrs = Object.keys(node.attrs).length > 0;
+  if (!node.hasElementChildren && !hasAttrs) {
+    return node.text;
+  }
+  const out: Record<string, unknown> = { ...node.attrs, ...node.children };
+  if (!node.hasElementChildren && node.text.length > 0) {
+    out["#text"] = node.text;
+  }
+  return out;
+}
+
+function xmlToPlainObject(xml: string, allowMixedContent = false): unknown {
   const cleaned = stripXmlCommentsAndProcessing(xml);
-  const stack: Array<{ tag: string; children: Record<string, unknown>; text: string }> = [
-    { tag: "__root", children: {}, text: "" },
+  const stack: XmlParseNode[] = [
+    { tag: "__root", attrs: {}, children: {}, text: "", hasElementChildren: false },
   ];
   let lastIndex = 0;
   let scanFrom = 0;
   while (scanFrom < cleaned.length) {
     const openIdx = cleaned.indexOf("<", scanFrom);
     if (openIdx === -1) break;
-    const closeIdx = cleaned.indexOf(">", openIdx + 1);
-    if (closeIdx === -1) break;
+    const closeIdx = findXmlTagClose(cleaned, openIdx + 1);
+    if (closeIdx === -1) {
+      throw new Error("Unclosed XML tag");
+    }
 
     const inside = cleaned.slice(openIdx + 1, closeIdx);
     const isClose = inside.startsWith("/");
     const body = isClose ? inside.slice(1) : inside;
     const nameMatch = /^[a-zA-Z0-9_:-]+/.exec(body);
     if (!nameMatch) {
-      scanFrom = openIdx + 1;
+      lastIndex = closeIdx + 1;
+      scanFrom = closeIdx + 1;
       continue;
     }
 
-    const textChunk = cleaned.slice(lastIndex, openIdx).trim();
+    const textChunk = decodeXmlEntities(cleaned.slice(lastIndex, openIdx).trim());
     if (textChunk && stack.length > 0) {
       stack[stack.length - 1].text += textChunk;
     }
@@ -365,11 +702,13 @@ function xmlToPlainObject(xml: string): unknown {
     const tag = nameMatch[0];
     const rest = body.slice(tag.length);
     const selfClosing = !isClose && rest.trim().endsWith("/");
+    const attrSlice = selfClosing ? rest.trim().slice(0, -1) : rest;
+    const attrs = isClose ? {} : parseXmlAttributes(attrSlice);
     if (!isClose) {
-      const node = { tag, children: {}, text: "" };
+      const node: XmlParseNode = { tag, attrs, children: {}, text: "", hasElementChildren: false };
       if (selfClosing) {
         const parent = stack[stack.length - 1];
-        parent.children[tag] = "";
+        appendXmlChild(parent, tag, finalizeXmlNode(node, allowMixedContent));
       } else {
         stack.push(node);
       }
@@ -378,14 +717,8 @@ function xmlToPlainObject(xml: string): unknown {
       if (!node || node.tag !== tag) {
         throw new Error(`Mismatched XML closing tag </${tag}>`);
       }
-      const value = Object.keys(node.children).length > 0 ? node.children : node.text;
       const parent = stack[stack.length - 1];
-      const existing = parent.children[tag];
-      if (existing !== undefined) {
-        parent.children[tag] = Array.isArray(existing) ? [...existing, value] : [existing, value];
-      } else {
-        parent.children[tag] = value;
-      }
+      appendXmlChild(parent, tag, finalizeXmlNode(node, allowMixedContent));
     }
   }
   if (stack.length !== 1) {
@@ -400,9 +733,13 @@ function escapeXmlText(s: string): string {
 
 function jsonToXml(val: unknown, rootName = "root", minify = false): string {
   function renderNode(key: string, v: unknown): string {
-    const tag = key.replace(/[^a-zA-Z0-9_:-]/g, "_") || "item";
+    let tag = key.replace(/[^a-zA-Z0-9_:-]/g, "_") || "item";
+    if (!/^[a-zA-Z_:]/.test(tag)) {
+      tag = `_${tag}`;
+    }
     if (Array.isArray(v)) {
-      return v.map((item) => renderNode(tag, item)).join("");
+      const body = v.map((item) => renderNode("item", item)).join("");
+      return `<${tag}>${body}</${tag}>`;
     }
     if (v && typeof v === "object") {
       const body = Object.entries(v as Record<string, unknown>)
@@ -434,8 +771,8 @@ export function formatAndConvertStructuredData(
 
   try {
     if (detectedFormat === "xml" && targetFormat === "xml") {
-      // Validate structure and format
-      xmlToPlainObject(input);
+      // Validate structure and format (preserving mixed content in XML->XML formatting)
+      xmlToPlainObject(input, true);
       return { output: formatXml(input, minify), detectedFormat, valid: true };
     }
 
@@ -490,10 +827,12 @@ export async function diffStructuredText(
   textA: string,
   textB: string,
 ): Promise<DataDiffReport> {
-  const aLines = textA === "" ? [] : textA.replace(/\r\n?/g, "\n").split("\n");
-  const bLines = textB === "" ? [] : textB.replace(/\r\n?/g, "\n").split("\n");
+  const normA = textA.replace(/\r(?!\n)/g, "\n");
+  const normB = textB.replace(/\r(?!\n)/g, "\n");
+  const aLines = normA === "" ? [] : normA.replace(/\r\n/g, "\n").split("\n");
+  const bLines = normB === "" ? [] : normB.replace(/\r\n/g, "\n").split("\n");
 
-  const wasmOps = await diffLinesCoreWasm(textA, textB);
+  const wasmOps = await diffLinesCoreWasm(normA, normB);
   const lines: DataDiffLine[] = [];
   if (wasmOps) {
     for (const op of wasmOps) {
@@ -520,17 +859,35 @@ export async function diffStructuredText(
         });
       }
     }
+  } else if (aLines.length === bLines.length && aLines.every((l, idx) => l === bLines[idx])) {
+    for (let k = 0; k < aLines.length; k++) {
+      lines.push({ kind: "eq", aLineNum: k + 1, bLineNum: k + 1, text: aLines[k] });
+    }
   } else {
     const n = aLines.length;
     const m = bLines.length;
-    if (n * m <= 2_500_000) {
-      const stride = m + 1;
-      const dp = new Uint32Array((n + 1) * stride);
-      for (let i = n - 1; i >= 0; i--) {
+    const minLen = Math.min(n, m);
+    let prefix = 0;
+    while (prefix < minLen && aLines[prefix] === bLines[prefix]) {
+      prefix++;
+    }
+    let suffix = 0;
+    while (suffix + prefix < minLen && aLines[n - 1 - suffix] === bLines[m - 1 - suffix]) {
+      suffix++;
+    }
+    for (let k = 0; k < prefix; k++) {
+      lines.push({ kind: "eq", aLineNum: k + 1, bLineNum: k + 1, text: aLines[k] });
+    }
+    const remN = n - prefix - suffix;
+    const remM = m - prefix - suffix;
+    if (remN * remM <= 2_500_000) {
+      const stride = remM + 1;
+      const dp = new Uint32Array((remN + 1) * stride);
+      for (let i = remN - 1; i >= 0; i--) {
         const row = i * stride;
         const nextRow = (i + 1) * stride;
-        for (let j = m - 1; j >= 0; j--) {
-          if (aLines[i] === bLines[j]) {
+        for (let j = remM - 1; j >= 0; j--) {
+          if (aLines[prefix + i] === bLines[prefix + j]) {
             dp[row + j] = dp[nextRow + j + 1] + 1;
           } else {
             const down = dp[nextRow + j];
@@ -541,37 +898,44 @@ export async function diffStructuredText(
       }
       let i = 0;
       let j = 0;
-      while (i < n && j < m) {
-        if (aLines[i] === bLines[j]) {
-          lines.push({ kind: "eq", aLineNum: i + 1, bLineNum: j + 1, text: aLines[i] });
+      while (i < remN && j < remM) {
+        if (aLines[prefix + i] === bLines[prefix + j]) {
+          lines.push({
+            kind: "eq",
+            aLineNum: prefix + i + 1,
+            bLineNum: prefix + j + 1,
+            text: aLines[prefix + i],
+          });
           i++;
           j++;
         } else if (dp[(i + 1) * stride + j] >= dp[i * stride + j + 1]) {
-          lines.push({ kind: "del", aLineNum: i + 1, bLineNum: null, text: aLines[i] });
+          lines.push({ kind: "del", aLineNum: prefix + i + 1, bLineNum: null, text: aLines[prefix + i] });
           i++;
         } else {
-          lines.push({ kind: "add", aLineNum: null, bLineNum: j + 1, text: bLines[j] });
+          lines.push({ kind: "add", aLineNum: null, bLineNum: prefix + j + 1, text: bLines[prefix + j] });
           j++;
         }
       }
-      while (i < n) {
-        lines.push({ kind: "del", aLineNum: i + 1, bLineNum: null, text: aLines[i] });
+      while (i < remN) {
+        lines.push({ kind: "del", aLineNum: prefix + i + 1, bLineNum: null, text: aLines[prefix + i] });
         i++;
       }
-      while (j < m) {
-        lines.push({ kind: "add", aLineNum: null, bLineNum: j + 1, text: bLines[j] });
+      while (j < remM) {
+        lines.push({ kind: "add", aLineNum: null, bLineNum: prefix + j + 1, text: bLines[prefix + j] });
         j++;
       }
     } else {
-      const len = Math.max(n, m);
-      for (let k = 0; k < len; k++) {
-        if (k < n && k < m && aLines[k] === bLines[k]) {
-          lines.push({ kind: "eq", aLineNum: k + 1, bLineNum: k + 1, text: aLines[k] });
-        } else {
-          if (k < n) lines.push({ kind: "del", aLineNum: k + 1, bLineNum: null, text: aLines[k] });
-          if (k < m) lines.push({ kind: "add", aLineNum: null, bLineNum: k + 1, text: bLines[k] });
-        }
+      for (let i = 0; i < remN; i++) {
+        lines.push({ kind: "del", aLineNum: prefix + i + 1, bLineNum: null, text: aLines[prefix + i] });
       }
+      for (let j = 0; j < remM; j++) {
+        lines.push({ kind: "add", aLineNum: null, bLineNum: prefix + j + 1, text: bLines[prefix + j] });
+      }
+    }
+    for (let s = 0; s < suffix; s++) {
+      const aIdx = n - suffix + s;
+      const bIdx = m - suffix + s;
+      lines.push({ kind: "eq", aLineNum: aIdx + 1, bLineNum: bIdx + 1, text: aLines[aIdx] });
     }
   }
 
