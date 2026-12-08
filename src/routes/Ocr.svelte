@@ -286,12 +286,15 @@
                       tempCleanCanvas = document.createElement("canvas");
                       tempCleanCanvas.width = canvas.width;
                       tempCleanCanvas.height = canvas.height;
-                      tempCleanCanvas.getContext("2d")?.putImageData(
-                        new ImageData(new Uint8ClampedArray(bin), canvas.width, canvas.height),
-                        0,
-                        0,
-                      );
-                      targetCanvas = tempCleanCanvas;
+                      const cleanCtx = tempCleanCanvas.getContext("2d");
+                      if (cleanCtx) {
+                        cleanCtx.putImageData(
+                          new ImageData(new Uint8ClampedArray(bin), canvas.width, canvas.height),
+                          0,
+                          0,
+                        );
+                        targetCanvas = tempCleanCanvas;
+                      }
                     }
                   }
                 } catch {

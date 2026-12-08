@@ -24,7 +24,7 @@ import { entryError } from "../lib/engineError";
     type AiModelTier,
   } from "../lib/aiEngine";
   import { getPlatformInfo } from "../lib/platform";
-  import { getSettings, resolvedConcurrency, updateSettings } from "../lib/settings";
+  import { getSettings, onSettingsChange, resolvedConcurrency, updateSettings } from "../lib/settings";
   import MacIcon from "../components/MacIcon.svelte";
   import WarningBanner from "../components/WarningBanner.svelte";
   import CompressHubHeader from "../components/CompressHubHeader.svelte";
@@ -156,7 +156,12 @@ import { entryError } from "../lib/engineError";
           pref.format === "image/jpeg" ||
           pref.format === "image/png" ||
           pref.format === "image/webp" ||
-          pref.format === "image/avif"
+          pref.format === "image/avif" ||
+          pref.format === "image/jxl" ||
+          pref.format === "image/qoi" ||
+          pref.format === "image/tiff" ||
+          pref.format === "image/bmp" ||
+          pref.format === "image/x-icon"
         ) {
           patch.format = pref.format;
         }
@@ -164,6 +169,9 @@ import { entryError } from "../lib/engineError";
       }
     }
     applyStagedFile();
+    return onSettingsChange(() => {
+      settings = getSettings();
+    });
   });
 
   $effect(() => {
@@ -254,7 +262,10 @@ import { entryError } from "../lib/engineError";
     const controller = new AbortController();
     activeControllers.set(entry.id, controller);
     try {
-      const options = { ...imageOptions(imageStore.get()), signal: controller.signal };
+      const options = {
+        ...imageOptions(imageStore.get(), getSettings().engines.images),
+        signal: controller.signal,
+      };
       const res = await runScheduled(
         { kind: "image", label: entry.name, bytes: entry.file.size },
         () =>
@@ -721,17 +732,19 @@ import { entryError } from "../lib/engineError";
 
     <!-- Ingestion Dropzone -->
     <BrowserCapabilityNotice tool="images" />
-    <SmartOrganizerBar
-      files={imageState.files.map((f) => f.file)}
-      onApplyPreset={(plan) => {
-        const patch: Partial<ImageState> = {};
-        if (typeof plan.suggestedQuality === "number") patch.quality = plan.suggestedQuality;
-        if (plan.suggestedFormat === "png") patch.format = "image/png";
-        else if (plan.suggestedFormat === "webp") patch.format = "image/webp";
-        else if (plan.suggestedFormat === "jpeg") patch.format = "image/jpeg";
-        if (Object.keys(patch).length > 0) updateStore(patch);
-      }}
-    />
+    {#if !activeRec}
+      <SmartOrganizerBar
+        files={imageState.files.map((f) => f.file)}
+        onApplyPreset={(plan) => {
+          const patch: Partial<ImageState> = {};
+          if (typeof plan.suggestedQuality === "number") patch.quality = plan.suggestedQuality;
+          if (plan.suggestedFormat === "png") patch.format = "image/png";
+          else if (plan.suggestedFormat === "webp") patch.format = "image/webp";
+          else if (plan.suggestedFormat === "jpeg") patch.format = "image/jpeg";
+          if (Object.keys(patch).length > 0) updateStore(patch);
+        }}
+      />
+    {/if}
     <FileDropzone
       accept="image/*,.heic,.heif,.jxl,.qoi,.tif,.tiff,.bmp,.ico,.svg,image/svg+xml"
       icon={svgMode ? "✨" : "🖼️"}

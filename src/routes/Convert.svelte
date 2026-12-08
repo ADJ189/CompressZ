@@ -311,8 +311,8 @@
   let muteAudio = $state<boolean>(false);
   let fastStart = $state<boolean>(true);
   let stripMetadata = $state<boolean>(false);
-  let trimStartSec = $state<string>("");
-  let trimEndSec = $state<string>("");
+  let trimStartSec = $state<number | undefined>(undefined);
+  let trimEndSec = $state<number | undefined>(undefined);
 
   const VIDEO_AUDIO_ONLY_TARGETS = new Set<string>(["mp3", "aac", "opus", "flac", "wav"]);
 
@@ -700,8 +700,14 @@
     const cat = activeCat;
     const target = targetFormat;
     const filesToConvert = [...selectedFiles];
-    const startParsed = trimStartSec.trim() === "" ? undefined : Math.max(0, Number(trimStartSec));
-    const endParsed = trimEndSec.trim() === "" ? undefined : Math.max(0, Number(trimEndSec));
+    const startParsed =
+      typeof trimStartSec === "number" && Number.isFinite(trimStartSec)
+        ? Math.max(0, trimStartSec)
+        : undefined;
+    const endParsed =
+      typeof trimEndSec === "number" && Number.isFinite(trimEndSec)
+        ? Math.max(0, trimEndSec)
+        : undefined;
     const videoSettingsSnapshot = {
       codec: videoCodec,
       crf: videoCrf,
@@ -2288,6 +2294,10 @@
     padding: 0.25rem 0.65rem;
     font-size: 0.76rem;
     outline: none;
+  }
+  .cz-select-pill:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
   }
   .cz-mac-toggle-row {
     display: flex;

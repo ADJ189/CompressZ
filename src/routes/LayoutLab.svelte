@@ -256,7 +256,7 @@
         subtitle="Or paste from clipboard · Perceptual dHash64 runs locally in Rust WASM"
         multiple={true}
         hasFiles={files.length > 0}
-        compactLabel={`${files.length} image(s) loaded · Add more`}
+        compactLabel={`${files.length} image(s) loaded · Replace images`}
         onFiles={(picked) => handleFiles(picked)}
       />
     </div>

@@ -7,7 +7,7 @@
   import PdfDocumentReviewer from "../components/PdfDocumentReviewer.svelte";
   import BrowserCapabilityNotice from "../components/BrowserCapabilityNotice.svelte";
   import SignaturePad from "../components/SignaturePad.svelte";
-  import { splitPdf, type SplitResult } from "../lib/pdfTools/splitPdf";
+  import { parsePageRanges, splitPdf, type SplitResult } from "../lib/pdfTools/splitPdf";
   import {
     removePagesFromPdf,
     parseRemovalRange,
@@ -49,7 +49,7 @@
   import PassphraseMeter from "../components/PassphraseMeter.svelte";
   import { openPdfDocument, getPdfLib } from "../lib/pdfLibs";
   import { runScheduled } from "../lib/resourceManager";
-  import { resolveExecutionProfile } from "../lib/settings";
+  import { getSettings, resolveExecutionProfile } from "../lib/settings";
   import { consumeStagedUniversalFile, currentRoute, stagedUniversalFile } from "../store";
   import { formatBytes, type EngineWarning } from "../lib/types";
   import { entryError } from "../lib/engineError";
@@ -268,9 +268,64 @@
   let repairMode = $state<"pdf" | "mp4">("pdf");
   let lastOutput = $state<{ bytes: Uint8Array; filename: string; label: string } | null>(null);
 
+  let syncedSplitCuts = $derived.by((): Set<number> => {
+    if (!totalPages || totalPages < 2) return new Set();
+    if (splitMode === "burst") {
+      return new Set(Array.from({ length: totalPages - 1 }, (_, i) => i + 1));
+    }
+    if (splitMode === "chunk") {
+      const size = Math.max(1, Math.round(splitChunkSize || 1));
+      const cuts = new Set<number>();
+      for (let p = size; p < totalPages; p += size) cuts.add(p);
+      return cuts;
+    }
+    try {
+      const groups = parsePageRanges(splitRanges, totalPages);
+      let cursor = 0;
+      const cuts = new Set<number>();
+      for (let g = 0; g < groups.length; g++) {
+        const grp = groups[g];
+        if (grp.length === 0) return new Set();
+        for (const pIdx of grp) {
+          if (pIdx !== cursor) return new Set();
+          cursor++;
+        }
+        if (g < groups.length - 1 && cursor > 0 && cursor < totalPages) {
+          cuts.add(cursor);
+        }
+      }
+      return cuts;
+    } catch {
+      return new Set();
+    }
+  });
+
+  let syncedSplitPartLabels = $derived.by((): (string | null)[] => {
+    if (!totalPages) return [];
+    if (splitMode === "burst") {
+      return Array.from({ length: totalPages }, (_, i) => `Part ${i + 1}`);
+    }
+    if (splitMode === "chunk") {
+      const size = Math.max(1, Math.round(splitChunkSize || 1));
+      return Array.from({ length: totalPages }, (_, i) => `Part ${Math.floor(i / size) + 1}`);
+    }
+    try {
+      const groups = parsePageRanges(splitRanges, totalPages);
+      const perPage: (string | null)[] = Array(totalPages).fill(null);
+      groups.forEach((grp, gIdx) => {
+        for (const pIdx of grp) {
+          perPage[pIdx] = perPage[pIdx] ? `${perPage[pIdx]},${gIdx + 1}` : `Part ${gIdx + 1}`;
+        }
+      });
+      return perPage;
+    } catch {
+      return Array(totalPages).fill(null);
+    }
+  });
+
   function toggleSplitCut(afterPage1Based: number) {
     if (!totalPages || afterPage1Based < 1 || afterPage1Based >= totalPages) return;
-    const next = new Set(splitCutAfterPages);
+    const next = new Set(syncedSplitCuts);
     if (next.has(afterPage1Based)) next.delete(afterPage1Based);
     else next.add(afterPage1Based);
     splitCutAfterPages = next;
@@ -336,7 +391,7 @@
   let securityMode = $state<"protect" | "unlock">("protect");
   let encryptionStandard = $state<PdfEncryptionStandard>("aes-256-r6");
   let pdfPar2Redundancy = $state<0 | Par2RedundancyPct>(0);
-  let renderDpi = $state<number>(300);
+  let renderDpi = $state<number>(getSettings().engines.pdf.defaultRedactDpi);
 
   function loadSavedProfile() {
     try {
@@ -1471,19 +1526,24 @@
             {totalPages}
             mode={activeTool}
             thumbnails={pageThumbnails}
-            {splitCutAfterPages}
+            splitCutAfterPages={syncedSplitCuts}
+            splitPartLabels={syncedSplitPartLabels}
             watermark={{
               text: watermarkText,
               opacity: watermarkOpacity,
               fontSize: 44,
               rotation: watermarkRotation,
               colorHex: watermarkColor,
+              tiled: watermarkTiled,
             }}
             pageNumbers={{
               position: pageNumPosition,
               format: pageNumFormat,
+              customPattern: pageNumCustomPattern,
               startNumber: pageNumStart,
+              batesPrefix,
               batesDigits,
+              batesSuffix,
             }}
             redactions={redactionList}
             {nupPagesPerSheet}
@@ -2539,11 +2599,11 @@
 
                 <div class="cz-permissions-box">
                   <label>
-                    <input type="checkbox" bind:checked={allowPrinting} />
+                    <input type="checkbox" bind:checked={allowPrinting} onchange={saveProfile} />
                     <span>Allow Printing</span>
                   </label>
                   <label>
-                    <input type="checkbox" bind:checked={allowCopying} />
+                    <input type="checkbox" bind:checked={allowCopying} onchange={saveProfile} />
                     <span>Allow Text & Graphics Copying</span>
                   </label>
                 </div>
@@ -3635,51 +3695,5 @@
       width: 100%;
       min-height: 42px;
     }
-  }
-  .cz-repair-mode-strip {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 0.5rem;
-    margin-top: 0.75rem;
-    font-size: 0.78rem;
-    color: var(--text-3);
-    flex-wrap: wrap;
-  }
-  .cz-chip-btn.is-active {
-    background: var(--highlight-bg, var(--accent-soft));
-    color: var(--highlight-fg, var(--accent-ink));
-    border-color: var(--highlight-border, var(--accent));
-    font-weight: 700;
-  }
-  .cz-review-ready-bar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 0.65rem;
-    padding: 0.75rem 1rem;
-    border-radius: var(--r-sm);
-    background: var(--highlight-bg, var(--accent-soft));
-    border: 1.5px solid var(--highlight-border, var(--accent));
-    margin-bottom: 0.85rem;
-  }
-  .cz-review-ready-text {
-    display: flex;
-    flex-direction: column;
-    gap: 0.15rem;
-    font-size: 0.82rem;
-    color: var(--highlight-fg, var(--accent-ink));
-  }
-  .cz-review-ready-text span {
-    font-family: var(--mono);
-    font-size: 0.74rem;
-    opacity: 0.9;
-  }
-  .cz-review-ready-actions {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 0.45rem;
   }
 </style>

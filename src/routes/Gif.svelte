@@ -30,7 +30,10 @@ import { entryError } from "../lib/engineError";
     gifStore.update((curr) => {
       const next = { ...curr, ...patch };
       if ((patch.quality !== undefined || patch.maxWidth !== undefined) && getSettings().engines.rememberPerToolQuality) {
-        saveToolPreference("gif", { quality: next.quality, maxWidth: next.maxWidth });
+        saveToolPreference("gif", {
+          quality: next.quality,
+          maxWidth: next.maxWidth === 0 ? null : next.maxWidth,
+        });
       }
       return next;
     });
@@ -61,7 +64,8 @@ import { entryError } from "../lib/engineError";
       if (pref) {
         const patch: Partial<GifState> = {};
         if (typeof pref.quality === "number") patch.quality = pref.quality;
-        if (typeof pref.maxWidth === "number") patch.maxWidth = pref.maxWidth;
+        if (pref.maxWidth === null) patch.maxWidth = 0;
+        else if (typeof pref.maxWidth === "number") patch.maxWidth = pref.maxWidth;
         if (Object.keys(patch).length > 0) updateStore(patch);
       }
     }

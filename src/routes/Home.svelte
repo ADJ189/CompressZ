@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import { navigate } from "../router";
   import { mountWorkbench, matchesWorkbenchTool } from "../lib/workbench";
-  import { getWorkflowInsights, type WorkflowInsight } from "../lib/aiOrganizer";
+  import { getWorkflowInsights, onWorkflowMemoryChange, type WorkflowInsight } from "../lib/aiOrganizer";
   import MacIcon from "../components/MacIcon.svelte";
   import UniversalUpload from "../components/UniversalUpload.svelte";
 
@@ -42,9 +42,14 @@
 
   onMount(() => {
     insights = getWorkflowInsights();
-    if (rootEl) {
-      return mountWorkbench(rootEl);
-    }
+    const unsubWorkflow = onWorkflowMemoryChange(() => {
+      insights = getWorkflowInsights();
+    });
+    const unmountWorkbench = rootEl ? mountWorkbench(rootEl) : undefined;
+    return () => {
+      unsubWorkflow();
+      unmountWorkbench?.();
+    };
   });
 
   function handleNav(route: string, e: MouseEvent) {
@@ -649,99 +654,5 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 0.75rem 1rem;
-  }
-  .cz-home-cat-pills {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.35rem;
-  }
-  .cz-home-cat-pill {
-    padding: 0.3rem 0.7rem;
-    border-radius: 999px;
-    border: 1px solid var(--border);
-    background: var(--surface);
-    color: var(--text-2);
-    font-size: 0.78rem;
-    font-weight: 600;
-    cursor: pointer;
-    transition: background var(--t-fast), border-color var(--t-fast), color var(--t-fast);
-  }
-  .cz-home-cat-pill:hover {
-    border-color: var(--accent);
-    color: var(--text);
-  }
-  .cz-home-cat-pill.is-active {
-    background: var(--highlight-bg);
-    border-color: var(--highlight-border);
-    color: var(--highlight-fg);
-  }
-  .cz-ai-habits-bar {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.65rem 1.1rem;
-    align-items: center;
-    padding: 0.55rem 0.85rem;
-    border-radius: var(--r);
-    background: var(--surface);
-    border: 1px solid var(--border);
-  }
-  .cz-ai-habits-group {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.35rem;
-  }
-  .cz-ai-habits-label {
-    font-size: 0.72rem;
-    font-weight: 700;
-    color: var(--text-3);
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-  }
-  .cz-habit-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.35rem;
-    padding: 0.28rem 0.6rem;
-    border-radius: 999px;
-    border: 1px solid var(--border);
-    background: var(--surface2);
-    color: var(--text);
-    font-size: 0.74rem;
-    font-weight: 600;
-    cursor: pointer;
-  }
-  .cz-habit-chip:hover {
-    border-color: var(--highlight-border);
-    background: var(--highlight-bg);
-    color: var(--highlight-fg);
-  }
-  .cz-habit-chip.is-next {
-    border-color: var(--highlight-border);
-    background: var(--accent-soft);
-    color: var(--accent-fg);
-  }
-  .cz-habit-count {
-    font-size: 0.66rem;
-    color: var(--text-3);
-  }
-  .cz-wb-quick-settings {
-    display: flex;
-    justify-content: flex-end;
-    margin: -1.5rem 0 0;
-  }
-  .cz-wb-quick-settings button {
-    background: transparent;
-    border: none;
-    padding: 0.25rem 0.5rem;
-    font-size: 0.78rem;
-    color: var(--text-3);
-    text-decoration: underline;
-    text-underline-offset: 2px;
-    cursor: pointer;
-  }
-  .cz-wb-quick-settings button:hover,
-  .cz-wb-quick-settings button:focus-visible {
-    color: var(--accent);
   }
 </style>

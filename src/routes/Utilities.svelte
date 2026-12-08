@@ -148,13 +148,22 @@
   let diffTextB = $state('{\n  "version": "2.0",\n  "compression": "avif",\n  "quality": 82,\n  "lossless": false\n}');
   let diffNormalizeJson = $state(true);
   let diffReport = $state<DataDiffReport>({ lines: [], added: 0, removed: 0, unchanged: 0 });
+  let dataDropGen = 0;
 
   async function runStructuredDiff() {
     let a = diffTextA;
     let b = diffTextB;
     if (diffNormalizeJson) {
-      const ra = formatAndConvertStructuredData(a, { outputFormat: "json", sortKeys: true });
-      const rb = formatAndConvertStructuredData(b, { outputFormat: "json", sortKeys: true });
+      const ra = formatAndConvertStructuredData(a, {
+        inputFormat: "json",
+        outputFormat: "json",
+        sortKeys: true,
+      });
+      const rb = formatAndConvertStructuredData(b, {
+        inputFormat: "json",
+        outputFormat: "json",
+        sortKeys: true,
+      });
       if (ra.valid) a = ra.output;
       if (rb.valid) b = rb.output;
     }
@@ -171,7 +180,11 @@
   async function handleDataFileDrop(files: File[]) {
     const f = files[0];
     if (!f) return;
-    dataInput = await f.text();
+    const myGen = ++dataDropGen;
+    const text = await f.text();
+    if (myGen === dataDropGen) {
+      dataInput = text;
+    }
   }
 </script>
 
@@ -445,9 +458,17 @@
             type="button"
             class="cz-btn cz-btn-primary cz-btn-sm cz-btn-pill"
             disabled={!formattedDataResult.valid}
-            onclick={() => {
-              void navigator.clipboard?.writeText(formattedDataResult.output);
-              toast("Copied formatted output", "success");
+            onclick={async () => {
+              try {
+                if (!navigator.clipboard || typeof navigator.clipboard.writeText !== "function") {
+                  toast("Clipboard API unavailable", "error");
+                  return;
+                }
+                await navigator.clipboard.writeText(formattedDataResult.output);
+                toast("Copied formatted output", "success");
+              } catch {
+                toast("Failed to copy to clipboard", "error");
+              }
             }}
           >
             Copy Output

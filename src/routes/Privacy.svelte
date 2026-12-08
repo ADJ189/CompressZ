@@ -8,7 +8,7 @@
     <span class="cz-content-badge" aria-hidden="true">🔒</span>
     <h1 class="cz-content-title">Privacy Policy</h1>
   </div>
-  <p class="cz-content-sub">Last updated: November 2026</p>
+  <p class="cz-content-sub">Last updated: December 2026</p>
 
   <div class="cz-privacy-callout-box">
     <p>

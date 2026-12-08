@@ -422,12 +422,14 @@
   </div>
 
   <BrowserCapabilityNotice tool="pdf" />
-  <SmartOrganizerBar
-    files={imagesToPdfState.files}
-    onApplyPreset={(plan) => {
-      if (typeof plan.suggestedQuality === "number") updateStore({ quality: plan.suggestedQuality });
-    }}
-  />
+  {#if !activeRec}
+    <SmartOrganizerBar
+      files={imagesToPdfState.files}
+      onApplyPreset={(plan) => {
+        if (typeof plan.suggestedQuality === "number") updateStore({ quality: plan.suggestedQuality });
+      }}
+    />
+  {/if}
   <FileDropzone
     accept="image/*"
     icon="🧩"

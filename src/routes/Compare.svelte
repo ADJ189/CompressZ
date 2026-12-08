@@ -45,12 +45,14 @@
   let pdfAdded = $state(0);
   let pdfRemoved = $state(0);
   let pdfUnchanged = $state(0);
+  let compareGen = 0;
 
   function revoke(u: string | null) {
     if (u) URL.revokeObjectURL(u);
   }
 
   onDestroy(() => {
+    compareGen++;
     revoke(urlA);
     revoke(urlB);
     revoke(diffUrl);
@@ -97,8 +99,11 @@
   async function pickFile(slot: "a" | "b", files: FileList | File[] | null) {
     const file = files?.[0];
     if (!file) return;
+    compareGen++;
     if (file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf")) {
       compareKind = "pdf";
+      pdfPageNum = 1;
+      pdfMaxPages = 1;
     }
     if (slot === "a") {
       revoke(urlA);
@@ -116,44 +121,77 @@
 
   async function computeDiff() {
     if (!fileA || !fileB) return;
+    const myGen = ++compareGen;
+    const snapA = fileA;
+    const snapB = fileB;
+    const snapKind = compareKind;
+    const snapPage = pdfPageNum;
+    const snapGain = diffGain;
     busy = true;
     try {
-      if (compareKind === "pdf") {
+      if (snapKind === "pdf") {
         const [bytesA, bytesB] = await Promise.all([
-          new Uint8Array(await fileA.arrayBuffer()),
-          new Uint8Array(await fileB.arrayBuffer()),
+          new Uint8Array(await snapA.arrayBuffer()),
+          new Uint8Array(await snapB.arrayBuffer()),
         ]);
-        const res = await comparePdfPagePair(bytesA, bytesB, pdfPageNum, diffGain);
-        pdfMaxPages = Math.max(1, res.pageCountA, res.pageCountB);
+        if (myGen !== compareGen) return;
+        let res = await comparePdfPagePair(bytesA, bytesB, snapPage, snapGain);
+        if (myGen !== compareGen) return;
+        const maxPages = Math.max(1, res.pageCountA, res.pageCountB);
+        pdfMaxPages = maxPages;
+        if (snapPage > maxPages) {
+          pdfPageNum = maxPages;
+          res = await comparePdfPagePair(bytesA, bytesB, maxPages, snapGain);
+          if (myGen !== compareGen) return;
+        }
         metrics = res.report.metrics;
         pdfTextDiff = res.report.textDiff;
         pdfAdded = res.report.addedLines;
         pdfRemoved = res.report.removedLines;
         pdfUnchanged = res.report.unchangedLines;
-        if (res.report.leftRgba && res.report.width > 0 && res.report.height > 0) {
-          const nextA = await rgbaToUrl(res.report.leftRgba, res.report.width, res.report.height);
-          revoke(urlA);
-          urlA = nextA;
+
+        const nextA =
+          res.report.leftRgba && res.report.width > 0 && res.report.height > 0
+            ? await rgbaToUrl(res.report.leftRgba, res.report.width, res.report.height)
+            : null;
+        if (myGen !== compareGen) {
+          revoke(nextA);
+          return;
         }
-        if (res.report.rightRgba && res.report.width > 0 && res.report.height > 0) {
-          const nextB = await rgbaToUrl(res.report.rightRgba, res.report.width, res.report.height);
-          revoke(urlB);
-          urlB = nextB;
+        revoke(urlA);
+        urlA = nextA;
+
+        const nextB =
+          res.report.rightRgba && res.report.width > 0 && res.report.height > 0
+            ? await rgbaToUrl(res.report.rightRgba, res.report.width, res.report.height)
+            : null;
+        if (myGen !== compareGen) {
+          revoke(nextB);
+          return;
         }
-        if (res.report.diffRgba && res.report.width > 0 && res.report.height > 0) {
-          const nextD = await rgbaToUrl(res.report.diffRgba, res.report.width, res.report.height);
-          revoke(diffUrl);
-          diffUrl = nextD;
+        revoke(urlB);
+        urlB = nextB;
+
+        const nextD =
+          res.report.diffRgba && res.report.width > 0 && res.report.height > 0
+            ? await rgbaToUrl(res.report.diffRgba, res.report.width, res.report.height)
+            : null;
+        if (myGen !== compareGen) {
+          revoke(nextD);
+          return;
         }
+        revoke(diffUrl);
+        diffUrl = nextD;
         return;
       }
 
-      if (!urlA) urlA = URL.createObjectURL(fileA);
-      if (!urlB) urlB = URL.createObjectURL(fileB);
+      if (!urlA) urlA = URL.createObjectURL(snapA);
+      if (!urlB) urlB = URL.createObjectURL(snapB);
       let bmpA: ImageBitmap | null = null;
       let bmpB: ImageBitmap | null = null;
       try {
-        [bmpA, bmpB] = await Promise.all([decodeImageBitmap(fileA), decodeImageBitmap(fileB)]);
+        [bmpA, bmpB] = await Promise.all([decodeImageBitmap(snapA), decodeImageBitmap(snapB)]);
+        if (myGen !== compareGen) return;
         const maxSide = 768;
         const scale = Math.min(1, maxSide / Math.max(bmpA.width, bmpA.height, 1));
         const w = Math.max(1, Math.round(bmpA.width * scale));
@@ -168,13 +206,21 @@
           ctxB.drawImage(bmpB, 0, 0, w, h);
           const pxA = ctxA.getImageData(0, 0, w, h).data;
           const pxB = ctxB.getImageData(0, 0, w, h).data;
-          metrics = await computeComparisonMetricsAsync(pxA, pxB, w, h);
-          const diffRgba = await renderPixelDiffRgbaAsync(pxA, pxB, w, h, diffGain);
+          const computedMetrics = await computeComparisonMetricsAsync(pxA, pxB, w, h);
+          if (myGen !== compareGen) return;
+          const diffRgba = await renderPixelDiffRgbaAsync(pxA, pxB, w, h, snapGain);
+          if (myGen !== compareGen) return;
           const ctxD = get2D(cD, "images");
           ctxD.putImageData(new ImageData(new Uint8ClampedArray(diffRgba), w, h), 0, 0);
           const { blob } = await encodeCanvasBlob(cD, "image/png");
+          const nextD = URL.createObjectURL(blob);
+          if (myGen !== compareGen) {
+            revoke(nextD);
+            return;
+          }
+          metrics = computedMetrics;
           revoke(diffUrl);
-          diffUrl = URL.createObjectURL(blob);
+          diffUrl = nextD;
         } finally {
           cA.width = 0;
           cA.height = 0;
@@ -188,9 +234,13 @@
         bmpB?.close();
       }
     } catch (err) {
-      toast(err instanceof Error ? err.message : "Comparison failed", "error");
+      if (myGen === compareGen) {
+        toast(err instanceof Error ? err.message : "Comparison failed", "error");
+      }
     } finally {
-      busy = false;
+      if (myGen === compareGen) {
+        busy = false;
+      }
     }
   }
 </script>
@@ -214,7 +264,7 @@
         role="tab"
         aria-selected={compareKind === "image"}
         class="cz-segmented-item {compareKind === 'image' ? 'is-active' : ''}"
-        onclick={() => { compareKind = "image"; fileA = null; fileB = null; revoke(urlA); revoke(urlB); revoke(diffUrl); urlA = null; urlB = null; diffUrl = null; metrics = null; pdfTextDiff = []; }}
+        onclick={() => { compareGen++; compareKind = "image"; fileA = null; fileB = null; revoke(urlA); revoke(urlB); revoke(diffUrl); urlA = null; urlB = null; diffUrl = null; metrics = null; pdfTextDiff = []; }}
       >
         Image Compare (SSIM / Pixel)
       </button>
@@ -223,7 +273,7 @@
         role="tab"
         aria-selected={compareKind === "pdf"}
         class="cz-segmented-item {compareKind === 'pdf' ? 'is-active' : ''}"
-        onclick={() => { compareKind = "pdf"; fileA = null; fileB = null; revoke(urlA); revoke(urlB); revoke(diffUrl); urlA = null; urlB = null; diffUrl = null; metrics = null; pdfPageNum = 1; pdfTextDiff = []; }}
+        onclick={() => { compareGen++; compareKind = "pdf"; fileA = null; fileB = null; revoke(urlA); revoke(urlB); revoke(diffUrl); urlA = null; urlB = null; diffUrl = null; metrics = null; pdfPageNum = 1; pdfMaxPages = 1; pdfTextDiff = []; }}
       >
         PDF Compare (Visual + Text Diff)
       </button>
@@ -261,86 +311,103 @@
     />
   </div>
 
-  {#if urlA && urlB}
-    <div class="cz-options-pill-bar">
-      <div class="cz-segmented-track" role="tablist" aria-label="Comparison view mode">
-        {#each [["slide", "Slide"], ["toggle", "Toggle"], ["onion", "Opacity"], ["side", "Side-by-Side"], ["diff", "Pixel Diff"]] as [id, label]}
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === id}
-            class="cz-segmented-item {mode === id ? 'is-active' : ''}"
-            onclick={() => (mode = id as ViewMode)}
-          >
-            {label}
-          </button>
-        {/each}
+  {#if urlA || urlB}
+    {#if urlA && urlB}
+      <div class="cz-options-pill-bar">
+        <div class="cz-segmented-track" role="tablist" aria-label="Comparison view mode">
+          {#each [["slide", "Slide"], ["toggle", "Toggle"], ["onion", "Opacity"], ["side", "Side-by-Side"], ["diff", "Pixel Diff"]] as [id, label]}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === id}
+              class="cz-segmented-item {mode === id ? 'is-active' : ''}"
+              onclick={() => (mode = id as ViewMode)}
+            >
+              {label}
+            </button>
+          {/each}
+        </div>
+
+        {#if metrics}
+          <div class="cz-cmp-pro-metrics">
+            <span>SSIM <strong>{metrics.ssim.toFixed(4)}</strong></span>
+            <span>PSNR <strong>{Number.isFinite(metrics.psnr) ? `${metrics.psnr.toFixed(2)} dB` : "∞"}</strong></span>
+            <span>MAE <strong>{metrics.mae.toFixed(2)}</strong></span>
+            <span>RMSE <strong>{metrics.rmse.toFixed(2)}</strong></span>
+            <span>Diff <strong>{metrics.aePercent.toFixed(1)}%</strong></span>
+          </div>
+        {/if}
       </div>
 
-      {#if metrics}
-        <div class="cz-cmp-pro-metrics">
-          <span>SSIM <strong>{metrics.ssim.toFixed(4)}</strong></span>
-          <span>PSNR <strong>{Number.isFinite(metrics.psnr) ? `${metrics.psnr.toFixed(2)} dB` : "∞"}</strong></span>
-          <span>MAE <strong>{metrics.mae.toFixed(2)}</strong></span>
-          <span>RMSE <strong>{metrics.rmse.toFixed(2)}</strong></span>
-          <span>Diff <strong>{metrics.aePercent.toFixed(1)}%</strong></span>
-        </div>
-      {/if}
-    </div>
-
-    <div class="cz-card cz-pro-stage" style="--split: {splitPct}%;">
-      {#if mode === "slide"}
-        <img src={urlB} alt="Candidate B" class="cz-pro-img" />
-        <div class="cz-pro-clip">
+      <div class="cz-card cz-pro-stage" style="--split: {splitPct}%;">
+        {#if mode === "slide"}
+          <img src={urlB} alt="Candidate B" class="cz-pro-img" />
+          <div class="cz-pro-clip">
+            <img src={urlA} alt="Reference A" class="cz-pro-img" />
+          </div>
+          <div class="cz-pro-line" style="left: {splitPct}%;"></div>
+        {:else if mode === "toggle"}
+          <button type="button" class="cz-pro-toggle" onclick={() => (toggleA = !toggleA)}>
+            <img src={toggleA ? urlA : urlB} alt={toggleA ? "Image A" : "Image B"} class="cz-pro-img" />
+          </button>
+        {:else if mode === "onion"}
           <img src={urlA} alt="Reference A" class="cz-pro-img" />
-        </div>
-        <div class="cz-pro-line" style="left: {splitPct}%;"></div>
-      {:else if mode === "toggle"}
-        <button type="button" class="cz-pro-toggle" onclick={() => (toggleA = !toggleA)}>
-          <img src={toggleA ? urlA : urlB} alt={toggleA ? "Image A" : "Image B"} class="cz-pro-img" />
-        </button>
-      {:else if mode === "onion"}
-        <img src={urlA} alt="Reference A" class="cz-pro-img" />
-        <img src={urlB} alt="Candidate B" class="cz-pro-img" style="opacity: {onionOpacity / 100};" />
-      {:else if mode === "side"}
-        <div class="cz-pro-side">
-          <img src={urlA} alt="Reference A" />
-          <img src={urlB} alt="Candidate B" />
-        </div>
-      {:else if mode === "diff" && diffUrl}
-        <img src={diffUrl} alt="Pixel difference heatmap" class="cz-pro-img" />
-      {/if}
-    </div>
+          <img src={urlB} alt="Candidate B" class="cz-pro-img" style="opacity: {onionOpacity / 100};" />
+        {:else if mode === "side"}
+          <div class="cz-pro-side">
+            <img src={urlA} alt="Reference A" />
+            <img src={urlB} alt="Candidate B" />
+          </div>
+        {:else if mode === "diff" && diffUrl}
+          <img src={diffUrl} alt="Pixel difference heatmap" class="cz-pro-img" />
+        {/if}
+      </div>
 
-    <div class="cz-options-pill-bar">
-      {#if mode === "slide"}
-        <label for="pro-split" class="cz-opt-label">Split ({splitPct}%)</label>
-        <input id="pro-split" type="range" min="0" max="100" bind:value={splitPct} class="cz-range-slider" />
-      {:else if mode === "onion"}
-        <label for="pro-onion" class="cz-opt-label">Opacity ({onionOpacity}%)</label>
-        <input id="pro-onion" type="range" min="0" max="100" bind:value={onionOpacity} class="cz-range-slider" />
-      {:else if mode === "diff"}
-        <label for="pro-gain" class="cz-opt-label">Gain ({diffGain}x)</label>
-        <input
-          id="pro-gain"
-          type="range"
-          min="1"
-          max="20"
-          value={diffGain}
-          class="cz-range-slider"
-          oninput={(e) => {
-            diffGain = Number((e.target as HTMLInputElement).value);
-            void computeDiff();
-          }}
-        />
-      {:else if mode === "toggle"}
-        <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" onclick={() => (toggleA = !toggleA)}>
-          Showing {toggleA ? "Image A" : "Image B"} — Toggle
-        </button>
-      {:else}
-        <span class="cz-opt-label">Side-by-side comparison active</span>
-      {/if}
-    </div>
+      <div class="cz-options-pill-bar">
+        {#if mode === "slide"}
+          <label for="pro-split" class="cz-opt-label">Split ({splitPct}%)</label>
+          <input id="pro-split" type="range" min="0" max="100" bind:value={splitPct} class="cz-range-slider" />
+        {:else if mode === "onion"}
+          <label for="pro-onion" class="cz-opt-label">Opacity ({onionOpacity}%)</label>
+          <input id="pro-onion" type="range" min="0" max="100" bind:value={onionOpacity} class="cz-range-slider" />
+        {:else if mode === "diff"}
+          <label for="pro-gain" class="cz-opt-label">Gain ({diffGain}x)</label>
+          <input
+            id="pro-gain"
+            type="range"
+            min="1"
+            max="20"
+            value={diffGain}
+            class="cz-range-slider"
+            oninput={(e) => {
+              diffGain = Number((e.target as HTMLInputElement).value);
+              void computeDiff();
+            }}
+          />
+        {:else if mode === "toggle"}
+          <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" onclick={() => (toggleA = !toggleA)}>
+            Showing {toggleA ? "Image A" : "Image B"} — Toggle
+          </button>
+        {:else}
+          <span class="cz-opt-label">Side-by-side comparison active</span>
+        {/if}
+      </div>
+    {:else}
+      <div class="cz-card cz-pro-stage">
+        <div class="cz-pro-side">
+          {#if urlA}
+            <img src={urlA} alt="Reference A" />
+          {:else}
+            <div class="cz-missing-page">Page {pdfPageNum} is absent in Reference A</div>
+          {/if}
+          {#if urlB}
+            <img src={urlB} alt="Candidate B" />
+          {:else}
+            <div class="cz-missing-page">Page {pdfPageNum} is absent in Candidate B</div>
+          {/if}
+        </div>
+      </div>
+    {/if}
   {/if}
 
   {#if compareKind === "pdf" && pdfTextDiff.length > 0}
@@ -474,5 +541,16 @@
     width: 100%;
     height: 100%;
     object-fit: contain;
+  }
+  .cz-missing-page {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1rem;
+    font-size: 0.85rem;
+    color: var(--text-3);
+    background: var(--surface);
+    border: 1px dashed var(--border-mid);
+    border-radius: var(--r-sm);
   }
 </style>

@@ -49,6 +49,7 @@
   let previewUrl = $state<string | null>(null);
   let usedWebGL2 = $state(false);
   let busy = $state(false);
+  let imageGen = 0;
 
   // Filters, Curves & LUT
   let activeFilters = $state<FilterStep[]>([]);
@@ -126,9 +127,14 @@
   async function loadSourceFile(files: FileList | File[] | null) {
     const file = files?.[0];
     if (!file) return;
+    const myGen = ++imageGen;
     busy = true;
     try {
       const bmp = await decodeImageBitmap(file);
+      if (myGen !== imageGen) {
+        bmp.close();
+        return;
+      }
       const maxDim = 1400;
       const scale = Math.min(1, maxDim / Math.max(bmp.width, bmp.height, 1));
       const w = Math.max(1, Math.round(bmp.width * scale));
@@ -138,6 +144,7 @@
         const ctx = get2D(c, "images");
         ctx.drawImage(bmp, 0, 0, w, h);
         const px = ctx.getImageData(0, 0, w, h).data;
+        if (myGen !== imageGen) return;
         srcFile = file;
         srcWidth = w;
         srcHeight = h;
@@ -158,9 +165,13 @@
         bmp.close();
       }
     } catch (err) {
-      toast(err instanceof Error ? err.message : "Failed to load image", "error");
+      if (myGen === imageGen) {
+        toast(err instanceof Error ? err.message : "Failed to load image", "error");
+      }
     } finally {
-      busy = false;
+      if (myGen === imageGen) {
+        busy = false;
+      }
     }
   }
 
@@ -175,49 +186,59 @@
       "4:5": 4 / 5,
     };
     const targetRatio = ratioMap[preset];
-    let wPx = srcWidth * (cropW / 100);
+    let wPx = Math.min(srcWidth, Math.max(1, srcWidth * (cropW / 100)));
     let hPx = wPx / targetRatio;
-    if (hPx > srcHeight * 0.94) {
+    if (hPx > srcHeight) {
       hPx = srcHeight * 0.9;
       wPx = hPx * targetRatio;
     }
-    const nextW = Math.max(5, Math.min(100, Math.round((wPx / srcWidth) * 100)));
-    const nextH = Math.max(5, Math.min(100, Math.round((hPx / srcHeight) * 100)));
+    if (wPx > srcWidth) {
+      wPx = srcWidth * 0.9;
+      hPx = wPx / targetRatio;
+    }
+    const nextW = Math.min(100, (wPx / srcWidth) * 100);
+    const nextH = Math.min(100, (hPx / srcHeight) * 100);
     cropW = nextW;
     cropH = nextH;
-    cropX = Math.max(0, Math.round((100 - nextW) / 2));
-    cropY = Math.max(0, Math.round((100 - nextH) / 2));
+    cropX = Math.max(0, (100 - nextW) / 2);
+    cropY = Math.max(0, (100 - nextH) / 2);
   }
 
   async function autoTrimWhitespace() {
     const target = workingRgba ?? baseRgba;
     if (!target || !srcWidth || !srcHeight) return;
+    const myGen = imageGen;
     busy = true;
     try {
       const bounds = await detectContentBoundsWasm(target, srcWidth, srcHeight, 16);
+      if (myGen !== imageGen) return;
       if (!bounds || bounds.width <= 0 || bounds.height <= 0) {
         toast("No solid margin whitespace detected to trim", "info");
         return;
       }
       cropAspect = "free";
-      cropX = Math.max(0, Math.floor((bounds.x / srcWidth) * 100));
-      cropY = Math.max(0, Math.floor((bounds.y / srcHeight) * 100));
-      cropW = Math.max(5, Math.min(100 - cropX, Math.ceil((bounds.width / srcWidth) * 100)));
-      cropH = Math.max(5, Math.min(100 - cropY, Math.ceil((bounds.height / srcHeight) * 100)));
+      const xPct = Math.max(0, Math.floor((bounds.x / srcWidth) * 100));
+      const yPct = Math.max(0, Math.floor((bounds.y / srcHeight) * 100));
+      const rightPct = Math.min(100, Math.ceil(((bounds.x + bounds.width) / srcWidth) * 100));
+      const bottomPct = Math.min(100, Math.ceil(((bounds.y + bounds.height) / srcHeight) * 100));
+      cropX = xPct;
+      cropY = yPct;
+      cropW = Math.max(1, rightPct - xPct);
+      cropH = Math.max(1, bottomPct - yPct);
       toast(`Auto-detected content region (${bounds.width}×${bounds.height} px)`, "success");
     } finally {
-      busy = false;
+      if (myGen === imageGen) busy = false;
     }
   }
 
   async function applyInteractiveCrop() {
-    const target = workingRgba ?? baseRgba;
-    if (!target || !srcWidth || !srcHeight) return;
-    const x = Math.max(0, Math.min(srcWidth - 2, Math.round((cropX / 100) * srcWidth)));
-    const y = Math.max(0, Math.min(srcHeight - 2, Math.round((cropY / 100) * srcHeight)));
-    const cw = Math.max(2, Math.min(srcWidth - x, Math.round((cropW / 100) * srcWidth)));
-    const ch = Math.max(2, Math.min(srcHeight - y, Math.round((cropH / 100) * srcHeight)));
-    const cropped = cropRgba(target, srcWidth, x, y, cw, ch);
+    const sourceBase = baseRgba ?? workingRgba;
+    if (!sourceBase || !srcWidth || !srcHeight) return;
+    const x = Math.max(0, Math.min(srcWidth - 1, Math.round((cropX / 100) * srcWidth)));
+    const y = Math.max(0, Math.min(srcHeight - 1, Math.round((cropY / 100) * srcHeight)));
+    const cw = Math.max(1, Math.min(srcWidth - x, Math.round((cropW / 100) * srcWidth)));
+    const ch = Math.max(1, Math.min(srcHeight - y, Math.round((cropH / 100) * srcHeight)));
+    const cropped = cropRgba(sourceBase, srcWidth, x, y, cw, ch);
     srcWidth = cw;
     srcHeight = ch;
     baseRgba = new Uint8ClampedArray(cropped);
@@ -226,23 +247,32 @@
     cropY = 0;
     cropW = 100;
     cropH = 100;
-    await renderBufferToPreview(workingRgba, srcWidth, srcHeight);
+    const hasEffects = activeFilters.length > 0 || Boolean(lutInfo) || Math.abs(curveMidLift - 0.5) > 0.01;
+    if (hasEffects) {
+      await runFilterAndShaderRender();
+    } else {
+      await renderBufferToPreview(workingRgba, srcWidth, srcHeight);
+    }
     toast(`Cropped image to ${cw}×${ch}`, "success");
   }
 
   async function runSauvolaCleanFilter() {
     const target = workingRgba ?? baseRgba;
     if (!target || !srcWidth || !srcHeight) return;
+    const myGen = imageGen;
     busy = true;
     try {
       const bin = await sauvolaBinarizeWasm(target, srcWidth, srcHeight, 12, 0.22);
+      if (myGen !== imageGen) return;
       if (bin) {
         workingRgba = new Uint8ClampedArray(bin);
         await renderBufferToPreview(workingRgba, srcWidth, srcHeight);
         toast("Applied Rust Sauvola adaptive scan cleanup", "success");
       }
     } finally {
-      busy = false;
+      if (myGen === imageGen) {
+        busy = false;
+      }
     }
   }
 
@@ -836,6 +866,7 @@
     position: relative;
     display: inline-block;
     max-width: 100%;
+    overflow: hidden;
   }
   .cz-studio-crop-box {
     position: absolute;
