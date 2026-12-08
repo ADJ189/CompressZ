@@ -18,7 +18,7 @@ import { encodeBmp, encodeIcoFromPngs, encodeQoiAsync } from "./codecs/bmpIcoQoi
 import { encodeJxlWasm } from "./codecs/jxlCodec";
 import { encodeMozjpegWasm } from "./codecs/mozjpegCodec";
 import { optimizePngWasm } from "./codecs/oxipngCodec";
-import { resampleRgbaAsync } from "./codecs/resample";
+import { MAX_RESAMPLE_PIXELS, resampleRgbaAsync } from "./codecs/resample";
 import { encodeQuantizedPng, encodeTiffBytes } from "./codecs/tiffApngCodec";
 import { canvasToImageData, encodeCanvasBlob, type CanvasEncodeResult } from "./canvasEncode";
 import {
@@ -98,14 +98,21 @@ export async function compressImage(
   // CPU-bound drawImage() scaler. Falls back to plain Canvas2D — silently,
   // same visual result — when WebGL2 is unavailable, the Images GPU
   // toggle is off in Settings, or the GPU draw throws for any reason.
+  const srcBounds = needsResize
+    ? clampCanvasDimensions(origW, origH, execProfile.browserProfile)
+    : { width: origW, height: origH, clamped: false };
+  const fitsCustomResampler =
+    srcBounds.width * srcBounds.height <= MAX_RESAMPLE_PIXELS &&
+    w * h <= MAX_RESAMPLE_PIXELS;
   const useCustomResample =
     needsResize &&
+    fitsCustomResampler &&
+    (srcBounds.width !== w || srcBounds.height !== h) &&
     ((options.resampleKernel && options.resampleKernel !== "auto") ||
       Boolean(options.linearScaling));
 
-  let canvas: HTMLCanvasElement | OffscreenCanvas | null;
+  let canvas: HTMLCanvasElement | OffscreenCanvas | null = null;
   if (useCustomResample) {
-    const srcBounds = clampCanvasDimensions(origW, origH, execProfile.browserProfile);
     const srcCanvas = makeCanvas(srcBounds.width, srcBounds.height);
     try {
       const sctx = get2D(srcCanvas, "images");
@@ -128,20 +135,26 @@ export async function compressImage(
       const dctx = get2D(canvas, "images");
       const outData = new ImageData(new Uint8ClampedArray(dstRgba), w, h);
       dctx.putImageData(outData, 0, 0);
+    } catch (err) {
+      console.warn("[compressImage] custom resampler fallback:", err);
+      if (canvas) {
+        canvas.width = 0;
+        canvas.height = 0;
+        canvas = null;
+      }
     } finally {
       srcCanvas.width = 0;
       srcCanvas.height = 0;
     }
-  } else {
-    canvas = needsResize
-      ? resizeViaWebGL(
-          bitmap,
-          w,
-          h,
-          "images",
-          format === "image/jpeg" ? "#ffffff" : undefined,
-        )
-      : null;
+  }
+  if (!canvas && needsResize) {
+    canvas = resizeViaWebGL(
+      bitmap,
+      w,
+      h,
+      "images",
+      format === "image/jpeg" ? "#ffffff" : undefined,
+    );
   }
   if (!canvas) {
     canvas = makeCanvas(w, h);

@@ -565,7 +565,7 @@ async function videoViaMediaRecorder(
     }
 
     if (trimStart !== undefined) {
-      await new Promise<void>((resolveSeek) => {
+      await new Promise<void>((resolveSeek, rejectSeek) => {
         let settled = false;
         const doneSeek = () => {
           if (settled) return;
@@ -574,7 +574,12 @@ async function videoViaMediaRecorder(
           vid.onseeked = null;
           resolveSeek();
         };
-        const seekTimer = setTimeout(doneSeek, 1500);
+        const seekTimer = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          vid.onseeked = null;
+          rejectSeek(new Error(`MediaRecorder fallback timed out seeking to ${trimStart}s`));
+        }, 5000);
         vid.onseeked = doneSeek;
         vid.currentTime = trimStart;
       });

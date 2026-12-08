@@ -218,12 +218,14 @@ export function videoOptions(state: VideoOptionState): CompressOptions {
     }
   }
   if (state.subtitleMode === "all") options.subtitleMode = "all";
-  if (
+  const rawStart =
     typeof state.trimStartSec === "number" &&
     Number.isFinite(state.trimStartSec) &&
     state.trimStartSec > 0
-  ) {
-    options.trimStartSec = Math.round(state.trimStartSec * 10) / 10;
+      ? state.trimStartSec
+      : 0;
+  if (rawStart > 0) {
+    options.trimStartSec = Math.round(rawStart * 10) / 10;
   }
   if (
     typeof state.trimEndSec === "number" &&
@@ -232,12 +234,12 @@ export function videoOptions(state: VideoOptionState): CompressOptions {
   ) {
     const startSec = options.trimStartSec ?? 0;
     const roundedEnd = Math.round(state.trimEndSec * 10) / 10;
-    if (state.trimEndSec > startSec && roundedEnd <= startSec) {
-      throw new Error(
-        `Invalid trim interval: end (${state.trimEndSec}s) collapses to start (${startSec}s) after rounding.`,
-      );
-    }
-    if (roundedEnd > startSec) {
+    if (state.trimEndSec > rawStart) {
+      if (roundedEnd <= startSec) {
+        throw new Error(
+          `Invalid trim interval: end (${state.trimEndSec}s) collapses to start (${startSec}s) after rounding.`,
+        );
+      }
       options.trimEndSec = roundedEnd;
     }
   }
