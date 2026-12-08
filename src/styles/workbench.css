@@ -752,7 +752,7 @@
 }
 .cz-cap-fallback {
   font-family: var(--mono);
-  font-size: 0.7rem;
+  font-size: 0.75rem;
   padding: 0.08rem 0.4rem;
   border-radius: 9999px;
   background: var(--highlight-bg, var(--accent-soft));
@@ -814,7 +814,7 @@
 }
 .cz-org-badge {
   font-family: var(--mono);
-  font-size: 0.68rem;
+  font-size: 0.75rem;
   font-weight: 700;
   padding: 0.12rem 0.42rem;
   border-radius: 9999px;
@@ -894,7 +894,7 @@
   gap: 0.35rem;
 }
 .cz-ai-habits-label {
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   font-weight: 700;
   color: var(--text-3);
   text-transform: uppercase;
@@ -909,7 +909,7 @@
   border: 1px solid var(--border);
   background: var(--surface2);
   color: var(--text);
-  font-size: 0.74rem;
+  font-size: 0.75rem;
   font-weight: 600;
   cursor: pointer;
 }
@@ -920,11 +920,11 @@
 }
 .cz-habit-chip.is-next {
   border-color: var(--highlight-border);
-  background: var(--accent-soft);
-  color: var(--accent-fg);
+  background: var(--highlight-bg);
+  color: var(--highlight-fg);
 }
 .cz-habit-count {
-  font-size: 0.66rem;
+  font-size: 0.75rem;
   color: var(--text-3);
 }
 .cz-wb-quick-settings {
@@ -980,7 +980,7 @@
   color: var(--text-3);
 }
 .cz-rev-mode-hint {
-  font-size: 0.74rem;
+  font-size: 0.75rem;
   font-weight: 600;
   color: var(--accent-ink, var(--accent));
 }
@@ -1034,7 +1034,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 0.68rem;
+  font-size: 0.75rem;
   color: #555;
 }
 .cz-rev-thumb-img img {
@@ -1046,7 +1046,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 0.66rem;
+  font-size: 0.75rem;
   color: var(--text-2);
   font-weight: 600;
 }
@@ -1146,7 +1146,7 @@
   background: rgba(15, 23, 42, 0.78);
   color: #fff;
   font-family: var(--mono);
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   line-height: 1.2;
   pointer-events: none;
 }
@@ -1162,7 +1162,7 @@
   background: rgba(12, 12, 16, 0.84);
   border: 1.5px solid #ef4444;
   color: #fff;
-  font-size: 0.62rem;
+  font-size: 0.75rem;
   font-family: var(--mono);
   display: flex;
   align-items: center;
@@ -1294,12 +1294,12 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 0.74rem;
+  font-size: 0.75rem;
   font-weight: 600;
   color: var(--text-2);
 }
 .cz-cropped-badge {
-  font-size: 0.65rem;
+  font-size: 0.75rem;
   padding: 0.08rem 0.35rem;
   border-radius: var(--r-xs);
   background: var(--highlight-bg, var(--accent-soft));
@@ -1307,7 +1307,7 @@
   border: 1px solid var(--highlight-border, var(--accent));
 }
 .cz-raw-badge {
-  font-size: 0.65rem;
+  font-size: 0.75rem;
   color: var(--text-3);
 }
 .cz-crop-stage {
@@ -1319,13 +1319,14 @@
   max-height: 540px;
   overflow: auto;
   display: flex;
-  align-items: center;
-  justify-content: center;
+  align-items: safe center;
+  justify-content: safe center;
   touch-action: none;
 }
 .cz-crop-canvas-wrap {
   position: relative;
   display: inline-block;
+  margin: auto;
   max-width: 100%;
   box-shadow: var(--shadow-md);
   line-height: 0;
@@ -1362,7 +1363,7 @@
   background: rgba(12, 14, 18, 0.8);
   color: #fff;
   font-family: var(--mono);
-  font-size: 0.68rem;
+  font-size: 0.75rem;
   line-height: 1.2;
   pointer-events: none;
 }
@@ -1493,7 +1494,7 @@
 }
 .cz-review-ready-text span {
   font-family: var(--mono);
-  font-size: 0.74rem;
+  font-size: 0.75rem;
   opacity: 0.9;
 }
 .cz-review-ready-actions {

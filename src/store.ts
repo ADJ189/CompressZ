@@ -375,30 +375,45 @@ export function saveConvertProfile(state: ConvertState): void {
   }
 }
 
+export interface EngineSyncScope {
+  images?: boolean;
+  audio?: boolean;
+  video?: boolean;
+  pdf?: boolean;
+}
+
 /**
  * Propagates updated engine settings (or reset defaults) into live tool stores.
  */
-export function syncEngineSettingsToStores(): void {
+export function syncEngineSettingsToStores(scope?: EngineSyncScope): void {
   const current = getSettings().engines;
-  imageStore.update((s) => ({
-    ...s,
-    quality: current.images.quality,
-    format: current.images.format,
-    maxDim: current.images.maxDim,
-  }));
-  audioStore.update((s) => ({
-    ...s,
-    fmt: current.audio.format,
-    bitrate: current.audio.bitrate,
-  }));
-  videoStore.update((s) => ({
-    ...s,
-    crfQuality: current.video.crfQuality,
-    codec: current.video.codec,
-    preset: current.video.preset === "fast" ? "auto" : current.video.preset,
-  }));
-  pdfStore.update((s) => ({
-    ...s,
-    level: current.pdf.level,
-  }));
+  if (!scope || scope.images) {
+    imageStore.update((s) => ({
+      ...s,
+      quality: current.images.quality,
+      format: current.images.format,
+      maxDim: current.images.maxDim,
+    }));
+  }
+  if (!scope || scope.audio) {
+    audioStore.update((s) => ({
+      ...s,
+      fmt: current.audio.format,
+      bitrate: current.audio.bitrate,
+    }));
+  }
+  if (!scope || scope.video) {
+    videoStore.update((s) => ({
+      ...s,
+      crfQuality: current.video.crfQuality,
+      codec: current.video.codec,
+      preset: current.video.preset === "fast" ? "auto" : current.video.preset,
+    }));
+  }
+  if (!scope || scope.pdf) {
+    pdfStore.update((s) => ({
+      ...s,
+      level: current.pdf.level,
+    }));
+  }
 }
