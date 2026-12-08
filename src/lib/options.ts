@@ -145,6 +145,9 @@ export interface VideoOptionState {
   audioTrackMode?: "first" | "all";
   audioDownmix?: boolean;
   subtitleMode?: "none" | "all";
+  muteAudio?: boolean;
+  trimStartSec?: number;
+  trimEndSec?: number;
 }
 
 export function videoOptions(state: VideoOptionState): CompressOptions {
@@ -170,12 +173,30 @@ export function videoOptions(state: VideoOptionState): CompressOptions {
   if (state.tenBit && tenBitCapable) options.videoTenBit = true;
   if (state.proxy) options.videoProxy = true;
   if (state.mode !== "crf" && state.twoPass) options.videoTwoPass = true;
-  if (state.audioPassthrough) options.audioPassthrough = true;
-  if (state.audioTrackMode === "all") options.audioTrackMode = "all";
-  if (state.audioDownmix && !state.audioPassthrough) {
-    options.audioDownmixStereo = true;
+  if (state.muteAudio) {
+    options.muteAudio = true;
+  } else {
+    if (state.audioPassthrough) options.audioPassthrough = true;
+    if (state.audioTrackMode === "all") options.audioTrackMode = "all";
+    if (state.audioDownmix && !state.audioPassthrough) {
+      options.audioDownmixStereo = true;
+    }
   }
   if (state.subtitleMode === "all") options.subtitleMode = "all";
+  if (
+    typeof state.trimStartSec === "number" &&
+    Number.isFinite(state.trimStartSec) &&
+    state.trimStartSec > 0
+  ) {
+    options.trimStartSec = Math.round(state.trimStartSec * 10) / 10;
+  }
+  if (
+    typeof state.trimEndSec === "number" &&
+    Number.isFinite(state.trimEndSec) &&
+    state.trimEndSec > (options.trimStartSec ?? 0)
+  ) {
+    options.trimEndSec = Math.round(state.trimEndSec * 10) / 10;
+  }
 
   return options;
 }

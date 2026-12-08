@@ -1,4 +1,5 @@
 import type { CompressResult } from "./types";
+import { optimizeSvgCoreWasmSync } from "./wasm/coreWasm";
 
 /**
  * Parse an SVG dimension value with units into user-unit numbers (CSS pixels).
@@ -1381,6 +1382,11 @@ export async function optimizeSvg(
   svg = processSvgLinear(svg);
   onProgress?.(55);
 
+  const wasmCompacted = svg.length > 4096 ? optimizeSvgCoreWasmSync(svg) : null;
+  if (wasmCompacted) {
+    svg = wasmCompacted;
+  }
+
   // Decimal rounding already happened inside the tag pass above, so visible
   // text nodes and CDATA sections keep their exact contents.
   onProgress?.(70);
@@ -1416,6 +1422,6 @@ export async function optimizeSvg(
     originalSize: file.size,
     compressedSize: blob.size,
     compressionRatio: blob.size > 0 ? file.size / blob.size : 1,
-    format: "SVG (optimised · pure TS)",
+    format: wasmCompacted ? "SVG (optimised · Rust WASM)" : "SVG (optimised · pure TS)",
   };
 }

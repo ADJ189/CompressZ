@@ -185,9 +185,30 @@ async function videoViaFFmpeg(
       ? Math.round(opts.audioBitrate)
       : defaultAudioBitrateK;
 
+  const trimStart =
+    typeof opts.trimStartSec === "number" && Number.isFinite(opts.trimStartSec) && opts.trimStartSec > 0
+      ? opts.trimStartSec
+      : undefined;
+  const trimEnd =
+    typeof opts.trimEndSec === "number" &&
+    Number.isFinite(opts.trimEndSec) &&
+    opts.trimEndSec > (trimStart ?? 0)
+      ? opts.trimEndSec
+      : undefined;
+  const trimArgs: string[] = [
+    ...(trimStart !== undefined ? ["-ss", String(trimStart)] : []),
+    ...(trimEnd !== undefined ? ["-to", String(trimEnd)] : []),
+  ];
+  const effectiveDuration =
+    trimEnd !== undefined
+      ? Math.max(0.5, trimEnd - (trimStart ?? 0))
+      : trimStart !== undefined
+        ? Math.max(0.5, meta.duration - trimStart)
+        : meta.duration;
+
   if (opts.targetSizeKB && opts.targetSizeKB > 0) {
     // FIX 1: use actual duration instead of hardcoded 60
-    const dur = Math.max(1, meta.duration);
+    const dur = Math.max(1, effectiveDuration);
     const totalBitrateK = Math.round((opts.targetSizeKB * 8) / dur);
     // The total target-size bitrate has to be shared between video and
     // audio — audio is muxed in on top of -b:v, so budgeting the *entire*
@@ -203,11 +224,10 @@ async function videoViaFFmpeg(
     // reserve for all of them, not just one. Only probe the source when we
     // actually need the count (passthrough doesn't need it either, since
     // its reservation is always 0).
-    const audioTrackCount = opts.audioPassthrough
-      ? 0
-      : await probeAudioTrackCount(ff, inN);
+    const audioTrackCount =
+      opts.muteAudio || opts.audioPassthrough ? 0 : await probeAudioTrackCount(ff, inN);
     const audioBitrateK =
-      opts.audioPassthrough || audioTrackCount === 0
+      opts.muteAudio || opts.audioPassthrough || audioTrackCount === 0
         ? 0
         : effectiveAudioBitrateK * (audioTrackMode === "all" ? audioTrackCount : 1);
     const overheadK = Math.round(totalBitrateK * 0.02); // ~2% container/muxing overhead
@@ -280,6 +300,7 @@ async function videoViaFFmpeg(
 
   if (twoPass) {
     const pass1 = [
+      ...trimArgs,
       "-i",
       inN,
       "-map",
@@ -298,15 +319,19 @@ async function videoViaFFmpeg(
     await ffExec(ff, pass1, "run the first video encoding pass");
   }
 
-  // ── Stream mapping: video always, audio per audioTrackMode, subtitles
+  // ── Stream mapping: video always, audio per audioTrackMode/muteAudio, subtitles
   // per subtitleMode. `?` suffixes make a map optional so ffmpeg doesn't
   // error on a file that simply has no subtitle/second audio track. ──
   const mapArgs = ["-map", "0:v:0"];
-  mapArgs.push("-map", audioTrackMode === "all" ? "0:a?" : "0:a:0?");
+  if (!opts.muteAudio) {
+    mapArgs.push("-map", audioTrackMode === "all" ? "0:a?" : "0:a:0?");
+  }
   if (subtitleMode === "all") mapArgs.push("-map", "0:s?");
 
   const audioArgs: string[] = [];
-  if (opts.audioPassthrough) {
+  if (opts.muteAudio) {
+    audioArgs.push("-an");
+  } else if (opts.audioPassthrough) {
     // Copy the audio stream(s) untouched — keeps lossless/surround tracks
     // (TrueHD, DTS, DTS-HD, etc.) intact while the video re-encodes.
     audioArgs.push("-c:a", "copy");
@@ -324,6 +349,7 @@ async function videoViaFFmpeg(
   const subArgs: string[] = subtitleMode === "all" ? ["-c:s", "copy"] : [];
 
   const finalArgs = [
+    ...trimArgs,
     "-i",
     inN,
     ...mapArgs,

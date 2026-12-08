@@ -191,6 +191,7 @@ interface MbConversionInit {
   output: MbOutput;
   video?: Record<string, unknown>;
   audio?: Record<string, unknown>;
+  trim?: { start?: number; end?: number };
   tracks?: "primary" | "all";
   copy?: boolean;
 }
@@ -273,12 +274,29 @@ export async function videoViaWebCodecs(
     if (!videoTrack || !(await videoTrack.canDecode())) return null;
 
     const audioTracks = await input.getAudioTracks();
-    const hasAudio = audioTracks.length > 0;
-    if (hasAudio && !(await audioTracks[0].canDecode())) return null;
+    const keepAudio = audioTracks.length > 0 && !options.muteAudio;
+    if (keepAudio && !(await audioTracks[0].canDecode())) return null;
+
+    const trimStart =
+      typeof options.trimStartSec === "number" && Number.isFinite(options.trimStartSec) && options.trimStartSec > 0
+        ? options.trimStartSec
+        : undefined;
+    const trimEnd =
+      typeof options.trimEndSec === "number" &&
+      Number.isFinite(options.trimEndSec) &&
+      options.trimEndSec > (trimStart ?? 0)
+        ? Math.min(meta.duration || options.trimEndSec, options.trimEndSec)
+        : undefined;
+    const effectiveDuration =
+      trimEnd !== undefined
+        ? Math.max(0.5, trimEnd - (trimStart ?? 0))
+        : trimStart !== undefined
+          ? Math.max(0.5, (meta.duration || trimStart + 1) - trimStart)
+          : meta.duration;
 
     // The input's track list — not an assumption — decides whether the
     // target-size budget has to reserve room for an audio stream.
-    const bitrate = videoBitrateFor(options, meta.duration, route, hasAudio);
+    const bitrate = videoBitrateFor(options, effectiveDuration, route, keepAudio);
     // Mediabunny's encoder options take a `Quality` instance, not a raw number
     // or a bare `{ bitrate }` object. A number is quality mode (0–1); an object
     // is explicit bitrate mode.
@@ -298,7 +316,7 @@ export async function videoViaWebCodecs(
 
     const audioQuality = new mb.Quality({ bitrate: audioBitrateFor(route, options) });
     if (
-      hasAudio &&
+      keepAudio &&
       !(await mb.canEncodeAudio(route.audioCodec, {
         quality: audioQuality,
         ...(options.audioDownmixStereo ? { numberOfChannels: 2 } : {}),
@@ -324,7 +342,7 @@ export async function videoViaWebCodecs(
     if (size.resized) videoOptions.width = size.width;
     if (options.fps && options.fps > 0) videoOptions.frameRate = options.fps;
 
-    const audioOptions: Record<string, unknown> = hasAudio
+    const audioOptions: Record<string, unknown> = keepAudio
       ? {
           codec: route.audioCodec,
           quality: audioQuality,
@@ -337,6 +355,9 @@ export async function videoViaWebCodecs(
       output,
       video: videoOptions,
       audio: audioOptions,
+      ...(trimStart !== undefined || trimEnd !== undefined
+        ? { trim: { ...(trimStart !== undefined ? { start: trimStart } : {}), ...(trimEnd !== undefined ? { end: trimEnd } : {}) } }
+        : {}),
       tracks: "primary",
       // Always transcode: quality/bitrate is a user request, not a remux.
       copy: false,
@@ -346,14 +367,14 @@ export async function videoViaWebCodecs(
 
     const used = new Set(conversion.utilizedTracks.map((track) => track.type));
     if (!used.has("video")) return null;
-    if (hasAudio && !used.has("audio")) return null;
+    if (keepAudio && !used.has("audio")) return null;
     // Never silently drop the audio track because the chosen audio codec was
     // unavailable — fall back to FFmpeg, which can encode it.
     if (
       conversion.discardedTracks.some(
         (entry) =>
           entry.track.type === "video" ||
-          (hasAudio && entry.track.type === "audio"),
+          (keepAudio && entry.track.type === "audio"),
       )
     ) {
       return null;
