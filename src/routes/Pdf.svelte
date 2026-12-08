@@ -12,6 +12,10 @@ import { entryError } from "../lib/engineError";
   import CompressHubHeader from "../components/CompressHubHeader.svelte";
   import { toast } from "../toast";
   import WarningBanner from "../components/WarningBanner.svelte";
+  import BrowserCapabilityNotice from "../components/BrowserCapabilityNotice.svelte";
+  import SmartOrganizerBar from "../components/SmartOrganizerBar.svelte";
+  import { getSettings } from "../lib/settings";
+  import { getToolPreference, saveToolPreference } from "../lib/toolPreferences";
 
   let pdfState = $state<PdfState>(pdfStore.get());
   let isBusy = $state(false);
@@ -25,7 +29,13 @@ import { entryError } from "../lib/engineError";
   });
 
   function updateStore(patch: Partial<PdfState>) {
-    pdfStore.update((curr) => ({ ...curr, ...patch }));
+    pdfStore.update((curr) => {
+      const next = { ...curr, ...patch };
+      if (patch.level !== undefined && getSettings().engines.rememberPerToolQuality) {
+        saveToolPreference("pdf", { preset: next.level });
+      }
+      return next;
+    });
   }
 
   function handleFilesAdded(files: File[]) {
@@ -48,6 +58,12 @@ import { entryError } from "../lib/engineError";
   }
 
   onMount(() => {
+    if (getSettings().engines.rememberPerToolQuality) {
+      const pref = getToolPreference("pdf");
+      if (pref?.preset === "low" || pref?.preset === "recommended" || pref?.preset === "extreme") {
+        updateStore({ level: pref.preset });
+      }
+    }
     applyStagedFile();
   });
 
@@ -297,6 +313,13 @@ import { entryError } from "../lib/engineError";
     </div>
   </div>
 
+  <BrowserCapabilityNotice tool="pdf" />
+  <SmartOrganizerBar
+    files={pdfState.files.map((f) => f.file)}
+    onApplyPreset={(plan) => {
+      if (plan.suggestedPdfLevel) updateStore({ level: plan.suggestedPdfLevel });
+    }}
+  />
   <FileDropzone
     accept="application/pdf,.pdf"
     icon="📄"

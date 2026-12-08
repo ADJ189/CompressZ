@@ -1,23 +1,30 @@
 <script lang="ts">
-  import { onDestroy } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import HubHeader from "../components/HubHeader.svelte";
+  import FileDropzone from "../components/FileDropzone.svelte";
+  import BrowserCapabilityNotice from "../components/BrowserCapabilityNotice.svelte";
   import { decodeImageBitmap } from "../lib/imageDecode";
   import { computeComparisonMetricsAsync, renderPixelDiffRgbaAsync, type CompareMetrics } from "../lib/imageCompare";
+  import { comparePdfPagePair, type PdfTextDiffLine } from "../lib/pdfTools/comparePdf";
+  import { consumeStagedUniversalFile, currentRoute, stagedUniversalFile } from "../store";
   import { makeCanvas, get2D } from "../lib/gpu";
   import { encodeCanvasBlob } from "../lib/canvasEncode";
   import { formatBytes } from "../lib/types";
   import { navigate } from "../router";
+  import { toast } from "../toast";
 
   type ViewMode = "slide" | "toggle" | "onion" | "side" | "diff";
+  type CompareKind = "image" | "pdf";
 
   const TOOLS = [
     { id: "compress/images", name: "Compress Images", icon: "image", desc: "WebP, AVIF, JXL & more" },
     { id: "image/exif", name: "EXIF & Metadata", icon: "metadata", desc: "Lossless inspect & strip" },
-    { id: "tools/compare", name: "Compare Pro", icon: "compare", desc: "SSIM, PSNR & Pixel Diff" },
+    { id: "tools/compare", name: "Image & PDF Compare", icon: "compare", desc: "Visual SSIM & Text Diff" },
     { id: "tools/barcodes", name: "QR & Barcodes", icon: "qr", desc: "Scan & generate 13 codes" },
-    { id: "tools/utilities", name: "Batch & Hash Tools", icon: "tools", desc: "Rename, Hashes, Base64" },
+    { id: "tools/utilities", name: "Data, Diff & Hashes", icon: "tools", desc: "Format, Diff, Rename, Hash" },
   ];
 
+  let compareKind = $state<CompareKind>("image");
   let fileA = $state<File | null>(null);
   let fileB = $state<File | null>(null);
   let urlA = $state<string | null>(null);
@@ -29,6 +36,15 @@
   let onionOpacity = $state(50);
   let toggleA = $state(true);
   let diffGain = $state(4);
+  let busy = $state(false);
+
+  // PDF Compare State
+  let pdfPageNum = $state(1);
+  let pdfMaxPages = $state(1);
+  let pdfTextDiff = $state<PdfTextDiffLine[]>([]);
+  let pdfAdded = $state(0);
+  let pdfRemoved = $state(0);
+  let pdfUnchanged = $state(0);
 
   function revoke(u: string | null) {
     if (u) URL.revokeObjectURL(u);
@@ -40,18 +56,58 @@
     revoke(diffUrl);
   });
 
-  async function pickFile(slot: "a" | "b", files: FileList | null) {
+  function applyStagedFile() {
+    const staged = consumeStagedUniversalFile("tools/compare");
+    if (!staged?.file) return;
+    if (staged.file.type === "application/pdf" || staged.file.name.toLowerCase().endsWith(".pdf")) {
+      compareKind = "pdf";
+    }
+    void pickFile(!fileA ? "a" : "b", [staged.file]);
+  }
+
+  onMount(() => {
+    applyStagedFile();
+  });
+
+  $effect(() => {
+    const unsubRoute = currentRoute.subscribe((r) => {
+      if (r === "tools/compare") applyStagedFile();
+    });
+    const unsubStaged = stagedUniversalFile.subscribe((item) => {
+      if (item && currentRoute.get() === "tools/compare") applyStagedFile();
+    });
+    return () => {
+      unsubRoute();
+      unsubStaged();
+    };
+  });
+
+  async function rgbaToUrl(rgba: Uint8ClampedArray, w: number, h: number): Promise<string> {
+    const c = makeCanvas(w, h);
+    try {
+      get2D(c, "images").putImageData(new ImageData(new Uint8ClampedArray(rgba), w, h), 0, 0);
+      const { blob } = await encodeCanvasBlob(c, "image/png");
+      return URL.createObjectURL(blob);
+    } finally {
+      c.width = 0;
+      c.height = 0;
+    }
+  }
+
+  async function pickFile(slot: "a" | "b", files: FileList | File[] | null) {
     const file = files?.[0];
     if (!file) return;
-    const objUrl = URL.createObjectURL(file);
+    if (file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf")) {
+      compareKind = "pdf";
+    }
     if (slot === "a") {
       revoke(urlA);
       fileA = file;
-      urlA = objUrl;
+      urlA = compareKind === "image" ? URL.createObjectURL(file) : null;
     } else {
       revoke(urlB);
       fileB = file;
-      urlB = objUrl;
+      urlB = compareKind === "image" ? URL.createObjectURL(file) : null;
     }
     if (fileA && fileB) {
       await computeDiff();
@@ -60,75 +116,149 @@
 
   async function computeDiff() {
     if (!fileA || !fileB) return;
-    let bmpA: ImageBitmap | null = null;
-    let bmpB: ImageBitmap | null = null;
+    busy = true;
     try {
-      [bmpA, bmpB] = await Promise.all([decodeImageBitmap(fileA), decodeImageBitmap(fileB)]);
-      const maxSide = 768;
-      const scale = Math.min(1, maxSide / Math.max(bmpA.width, bmpA.height, 1));
-      const w = Math.max(1, Math.round(bmpA.width * scale));
-      const h = Math.max(1, Math.round(bmpA.height * scale));
-      const cA = makeCanvas(w, h);
-      const cB = makeCanvas(w, h);
-      const cD = makeCanvas(w, h);
-      try {
-        const ctxA = get2D(cA, "images");
-        const ctxB = get2D(cB, "images");
-        ctxA.drawImage(bmpA, 0, 0, w, h);
-        ctxB.drawImage(bmpB, 0, 0, w, h);
-        const pxA = ctxA.getImageData(0, 0, w, h).data;
-        const pxB = ctxB.getImageData(0, 0, w, h).data;
-        metrics = await computeComparisonMetricsAsync(pxA, pxB, w, h);
-        const diffRgba = await renderPixelDiffRgbaAsync(pxA, pxB, w, h, diffGain);
-        const ctxD = get2D(cD, "images");
-        ctxD.putImageData(new ImageData(new Uint8ClampedArray(diffRgba), w, h), 0, 0);
-        const { blob } = await encodeCanvasBlob(cD, "image/png");
-        revoke(diffUrl);
-        diffUrl = URL.createObjectURL(blob);
-      } finally {
-        cA.width = 0;
-        cA.height = 0;
-        cB.width = 0;
-        cB.height = 0;
-        cD.width = 0;
-        cD.height = 0;
+      if (compareKind === "pdf") {
+        const [bytesA, bytesB] = await Promise.all([
+          new Uint8Array(await fileA.arrayBuffer()),
+          new Uint8Array(await fileB.arrayBuffer()),
+        ]);
+        const res = await comparePdfPagePair(bytesA, bytesB, pdfPageNum, diffGain);
+        pdfMaxPages = Math.max(1, res.pageCountA, res.pageCountB);
+        metrics = res.report.metrics;
+        pdfTextDiff = res.report.textDiff;
+        pdfAdded = res.report.addedLines;
+        pdfRemoved = res.report.removedLines;
+        pdfUnchanged = res.report.unchangedLines;
+        if (res.report.leftRgba && res.report.width > 0 && res.report.height > 0) {
+          const nextA = await rgbaToUrl(res.report.leftRgba, res.report.width, res.report.height);
+          revoke(urlA);
+          urlA = nextA;
+        }
+        if (res.report.rightRgba && res.report.width > 0 && res.report.height > 0) {
+          const nextB = await rgbaToUrl(res.report.rightRgba, res.report.width, res.report.height);
+          revoke(urlB);
+          urlB = nextB;
+        }
+        if (res.report.diffRgba && res.report.width > 0 && res.report.height > 0) {
+          const nextD = await rgbaToUrl(res.report.diffRgba, res.report.width, res.report.height);
+          revoke(diffUrl);
+          diffUrl = nextD;
+        }
+        return;
       }
+
+      if (!urlA) urlA = URL.createObjectURL(fileA);
+      if (!urlB) urlB = URL.createObjectURL(fileB);
+      let bmpA: ImageBitmap | null = null;
+      let bmpB: ImageBitmap | null = null;
+      try {
+        [bmpA, bmpB] = await Promise.all([decodeImageBitmap(fileA), decodeImageBitmap(fileB)]);
+        const maxSide = 768;
+        const scale = Math.min(1, maxSide / Math.max(bmpA.width, bmpA.height, 1));
+        const w = Math.max(1, Math.round(bmpA.width * scale));
+        const h = Math.max(1, Math.round(bmpA.height * scale));
+        const cA = makeCanvas(w, h);
+        const cB = makeCanvas(w, h);
+        const cD = makeCanvas(w, h);
+        try {
+          const ctxA = get2D(cA, "images");
+          const ctxB = get2D(cB, "images");
+          ctxA.drawImage(bmpA, 0, 0, w, h);
+          ctxB.drawImage(bmpB, 0, 0, w, h);
+          const pxA = ctxA.getImageData(0, 0, w, h).data;
+          const pxB = ctxB.getImageData(0, 0, w, h).data;
+          metrics = await computeComparisonMetricsAsync(pxA, pxB, w, h);
+          const diffRgba = await renderPixelDiffRgbaAsync(pxA, pxB, w, h, diffGain);
+          const ctxD = get2D(cD, "images");
+          ctxD.putImageData(new ImageData(new Uint8ClampedArray(diffRgba), w, h), 0, 0);
+          const { blob } = await encodeCanvasBlob(cD, "image/png");
+          revoke(diffUrl);
+          diffUrl = URL.createObjectURL(blob);
+        } finally {
+          cA.width = 0;
+          cA.height = 0;
+          cB.width = 0;
+          cB.height = 0;
+          cD.width = 0;
+          cD.height = 0;
+        }
+      } finally {
+        bmpA?.close();
+        bmpB?.close();
+      }
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Comparison failed", "error");
     } finally {
-      bmpA?.close();
-      bmpB?.close();
+      busy = false;
     }
   }
 </script>
 
 <div class="cz-page">
   <HubHeader
-    title="Image Compare Pro"
-    description="Inspect any two images side-by-side, via split slider, onion-skin blend, toggle tap, or amplified pixel diff with SSIM, PSNR, MAE, and RMSE."
+    title="Image & PDF Compare Pro"
+    description="Inspect images or PDF documents side-by-side, via split slider, onion-skin blend, or amplified pixel diff heatmap with SSIM, PSNR & line-by-line PDF text diff."
     icon="compare"
     tools={TOOLS}
     activeToolId="tools/compare"
     onSelectTool={(id) => navigate(id)}
   />
 
+  <BrowserCapabilityNotice tool="pdf" />
+
+  <div class="cz-options-pill-bar" style="margin-bottom: 0.75rem;">
+    <div class="cz-segmented-track" role="tablist" aria-label="Comparison document type">
+      <button
+        type="button"
+        role="tab"
+        aria-selected={compareKind === "image"}
+        class="cz-segmented-item {compareKind === 'image' ? 'is-active' : ''}"
+        onclick={() => { compareKind = "image"; fileA = null; fileB = null; revoke(urlA); revoke(urlB); revoke(diffUrl); urlA = null; urlB = null; diffUrl = null; metrics = null; pdfTextDiff = []; }}
+      >
+        Image Compare (SSIM / Pixel)
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={compareKind === "pdf"}
+        class="cz-segmented-item {compareKind === 'pdf' ? 'is-active' : ''}"
+        onclick={() => { compareKind = "pdf"; fileA = null; fileB = null; revoke(urlA); revoke(urlB); revoke(diffUrl); urlA = null; urlB = null; diffUrl = null; metrics = null; pdfPageNum = 1; pdfTextDiff = []; }}
+      >
+        PDF Compare (Visual + Text Diff)
+      </button>
+    </div>
+
+    {#if compareKind === "pdf" && fileA && fileB}
+      <div class="cz-opt-group">
+        <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" disabled={busy || pdfPageNum <= 1} onclick={() => { pdfPageNum--; void computeDiff(); }}>← Prev Page</button>
+        <span class="cz-opt-label">Page {pdfPageNum} / {pdfMaxPages}</span>
+        <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" disabled={busy || pdfPageNum >= pdfMaxPages} onclick={() => { pdfPageNum++; void computeDiff(); }}>Next Page →</button>
+      </div>
+    {/if}
+  </div>
+
   <div class="cz-cmp-pickers">
-    <label class="cz-card cz-pick-card">
-      <span class="cz-opt-label">Image A (Reference)</span>
-      <strong>{fileA ? `${fileA.name} (${formatBytes(fileA.size)})` : "Choose Image A"}</strong>
-      <input
-        type="file"
-        accept="image/*,.heic,.heif,.jxl,.qoi,.tif,.tiff,.bmp"
-        onchange={(e) => pickFile("a", (e.target as HTMLInputElement).files)}
-      />
-    </label>
-    <label class="cz-card cz-pick-card">
-      <span class="cz-opt-label">Image B (Candidate)</span>
-      <strong>{fileB ? `${fileB.name} (${formatBytes(fileB.size)})` : "Choose Image B"}</strong>
-      <input
-        type="file"
-        accept="image/*,.heic,.heif,.jxl,.qoi,.tif,.tiff,.bmp"
-        onchange={(e) => pickFile("b", (e.target as HTMLInputElement).files)}
-      />
-    </label>
+    <FileDropzone
+      accept={compareKind === "pdf" ? "application/pdf,.pdf" : "image/*,.heic,.heif,.jxl,.qoi,.tif,.tiff,.bmp"}
+      icon={compareKind === "pdf" ? "📄" : "🖼️"}
+      title={fileA ? `Reference A: ${fileA.name}` : compareKind === "pdf" ? "Drop Reference PDF A" : "Drop Reference Image A"}
+      subtitle={fileA ? formatBytes(fileA.size) : "Baseline file"}
+      multiple={false}
+      hasFiles={Boolean(fileA)}
+      compactLabel={fileA ? `A: ${fileA.name} (${formatBytes(fileA.size)})` : "Replace File A"}
+      onFiles={(files) => pickFile("a", files)}
+    />
+    <FileDropzone
+      accept={compareKind === "pdf" ? "application/pdf,.pdf" : "image/*,.heic,.heif,.jxl,.qoi,.tif,.tiff,.bmp"}
+      icon={compareKind === "pdf" ? "📑" : "🖼️"}
+      title={fileB ? `Candidate B: ${fileB.name}` : compareKind === "pdf" ? "Drop Candidate PDF B" : "Drop Candidate Image B"}
+      subtitle={fileB ? formatBytes(fileB.size) : "Modified / compressed file"}
+      multiple={false}
+      hasFiles={Boolean(fileB)}
+      compactLabel={fileB ? `B: ${fileB.name} (${formatBytes(fileB.size)})` : "Replace File B"}
+      onFiles={(files) => pickFile("b", files)}
+    />
   </div>
 
   {#if urlA && urlB}
@@ -212,6 +342,29 @@
       {/if}
     </div>
   {/if}
+
+  {#if compareKind === "pdf" && pdfTextDiff.length > 0}
+    <div class="cz-card cz-pdf-text-diff">
+      <div class="cz-pdf-diff-head">
+        <strong>Extracted Text Diff (Page {pdfPageNum})</strong>
+        <div class="cz-pdf-diff-counts">
+          <span class="is-add">+{pdfAdded} added</span>
+          <span class="is-del">-{pdfRemoved} removed</span>
+          <span>{pdfUnchanged} unchanged</span>
+        </div>
+      </div>
+      <div class="cz-pdf-diff-scroll">
+        {#each pdfTextDiff as line}
+          <div class="cz-diff-line is-{line.kind}">
+            <span class="cz-diff-num">{line.aLineNum ?? ""}</span>
+            <span class="cz-diff-num">{line.bLineNum ?? ""}</span>
+            <span class="cz-diff-sigil">{line.kind === "add" ? "+" : line.kind === "del" ? "-" : " "}</span>
+            <span class="cz-diff-text">{line.text}</span>
+          </div>
+        {/each}
+      </div>
+    </div>
+  {/if}
 </div>
 
 <style>
@@ -221,16 +374,48 @@
     gap: 0.85rem;
     margin-bottom: 0.9rem;
   }
-  .cz-pick-card {
-    padding: 0.9rem 1rem;
+  .cz-pdf-text-diff {
+    margin-top: 0.9rem;
+    padding: 0.85rem 1rem;
+  }
+  .cz-pdf-diff-head {
     display: flex;
-    flex-direction: column;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 0.6rem;
+    font-size: 0.84rem;
+  }
+  .cz-pdf-diff-counts {
+    display: flex;
+    gap: 0.7rem;
+    font-family: var(--mono);
+    font-size: 0.76rem;
+  }
+  .cz-pdf-diff-counts .is-add { color: #16a34a; font-weight: 700; }
+  .cz-pdf-diff-counts .is-del { color: #dc2626; font-weight: 700; }
+  .cz-pdf-diff-scroll {
+    max-height: 320px;
+    overflow: auto;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--bg2);
+    font-family: var(--mono);
+    font-size: 0.76rem;
+  }
+  .cz-diff-line {
+    display: grid;
+    grid-template-columns: 2.2rem 2.2rem 1.2rem 1fr;
     gap: 0.35rem;
-    cursor: pointer;
+    padding: 0.14rem 0.5rem;
+    white-space: pre-wrap;
+    word-break: break-word;
   }
-  .cz-pick-card input[type="file"] {
-    font-size: 0.8rem;
-  }
+  .cz-diff-line.is-add { background: rgba(22, 163, 74, 0.14); }
+  .cz-diff-line.is-del { background: rgba(220, 38, 38, 0.14); }
+  .cz-diff-num { color: var(--text-3); text-align: right; user-select: none; }
+  .cz-diff-sigil { font-weight: 700; user-select: none; }
   .cz-cmp-pro-metrics {
     display: flex;
     flex-wrap: wrap;

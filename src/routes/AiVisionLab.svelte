@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
   import HubHeader from "../components/HubHeader.svelte";
+  import FileDropzone from "../components/FileDropzone.svelte";
+  import BrowserCapabilityNotice from "../components/BrowserCapabilityNotice.svelte";
   import { decodeImageBitmap } from "../lib/imageDecode";
   import { makeCanvas, get2D } from "../lib/gpu";
   import { encodeCanvasBlob } from "../lib/canvasEncode";
@@ -81,7 +83,7 @@
     }
   }
 
-  async function handleFile(files: FileList | null) {
+  async function handleFile(files: FileList | File[] | null) {
     const f = files?.[0];
     if (!f) return;
     const u = URL.createObjectURL(f);
@@ -256,17 +258,27 @@
     onSelectTool={(id) => navigate(id)}
   />
 
+  <BrowserCapabilityNotice tool="ai" />
+
   <div class="cz-card cz-ai-bar">
-    <label class="cz-btn cz-btn-primary">
-      <span>{srcFile ? `${srcFile.name} (${srcW}x${srcH})` : "Select Photo or Document"}</span>
-      <input type="file" accept="image/*" hidden onchange={(e) => handleFile((e.target as HTMLInputElement).files)} />
-    </label>
-    <div class="cz-cache-pill">
-      <span>Cached ONNX: {cacheInfo.entryCount} files ({formatBytes(cacheInfo.totalBytes)})</span>
-      {#if cacheInfo.entryCount > 0}
-        <button type="button" class="cz-btn cz-btn-sm" onclick={purgeCache}>Clear Cache</button>
-      {/if}
+    <div style="flex: 1 1 320px;">
+      <FileDropzone
+        accept="image/*"
+        icon="✨"
+        title={srcFile ? `${srcFile.name} (${srcW}×${srcH})` : "Drop a photo or document scan"}
+        subtitle="Instant 0 MB document quad scan & spot-heal, or local WebGPU / ONNX neural tools"
+        multiple={false}
+        hasFiles={Boolean(srcFile)}
+        compactLabel={srcFile ? `Loaded: ${srcFile.name} (${srcW}×${srcH}) · Choose another` : "Add photo or scan"}
+        onFiles={(files) => handleFile(files)}
+      />
     </div>
+    {#if cacheInfo.entryCount > 0}
+      <div class="cz-cache-pill">
+        <span>Cached ONNX: {cacheInfo.entryCount} files ({formatBytes(cacheInfo.totalBytes)})</span>
+        <button type="button" class="cz-btn cz-btn-sm" onclick={purgeCache}>Clear Cache</button>
+      </div>
+    {/if}
   </div>
 
   <div class="cz-tabs" role="tablist">
@@ -358,9 +370,10 @@
     font-size: 0.82rem;
   }
   .cz-tab.active {
-    background: var(--accent);
-    color: #fff;
-    border-color: var(--accent);
+    background: var(--highlight-bg, var(--accent-soft));
+    color: var(--highlight-fg, var(--accent-ink));
+    border-color: var(--highlight-border, var(--accent));
+    font-weight: 700;
   }
   .cz-ai-body {
     padding: 1rem;

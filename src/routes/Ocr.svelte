@@ -27,8 +27,12 @@
   import { downloadBatch } from "../lib/batchDownload";
   import { toast } from "../toast";
   import WarningBanner from "../components/WarningBanner.svelte";
+  import BrowserCapabilityNotice from "../components/BrowserCapabilityNotice.svelte";
+  import { getToolPreference, saveToolPreference } from "../lib/toolPreferences";
+  import { sauvolaBinarizeWasm } from "../lib/wasm/imagingWasm";
 
   let ocrState = $state<OcrState>(ocrStore.get());
+  let sauvolaPreclean = $state(false);
   let isBusy = $state(false);
   let ocrAbort: AbortController | null = null;
   const queueWarnings = $derived(ocrState.files.flatMap((f) => f.warnings ?? []));
@@ -41,7 +45,13 @@
   });
 
   function updateStore(patch: Partial<OcrState>) {
-    ocrStore.update((curr) => ({ ...curr, ...patch }));
+    ocrStore.update((curr) => {
+      const next = { ...curr, ...patch };
+      if ((patch.renderDpi !== undefined || patch.engine !== undefined) && getSettings().engines.rememberPerToolQuality) {
+        saveToolPreference("ocr", { ocrDpi: next.renderDpi, ocrEngine: next.engine });
+      }
+      return next;
+    });
   }
 
   function patchEntry(id: string, patch: Partial<FileEntry>) {
@@ -136,9 +146,11 @@
     const current = ocrStore.get();
     if (current.files.length === 0) {
       const configuredLang = settings.engines.ocr.lang as OcrLanguage;
+      const pref = settings.engines.rememberPerToolQuality ? getToolPreference("ocr") : null;
       updateStore({
-        engine: settings.engines.ocr.engine,
+        engine: (pref?.ocrEngine as OcrEngine | undefined) ?? settings.engines.ocr.engine,
         language: TESSERACT_LANGUAGES.has(configuredLang) ? configuredLang : "eng",
+        renderDpi: pref?.ocrDpi ?? settings.engines.ocr.defaultDpi,
       });
     }
   }
@@ -262,27 +274,58 @@
               pageNumber: number,
               pageCount: number,
             ): Promise<{ text: string; words: OcrWordBox[] }> => {
-              if (handwriting) {
-                const res = await runHandwritingOcr(canvas);
-                return { text: res.text, words: [] };
+              let targetCanvas = canvas;
+              let tempCleanCanvas: HTMLCanvasElement | null = null;
+              if (sauvolaPreclean) {
+                try {
+                  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+                  if (ctx) {
+                    const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+                    const bin = await sauvolaBinarizeWasm(imgData.data, canvas.width, canvas.height, 12, 0.2);
+                    if (bin) {
+                      tempCleanCanvas = document.createElement("canvas");
+                      tempCleanCanvas.width = canvas.width;
+                      tempCleanCanvas.height = canvas.height;
+                      tempCleanCanvas.getContext("2d")?.putImageData(
+                        new ImageData(new Uint8ClampedArray(bin), canvas.width, canvas.height),
+                        0,
+                        0,
+                      );
+                      targetCanvas = tempCleanCanvas;
+                    }
+                  }
+                } catch {
+                  /* fall back to original raster */
+                }
               }
-              const res = await runPrintedOcr(canvas, {
-                language: ocrState.language,
-                symbolMode: ocrState.symbolMode,
-                preferredEngine: ocrState.engine,
-                onProgress: (pct, status) => {
-                  patchEntry(entry.id, {
-                    progress: Math.min(90, Math.round((pageNumber - 1) / pageCount * 90 + (pct / 100) * (90 / pageCount))),
-                  });
-                  void status;
-                },
-              });
-              if (res.engineWarnings) {
-                entryWarnings.push(...res.engineWarnings);
+              try {
+                if (handwriting) {
+                  const res = await runHandwritingOcr(targetCanvas);
+                  return { text: res.text, words: [] };
+                }
+                const res = await runPrintedOcr(targetCanvas, {
+                  language: ocrState.language,
+                  symbolMode: ocrState.symbolMode,
+                  preferredEngine: ocrState.engine,
+                  onProgress: (pct, status) => {
+                    patchEntry(entry.id, {
+                      progress: Math.min(90, Math.round((pageNumber - 1) / pageCount * 90 + (pct / 100) * (90 / pageCount))),
+                    });
+                    void status;
+                  },
+                });
+                if (res.engineWarnings) {
+                  entryWarnings.push(...res.engineWarnings);
+                }
+                const words: OcrWordBox[] = [];
+                for (const line of res.lines) words.push(...line.words);
+                return { text: res.text, words };
+              } finally {
+                if (tempCleanCanvas) {
+                  tempCleanCanvas.width = 0;
+                  tempCleanCanvas.height = 0;
+                }
               }
-              const words: OcrWordBox[] = [];
-              for (const line of res.lines) words.push(...line.words);
-              return { text: res.text, words };
             };
 
             const throwIfAborted = () => {
@@ -688,13 +731,37 @@
         />
         <span>Math & Greek symbols (θ, π, Σ)</span>
       </label>
+
+      <div class="cz-setting-item">
+        <label class="cz-setting-label" for="ocr-dpi">Render DPI</label>
+        <select
+          id="ocr-dpi"
+          class="cz-select"
+          value={String(ocrState.renderDpi)}
+          onchange={(e) => updateStore({ renderDpi: Number((e.target as HTMLSelectElement).value) })}
+        >
+          <option value="150">150 DPI (Fast)</option>
+          <option value="200">200 DPI (Balanced)</option>
+          <option value="300">300 DPI (Sharp text)</option>
+        </select>
+      </div>
     {:else}
       <span class="cz-profile-note">
         English line recognition. Formulas and diagrams preserved visually. Handwriting output is
         plain text only, because a searchable text layer needs printed-text OCR.
       </span>
     {/if}
+
+    <label class="cz-checkbox-label" title="Rust WASM adaptive Sauvola binarization removes uneven shadows and paper tint before OCR">
+      <input
+        type="checkbox"
+        bind:checked={sauvolaPreclean}
+      />
+      <span>Pre-clean shadows (Rust Sauvola)</span>
+    </label>
   </div>
+
+  <BrowserCapabilityNotice tool="ocr" />
 
   <p class="cz-ocr-notice">
     <strong>Text-layer coverage.</strong> The invisible layer is written with a

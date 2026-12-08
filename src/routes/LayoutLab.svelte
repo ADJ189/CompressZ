@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
   import HubHeader from "../components/HubHeader.svelte";
+  import FileDropzone from "../components/FileDropzone.svelte";
+  import BrowserCapabilityNotice from "../components/BrowserCapabilityNotice.svelte";
   import { decodeImageBitmap } from "../lib/imageDecode";
   import { makeCanvas, get2D } from "../lib/gpu";
   import { encodeCanvasBlob } from "../lib/canvasEncode";
@@ -68,7 +70,7 @@
 
   onDestroy(() => revoke(previewUrl));
 
-  function handleFiles(list: FileList | null) {
+  function handleFiles(list: FileList | File[] | null) {
     if (!list?.length) return;
     files = Array.from(list);
   }
@@ -243,11 +245,21 @@
     onSelectTool={(id) => navigate(id)}
   />
 
+  <BrowserCapabilityNotice tool="studio" />
+
   <div class="cz-card cz-batch-top">
-    <label class="cz-btn cz-btn-primary">
-      <span>{files.length ? `${files.length} images selected` : "Select Multiple Images"}</span>
-      <input type="file" accept="image/*" multiple hidden onchange={(e) => handleFiles((e.target as HTMLInputElement).files)} />
-    </label>
+    <div style="flex: 1 1 320px;">
+      <FileDropzone
+        accept="image/*"
+        icon="🧩"
+        title="Drop multiple images to Collage, Stitch, Social-Resize or Find Duplicates"
+        subtitle="Or paste from clipboard · Perceptual dHash64 runs locally in Rust WASM"
+        multiple={true}
+        hasFiles={files.length > 0}
+        compactLabel={`${files.length} image(s) loaded · Add more`}
+        onFiles={(picked) => handleFiles(picked)}
+      />
+    </div>
     {#if previewUrl}
       <button type="button" class="cz-btn cz-btn-primary" onclick={() => downloadBlobUrl(previewUrl, `layout-${activeTab}.png`)}>Download Rendered PNG</button>
     {/if}
@@ -392,9 +404,10 @@
     font-size: 0.84rem;
   }
   .cz-tab.active {
-    background: var(--accent);
-    color: #fff;
-    border-color: var(--accent);
+    background: var(--highlight-bg, var(--accent-soft));
+    color: var(--highlight-fg, var(--accent-ink));
+    border-color: var(--highlight-border, var(--accent));
+    font-weight: 700;
   }
   .cz-panel {
     padding: 1rem;

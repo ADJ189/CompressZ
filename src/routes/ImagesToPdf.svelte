@@ -17,7 +17,11 @@
   } from "../lib/recommendations";
   import { smartAnalyze, sortByPredictedLabel, getAiRuntimeInfo } from "../lib/aiEngine";
   import { getSettings, resolvedAiModelTier } from "../lib/settings";
+  import { getToolPreference, saveToolPreference } from "../lib/toolPreferences";
   import WarningBanner from "../components/WarningBanner.svelte";
+  import QualityControl from "../components/QualityControl.svelte";
+  import BrowserCapabilityNotice from "../components/BrowserCapabilityNotice.svelte";
+  import SmartOrganizerBar from "../components/SmartOrganizerBar.svelte";
 
   let imagesToPdfState = $state<ImagesToPdfState>(imagesToPdfStore.get());
   let isConverting = $state(false);
@@ -107,7 +111,13 @@
       inputRevision++;
       convertedBlob = null;
     }
-    imagesToPdfStore.update((curr) => ({ ...curr, ...patch }));
+    imagesToPdfStore.update((curr) => {
+      const next = { ...curr, ...patch };
+      if (patch.quality !== undefined && getSettings().engines.rememberPerToolQuality) {
+        saveToolPreference("imagesToPdf", { quality: next.quality });
+      }
+      return next;
+    });
   }
 
   function handleFilesAdded(newFiles: File[]) {
@@ -123,6 +133,10 @@
 
   onMount(() => {
     aiEnabled = getSettings().ai?.enabled ?? true;
+    if (getSettings().engines.rememberPerToolQuality) {
+      const pref = getToolPreference("imagesToPdf");
+      if (typeof pref?.quality === "number") updateStore({ quality: pref.quality });
+    }
     applyStagedFile();
   });
 
@@ -366,15 +380,14 @@
     </div>
 
     <div class="cz-setting-item">
-      <label class="cz-setting-label" for="img-pdf-q">Quality ({imagesToPdfState.quality}%)</label>
-      <input
-        id="img-pdf-q"
-        type="range"
-        min="10"
-        max="100"
+      <QualityControl
+        label="JPEG Quality"
         value={imagesToPdfState.quality}
-        class="cz-range"
-        oninput={(e) => updateStore({ quality: Number((e.target as HTMLInputElement).value) })}
+        min={10}
+        max={100}
+        step={1}
+        unit="%"
+        onChange={(v) => updateStore({ quality: v })}
       />
     </div>
   </div>
@@ -408,6 +421,13 @@
     {/if}
   </div>
 
+  <BrowserCapabilityNotice tool="pdf" />
+  <SmartOrganizerBar
+    files={imagesToPdfState.files}
+    onApplyPreset={(plan) => {
+      if (typeof plan.suggestedQuality === "number") updateStore({ quality: plan.suggestedQuality });
+    }}
+  />
   <FileDropzone
     accept="image/*"
     icon="🧩"
@@ -764,12 +784,13 @@
     transition: background var(--t), color var(--t);
   }
   .cz-btn-primary {
-    background: var(--accent);
-    color: #fff;
+    background: var(--accent-solid, var(--accent));
+    color: var(--accent-solid-fg, var(--accent-fg, #ffffff));
     border: 1px solid transparent;
   }
   .cz-btn-primary:hover:not(:disabled) {
-    background: var(--accent-2);
+    background: var(--accent);
+    color: var(--accent-fg, #ffffff);
   }
   .cz-btn-secondary {
     background: var(--surface2);
@@ -780,8 +801,8 @@
     background: var(--bg2);
   }
   .cz-btn-success {
-    background: var(--green);
-    color: #fff;
+    background: var(--accent-solid, var(--accent));
+    color: var(--accent-solid-fg, var(--accent-fg, #ffffff));
     border: 1px solid transparent;
   }
   .cz-btn-ghost {

@@ -10,6 +10,10 @@ import { entryError } from "../lib/engineError";
   import { uid, type FileEntry, outputFilename } from "../lib/types";
   import { downloadBatch } from "../lib/batchDownload";
   import CompressHubHeader from "../components/CompressHubHeader.svelte";
+  import QualityControl from "../components/QualityControl.svelte";
+  import BrowserCapabilityNotice from "../components/BrowserCapabilityNotice.svelte";
+  import { getSettings } from "../lib/settings";
+  import { getToolPreference, saveToolPreference } from "../lib/toolPreferences";
   import { toast } from "../toast";
 
   let gifState = $state<GifState>(gifStore.get());
@@ -23,7 +27,13 @@ import { entryError } from "../lib/engineError";
   });
 
   function updateStore(patch: Partial<GifState>) {
-    gifStore.update((curr) => ({ ...curr, ...patch }));
+    gifStore.update((curr) => {
+      const next = { ...curr, ...patch };
+      if ((patch.quality !== undefined || patch.maxWidth !== undefined) && getSettings().engines.rememberPerToolQuality) {
+        saveToolPreference("gif", { quality: next.quality, maxWidth: next.maxWidth });
+      }
+      return next;
+    });
   }
 
   function handleFilesAdded(files: File[]) {
@@ -46,6 +56,15 @@ import { entryError } from "../lib/engineError";
   }
 
   onMount(() => {
+    if (getSettings().engines.rememberPerToolQuality) {
+      const pref = getToolPreference("gif");
+      if (pref) {
+        const patch: Partial<GifState> = {};
+        if (typeof pref.quality === "number") patch.quality = pref.quality;
+        if (typeof pref.maxWidth === "number") patch.maxWidth = pref.maxWidth;
+        if (Object.keys(patch).length > 0) updateStore(patch);
+      }
+    }
     applyStagedFile();
   });
 
@@ -192,15 +211,14 @@ import { entryError } from "../lib/engineError";
 
   <div class="cz-tool-settings-bar">
     <div class="cz-setting-item">
-      <label class="cz-setting-label" for="gif-q">Quality ({gifState.quality}%)</label>
-      <input
-        id="gif-q"
-        type="range"
-        min="10"
-        max="100"
+      <QualityControl
+        label="Quality"
         value={gifState.quality}
-        class="cz-range"
-        oninput={(e) => updateStore({ quality: Number((e.target as HTMLInputElement).value) })}
+        min={10}
+        max={100}
+        step={1}
+        unit="%"
+        onChange={(v) => updateStore({ quality: v })}
       />
     </div>
 
@@ -243,6 +261,7 @@ import { entryError } from "../lib/engineError";
     </div>
   </div>
 
+  <BrowserCapabilityNotice tool="gif" />
   <FileDropzone
     accept="image/gif,.gif"
     icon="🎞️"

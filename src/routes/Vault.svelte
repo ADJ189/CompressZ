@@ -877,8 +877,9 @@
     transition: background var(--t-fast), color var(--t-fast);
   }
   .cz-seg-btn.is-active {
-    background: var(--brand);
-    color: #fff;
+    background: var(--highlight-bg, var(--accent-soft));
+    color: var(--highlight-fg, var(--accent-ink));
+    box-shadow: inset 0 0 0 1px var(--highlight-border, var(--brand));
   }
   .cz-tool-settings-bar {
     display: flex;

@@ -70,9 +70,11 @@
   <section class="cz-content-section">
     <h2 class="cz-content-heading">4. Local Storage</h2>
     <p>
-      CompressZ stores user preferences (theme choice, resource profile, engine defaults,
-      dismissed suggestions, pinned tools and per-tool profiles) locally in
-      <code>localStorage</code> under keys prefixed <code>cz-</code> plus <code>theme</code>.
+      CompressZ stores user preferences (theme choice, appearance density, resource profile,
+      engine defaults, per-tool quality memory under <code>cz-tool-prefs-v1</code>, local
+      workflow shortcut counters under <code>cz-workflow-memory-v1</code>, dismissed suggestions,
+      pinned tools and per-tool profiles) locally in <code>localStorage</code> under keys
+      prefixed <code>cz-</code> plus <code>theme</code>.
       No document bytes or filenames are ever persisted in localStorage.
     </p>
   </section>

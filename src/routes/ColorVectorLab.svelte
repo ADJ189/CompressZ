@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
   import HubHeader from "../components/HubHeader.svelte";
+  import FileDropzone from "../components/FileDropzone.svelte";
+  import BrowserCapabilityNotice from "../components/BrowserCapabilityNotice.svelte";
   import { decodeImageBitmap } from "../lib/imageDecode";
   import { makeCanvas, get2D } from "../lib/gpu";
   import { encodeCanvasBlob } from "../lib/canvasEncode";
@@ -76,7 +78,7 @@
 
   onDestroy(() => revoke(fractalUrl));
 
-  async function inspectImageUpload(files: FileList | null) {
+  async function inspectImageUpload(files: FileList | File[] | null) {
     const f = files?.[0];
     if (!f) return;
     const bmp = await decodeImageBitmap(f);
@@ -171,11 +173,19 @@
     onSelectTool={(id) => navigate(id)}
   />
 
+  <BrowserCapabilityNotice tool="studio" />
+
   <div class="cz-card cz-color-top">
-    <label class="cz-btn cz-btn-primary">
-      <span>Analyze Image (Palette, Histogram &amp; SVG Trace)</span>
-      <input type="file" accept="image/*" hidden onchange={(e) => inspectImageUpload((e.target as HTMLInputElement).files)} />
-    </label>
+    <FileDropzone
+      accept="image/*"
+      icon="🎨"
+      title="Drop an image for Palette Extraction, Luma Scopes &amp; SVG Tracing"
+      subtitle="Or paste from clipboard · Extracted &amp; traced locally via Rust WASM"
+      multiple={false}
+      hasFiles={Boolean(tracedSvg)}
+      compactLabel="Analyze a different image"
+      onFiles={(files) => inspectImageUpload(files)}
+    />
   </div>
 
   <div class="cz-tabs" role="tablist">
@@ -302,9 +312,10 @@
     font-size: 0.84rem;
   }
   .cz-tab.active {
-    background: var(--accent);
-    color: #fff;
-    border-color: var(--accent);
+    background: var(--highlight-bg, var(--accent-soft));
+    color: var(--highlight-fg, var(--accent-ink));
+    border-color: var(--highlight-border, var(--accent));
+    font-weight: 700;
   }
   .cz-panel {
     padding: 1rem;

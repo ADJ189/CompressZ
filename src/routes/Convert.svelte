@@ -2,7 +2,7 @@
   import FileDropzone from "../components/FileDropzone.svelte";
   import HubHeader, { type HubToolItem } from "../components/HubHeader.svelte";
   import { navigate } from "../router";
-  import { convertVideo, VIDEO_CODECS_BY_CONTAINER, type VideoContainer } from "../lib/convertMedia";
+  import { convertVideo, extractAudioFromVideo, VIDEO_CODECS_BY_CONTAINER, type VideoContainer } from "../lib/convertMedia";
   import { compressAudio } from "../lib/compressAudio";
   import { compressImage } from "../lib/compressImage";
   import { pdfToImages } from "../lib/convertPdf";
@@ -61,6 +61,11 @@
         { value: "mov", label: "MOV" },
         { value: "mkv", label: "MKV" },
         { value: "gif", label: "GIF" },
+        { value: "mp3", label: "Extract Audio → MP3" },
+        { value: "aac", label: "Extract Audio → AAC (.m4a)" },
+        { value: "opus", label: "Extract Audio → Opus" },
+        { value: "flac", label: "Extract Audio → FLAC (Lossless)" },
+        { value: "wav", label: "Extract Audio → WAV" },
       ],
     },
     audio: {
@@ -306,6 +311,10 @@
   let muteAudio = $state<boolean>(false);
   let fastStart = $state<boolean>(true);
   let stripMetadata = $state<boolean>(false);
+  let trimStartSec = $state<string>("");
+  let trimEndSec = $state<string>("");
+
+  const VIDEO_AUDIO_ONLY_TARGETS = new Set<string>(["mp3", "aac", "opus", "flac", "wav"]);
 
   const platform = $derived(getPlatformInfo());
 
@@ -691,6 +700,8 @@
     const cat = activeCat;
     const target = targetFormat;
     const filesToConvert = [...selectedFiles];
+    const startParsed = trimStartSec.trim() === "" ? undefined : Math.max(0, Number(trimStartSec));
+    const endParsed = trimEndSec.trim() === "" ? undefined : Math.max(0, Number(trimEndSec));
     const videoSettingsSnapshot = {
       codec: videoCodec,
       crf: videoCrf,
@@ -700,6 +711,8 @@
       fastStart,
       stripMetadata,
       audioBitrate,
+      trimStartSec: Number.isFinite(startParsed) ? startParsed : undefined,
+      trimEndSec: Number.isFinite(endParsed) ? endParsed : undefined,
     };
     isConverting = true;
     convertedResults = [];
@@ -752,12 +765,29 @@
           let itemWarnings: EngineWarning[] | undefined;
 
           if (cat === "video") {
-            const res = await runScheduled(
-              { kind: "video", label: file.name, bytes: file.size },
-              () => convertVideo(file, target as VideoContainer, { ...videoSettingsSnapshot }),
-            );
-            blob = res.blob;
-            formatNote = res.format;
+            if (VIDEO_AUDIO_ONLY_TARGETS.has(target)) {
+              const kbps = Number(audioBitrate.replace(/k$/i, ""));
+              const res = await runScheduled(
+                { kind: "audio", label: `Extract audio: ${file.name}`, bytes: file.size },
+                () =>
+                  extractAudioFromVideo(file, target as AudioFormat, {
+                    bitrateKbps: Number.isFinite(kbps) ? kbps : 192,
+                    stripMetadata: videoSettingsSnapshot.stripMetadata,
+                    trimStartSec: videoSettingsSnapshot.trimStartSec,
+                    trimEndSec: videoSettingsSnapshot.trimEndSec,
+                  }),
+              );
+              blob = res.blob;
+              suffix = "-audio";
+              formatNote = res.format;
+            } else {
+              const res = await runScheduled(
+                { kind: "video", label: file.name, bytes: file.size },
+                () => convertVideo(file, target as VideoContainer, { ...videoSettingsSnapshot }),
+              );
+              blob = res.blob;
+              formatNote = res.format;
+            }
           } else if (cat === "audio") {
             const kbps = Number(audioBitrate.replace(/k$/i, ""));
             const res = await runScheduled(
@@ -1633,6 +1663,35 @@
             />
           </div>
 
+          <div class="cz-mac-prop-row">
+            <span class="cz-mac-prop-label">
+              <span class="cz-sf-icon"><MacIcon name="scissors" size={13} /></span> Trim Clip (sec)
+            </span>
+            <div style="display:flex;gap:0.35rem;align-items:center;">
+              <input
+                type="number"
+                min="0"
+                step="0.5"
+                placeholder="Start"
+                class="cz-select-pill"
+                style="width:74px;"
+                aria-label="Trim start seconds"
+                bind:value={trimStartSec}
+              />
+              <span>–</span>
+              <input
+                type="number"
+                min="0"
+                step="0.5"
+                placeholder="End"
+                class="cz-select-pill"
+                style="width:74px;"
+                aria-label="Trim end seconds"
+                bind:value={trimEndSec}
+              />
+            </div>
+          </div>
+
           <div class="cz-mac-toggle-row">
             <label class="cz-mac-toggle-label" for="toggle-meta">
               <span class="cz-sf-icon"><MacIcon name="shield" size={13} /></span>
@@ -2122,8 +2181,8 @@
     display: inline-flex;
     align-items: center;
     gap: 0.4rem;
-    background: var(--accent);
-    color: #fff;
+    background: var(--accent-solid, var(--accent));
+    color: var(--accent-solid-fg, var(--accent-fg, #ffffff));
     padding: 0.4rem 0.9rem;
     border-radius: 100px;
     font-size: 0.8rem;
@@ -2152,9 +2211,9 @@
     transition: background var(--t), border-color var(--t), transform var(--t);
   }
   .cz-icon-btn-download:hover {
-    background: var(--accent);
-    color: white;
-    border-color: var(--accent);
+    background: var(--accent-solid, var(--accent));
+    color: var(--accent-solid-fg, var(--accent-fg, #ffffff));
+    border-color: var(--accent-solid, var(--accent));
     transform: scale(1.05);
   }
   .cz-sidebar-card {
@@ -2308,10 +2367,10 @@
       transform 0.16s ease;
   }
   .cz-btn-primary {
-    background: linear-gradient(180deg, var(--accent) 0%, var(--accent-2, var(--accent)) 100%);
-    color: #fff;
-    border: 1px solid rgba(255, 255, 255, 0.15);
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+    background: var(--accent-solid, var(--accent));
+    color: var(--accent-solid-fg, var(--accent-fg, #ffffff));
+    border: 1px solid var(--accent-solid, var(--accent));
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.15);
   }
   .cz-btn-primary:hover:not(:disabled) {
     box-shadow: 0 0 10px var(--accent-glow), 0 3px 8px rgba(0, 0, 0, 0.15);
@@ -2478,8 +2537,9 @@
     font-weight: 700;
     padding: 0.1rem 0.35rem;
     border-radius: 4px;
-    background: var(--accent);
-    color: white;
+    background: var(--highlight-bg, var(--accent-soft));
+    color: var(--highlight-fg, var(--accent-ink));
+    border: 1px solid var(--highlight-border, var(--accent));
     margin-left: auto;
   }
   .cz-engine-desc {
@@ -2512,18 +2572,19 @@
       font-size: 1.4rem;
     }
     .cz-cat-segmented {
-      flex-wrap: nowrap;
-      overflow-x: auto;
-      -webkit-overflow-scrolling: touch;
-      scrollbar-width: none;
+      display: flex;
+      flex-wrap: wrap;
+      overflow-x: visible;
       width: 100%;
-    }
-    .cz-cat-segmented::-webkit-scrollbar {
-      display: none;
+      max-width: 100%;
+      border-radius: var(--r-sm);
     }
     .cz-cat-segmented .cz-segmented-item {
-      flex: 0 0 auto;
-      min-height: 36px;
+      flex: 1 1 95px;
+      min-height: 40px;
+      justify-content: center;
+      white-space: normal;
+      text-align: center;
     }
     .cz-convert-active-box {
       padding: 0.85rem;

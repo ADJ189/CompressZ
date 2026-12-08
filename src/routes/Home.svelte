@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { navigate } from "../router";
   import { mountWorkbench, matchesWorkbenchTool } from "../lib/workbench";
+  import { getWorkflowInsights, type WorkflowInsight } from "../lib/aiOrganizer";
   import MacIcon from "../components/MacIcon.svelte";
   import UniversalUpload from "../components/UniversalUpload.svelte";
 
@@ -37,7 +38,10 @@
     catTabEls[nextIdx]?.focus();
   }
 
+  let insights = $state<WorkflowInsight>(getWorkflowInsights());
+
   onMount(() => {
+    insights = getWorkflowInsights();
     if (rootEl) {
       return mountWorkbench(rootEl);
     }
@@ -456,6 +460,41 @@
 
   <div id="wb-pinned" class="cz-wb-pinned" style="display: flex; gap: 0.5rem; flex-wrap: wrap;"></div>
 
+  {#if insights.frequentTools.length > 0 || insights.nextToolSuggestions.length > 0}
+    <div class="cz-ai-habits-bar" role="region" aria-label="Frequent and recommended workflows">
+      {#if insights.frequentTools.length > 0}
+        <div class="cz-ai-habits-group">
+          <span class="cz-ai-habits-label">Frequent:</span>
+          {#each insights.frequentTools.slice(0, 4) as item}
+            <button
+              type="button"
+              class="cz-habit-chip"
+              onclick={() => navigate(item.route.replace(/^\//, ""))}
+            >
+              <span>{item.route.replace(/^\//, "")}</span>
+              <span class="cz-habit-count">×{item.count}</span>
+            </button>
+          {/each}
+        </div>
+      {/if}
+      {#if insights.nextToolSuggestions.length > 0}
+        <div class="cz-ai-habits-group">
+          <span class="cz-ai-habits-label">Next step:</span>
+          {#each insights.nextToolSuggestions.slice(0, 3) as next}
+            <button
+              type="button"
+              class="cz-habit-chip is-next"
+              title={next.reason}
+              onclick={() => navigate(next.route.replace(/^\//, ""))}
+            >
+              → {next.route.replace(/^\//, "")}
+            </button>
+          {/each}
+        </div>
+      {/if}
+    </div>
+  {/if}
+
   <div class="home-tools-bar">
     <div class="home-tools-head">
       <div class="home-tools-title">Tools</div>
@@ -628,13 +667,63 @@
     transition: background var(--t-fast), border-color var(--t-fast), color var(--t-fast);
   }
   .cz-home-cat-pill:hover {
-    border-color: var(--brand);
+    border-color: var(--accent);
     color: var(--text);
   }
   .cz-home-cat-pill.is-active {
-    background: var(--brand);
-    border-color: var(--brand);
-    color: var(--accent-fg, #fff);
+    background: var(--highlight-bg);
+    border-color: var(--highlight-border);
+    color: var(--highlight-fg);
+  }
+  .cz-ai-habits-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.65rem 1.1rem;
+    align-items: center;
+    padding: 0.55rem 0.85rem;
+    border-radius: var(--r);
+    background: var(--surface);
+    border: 1px solid var(--border);
+  }
+  .cz-ai-habits-group {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem;
+  }
+  .cz-ai-habits-label {
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: var(--text-3);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+  .cz-habit-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.28rem 0.6rem;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--surface2);
+    color: var(--text);
+    font-size: 0.74rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .cz-habit-chip:hover {
+    border-color: var(--highlight-border);
+    background: var(--highlight-bg);
+    color: var(--highlight-fg);
+  }
+  .cz-habit-chip.is-next {
+    border-color: var(--highlight-border);
+    background: var(--accent-soft);
+    color: var(--accent-fg);
+  }
+  .cz-habit-count {
+    font-size: 0.66rem;
+    color: var(--text-3);
   }
   .cz-wb-quick-settings {
     display: flex;
