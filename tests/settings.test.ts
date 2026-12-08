@@ -1,6 +1,7 @@
 import { assertEquals } from "./assert.ts";
 import {
   defaultSettings,
+  mergeSettings,
   resolveExecutionProfile,
 } from "../src/lib/settings.ts";
 
@@ -61,4 +62,38 @@ Deno.test("settings: resolveExecutionProfile honors resourceMode overrides", () 
   });
   assertEquals(phoneProfile.videoPreset, "fast");
   assertEquals(phoneProfile.ffmpegFallbackPreset, "ultrafast");
+
+  // ffmpegThreads="single" prevents ffmpegThreaded from returning true even when crossOriginIsolated is true
+  const singleThreadSettings = defaultSettings();
+  singleThreadSettings.resourceLimits.ffmpegThreads = "single";
+  const desktopCoop = {
+    deviceClass: "desktop" as const,
+    os: "Linux" as const,
+    engine: "Blink" as const,
+    cores: 8,
+    memoryGB: 16,
+    touch: false,
+    gpuRenderer: null,
+    webgl2: true,
+    webgpu: true,
+    offscreenCanvas: true,
+    webCodecs: true,
+    crossOriginIsolated: true,
+    connection: "4g",
+    saveData: false,
+    reducedMotion: false,
+    tier: "powerful" as const,
+  };
+  assertEquals(resolveExecutionProfile(defaultSettings(), desktopCoop).ffmpegThreaded, true);
+  assertEquals(resolveExecutionProfile(singleThreadSettings, desktopCoop).ffmpegThreaded, false);
+
+  // mergeSettings handles malformed non-primitive DPI values without throwing
+  const malformed = mergeSettings(defaultSettings(), {
+    engines: {
+      pdf: { defaultRedactDpi: Object.create(null) },
+      ocr: { defaultDpi: Symbol("bad") },
+    },
+  });
+  assertEquals(malformed.engines.pdf.defaultRedactDpi, 150);
+  assertEquals(malformed.engines.ocr.defaultDpi, 200);
 });

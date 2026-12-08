@@ -68,4 +68,10 @@ Deno.test("cropPdf: normalizedRectToPdfBox maps top-left drag coordinates across
   const r270 = normalizedRectToPdfBox(orig, norm, 270);
   assertEquals(Math.round(r270.x), 240);
   assertEquals(Math.round(r270.y), 320);
+
+  // Small normalized crop frame preserves dimensions instead of inflating to 20pt
+  const smallPage = { x: 0, y: 0, width: 100, height: 100 };
+  const thinCrop = normalizedRectToPdfBox(smallPage, { x: 0.1, y: 0.2, width: 0.5, height: 0.1 }, 0);
+  assertEquals(thinCrop.width, 50);
+  assertEquals(thinCrop.height, 10);
 });

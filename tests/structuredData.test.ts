@@ -88,11 +88,111 @@ Deno.test("structuredData: formats XML and computes text diff counts", async () 
     inputFormat: "xml",
     outputFormat: "json",
   });
-  assertEquals(longUnclosedTag.valid, true);
-  assertEquals(JSON.parse(longUnclosedTag.output), {});
+  assertEquals(longUnclosedTag.valid, false);
 
   const diff = await diffStructuredText("a\nb\nc", "a\nx\nc\nd");
   assertEquals(diff.unchanged, 2);
   assertEquals(diff.removed, 1);
   assertEquals(diff.added, 2);
+});
+
+Deno.test("structuredData: handles edge cases across JSON, CSV, YAML, XML, and large diffs", async () => {
+  // 1. __proto__ preserved as own property on key sort
+  const protoSorted = formatAndConvertStructuredData('{"z":1,"__proto__":{"a":2}}', {
+    inputFormat: "json",
+    outputFormat: "json",
+    sortKeys: true,
+  });
+  assertEquals(protoSorted.valid, true);
+  assert(protoSorted.output.includes('"__proto__"'));
+
+  // 2. CSV unclosed quote rejects, leading zero & unsafe int stay strings
+  const badCsv = formatAndConvertStructuredData('a,b\n"unclosed', {
+    inputFormat: "csv",
+    outputFormat: "json",
+  });
+  assertEquals(badCsv.valid, false);
+
+  const csvTypes = formatAndConvertStructuredData(
+    "code,big,score\n007,9007199254740993,98",
+    { inputFormat: "csv", outputFormat: "json" },
+  );
+  assertEquals(csvTypes.valid, true);
+  assertEquals(JSON.parse(csvTypes.output), [
+    { code: "007", big: "9007199254740993", score: 98 },
+  ]);
+
+  // 3. YAML escapes, empty containers, quoted colon keys, nested sequence objects, ~ & whitespace round-trip
+  const yamlInput = [
+    '"a:b": "line1\\nline2\\t\\\\ok"',
+    "emptyArr: []",
+    "emptyObj: {}",
+    'quotedArr: "[]"',
+    'tilde: "~"',
+    'padded: " hi "',
+    "items:",
+    "  - user:",
+    "      name: Alice",
+    "    role: admin",
+  ].join("\n");
+  const yamlJson = formatAndConvertStructuredData(yamlInput, {
+    inputFormat: "yaml",
+    outputFormat: "json",
+  });
+  assertEquals(yamlJson.valid, true);
+  assertEquals(JSON.parse(yamlJson.output), {
+    "a:b": "line1\nline2\t\\ok",
+    emptyArr: [],
+    emptyObj: {},
+    quotedArr: "[]",
+    tilde: "~",
+    padded: " hi ",
+    items: [{ user: { name: "Alice" }, role: "admin" }],
+  });
+
+  // 4. XML attributes, quoted '>', entity decoding, repeated self-closing, mixed content, xml:space, root arrays
+  const xmlAttrs = formatAndConvertStructuredData(
+    '<root><item title="a > b">x &amp; &#65;</item><tag k="1"/><tag k="2"/></root>',
+    { inputFormat: "xml", outputFormat: "json" },
+  );
+  assertEquals(xmlAttrs.valid, true);
+  assertEquals(JSON.parse(xmlAttrs.output), {
+    root: {
+      item: { "@title": "a > b", "#text": "x & A" },
+      tag: [{ "@k": "1" }, { "@k": "2" }],
+    },
+  });
+
+  const xmlMixed = formatAndConvertStructuredData("<p>Hello <b>world</b></p>", {
+    inputFormat: "xml",
+    outputFormat: "json",
+  });
+  assertEquals(xmlMixed.valid, false);
+
+  const xmlSpace = formatAndConvertStructuredData(
+    '<p xml:space="preserve"><span>A</span> <span>B</span></p>',
+    { inputFormat: "xml", outputFormat: "xml", minify: true },
+  );
+  assertEquals(xmlSpace.valid, true);
+  assertEquals(xmlSpace.output, '<p xml:space="preserve"><span>A</span> <span>B</span></p>');
+
+  const csvToXml = formatAndConvertStructuredData("123,name\n1,Ada\n2,Bob", {
+    inputFormat: "csv",
+    outputFormat: "xml",
+    minify: true,
+  });
+  assertEquals(csvToXml.valid, true);
+  assert(csvToXml.output.startsWith("<data><item><_123>1</_123>"));
+
+  // 5. Large diff with 1-line prefix shift preserves remaining unchanged lines, and lone \r aligns
+  const baseLines = Array.from({ length: 1600 }, (_, i) => `line_${i}`);
+  const largeShift = await diffStructuredText(baseLines.join("\n"), ["header", ...baseLines].join("\n"));
+  assertEquals(largeShift.unchanged, 1600);
+  assertEquals(largeShift.added, 1);
+  assertEquals(largeShift.removed, 0);
+
+  const crDiff = await diffStructuredText("a\rb\rc", "a\nx\nc");
+  assertEquals(crDiff.unchanged, 2);
+  assertEquals(crDiff.removed, 1);
+  assertEquals(crDiff.added, 1);
 });

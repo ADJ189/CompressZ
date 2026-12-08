@@ -1,4 +1,4 @@
-import { assert, assertEquals } from "./assert.ts";
+import { assert, assertEquals, assertThrows } from "./assert.ts";
 import {
   PDF_PAGE_SIZES,
   audioOptions,
@@ -358,6 +358,37 @@ Deno.test("options: types map jxl, qoi, tiff, bmp, and ico formats cleanly", () 
 
   assertEquals(detectFileType(new File([new Uint8Array([1])], "pic.jxl")), "image");
   assertEquals(detectFileType(new File([new Uint8Array([1])], "pic.qoi")), "image");
+});
+
+Deno.test("options: videoOptions rejects trimEndSec collapsing onto trimStartSec and imageOptions honors settings defaults", () => {
+  assertThrows(
+    () =>
+      videoOptions({
+        mode: "crf",
+        crfQuality: 75,
+        bitrate: 2000,
+        targetSizeMB: 10,
+        codec: "h264",
+        preset: "fast",
+        trimStartSec: 1.0,
+        trimEndSec: 1.04,
+      }),
+    "Invalid trim interval",
+  );
+
+  const fromDefaults = imageOptions(
+    { quality: 82, format: "image/png", imageEncoder: "auto", resampleKernel: "auto" },
+    { defaultEncoder: "rust-wasm", defaultKernel: "catmullrom" },
+  );
+  assertEquals(fromDefaults.imageEncoder, "oxipng");
+  assertEquals(fromDefaults.resampleKernel, "catmull-rom");
+
+  const withOverride = imageOptions(
+    { quality: 82, format: "image/png", imageEncoder: "imagequant", resampleKernel: "mitchell" },
+    { defaultEncoder: "rust-wasm", defaultKernel: "catmullrom" },
+  );
+  assertEquals(withOverride.imageEncoder, "imagequant");
+  assertEquals(withOverride.resampleKernel, "mitchell");
 });
 
 

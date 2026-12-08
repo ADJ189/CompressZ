@@ -1,4 +1,4 @@
-import { assert, assertEquals } from "./assert.ts";
+import { assert, assertEquals, installMemoryStorage } from "./assert.ts";
 import {
   analyzeBatchForWorkflow,
   buildImageOptimalPlan,
@@ -6,30 +6,6 @@ import {
   getWorkflowInsights,
   recordWorkflowUse,
 } from "../src/lib/aiOrganizer.ts";
-
-function installMemoryStorage(): void {
-  const map = new Map<string, string>();
-  (globalThis as unknown as { localStorage: Storage }).localStorage = {
-    get length() {
-      return map.size;
-    },
-    clear() {
-      map.clear();
-    },
-    getItem(k: string) {
-      return map.get(k) ?? null;
-    },
-    key(i: number) {
-      return Array.from(map.keys())[i] ?? null;
-    },
-    removeItem(k: string) {
-      map.delete(k);
-    },
-    setItem(k: string, v: string) {
-      map.set(k, v);
-    },
-  };
-}
 
 Deno.test("aiOrganizer: records anonymized tool frequencies and transitions", () => {
   installMemoryStorage();

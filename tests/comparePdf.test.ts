@@ -12,3 +12,11 @@ Deno.test("comparePdf: diffPdfTextStrings detects unchanged, removed, and added 
   assert(diff.some((l) => l.kind === "add" && l.text.includes("Section B: Added")));
   assertEquals(diff.filter((l) => l.kind === "eq").length, 2);
 });
+
+Deno.test("comparePdf: diffPdfTextStrings preserves common lines across large shifted inputs", async () => {
+  const lines = Array.from({ length: 1600 }, (_, i) => `Row ${i}`);
+  const diff = await diffPdfTextStrings(lines.join("\n"), ["Header", ...lines].join("\n"));
+  assertEquals(diff.filter((l) => l.kind === "eq").length, 1600);
+  assertEquals(diff.filter((l) => l.kind === "add").length, 1);
+  assertEquals(diff.filter((l) => l.kind === "del").length, 0);
+});
