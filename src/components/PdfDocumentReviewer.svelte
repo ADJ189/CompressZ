@@ -27,6 +27,7 @@
     format: PageNumberFormat;
     customPattern?: string;
     startNumber: number;
+    targetPages?: number[];
     batesPrefix?: string;
     batesDigits: number;
     batesSuffix?: string;
@@ -45,7 +46,8 @@
       | "forms"
       | "security"
       | "metadata"
-      | "repair";
+      | "repair"
+      | "review";
     thumbnails: Record<number, string>;
     splitCutAfterPages?: Set<number>; // 1-based page numbers after which a split cut exists
     splitPartLabels?: (string | null)[];
@@ -84,12 +86,27 @@
   let baseViewport = $state<PdfViewportLike | null>(null);
   let isRendering = $state(false);
   let lastKey = "";
+  let lastRenderBytes: Uint8Array | null = null;
+  let renderedBytes = $state<Uint8Array | null>(null);
+  let renderedPage = $state<number>(-1);
   let renderGen = 0;
   let activeRenderTask: { cancel?: () => void } | null = null;
+  let prevSelectionPage = -1;
+  let prevSelectionBytes: Uint8Array | null = null;
 
   // Interactive redaction drag state
   let drawBox = $state<{ x: number; y: number; w: number; h: number } | null>(null);
   let dragOrigin = { x: 0, y: 0 };
+  let dragPage = -1;
+  let dragBytes: Uint8Array | null = null;
+
+  let canDrawRedact = $derived(
+    mode === "redact" &&
+      !isRendering &&
+      renderedBytes === pdfBytes &&
+      renderedPage === activePage &&
+      baseViewport !== null,
+  );
 
   let splitPartByPage = $derived.by(() => {
     if (splitPartLabels && splitPartLabels.length === totalPages) {
@@ -110,11 +127,16 @@
 
   let samplePageLabel = $derived.by(() => {
     if (!pageNumbers) return "";
-    const n = pageNumbers.startNumber + activePage;
-    const total = pageNumbers.startNumber + Math.max(0, totalPages - 1);
+    let planOffset = activePage;
+    if (pageNumbers.targetPages) {
+      const idxInPlan = pageNumbers.targetPages.indexOf(activePage);
+      if (idxInPlan === -1) return "";
+      planOffset = idxInPlan;
+    }
+    const n = pageNumbers.startNumber + planOffset;
     return formatPageNumber(
       n,
-      total,
+      totalPages,
       pageNumbers.format,
       pageNumbers.customPattern,
       pageNumbers.batesPrefix ?? "",
@@ -126,8 +148,9 @@
   async function renderPreview() {
     if (!pdfBytes || !canvasEl || totalPages === 0) return;
     const key = `${pdfBytes.byteLength}-${activePage}-${zoom}`;
-    if (key === lastKey) return;
+    if (key === lastKey && pdfBytes === lastRenderBytes) return;
     lastKey = key;
+    lastRenderBytes = pdfBytes;
 
     try {
       activeRenderTask?.cancel?.();
@@ -137,6 +160,9 @@
     const myGen = ++renderGen;
     const targetPage = activePage;
     const targetBytes = pdfBytes;
+    renderedBytes = null;
+    renderedPage = -1;
+    baseViewport = null;
     isRendering = true;
     let doc: Awaited<ReturnType<typeof openPdfDocument>> | null = null;
     try {
@@ -145,8 +171,6 @@
       const page = await doc.getPage(Math.min(doc.numPages, targetPage + 1));
       if (myGen !== renderGen || targetPage !== activePage || targetBytes !== pdfBytes) return;
       const baseVp = page.getViewport({ scale: 1 }) as unknown as PdfViewportLike;
-      baseViewport = baseVp;
-      pageSizePt = { width: Math.round(baseVp.width), height: Math.round(baseVp.height) };
       const vp = page.getViewport({ scale: 1.25 * zoom });
       if (!canvasEl) return;
       canvasEl.width = Math.max(1, Math.round(vp.width));
@@ -158,9 +182,15 @@
       const task = page.render({ canvasContext: ctx, viewport: vp });
       activeRenderTask = task as { cancel?: () => void };
       await task.promise;
+      if (myGen !== renderGen || targetPage !== activePage || targetBytes !== pdfBytes) return;
+      baseViewport = baseVp;
+      pageSizePt = { width: Math.round(baseVp.width), height: Math.round(baseVp.height) };
+      renderedBytes = targetBytes;
+      renderedPage = targetPage;
     } catch (err) {
       if (myGen === renderGen) {
         lastKey = "";
+        lastRenderBytes = null;
         console.warn("[PdfDocumentReviewer] render failed:", err);
       }
     } finally {
@@ -178,22 +208,38 @@
     void zoom;
     void totalPages;
     if (activePage >= totalPages && totalPages > 0) activePage = 0;
+    if (activePage !== prevSelectionPage || pdfBytes !== prevSelectionBytes) {
+      prevSelectionPage = activePage;
+      prevSelectionBytes = pdfBytes;
+      drawBox = null;
+      renderedBytes = null;
+      renderedPage = -1;
+      baseViewport = null;
+    }
     void renderPreview();
   });
 
   function startRedactDraw(e: PointerEvent) {
-    if (mode !== "redact" || !stageWrapEl) return;
+    if (!canDrawRedact || !stageWrapEl) return;
     const rect = stageWrapEl.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
     const x = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
     const y = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+    dragPage = activePage;
+    dragBytes = pdfBytes;
     dragOrigin = { x, y };
     drawBox = { x, y, w: 0, h: 0 };
     (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
   }
 
   function moveRedactDraw(e: PointerEvent) {
-    if (!drawBox || !stageWrapEl) return;
+    if (!drawBox) return;
+    if (!canDrawRedact || !stageWrapEl || dragPage !== activePage || dragBytes !== pdfBytes) {
+      drawBox = null;
+      return;
+    }
     const rect = stageWrapEl.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
     const cx = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
     const cy = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
     drawBox = {
@@ -208,6 +254,7 @@
     if (!drawBox) return;
     const box = drawBox;
     drawBox = null;
+    if (!canDrawRedact || dragPage !== activePage || dragBytes !== pdfBytes) return;
     if (box.w < 0.015 || box.h < 0.012) return;
     let pdfX: number;
     let pdfY: number;
@@ -228,7 +275,7 @@
       pdfY = Math.max(0, Math.round((1 - box.y - box.h) * pageSizePt.height));
     }
     onAddRedaction?.({
-      pageIndex: activePage,
+      pageIndex: dragPage,
       x: pdfX,
       y: pdfY,
       width: pdfW,
@@ -365,6 +412,7 @@
         onpointerdown={startRedactDraw}
         onpointermove={moveRedactDraw}
         onpointerup={finishRedactDraw}
+        onpointercancel={() => (drawBox = null)}
       >
         <canvas bind:this={canvasEl} class="cz-rev-canvas"></canvas>
         {#if isRendering}
@@ -393,7 +441,7 @@
           {/if}
         {/if}
 
-        {#if mode === "page-numbers" && pageNumbers}
+        {#if mode === "page-numbers" && pageNumbers && samplePageLabel}
           <div class="cz-pn-preview pos-{pageNumbers.position}">
             {samplePageLabel}
           </div>
