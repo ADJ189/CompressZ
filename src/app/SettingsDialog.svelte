@@ -3,6 +3,7 @@
 
   import {
     getSettings,
+    mergeSettings,
     updateSettings,
     resetSettings,
     defaultSettings,
@@ -245,9 +246,12 @@
     if (!file) return;
     try {
       const text = await file.text();
-      const parsed = JSON.parse(text) as Partial<Settings>;
-      if (!parsed || typeof parsed !== "object") throw new Error("Invalid JSON");
-      saveChanges(parsed);
+      const parsed = JSON.parse(text) as unknown;
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw new Error("Invalid JSON");
+      }
+      const normalized = mergeSettings(getSettings(), parsed);
+      saveChanges(normalized);
       toast("Imported settings JSON", "success");
     } catch {
       toast("Could not parse settings JSON file", "error");
@@ -788,22 +792,6 @@
                   Single-thread
                 </button>
               </div>
-            </div>
-
-            <div class="cz-settings-row">
-              <div>
-                <div class="cz-settings-label">Eager Blob Cleanup</div>
-                <div class="cz-settings-desc">Release intermediate object URLs immediately after export</div>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                class="cz-btn cz-btn-sm cz-btn-pill {settings.resourceLimits.eagerCacheCleanup ? 'cz-btn-primary' : 'cz-btn-secondary'}"
-                aria-checked={settings.resourceLimits.eagerCacheCleanup ? "true" : "false"}
-                onclick={() => saveChanges({ resourceLimits: { ...settings.resourceLimits, eagerCacheCleanup: !settings.resourceLimits.eagerCacheCleanup } })}
-              >
-                {settings.resourceLimits.eagerCacheCleanup ? "Enabled" : "Standard"}
-              </button>
             </div>
           </div>
 
