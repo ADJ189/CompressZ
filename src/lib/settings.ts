@@ -487,7 +487,7 @@ function asDiscreteNumber<T extends number>(
     return value as T;
   }
   if (typeof value === 'string' && /^\d+$/.test(value.trim())) {
-    const num = parseInt(value.trim(), 10);
+    const num = Number.parseInt(value.trim(), 10);
     if ((allowed as readonly number[]).includes(num)) {
       return num as T;
     }
