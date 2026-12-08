@@ -1,6 +1,6 @@
 # Privacy Policy
 
-_Last updated: October 2026_
+_Last updated: December 2026_
 
 This is the same privacy policy shown at [/privacy](https://compressz.pages.dev/privacy)
 inside the app. It's mirrored here so it's readable directly from the
