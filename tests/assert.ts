@@ -80,3 +80,27 @@ export async function assertRejects(
     throw new Error("Expected promise to reject, but it resolved.");
   }
 }
+
+export function installMemoryStorage(): void {
+  const map = new Map<string, string>();
+  (globalThis as unknown as { localStorage: Storage }).localStorage = {
+    get length() {
+      return map.size;
+    },
+    clear() {
+      map.clear();
+    },
+    getItem(k: string) {
+      return map.get(k) ?? null;
+    },
+    key(i: number) {
+      return Array.from(map.keys())[i] ?? null;
+    },
+    removeItem(k: string) {
+      map.delete(k);
+    },
+    setItem(k: string, v: string) {
+      map.set(k, v);
+    },
+  };
+}

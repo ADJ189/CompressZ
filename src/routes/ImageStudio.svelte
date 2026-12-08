@@ -1,9 +1,12 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
   import HubHeader from "../components/HubHeader.svelte";
+  import FileDropzone from "../components/FileDropzone.svelte";
+  import BrowserCapabilityNotice from "../components/BrowserCapabilityNotice.svelte";
   import { decodeImageBitmap } from "../lib/imageDecode";
   import { makeCanvas, get2D } from "../lib/gpu";
   import { encodeCanvasBlob } from "../lib/canvasEncode";
+  import { detectContentBoundsWasm, sauvolaBinarizeWasm } from "../lib/wasm/imagingWasm";
   import {
     FILTER_CATALOG,
     parseCubeLut,
@@ -27,7 +30,7 @@
   import { toast } from "../toast";
   import { navigate } from "../router";
 
-  type StudioTab = "filters" | "shader" | "dither" | "transform" | "draw" | "stego";
+  type StudioTab = "crop" | "filters" | "shader" | "dither" | "transform" | "draw" | "stego";
 
   const HUB_TOOLS = [
     { id: "studio/image", name: "Image Studio Pro", icon: "studio", desc: "Filters, LUTs, Shaders & Stego" },
@@ -46,6 +49,7 @@
   let previewUrl = $state<string | null>(null);
   let usedWebGL2 = $state(false);
   let busy = $state(false);
+  let imageGen = 0;
 
   // Filters, Curves & LUT
   let activeFilters = $state<FilterStep[]>([]);
@@ -65,6 +69,14 @@
   let ditherGray = $state(true);
   let asciiOutput = $state("");
   let asciiCols = $state(72);
+
+  // Interactive Crop & Aspect Ratio
+  type AspectPreset = "free" | "1:1" | "4:3" | "16:9" | "9:16" | "4:5";
+  let cropAspect = $state<AspectPreset>("free");
+  let cropX = $state(5);
+  let cropY = $state(5);
+  let cropW = $state(90);
+  let cropH = $state(90);
 
   // Transform / Mask / Split
   let rotateSteps = $state<0 | 1 | 2 | 3>(0);
@@ -112,12 +124,17 @@
     }
   }
 
-  async function loadSourceFile(files: FileList | null) {
+  async function loadSourceFile(files: FileList | File[] | null) {
     const file = files?.[0];
     if (!file) return;
+    const myGen = ++imageGen;
     busy = true;
     try {
       const bmp = await decodeImageBitmap(file);
+      if (myGen !== imageGen) {
+        bmp.close();
+        return;
+      }
       const maxDim = 1400;
       const scale = Math.min(1, maxDim / Math.max(bmp.width, bmp.height, 1));
       const w = Math.max(1, Math.round(bmp.width * scale));
@@ -127,11 +144,17 @@
         const ctx = get2D(c, "images");
         ctx.drawImage(bmp, 0, 0, w, h);
         const px = ctx.getImageData(0, 0, w, h).data;
+        if (myGen !== imageGen) return;
         srcFile = file;
         srcWidth = w;
         srcHeight = h;
         baseRgba = new Uint8ClampedArray(px);
         workingRgba = new Uint8ClampedArray(px);
+        cropAspect = "free";
+        cropX = 5;
+        cropY = 5;
+        cropW = 90;
+        cropH = 90;
         activeFilters = [];
         asciiOutput = "";
         stegoDecoded = "";
@@ -142,9 +165,122 @@
         bmp.close();
       }
     } catch (err) {
-      toast(err instanceof Error ? err.message : "Failed to load image", "error");
+      if (myGen === imageGen) {
+        toast(err instanceof Error ? err.message : "Failed to load image", "error");
+      }
     } finally {
-      busy = false;
+      if (myGen === imageGen) {
+        busy = false;
+      }
+    }
+  }
+
+  function applyAspectPreset(preset: AspectPreset) {
+    cropAspect = preset;
+    if (preset === "free" || !srcWidth || !srcHeight) return;
+    const ratioMap: Record<Exclude<AspectPreset, "free">, number> = {
+      "1:1": 1,
+      "4:3": 4 / 3,
+      "16:9": 16 / 9,
+      "9:16": 9 / 16,
+      "4:5": 4 / 5,
+    };
+    const targetRatio = ratioMap[preset];
+    let wPx = Math.min(srcWidth, Math.max(1, srcWidth * (cropW / 100)));
+    let hPx = wPx / targetRatio;
+    if (hPx > srcHeight) {
+      hPx = srcHeight * 0.9;
+      wPx = hPx * targetRatio;
+    }
+    if (wPx > srcWidth) {
+      wPx = srcWidth * 0.9;
+      hPx = wPx / targetRatio;
+    }
+    const nextW = Math.min(100, (wPx / srcWidth) * 100);
+    const nextH = Math.min(100, (hPx / srcHeight) * 100);
+    cropW = nextW;
+    cropH = nextH;
+    cropX = Math.max(0, (100 - nextW) / 2);
+    cropY = Math.max(0, (100 - nextH) / 2);
+  }
+
+  async function autoTrimWhitespace() {
+    const target = workingRgba ?? baseRgba;
+    if (!target || !srcWidth || !srcHeight) return;
+    const myGen = imageGen;
+    busy = true;
+    try {
+      const bounds = await detectContentBoundsWasm(target, srcWidth, srcHeight, 16);
+      if (myGen !== imageGen) return;
+      if (!bounds || bounds.width <= 0 || bounds.height <= 0) {
+        toast("No solid margin whitespace detected to trim", "info");
+        return;
+      }
+      cropAspect = "free";
+      const xPct = Math.max(0, Math.floor((bounds.x / srcWidth) * 100));
+      const yPct = Math.max(0, Math.floor((bounds.y / srcHeight) * 100));
+      const rightPct = Math.min(100, Math.ceil(((bounds.x + bounds.width) / srcWidth) * 100));
+      const bottomPct = Math.min(100, Math.ceil(((bounds.y + bounds.height) / srcHeight) * 100));
+      cropX = xPct;
+      cropY = yPct;
+      cropW = Math.max(1, rightPct - xPct);
+      cropH = Math.max(1, bottomPct - yPct);
+      toast(`Auto-detected content region (${bounds.width}×${bounds.height} px)`, "success");
+    } finally {
+      if (myGen === imageGen) busy = false;
+    }
+  }
+
+  async function applyInteractiveCrop() {
+    const source = workingRgba ?? baseRgba;
+    if (!source || !srcWidth || !srcHeight) return;
+    const x = Math.max(0, Math.min(srcWidth - 1, Math.round((cropX / 100) * srcWidth)));
+    const y = Math.max(0, Math.min(srcHeight - 1, Math.round((cropY / 100) * srcHeight)));
+    const right = Math.max(
+      x + 1,
+      Math.min(srcWidth, Math.round(((cropX + cropW) / 100) * srcWidth)),
+    );
+    const bottom = Math.max(
+      y + 1,
+      Math.min(srcHeight, Math.round(((cropY + cropH) / 100) * srcHeight)),
+    );
+    const cw = right - x;
+    const ch = bottom - y;
+    const cropped = cropRgba(source, srcWidth, x, y, cw, ch);
+    srcWidth = cw;
+    srcHeight = ch;
+    baseRgba = new Uint8ClampedArray(cropped);
+    workingRgba = new Uint8ClampedArray(cropped);
+    // Displayed effects (filters, LUT, tone curve, Sauvola, dither, warp, mask, watermark, shader)
+    // are now baked into the cropped pixels; reset the live effect stack so rerenders don't reapply them.
+    activeFilters = [];
+    lutInfo = null;
+    curveMidLift = 0.5;
+    cropX = 0;
+    cropY = 0;
+    cropW = 100;
+    cropH = 100;
+    await renderBufferToPreview(workingRgba, srcWidth, srcHeight);
+    toast(`Cropped image to ${cw}×${ch}`, "success");
+  }
+
+  async function runSauvolaCleanFilter() {
+    const target = workingRgba ?? baseRgba;
+    if (!target || !srcWidth || !srcHeight) return;
+    const myGen = imageGen;
+    busy = true;
+    try {
+      const bin = await sauvolaBinarizeWasm(target, srcWidth, srcHeight, 12, 0.22);
+      if (myGen !== imageGen) return;
+      if (bin) {
+        workingRgba = new Uint8ClampedArray(bin);
+        await renderBufferToPreview(workingRgba, srcWidth, srcHeight);
+        toast("Applied Rust Sauvola adaptive scan cleanup", "success");
+      }
+    } finally {
+      if (myGen === imageGen) {
+        busy = false;
+      }
     }
   }
 
@@ -393,15 +529,29 @@
     onSelectTool={(id) => navigate(id)}
   />
 
+  <BrowserCapabilityNotice tool="studio" />
+
   <div class="cz-card cz-studio-bar">
-    <label class="cz-btn cz-btn-primary">
-      <span>{srcFile ? `Loaded: ${srcFile.name} (${srcWidth}x${srcHeight})` : "Open Image (PNG, JPEG, WebP, JXL, HEIC)"}</span>
-      <input type="file" accept="image/*,.jxl,.qoi,.tif,.tiff,.bmp,.heic" hidden onchange={(e) => loadSourceFile((e.target as HTMLInputElement).files)} />
-    </label>
+    <div style="flex: 1 1 320px;">
+      <FileDropzone
+        accept="image/*,.jxl,.qoi,.tif,.tiff,.bmp,.heic"
+        icon="🖼️"
+        title="Open Image in Studio Pro"
+        subtitle="PNG, JPEG, WebP, JXL, QOI, TIFF, BMP, HEIC · Paste from clipboard"
+        multiple={false}
+        hasFiles={Boolean(srcFile)}
+        compactLabel={srcFile ? `Loaded: ${srcFile.name} (${srcWidth}×${srcHeight}) · Change` : "Open another image"}
+        onFiles={(files) => loadSourceFile(files)}
+      />
+    </div>
     <div class="cz-studio-actions">
+      <span class="cz-opt-label">
+        {srcFile ? `${srcFile.name} · ${srcWidth}×${srcHeight} px` : "No canvas loaded yet"}
+      </span>
       {#if usedWebGL2}
         <span class="cz-badge">WebGL2 GPU Active</span>
       {/if}
+      <button type="button" class="cz-btn" disabled={!baseRgba || busy} onclick={runSauvolaCleanFilter}>Sauvola Scan Binarize</button>
       <button type="button" class="cz-btn" disabled={!baseRgba} onclick={resetAll}>Reset</button>
       <button type="button" class="cz-btn cz-btn-primary" disabled={!workingRgba || busy} onclick={downloadPng}>Export PNG</button>
     </div>
@@ -409,6 +559,7 @@
 
   <div class="cz-tabs" role="tablist">
     <button type="button" class="cz-tab" class:active={activeTab === "filters"} onclick={() => (activeTab = "filters")}>Filters, Curves &amp; LUT</button>
+    <button type="button" class="cz-tab" class:active={activeTab === "crop"} onclick={() => (activeTab = "crop")}>Crop &amp; Aspect</button>
     <button type="button" class="cz-tab" class:active={activeTab === "shader"} onclick={() => (activeTab = "shader")}>GLSL Shader Studio</button>
     <button type="button" class="cz-tab" class:active={activeTab === "dither"} onclick={() => (activeTab = "dither")}>Dither &amp; ASCII</button>
     <button type="button" class="cz-tab" class:active={activeTab === "transform"} onclick={() => (activeTab = "transform")}>Warp, Masks &amp; Split</button>
@@ -418,7 +569,33 @@
 
   <div class="cz-studio-grid">
     <div class="cz-card cz-studio-controls">
-      {#if activeTab === "filters"}
+      {#if activeTab === "crop"}
+        <div class="cz-field">
+          <span>Aspect Ratio Preset</span>
+          <div class="cz-row-btns">
+            {#each ["free", "1:1", "4:3", "16:9", "9:16", "4:5"] as preset}
+              <button
+                type="button"
+                class="cz-btn cz-btn-sm {cropAspect === preset ? 'cz-btn-primary' : ''}"
+                disabled={!workingRgba}
+                onclick={() => applyAspectPreset(preset as AspectPreset)}
+              >
+                {preset === "free" ? "Free" : preset}
+              </button>
+            {/each}
+          </div>
+        </div>
+        <div class="cz-corner-grid">
+          <label>X ({cropX}%) <input type="number" min="0" max="95" bind:value={cropX} /></label>
+          <label>Y ({cropY}%) <input type="number" min="0" max="95" bind:value={cropY} /></label>
+          <label>Width ({cropW}%) <input type="number" min="5" max="100" bind:value={cropW} /></label>
+          <label>Height ({cropH}%) <input type="number" min="5" max="100" bind:value={cropH} /></label>
+        </div>
+        <div class="cz-row-btns">
+          <button type="button" class="cz-btn" disabled={!workingRgba || busy} onclick={autoTrimWhitespace}>Auto-Trim Whitespace (Rust)</button>
+          <button type="button" class="cz-btn cz-btn-primary" disabled={!workingRgba || busy} onclick={applyInteractiveCrop}>Apply Crop</button>
+        </div>
+      {:else if activeTab === "filters"}
         <label class="cz-field">
           <span>Add Filter Effect ({FILTER_CATALOG.length} available)</span>
           <select onchange={(e) => {
@@ -586,7 +763,16 @@
 
     <div class="cz-card cz-studio-preview">
       {#if previewUrl}
-        <img src={previewUrl} alt="Studio canvas preview" />
+        <div class="cz-studio-canvas-wrap">
+          <img src={previewUrl} alt="Studio canvas preview" />
+          {#if activeTab === "crop"}
+            <div
+              class="cz-studio-crop-box"
+              style={`left:${cropX}%;top:${cropY}%;width:${cropW}%;height:${cropH}%;`}
+              aria-hidden="true"
+            ></div>
+          {/if}
+        </div>
       {:else}
         <div class="cz-empty-stage">Upload or drop an image above to open it in the non-destructive studio canvas.</div>
       {/if}
@@ -626,9 +812,10 @@
     font-size: 0.84rem;
   }
   .cz-tab.active {
-    background: var(--accent);
-    color: #fff;
-    border-color: var(--accent);
+    background: var(--highlight-bg, var(--accent-soft));
+    color: var(--highlight-fg, var(--accent-ink));
+    border-color: var(--highlight-border, var(--accent));
+    font-weight: 700;
   }
   .cz-studio-grid {
     display: grid;
@@ -636,9 +823,9 @@
     gap: 1rem;
     align-items: start;
   }
-  @media (max-width: 860px) {
+  @media (max-width: 900px) {
     .cz-studio-grid {
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
     }
   }
   .cz-studio-controls {
@@ -646,6 +833,8 @@
     display: flex;
     flex-direction: column;
     gap: 0.8rem;
+    min-width: 0;
+    max-width: 100%;
   }
   .cz-field {
     display: flex;
@@ -679,6 +868,20 @@
     max-width: 100%;
     max-height: 62dvh;
     object-fit: contain;
+    display: block;
+  }
+  .cz-studio-canvas-wrap {
+    position: relative;
+    display: inline-block;
+    max-width: 100%;
+    overflow: hidden;
+  }
+  .cz-studio-crop-box {
+    position: absolute;
+    border: 2px dashed var(--accent-solid, #10b981);
+    box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.35);
+    pointer-events: none;
+    overflow: hidden;
   }
   .cz-empty-stage {
     color: var(--text-2);

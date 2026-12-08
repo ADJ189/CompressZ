@@ -1,4 +1,4 @@
-import { assert, assertEquals } from "./assert.ts";
+import { assert, assertEquals, assertThrows } from "./assert.ts";
 import {
   PDF_PAGE_SIZES,
   audioOptions,
@@ -138,6 +138,47 @@ Deno.test("options: 10-bit is only offered to h265/av1", () => {
     preset: "auto",
   });
   assertEquals(autoPreset.videoPreset, undefined);
+
+  const trimmedMuted = videoOptions({
+    mode: "crf",
+    crfQuality: 80,
+    bitrate: 0,
+    targetSizeMB: 0,
+    codec: "h264",
+    preset: "fast",
+    muteAudio: true,
+    trimStartSec: 1.5,
+    trimEndSec: 12.25,
+  });
+  assertEquals(trimmedMuted.muteAudio, true);
+  assertEquals(trimmedMuted.trimStartSec, 1.5);
+  assertEquals(trimmedMuted.trimEndSec, 12.3);
+
+  const shortTrim = videoOptions({
+    mode: "crf",
+    crfQuality: 80,
+    bitrate: 0,
+    targetSizeMB: 0,
+    codec: "h264",
+    preset: "fast",
+    trimStartSec: 1.0,
+    trimEndSec: 1.2,
+  });
+  assertEquals(shortTrim.trimStartSec, 1.0);
+  assertEquals(shortTrim.trimEndSec, 1.2);
+
+  assertThrows(() =>
+    videoOptions({
+      mode: "crf",
+      crfQuality: 80,
+      bitrate: 0,
+      targetSizeMB: 0,
+      codec: "h264",
+      preset: "fast",
+      trimStartSec: 1.06,
+      trimEndSec: 1.09,
+    }),
+  );
 });
 
 Deno.test("options: PDF level and metadata intent", () => {
@@ -343,6 +384,37 @@ Deno.test("options: types map jxl, qoi, tiff, bmp, and ico formats cleanly", () 
 
   assertEquals(detectFileType(new File([new Uint8Array([1])], "pic.jxl")), "image");
   assertEquals(detectFileType(new File([new Uint8Array([1])], "pic.qoi")), "image");
+});
+
+Deno.test("options: videoOptions rejects trimEndSec collapsing onto trimStartSec and imageOptions honors settings defaults", () => {
+  assertThrows(
+    () =>
+      videoOptions({
+        mode: "crf",
+        crfQuality: 75,
+        bitrate: 2000,
+        targetSizeMB: 10,
+        codec: "h264",
+        preset: "fast",
+        trimStartSec: 1.0,
+        trimEndSec: 1.04,
+      }),
+    "Invalid trim interval",
+  );
+
+  const fromDefaults = imageOptions(
+    { quality: 82, format: "image/png", imageEncoder: "auto", resampleKernel: "auto" },
+    { defaultEncoder: "rust-wasm", defaultKernel: "catmullrom" },
+  );
+  assertEquals(fromDefaults.imageEncoder, "oxipng");
+  assertEquals(fromDefaults.resampleKernel, "catmull-rom");
+
+  const withOverride = imageOptions(
+    { quality: 82, format: "image/png", imageEncoder: "imagequant", resampleKernel: "mitchell" },
+    { defaultEncoder: "rust-wasm", defaultKernel: "catmullrom" },
+  );
+  assertEquals(withOverride.imageEncoder, "imagequant");
+  assertEquals(withOverride.resampleKernel, "mitchell");
 });
 
 

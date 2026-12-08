@@ -342,3 +342,10 @@ Deno.test("compressVideo: videoViaMediaRecorder rejects when MediaRecorder error
     env.restore();
   }
 });
+
+Deno.test("videoMeta: planVideoSize constrains portrait video height when maxHeight is supplied", () => {
+  const planned = planVideoSize(1080, 1920, undefined, 720);
+  assertEquals(planned.width, 404);
+  assertEquals(planned.height, 720);
+  assertEquals(planned.resized, true);
+});

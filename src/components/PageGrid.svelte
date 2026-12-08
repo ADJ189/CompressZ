@@ -369,8 +369,8 @@
     position: absolute;
     top: 6px;
     right: 6px;
-    background: var(--accent);
-    color: white;
+    background: var(--accent-solid, var(--accent));
+    color: var(--accent-solid-fg, var(--accent-fg, #ffffff));
     font-size: 0.68rem;
     font-weight: 700;
     padding: 0.1rem 0.35rem;

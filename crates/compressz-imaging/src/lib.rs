@@ -12,8 +12,14 @@ compressz_ffi::export_cz_allocator!();
 mod tests {
     use crate::compare::{compare_metrics_slice, render_pixel_diff_slice};
     use crate::dither::{dither_floyd_steinberg_slice, dither_rgba_slice, DitherAlgo};
-    use crate::filters::{apply_cube_lut_slice, blur_rgba_slice, kuwahara_rgba_slice};
-    use crate::geometry_vision::{detect_doc_quad_slice, inpaint_harmonic_slice};
+    use crate::filters::{
+        analyze_content_complexity_slice, apply_cube_lut_slice, blur_rgba_slice,
+        kuwahara_rgba_slice,
+    };
+    use crate::geometry_vision::{
+        detect_content_bounds_slice, detect_doc_quad_slice, inpaint_harmonic_slice,
+        sauvola_binarize_slice,
+    };
     use crate::qoi_stego_proc::{
         dhash64_slice, histogram_rgba_slice, qoi_decode_slice, qoi_encode_slice,
         render_procedural_slice, stego_embed_slice, stego_extract_slice,
@@ -149,5 +155,47 @@ mod tests {
         let traced = trace_rgba_to_svg_rust(&src, 16, 16, 4, 32, 0.75, 1, None);
         assert!(traced.path_count >= 1);
         assert!(traced.svg.contains("<svg"));
+
+        // Content bounds + Sauvola + Complexity analyzer
+        let mut sheet = vec![255_u8; 20 * 20 * 4];
+        for y in 4..=12 {
+            for x in 5..=14 {
+                let i = (y * 20 + x) * 4;
+                sheet[i] = 20;
+                sheet[i + 1] = 30;
+                sheet[i + 2] = 40;
+            }
+        }
+        assert_eq!(
+            detect_content_bounds_slice(&sheet, 20, 20, 12),
+            Some([5, 4, 10, 9])
+        );
+        let complexity = analyze_content_complexity_slice(&sheet, 20, 20);
+        assert!(complexity[3] > 0.5);
+        let mut doc = vec![255_u8; 20 * 20 * 4];
+        for y in 8..=9 {
+            for x in 3..=16 {
+                let i = (y * 20 + x) * 4;
+                doc[i] = 20;
+                doc[i + 1] = 25;
+                doc[i + 2] = 30;
+            }
+        }
+        sauvola_binarize_slice(&mut doc, 20, 20, 4, 200);
+        assert_eq!(doc[(8 * 20 + 9) * 4], 0);
+        assert_eq!(doc[0], 255);
+
+        let mut black_block = vec![255_u8; 24 * 24 * 4];
+        for y in 4..20 {
+            for x in 4..20 {
+                let i = (y * 24 + x) * 4;
+                black_block[i] = 0;
+                black_block[i + 1] = 0;
+                black_block[i + 2] = 0;
+            }
+        }
+        sauvola_binarize_slice(&mut black_block, 24, 24, 3, 200);
+        assert_eq!(black_block[(12 * 24 + 12) * 4], 0);
+        assert_eq!(black_block[0], 255);
     }
 }

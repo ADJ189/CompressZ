@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { navigate } from "../router";
   import { mountWorkbench, matchesWorkbenchTool } from "../lib/workbench";
+  import { getWorkflowInsights, onWorkflowMemoryChange, type WorkflowInsight } from "../lib/aiOrganizer";
   import MacIcon from "../components/MacIcon.svelte";
   import UniversalUpload from "../components/UniversalUpload.svelte";
 
@@ -37,10 +38,18 @@
     catTabEls[nextIdx]?.focus();
   }
 
+  let insights = $state<WorkflowInsight>(getWorkflowInsights());
+
   onMount(() => {
-    if (rootEl) {
-      return mountWorkbench(rootEl);
-    }
+    insights = getWorkflowInsights();
+    const unsubWorkflow = onWorkflowMemoryChange(() => {
+      insights = getWorkflowInsights();
+    });
+    const unmountWorkbench = rootEl ? mountWorkbench(rootEl) : undefined;
+    return () => {
+      unsubWorkflow();
+      unmountWorkbench?.();
+    };
   });
 
   function handleNav(route: string, e: MouseEvent) {
@@ -456,6 +465,41 @@
 
   <div id="wb-pinned" class="cz-wb-pinned" style="display: flex; gap: 0.5rem; flex-wrap: wrap;"></div>
 
+  {#if insights.frequentTools.length > 0 || insights.nextToolSuggestions.length > 0}
+    <div class="cz-ai-habits-bar" role="region" aria-label="Frequent and recommended workflows">
+      {#if insights.frequentTools.length > 0}
+        <div class="cz-ai-habits-group">
+          <span class="cz-ai-habits-label">Frequent:</span>
+          {#each insights.frequentTools.slice(0, 4) as item}
+            <button
+              type="button"
+              class="cz-habit-chip"
+              onclick={() => navigate(item.route.replace(/^\//, ""))}
+            >
+              <span>{item.route.replace(/^\//, "")}</span>
+              <span class="cz-habit-count">×{item.count}</span>
+            </button>
+          {/each}
+        </div>
+      {/if}
+      {#if insights.nextToolSuggestions.length > 0}
+        <div class="cz-ai-habits-group">
+          <span class="cz-ai-habits-label">Next step:</span>
+          {#each insights.nextToolSuggestions.slice(0, 3) as next}
+            <button
+              type="button"
+              class="cz-habit-chip is-next"
+              title={next.reason}
+              onclick={() => navigate(next.route.replace(/^\//, ""))}
+            >
+              → {next.route.replace(/^\//, "")}
+            </button>
+          {/each}
+        </div>
+      {/if}
+    </div>
+  {/if}
+
   <div class="home-tools-bar">
     <div class="home-tools-head">
       <div class="home-tools-title">Tools</div>
@@ -610,49 +654,5 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 0.75rem 1rem;
-  }
-  .cz-home-cat-pills {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.35rem;
-  }
-  .cz-home-cat-pill {
-    padding: 0.3rem 0.7rem;
-    border-radius: 999px;
-    border: 1px solid var(--border);
-    background: var(--surface);
-    color: var(--text-2);
-    font-size: 0.78rem;
-    font-weight: 600;
-    cursor: pointer;
-    transition: background var(--t-fast), border-color var(--t-fast), color var(--t-fast);
-  }
-  .cz-home-cat-pill:hover {
-    border-color: var(--brand);
-    color: var(--text);
-  }
-  .cz-home-cat-pill.is-active {
-    background: var(--brand);
-    border-color: var(--brand);
-    color: var(--accent-fg, #fff);
-  }
-  .cz-wb-quick-settings {
-    display: flex;
-    justify-content: flex-end;
-    margin: -1.5rem 0 0;
-  }
-  .cz-wb-quick-settings button {
-    background: transparent;
-    border: none;
-    padding: 0.25rem 0.5rem;
-    font-size: 0.78rem;
-    color: var(--text-3);
-    text-decoration: underline;
-    text-underline-offset: 2px;
-    cursor: pointer;
-  }
-  .cz-wb-quick-settings button:hover,
-  .cz-wb-quick-settings button:focus-visible {
-    color: var(--accent);
   }
 </style>

@@ -723,8 +723,9 @@
     font-weight: 700;
     padding: 0.1rem 0.4rem;
     border-radius: 4px;
-    background: var(--accent);
-    color: #ffffff;
+    background: var(--highlight-bg, var(--accent-soft));
+    color: var(--highlight-fg, var(--accent-ink));
+    border: 1px solid var(--highlight-border, var(--accent));
     text-transform: uppercase;
   }
   .cz-mode-card-desc {
@@ -899,9 +900,10 @@
     color: var(--text);
   }
   .cz-rail-page-btn.is-active {
-    background: var(--accent);
-    color: #ffffff;
-    font-weight: 600;
+    background: var(--highlight-bg, var(--accent-soft));
+    color: var(--highlight-fg, var(--accent-ink));
+    border: 1px solid var(--highlight-border, var(--accent));
+    font-weight: 700;
   }
 
   .cz-review-preview-col,

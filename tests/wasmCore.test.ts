@@ -7,6 +7,9 @@ import {
   crc32CoreWasmSync,
   md5CoreWasmSync,
   salvagePdfObjectsWasm,
+  optimizeSvgCoreWasm,
+  inspectPdfSummaryWasm,
+  diffLinesCoreWasm,
 } from "../src/lib/wasm/coreWasm.ts";
 import { initCryptoWasmFromBytes, argon2idWasm } from "../src/lib/wasm/cryptoWasm.ts";
 import { initCodecsWasmFromBytes } from "../src/lib/wasm/codecsWasm.ts";
@@ -79,6 +82,19 @@ Deno.test("wasmCore: compressz_core (baseline + SIMD) CRC-32, MD5, GF(2^8)/GF(2^
     assertEquals(wasmSalvage.objectOffsets.get(1), tsSalvage.objectOffsets.get(1));
     assertEquals(wasmSalvage.objectOffsets.get(2), tsSalvage.objectOffsets.get(2));
     assertEquals(wasmSalvage.objectOffsets.has(99), false);
+
+    // 6. SVG compaction, PDF pre-scanner, and Myers/LCS line diff
+    const compactedSvg = await optimizeSvgCoreWasm(
+      `<svg width="10" height="10"><!-- strip --><g> </g><path d="M 10.0001 20.3004 L 30.2501 40.0000"/></svg>`,
+    );
+    assert(compactedSvg !== null && compactedSvg.includes('d="M10 20.3L30.25 40"'));
+    assert(!compactedSvg.includes("<!-- strip -->"));
+
+    const summary = await inspectPdfSummaryWasm(pdfBytes);
+    assert(summary !== null && summary.version === "1.7");
+
+    const ops = await diffLinesCoreWasm("alpha\nbeta\ngamma", "alpha\nBETA\ngamma\ndelta");
+    assert(ops !== null && ops.some((o) => o.op === "del") && ops.some((o) => o.op === "add"));
   }
 });
 

@@ -24,11 +24,15 @@ import { entryError } from "../lib/engineError";
     type AiModelTier,
   } from "../lib/aiEngine";
   import { getPlatformInfo } from "../lib/platform";
-  import { getSettings, resolvedConcurrency, updateSettings } from "../lib/settings";
+  import { getSettings, onSettingsChange, resolvedConcurrency, updateSettings } from "../lib/settings";
   import MacIcon from "../components/MacIcon.svelte";
   import WarningBanner from "../components/WarningBanner.svelte";
   import CompressHubHeader from "../components/CompressHubHeader.svelte";
   import ImageCompareModal from "../components/ImageCompareModal.svelte";
+  import QualityControl from "../components/QualityControl.svelte";
+  import BrowserCapabilityNotice from "../components/BrowserCapabilityNotice.svelte";
+  import SmartOrganizerBar from "../components/SmartOrganizerBar.svelte";
+  import { getToolPreference, saveToolPreference } from "../lib/toolPreferences";
   import type { EngineWarning } from "../lib/types";
 
   let imageState = $state<ImageState>(imageStore.get());
@@ -105,7 +109,19 @@ import { entryError } from "../lib/engineError";
   }
 
   function updateStore(patch: Partial<ImageState>) {
-    imageStore.update((curr) => ({ ...curr, ...patch }));
+    imageStore.update((curr) => {
+      const next = { ...curr, ...patch };
+      if (
+        (patch.quality !== undefined || patch.format !== undefined) &&
+        getSettings().engines.rememberPerToolQuality
+      ) {
+        saveToolPreference("images", {
+          quality: next.quality,
+          format: next.format,
+        });
+      }
+      return next;
+    });
   }
 
   function handleFilesAdded(files: File[]) {
@@ -131,7 +147,31 @@ import { entryError } from "../lib/engineError";
   }
 
   onMount(() => {
+    if (getSettings().engines.rememberPerToolQuality) {
+      const pref = getToolPreference("images");
+      if (pref) {
+        const patch: Partial<ImageState> = {};
+        if (typeof pref.quality === "number") patch.quality = pref.quality;
+        if (
+          pref.format === "image/jpeg" ||
+          pref.format === "image/png" ||
+          pref.format === "image/webp" ||
+          pref.format === "image/avif" ||
+          pref.format === "image/jxl" ||
+          pref.format === "image/qoi" ||
+          pref.format === "image/tiff" ||
+          pref.format === "image/bmp" ||
+          pref.format === "image/x-icon"
+        ) {
+          patch.format = pref.format;
+        }
+        if (Object.keys(patch).length > 0) updateStore(patch);
+      }
+    }
     applyStagedFile();
+    return onSettingsChange(() => {
+      settings = getSettings();
+    });
   });
 
   $effect(() => {
@@ -222,7 +262,10 @@ import { entryError } from "../lib/engineError";
     const controller = new AbortController();
     activeControllers.set(entry.id, controller);
     try {
-      const options = { ...imageOptions(imageStore.get()), signal: controller.signal };
+      const options = {
+        ...imageOptions(imageStore.get(), getSettings().engines.images),
+        signal: controller.signal,
+      };
       const res = await runScheduled(
         { kind: "image", label: entry.name, bytes: entry.file.size },
         () =>
@@ -561,19 +604,16 @@ import { entryError } from "../lib/engineError";
           />
         </div>
       {:else}
-        <div class="cz-opt-group">
-          <span class="cz-opt-label">Quality</span>
-          <span class="cz-quality-badge">{imageState.quality}%</span>
-          <input
-            id="img-q"
-            type="range"
-            min="20"
-            max="100"
-            value={imageState.quality}
-            class="cz-range-slider"
-            oninput={(e) => updateStore({ quality: Number((e.target as HTMLInputElement).value) })}
-          />
-        </div>
+        <QualityControl
+          label="Quality"
+          value={imageState.quality}
+          min={20}
+          max={100}
+          step={1}
+          unit="%"
+          losslessNote={imageState.format === "image/png" ? "PNG uses lossless compression or OxiPNG; quality slider applies cleanly when palette quantization or lossy conversion is chosen." : ""}
+          onChange={(v) => updateStore({ quality: v })}
+        />
       {/if}
 
       <div class="cz-opt-divider"></div>
@@ -691,6 +731,20 @@ import { entryError } from "../lib/engineError";
     </div>
 
     <!-- Ingestion Dropzone -->
+    <BrowserCapabilityNotice tool="images" />
+    {#if !activeRec}
+      <SmartOrganizerBar
+        files={imageState.files.map((f) => f.file)}
+        onApplyPreset={(plan) => {
+          const patch: Partial<ImageState> = {};
+          if (typeof plan.suggestedQuality === "number") patch.quality = plan.suggestedQuality;
+          if (plan.suggestedFormat === "png") patch.format = "image/png";
+          else if (plan.suggestedFormat === "webp") patch.format = "image/webp";
+          else if (plan.suggestedFormat === "jpeg") patch.format = "image/jpeg";
+          if (Object.keys(patch).length > 0) updateStore(patch);
+        }}
+      />
+    {/if}
     <FileDropzone
       accept="image/*,.heic,.heif,.jxl,.qoi,.tif,.tiff,.bmp,.ico,.svg,image/svg+xml"
       icon={svgMode ? "✨" : "🖼️"}

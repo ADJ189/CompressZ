@@ -27,13 +27,23 @@ export interface GpuSettings {
   audio:  boolean; // no-op today — see GPU_CAPABLE below
 }
 
+export type ImageDefaultEncoder = 'auto' | 'browser' | 'rust-wasm';
+export type ImageDefaultKernel = 'lanczos3' | 'mitchell' | 'catmullrom' | 'bilinear';
+
 export interface EngineDefaults {
-  images: { format: ImageFormat; quality: number; maxDim: number };
-  pdf:    { level: PdfLevel; renderScale: number };
+  rememberPerToolQuality: boolean;
+  images: { format: ImageFormat; quality: number; maxDim: number; defaultEncoder: ImageDefaultEncoder; defaultKernel: ImageDefaultKernel };
+  pdf:    { level: PdfLevel; renderScale: number; defaultRedactDpi: 150 | 300 | 600 };
   video:  { codec: VideoCodec; preset: 'ultrafast' | 'fast' | 'medium' | 'slow'; crfQuality: number };
   audio:  { format: AudioFormat; bitrate: number };
   gif:    { quality: number };
-  ocr:    { engine: 'paddle' | 'tesseract'; lang: string };
+  ocr:    { engine: 'paddle' | 'tesseract'; lang: string; defaultDpi: 150 | 200 | 300 };
+}
+
+export interface AppearanceSettings {
+  density: 'comfortable' | 'compact';
+  reduceTransparency: boolean;
+  highContrastAccents: boolean;
 }
 
 export interface AiSettings {
@@ -48,6 +58,8 @@ export interface AiSettings {
    */
   backend:         'auto' | 'webgpu' | 'wasm';
   autoApplySuggestions: boolean; // let Smart Analyze also rewrite each file's format/quality, not just tag+sort
+  trackWorkflowHabits: boolean;  // store local workflow frequencies in cz-workflow-memory-v1
+  showFileAnalysisTips: boolean; // show instant smart organizer routing/compression hints
 }
 
 /**
@@ -73,11 +85,14 @@ export interface RecommendationSettings {
 export interface ResourceLimits {
   concurrency: number | 'auto'; // user ceiling for concurrent lightweight batch jobs
   maxImageDim: number | 'auto'; // hard cap, in px on the longer edge, applied before any per-tool resize setting
+  ffmpegThreads: 'auto' | 'single'; // force single-threaded FFmpeg worker to limit RAM
+  eagerCacheCleanup: boolean; // proactively prune intermediate cache/blobs after job export
 }
 
 export interface AppSettings {
   gpu:     GpuSettings;
   engines: EngineDefaults;
+  appearance: AppearanceSettings;
   /**
    * @deprecated Legacy tier control (`efficient`/`balanced`/`powerful`).
    * Migrated into `resourceMode` on read; never rendered as a second control.
@@ -101,22 +116,40 @@ function defaults(): AppSettings {
   return {
     gpu: { images: true, pdf: true, ocr: true, video: true, gif: false, audio: false },
     engines: {
-      images: { format: 'image/webp', quality: 82, maxDim: 0 },
-      pdf:    { level: 'recommended', renderScale: 2 },
+      rememberPerToolQuality: true,
+      images: { format: 'image/webp', quality: 82, maxDim: 0, defaultEncoder: 'auto', defaultKernel: 'lanczos3' },
+      pdf:    { level: 'recommended', renderScale: 2, defaultRedactDpi: 150 },
       video:  { codec: 'h264', preset: 'fast', crfQuality: 75 },
       audio:  { format: 'mp3', bitrate: 192 },
       gif:    { quality: 82 },
       // Tesseract is the stable default. PaddleOCR PP-OCRv3 remains
       // selectable, but its integration is experimental and the PP-OCRv3
       // recognizer is not a layout/handwriting model.
-      ocr:    { engine: 'tesseract', lang: 'eng' },
+      ocr:    { engine: 'tesseract', lang: 'eng', defaultDpi: 200 },
+    },
+    appearance: {
+      density: 'comfortable',
+      reduceTransparency: false,
+      highContrastAccents: false,
     },
     performanceMode: 'auto',
     resourceMode: 'auto',
     browserProfile: 'auto',
-    ai: { enabled: true, modelTier: 'auto', backend: 'auto', autoApplySuggestions: false },
+    ai: {
+      enabled: true,
+      modelTier: 'auto',
+      backend: 'auto',
+      autoApplySuggestions: false,
+      trackWorkflowHabits: true,
+      showFileAnalysisTips: true,
+    },
     recommendations: { enabled: true, allowAi: true },
-    resourceLimits: { concurrency: 'auto', maxImageDim: 'auto' },
+    resourceLimits: {
+      concurrency: 'auto',
+      maxImageDim: 'auto',
+      ffmpegThreads: 'auto',
+      eagerCacheCleanup: false,
+    },
   };
 }
 
@@ -319,7 +352,7 @@ export function resolveExecutionProfile(
     maxConcurrentImages,
     maxConcurrentPdfs: maxConcurrentImages,
     maxDecodedImageDimension,
-    ffmpegThreaded: rec.ffmpegThreaded,
+    ffmpegThreaded: s.resourceLimits.ffmpegThreads === 'single' ? false : rec.ffmpegThreaded,
     videoPreset: s.engines.video.preset,
     ffmpegFallbackPreset,
     gpu: rec.gpu,
@@ -376,6 +409,7 @@ function writeRaw(v: AppSettings) {
 type SavedSettings = {
   gpu?: Partial<AppSettings['gpu']>;
   engines?: Partial<EngineDefaults>;
+  appearance?: Partial<AppearanceSettings>;
   performanceMode?: PerformanceTier | 'auto';
   resourceMode?: string;
   browserProfile?: string;
@@ -419,6 +453,12 @@ const AI_MODEL_TIERS: readonly (AiModelTier | 'auto')[] = [
   'powerful',
 ];
 const AI_BACKENDS: readonly AiSettings['backend'][] = ['auto', 'webgpu', 'wasm'];
+const IMAGE_ENCODERS: readonly ImageDefaultEncoder[] = ['auto', 'browser', 'rust-wasm'];
+const IMAGE_KERNELS: readonly ImageDefaultKernel[] = ['lanczos3', 'mitchell', 'catmullrom', 'bilinear'];
+const REDACT_DPIS = [150, 300, 600] as const;
+const OCR_DPIS = [150, 200, 300] as const;
+const APPEARANCE_DENSITIES: readonly AppearanceSettings['density'][] = ['comfortable', 'compact'];
+const FFMPEG_THREADS: readonly ResourceLimits['ffmpegThreads'][] = ['auto', 'single'];
 const BROWSER_PROFILE_SETTINGS: readonly BrowserProfileSetting[] = [
   'auto',
   ...BROWSER_PROFILE_IDS,
@@ -436,6 +476,23 @@ function asEnum<T extends string>(
   return typeof value === 'string' && (allowed as readonly string[]).includes(value)
     ? (value as T)
     : fallback;
+}
+
+function asDiscreteNumber<T extends number>(
+  value: unknown,
+  allowed: readonly T[],
+  fallback: T,
+): T {
+  if (typeof value === 'number' && Number.isFinite(value) && (allowed as readonly number[]).includes(value)) {
+    return value as T;
+  }
+  if (typeof value === 'string' && /^\d+$/.test(value.trim())) {
+    const num = Number.parseInt(value.trim(), 10);
+    if ((allowed as readonly number[]).includes(num)) {
+      return num as T;
+    }
+  }
+  return fallback;
 }
 
 /** Clamp a persisted number into a sane range; reject NaN/Infinity/strings. */
@@ -479,6 +536,8 @@ export function mergeSettings(base: AppSettings, raw: unknown): AppSettings {
   const audio = saved.engines?.audio ?? base.engines.audio;
   const gif = saved.engines?.gif ?? base.engines.gif;
   const ocr = saved.engines?.ocr ?? base.engines.ocr;
+  const enginesAny = saved.engines ?? {};
+  const appearance = saved.appearance ?? {};
   const ai = saved.ai ?? {};
   const recommendations = saved.recommendations ?? {};
   const limits = saved.resourceLimits ?? {};
@@ -503,14 +562,25 @@ export function mergeSettings(base: AppSettings, raw: unknown): AppSettings {
       audio: asBoolean(gpu.audio, base.gpu.audio),
     },
     engines: {
+      rememberPerToolQuality: asBoolean(
+        enginesAny.rememberPerToolQuality,
+        base.engines.rememberPerToolQuality,
+      ),
       images: {
         format: asEnum(images.format, IMAGE_FORMATS, base.engines.images.format),
         quality: asInt(images.quality, 0, 100, base.engines.images.quality),
         maxDim: asInt(images.maxDim, 0, 100_000, base.engines.images.maxDim),
+        defaultEncoder: asEnum(images.defaultEncoder, IMAGE_ENCODERS, base.engines.images.defaultEncoder),
+        defaultKernel: asEnum(images.defaultKernel, IMAGE_KERNELS, base.engines.images.defaultKernel),
       },
       pdf: {
         level: asEnum(pdf.level, PDF_LEVELS, base.engines.pdf.level),
         renderScale: asInt(pdf.renderScale, 1, 4, base.engines.pdf.renderScale),
+        defaultRedactDpi: asDiscreteNumber(
+          pdf.defaultRedactDpi,
+          REDACT_DPIS,
+          base.engines.pdf.defaultRedactDpi,
+        ),
       },
       video: {
         codec: asEnum(video.codec, VIDEO_CODECS, base.engines.video.codec),
@@ -527,7 +597,23 @@ export function mergeSettings(base: AppSettings, raw: unknown): AppSettings {
       ocr: {
         engine: asEnum(ocr.engine, OCR_ENGINES, base.engines.ocr.engine),
         lang: asLanguage(ocr.lang, base.engines.ocr.lang),
+        defaultDpi: asDiscreteNumber(
+          ocr.defaultDpi,
+          OCR_DPIS,
+          base.engines.ocr.defaultDpi,
+        ),
       },
+    },
+    appearance: {
+      density: asEnum(appearance.density, APPEARANCE_DENSITIES, base.appearance.density),
+      reduceTransparency: asBoolean(
+        appearance.reduceTransparency,
+        base.appearance.reduceTransparency,
+      ),
+      highContrastAccents: asBoolean(
+        appearance.highContrastAccents,
+        base.appearance.highContrastAccents,
+      ),
     },
     performanceMode: asEnum(
       saved.performanceMode,
@@ -548,6 +634,14 @@ export function mergeSettings(base: AppSettings, raw: unknown): AppSettings {
         ai.autoApplySuggestions,
         base.ai.autoApplySuggestions,
       ),
+      trackWorkflowHabits: asBoolean(
+        ai.trackWorkflowHabits,
+        base.ai.trackWorkflowHabits,
+      ),
+      showFileAnalysisTips: asBoolean(
+        ai.showFileAnalysisTips,
+        base.ai.showFileAnalysisTips,
+      ),
     },
     recommendations: {
       enabled: asBoolean(recommendations.enabled, base.recommendations.enabled),
@@ -565,6 +659,15 @@ export function mergeSettings(base: AppSettings, raw: unknown): AppSettings {
         0,
         100_000,
         base.resourceLimits.maxImageDim,
+      ),
+      ffmpegThreads: asEnum(
+        limits.ffmpegThreads,
+        FFMPEG_THREADS,
+        base.resourceLimits.ffmpegThreads,
+      ),
+      eagerCacheCleanup: asBoolean(
+        limits.eagerCacheCleanup,
+        base.resourceLimits.eagerCacheCleanup,
       ),
     },
   };
@@ -621,6 +724,23 @@ export function defaultSettings(): AppSettings {
 /** Device-recommended defaults — applies hardware capabilities and performance tier recommendations. */
 export function deviceDefaultSettings(): AppSettings {
   return applyAutoDefaults(defaults(), true);
+}
+
+/** Sync global UI appearance preferences to root DOM dataset attributes. */
+export function applyAppearanceSettingsDom(s: AppSettings = getSettings()): void {
+  if (typeof document === 'undefined') return;
+  const root = document.documentElement;
+  root.dataset.density = s.appearance.density;
+  if (s.appearance.reduceTransparency) {
+    root.dataset.reduceTransparency = 'true';
+  } else {
+    delete root.dataset.reduceTransparency;
+  }
+  if (s.appearance.highContrastAccents) {
+    root.dataset.highContrast = 'true';
+  } else {
+    delete root.dataset.highContrast;
+  }
 }
 
 // Lightweight pub/sub, same render()-on-change pattern every page already

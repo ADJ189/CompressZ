@@ -5,7 +5,8 @@
  */
 import { instantiateVerifiedWasm, loadTrustedWasmPair } from "./verifiedWasm";
 
-export interface CompresszCoreExports extends WebAssembly.Exports {
+export interface CompresszCoreExports {
+  [key: string]: WebAssembly.ExportValue | undefined;
   memory: WebAssembly.Memory;
   cz_alloc: (len: number) => number;
   cz_free: (ptr: number, len: number) => void;
@@ -25,6 +26,15 @@ export interface CompresszCoreExports extends WebAssembly.Exports {
     bytesPtr: number,
     len: number,
     maxObjects: number,
+    outLenPtr: number,
+  ) => number;
+  cz_optimize_svg?: (svgPtr: number, svgLen: number, outLenPtr: number) => number;
+  cz_inspect_pdf_summary?: (pdfPtr: number, len: number, outU32Ptr: number) => number;
+  cz_diff_lines?: (
+    aPtr: number,
+    aLen: number,
+    bPtr: number,
+    bLen: number,
     outLenPtr: number,
   ) => number;
 }
@@ -285,6 +295,127 @@ export async function salvagePdfObjectsWasm(
     return null;
   } finally {
     if (inPtr) exp.cz_free(inPtr, bytes.length);
+    if (lenPtr) exp.cz_free(lenPtr, 4);
+    if (outPtr && outLen) exp.cz_free(outPtr, outLen);
+  }
+}
+
+export interface CorePdfSummary {
+  version: string;
+  encrypted: boolean;
+  estimatedPages: number;
+  imageXObjects: number;
+  streamRatioPct: number;
+  hasFonts: boolean;
+}
+
+export interface CoreDiffOp {
+  op: "eq" | "del" | "add";
+  aLine: number;
+  bLine: number;
+}
+
+/** Optimize sanitized SVG markup synchronously via Rust WASM if already loaded. */
+export function optimizeSvgCoreWasmSync(svg: string): string | null {
+  const exp = _exportsSync;
+  if (!exp?.cz_optimize_svg || !svg) return null;
+  const encoded = new TextEncoder().encode(svg);
+  if (encoded.length === 0) return svg;
+  let inPtr = 0;
+  let lenPtr = 0;
+  let outPtr = 0;
+  let outLen = 0;
+  try {
+    inPtr = allocAndCopy(exp, encoded);
+    lenPtr = exp.cz_alloc(4);
+    if (!lenPtr) return null;
+    outPtr = exp.cz_optimize_svg(inPtr, encoded.length, lenPtr);
+    if (!outPtr) return null;
+    outLen = new DataView(exp.memory.buffer, lenPtr, 4).getUint32(0, true);
+    const outBytes = new Uint8Array(exp.memory.buffer, outPtr, outLen);
+    return new TextDecoder().decode(outBytes.slice());
+  } catch {
+    return null;
+  } finally {
+    if (inPtr) exp.cz_free(inPtr, encoded.length);
+    if (lenPtr) exp.cz_free(lenPtr, 4);
+    if (outPtr && outLen) exp.cz_free(outPtr, outLen);
+  }
+}
+
+export async function optimizeSvgCoreWasm(svg: string): Promise<string | null> {
+  await getCoreWasm();
+  return optimizeSvgCoreWasmSync(svg);
+}
+
+/** Fast structural single-pass PDF inspector for AI Organizer hints. */
+export async function inspectPdfSummaryWasm(bytes: Uint8Array): Promise<CorePdfSummary | null> {
+  const exp = await getCoreWasm();
+  if (!exp?.cz_inspect_pdf_summary || bytes.length < 8) return null;
+  let inPtr = 0;
+  let outPtr = 0;
+  try {
+    inPtr = allocAndCopy(exp, bytes);
+    outPtr = exp.cz_alloc(28);
+    if (!outPtr) return null;
+    const ok = exp.cz_inspect_pdf_summary(inPtr, bytes.length, outPtr);
+    if (!ok) return null;
+    const out = new Uint32Array(exp.memory.buffer, outPtr, 7);
+    return {
+      version: `${out[0]}.${out[1]}`,
+      encrypted: out[2] !== 0,
+      estimatedPages: out[3],
+      imageXObjects: out[4],
+      streamRatioPct: out[5],
+      hasFonts: out[6] !== 0,
+    };
+  } catch {
+    return null;
+  } finally {
+    if (inPtr) exp.cz_free(inPtr, bytes.length);
+    if (outPtr) exp.cz_free(outPtr, 28);
+  }
+}
+
+/** Myers/LCS line diff executed in Rust WASM linear memory. */
+export async function diffLinesCoreWasm(aText: string, bText: string): Promise<CoreDiffOp[] | null> {
+  const exp = await getCoreWasm();
+  if (!exp?.cz_diff_lines) return null;
+  const enc = new TextEncoder();
+  const aBytes = enc.encode(aText);
+  const bBytes = enc.encode(bText);
+  let aPtr = 0;
+  let bPtr = 0;
+  let lenPtr = 0;
+  let outPtr = 0;
+  let outLen = 0;
+  try {
+    if (aBytes.length > 0) aPtr = allocAndCopy(exp, aBytes);
+    if (bBytes.length > 0) bPtr = allocAndCopy(exp, bBytes);
+    lenPtr = exp.cz_alloc(4);
+    if (!lenPtr) return null;
+    outPtr = exp.cz_diff_lines(aPtr, aBytes.length, bPtr, bBytes.length, lenPtr);
+    if (!outPtr) return null;
+    outLen = new DataView(exp.memory.buffer, lenPtr, 4).getUint32(0, true);
+    if (outLen < 4) return null;
+    const dv = new DataView(exp.memory.buffer, outPtr, outLen);
+    const count = dv.getUint32(0, true);
+    const ops: CoreDiffOp[] = [];
+    for (let i = 0; i < count; i++) {
+      const base = 4 + i * 12;
+      const code = dv.getUint32(base, true);
+      ops.push({
+        op: code === 0 ? "eq" : code === 1 ? "del" : "add",
+        aLine: dv.getUint32(base + 4, true),
+        bLine: dv.getUint32(base + 8, true),
+      });
+    }
+    return ops;
+  } catch {
+    return null;
+  } finally {
+    if (aPtr) exp.cz_free(aPtr, aBytes.length);
+    if (bPtr) exp.cz_free(bPtr, bBytes.length);
     if (lenPtr) exp.cz_free(lenPtr, 4);
     if (outPtr && outLen) exp.cz_free(outPtr, outLen);
   }

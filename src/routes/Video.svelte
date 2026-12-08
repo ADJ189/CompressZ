@@ -12,6 +12,10 @@ import { entryError } from "../lib/engineError";
   import { toast } from "../toast";
   import WarningBanner from "../components/WarningBanner.svelte";
   import CompressHubHeader from "../components/CompressHubHeader.svelte";
+  import QualityControl from "../components/QualityControl.svelte";
+  import BrowserCapabilityNotice from "../components/BrowserCapabilityNotice.svelte";
+  import { getSettings } from "../lib/settings";
+  import { getToolPreference, saveToolPreference } from "../lib/toolPreferences";
 
   let videoState = $state<VideoState>(videoStore.get());
   let isBusy = $state(false);
@@ -26,7 +30,21 @@ import { entryError } from "../lib/engineError";
   });
 
   function updateStore(patch: Partial<VideoState>) {
-    videoStore.update((curr) => ({ ...curr, ...patch }));
+    videoStore.update((curr) => {
+      const next = { ...curr, ...patch };
+      if (
+        (patch.crfQuality !== undefined || patch.codec !== undefined || patch.preset !== undefined || patch.maxWidth !== undefined) &&
+        getSettings().engines.rememberPerToolQuality
+      ) {
+        saveToolPreference("video", {
+          quality: next.crfQuality,
+          videoCodec: next.codec,
+          preset: next.preset,
+          maxWidth: next.maxWidth > 0 ? next.maxWidth : null,
+        });
+      }
+      return next;
+    });
   }
 
   function handleFilesAdded(files: File[]) {
@@ -49,6 +67,21 @@ import { entryError } from "../lib/engineError";
   }
 
   onMount(() => {
+    if (getSettings().engines.rememberPerToolQuality) {
+      const pref = getToolPreference("video");
+      if (pref) {
+        const patch: Partial<VideoState> = {};
+        if (typeof pref.quality === "number") patch.crfQuality = pref.quality;
+        if (pref.videoCodec === "h264" || pref.videoCodec === "h265" || pref.videoCodec === "vp9" || pref.videoCodec === "vp8" || pref.videoCodec === "av1") {
+          patch.codec = pref.videoCodec;
+        }
+        if (pref.preset === "auto" || pref.preset === "ultrafast" || pref.preset === "fast" || pref.preset === "medium" || pref.preset === "slow") {
+          patch.preset = pref.preset;
+        }
+        if (typeof pref.maxWidth === "number") patch.maxWidth = pref.maxWidth;
+        if (Object.keys(patch).length > 0) updateStore(patch);
+      }
+    }
     applyStagedFile();
   });
 
@@ -237,15 +270,20 @@ import { entryError } from "../lib/engineError";
     </div>
 
     <div class="cz-setting-item">
-      <label class="cz-setting-label" for="vid-crf">CRF ({videoCrfFromQuality(videoState.crfQuality)})</label>
-      <input
-        id="vid-crf"
-        type="range"
-        min="16"
-        max="38"
-        value={videoCrfFromQuality(videoState.crfQuality)}
-        class="cz-range"
-        oninput={(e) => updateStore({ crfQuality: videoQualityFromCrf(Number((e.target as HTMLInputElement).value)) })}
+      <QualityControl
+        label={`Quality (CRF ${videoCrfFromQuality(videoState.crfQuality)})`}
+        value={videoState.crfQuality}
+        min={25}
+        max={100}
+        step={1}
+        unit="%"
+        presets={[
+          { label: "Small (55%)", value: 55 },
+          { label: "Balanced (75%)", value: 75 },
+          { label: "Crisp (88%)", value: 88 },
+          { label: "Near-Lossless", value: 96 },
+        ]}
+        onChange={(v) => updateStore({ crfQuality: v })}
       />
     </div>
 
@@ -407,6 +445,49 @@ import { entryError } from "../lib/engineError";
         />
         <span>Edit proxy</span>
       </label>
+      <div class="cz-setting-item">
+        <label class="cz-setting-label" for="vid-trim-start">Trim Start (sec)</label>
+        <input
+          id="vid-trim-start"
+          type="number"
+          min="0"
+          step="0.5"
+          placeholder="0"
+          class="cz-input-sm"
+          value={videoState.trimStartSec ?? ""}
+          oninput={(e) => {
+            const raw = (e.target as HTMLInputElement).value.trim();
+            updateStore({ trimStartSec: raw === "" ? undefined : Math.max(0, Number(raw) || 0) });
+          }}
+        />
+      </div>
+
+      <div class="cz-setting-item">
+        <label class="cz-setting-label" for="vid-trim-end">Trim End (sec)</label>
+        <input
+          id="vid-trim-end"
+          type="number"
+          min="0"
+          step="0.5"
+          placeholder="End"
+          class="cz-input-sm"
+          value={videoState.trimEndSec ?? ""}
+          oninput={(e) => {
+            const raw = (e.target as HTMLInputElement).value.trim();
+            updateStore({ trimEndSec: raw === "" ? undefined : Math.max(0, Number(raw) || 0) });
+          }}
+        />
+      </div>
+
+      <label class="cz-checkbox-label">
+        <input
+          type="checkbox"
+          checked={videoState.muteAudio ?? false}
+          onchange={(e) => updateStore({ muteAudio: (e.target as HTMLInputElement).checked })}
+        />
+        <span>Mute audio</span>
+      </label>
+
       <label class="cz-checkbox-label">
         <input
           type="checkbox"
@@ -418,6 +499,7 @@ import { entryError } from "../lib/engineError";
     </div>
   {/if}
 
+  <BrowserCapabilityNotice tool="video" />
   <FileDropzone
     accept="video/*"
     icon="🎬"
