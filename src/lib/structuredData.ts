@@ -121,7 +121,9 @@ export function csvToJsonRecords(input: string): Record<string, unknown>[] {
         !/^-?0\d/.test(trimmed)
       ) {
         const num = Number(trimmed);
-        const isSafe = trimmed.includes(".") ? Number.isFinite(num) : Number.isSafeInteger(num);
+        const isSafe = trimmed.includes(".")
+          ? Number.isFinite(num) && String(num) === trimmed
+          : Number.isSafeInteger(num);
         rec[headers[c]] = isSafe ? num : raw;
       } else {
         rec[headers[c]] = raw;
@@ -207,6 +209,7 @@ function parseYamlScalar(raw: string): unknown {
 
 function findYamlMappingColon(s: string): number {
   let quote: '"' | "'" | null = null;
+  const keyStart = s.search(/\S/);
   for (let i = 0; i < s.length; i++) {
     const ch = s[i];
     if (quote) {
@@ -219,7 +222,7 @@ function findYamlMappingColon(s: string): number {
       }
       continue;
     }
-    if (ch === '"' || ch === "'") {
+    if ((ch === '"' || ch === "'") && i === keyStart) {
       quote = ch;
     } else if (ch === ":") {
       return i;
@@ -283,10 +286,12 @@ export function parseSimpleYaml(input: string): unknown {
           const nextIsList = nextLine ? nextLine.trim().startsWith("- ") : false;
           const nested: Record<string, unknown> | unknown[] = nextIsList ? [] : {};
           itemObj[key] = nested;
-          if (nextIndent > indent) {
-            const nestedIndent =
-              nextIndent > indent + 2 ? indent + 2 : Math.max(indent + 1, nextIndent - 1);
-            stack.push({ indent: nestedIndent, container: nested });
+          const keyOffset = trimmed.slice(2).search(/\S/);
+          const keyIndent = indent + 2 + (keyOffset >= 0 ? keyOffset : 0);
+          if (nextIndent > keyIndent) {
+            stack.push({ indent: keyIndent, container: nested });
+          } else if (nextIsList && nextIndent === keyIndent) {
+            stack.push({ indent: Math.max(indent, keyIndent - 1), container: nested });
           }
         }
       } else {
@@ -440,6 +445,7 @@ type XmlTok =
   | { kind: "self"; raw: string; preserveSpace: boolean }
   | { kind: "close"; raw: string; tag: string }
   | { kind: "decl"; raw: string }
+  | { kind: "cdata"; raw: string }
   | { kind: "text"; raw: string };
 
 function tokenizeXmlForFormat(xml: string): XmlTok[] {
@@ -470,6 +476,13 @@ function tokenizeXmlForFormat(xml: string): XmlTok[] {
       i = end + 2;
       continue;
     }
+    if (xml.startsWith("<![CDATA[", open)) {
+      const end = xml.indexOf("]]>", open + 9);
+      if (end === -1) throw new Error("Unclosed XML CDATA section");
+      tokens.push({ kind: "cdata", raw: xml.slice(open, end + 3) });
+      i = end + 3;
+      continue;
+    }
     const close = findXmlTagClose(xml, open + 1);
     if (close === -1) throw new Error("Unclosed XML tag");
     const raw = xml.slice(open, close + 1);
@@ -482,12 +495,18 @@ function tokenizeXmlForFormat(xml: string): XmlTok[] {
       tokens.push({ kind: "decl", raw });
     } else {
       const inner = raw.slice(1, -1);
-      const selfClosing = inner.trim().endsWith("/");
       const tagMatch = /^[a-zA-Z0-9_:-]+/.exec(inner);
       const tag = tagMatch ? tagMatch[0] : "";
+      const rest = inner.slice(tag.length);
+      const selfClosing = rest.trim().endsWith("/");
+      const attrSlice = selfClosing ? rest.trim().slice(0, -1) : rest;
       let nextPreserve = curPreserve;
-      if (/\bxml:space\s*=\s*["']preserve["']/.test(inner)) nextPreserve = true;
-      else if (/\bxml:space\s*=\s*["']default["']/.test(inner)) nextPreserve = false;
+      if (tag) {
+        const attrs = parseXmlAttributes(attrSlice);
+        const xmlSpace = attrs["@xml:space"];
+        if (xmlSpace === "preserve") nextPreserve = true;
+        else if (xmlSpace === "default") nextPreserve = false;
+      }
       if (selfClosing) {
         tokens.push({ kind: "self", raw, preserveSpace: nextPreserve });
       } else {
@@ -529,7 +548,7 @@ function formatXml(xml: string, minify: boolean): string {
         top.items.push(tok);
       }
     } else {
-      if (tok.kind === "text" && tok.raw.trim().length > 0) {
+      if (tok.kind === "cdata" || (tok.kind === "text" && tok.raw.trim().length > 0)) {
         top.hasNonWsText = true;
       }
       top.items.push(tok);
@@ -607,29 +626,6 @@ function formatXml(xml: string, minify: boolean): string {
   return renderFramePretty(rootFrame, 0).join("\n");
 }
 
-function stripXmlCommentsAndProcessing(xml: string): string {
-  let out = xml;
-  while (true) {
-    const piStart = out.indexOf("<?");
-    const commentStart = out.indexOf("<!--");
-    if (piStart === -1 && commentStart === -1) break;
-    if (piStart !== -1 && (commentStart === -1 || piStart < commentStart)) {
-      const piEnd = out.indexOf("?>", piStart + 2);
-      if (piEnd === -1) {
-        throw new Error("Unclosed XML processing instruction");
-      }
-      out = out.slice(0, piStart) + out.slice(piEnd + 2);
-    } else {
-      const commentEnd = out.indexOf("-->", commentStart + 4);
-      if (commentEnd === -1) {
-        throw new Error("Unclosed XML comment");
-      }
-      out = out.slice(0, commentStart) + out.slice(commentEnd + 3);
-    }
-  }
-  return out.trim();
-}
-
 interface XmlParseNode {
   tag: string;
   attrs: Record<string, string>;
@@ -640,8 +636,8 @@ interface XmlParseNode {
 
 function appendXmlChild(parent: XmlParseNode, tag: string, value: unknown): void {
   parent.hasElementChildren = true;
-  const existing = parent.children[tag];
-  if (existing !== undefined) {
+  if (Object.prototype.hasOwnProperty.call(parent.children, tag)) {
+    const existing = parent.children[tag];
     if (Array.isArray(existing)) {
       existing.push(value);
     } else {
@@ -667,35 +663,82 @@ function finalizeXmlNode(node: XmlParseNode, allowMixedContent: boolean): unknow
   return out;
 }
 
+function createXmlNode(tag: string, attrs: Record<string, string> = {}): XmlParseNode {
+  return {
+    tag,
+    attrs,
+    children: Object.create(null) as Record<string, unknown>,
+    text: "",
+    hasElementChildren: false,
+  };
+}
+
 function xmlToPlainObject(xml: string, allowMixedContent = false): unknown {
-  const cleaned = stripXmlCommentsAndProcessing(xml);
-  const stack: XmlParseNode[] = [
-    { tag: "__root", attrs: {}, children: {}, text: "", hasElementChildren: false },
-  ];
+  const stack: XmlParseNode[] = [createXmlNode("__root")];
+  let topLevelCount = 0;
   let lastIndex = 0;
   let scanFrom = 0;
-  while (scanFrom < cleaned.length) {
-    const openIdx = cleaned.indexOf("<", scanFrom);
+  while (scanFrom < xml.length) {
+    const openIdx = xml.indexOf("<", scanFrom);
     if (openIdx === -1) break;
-    const closeIdx = findXmlTagClose(cleaned, openIdx + 1);
+
+    const preText = decodeXmlEntities(xml.slice(lastIndex, openIdx).trim());
+    if (preText) {
+      if (stack.length <= 1) {
+        throw new Error("Unexpected text outside XML root element");
+      }
+      stack[stack.length - 1].text += preText;
+    }
+
+    if (xml.startsWith("<!--", openIdx)) {
+      const end = xml.indexOf("-->", openIdx + 4);
+      if (end === -1) throw new Error("Unclosed XML comment");
+      lastIndex = end + 3;
+      scanFrom = end + 3;
+      continue;
+    }
+    if (xml.startsWith("<?", openIdx)) {
+      const end = xml.indexOf("?>", openIdx + 2);
+      if (end === -1) throw new Error("Unclosed XML processing instruction");
+      lastIndex = end + 2;
+      scanFrom = end + 2;
+      continue;
+    }
+    if (xml.startsWith("<![CDATA[", openIdx)) {
+      const end = xml.indexOf("]]>", openIdx + 9);
+      if (end === -1) throw new Error("Unclosed XML CDATA section");
+      if (stack.length <= 1) {
+        throw new Error("CDATA section outside XML root element");
+      }
+      stack[stack.length - 1].text += xml.slice(openIdx + 9, end);
+      lastIndex = end + 3;
+      scanFrom = end + 3;
+      continue;
+    }
+    if (xml.startsWith("<!", openIdx)) {
+      if (/^<!DOCTYPE(?:\s|>)/i.test(xml.slice(openIdx))) {
+        const closeDecl = findXmlTagClose(xml, openIdx + 2);
+        if (closeDecl === -1) throw new Error("Unclosed XML DOCTYPE declaration");
+        lastIndex = closeDecl + 1;
+        scanFrom = closeDecl + 1;
+        continue;
+      }
+      throw new Error("Invalid XML declaration or comment");
+    }
+
+    const closeIdx = findXmlTagClose(xml, openIdx + 1);
     if (closeIdx === -1) {
       throw new Error("Unclosed XML tag");
     }
 
-    const inside = cleaned.slice(openIdx + 1, closeIdx);
+    const inside = xml.slice(openIdx + 1, closeIdx);
     const isClose = inside.startsWith("/");
     const body = isClose ? inside.slice(1) : inside;
     const nameMatch = /^[a-zA-Z0-9_:-]+/.exec(body);
     if (!nameMatch) {
-      lastIndex = closeIdx + 1;
-      scanFrom = closeIdx + 1;
-      continue;
+      throw new Error("Invalid XML tag name");
     }
 
-    const textChunk = decodeXmlEntities(cleaned.slice(lastIndex, openIdx).trim());
-    if (textChunk && stack.length > 0) {
-      stack[stack.length - 1].text += textChunk;
-    }
     lastIndex = closeIdx + 1;
     scanFrom = closeIdx + 1;
 
@@ -705,7 +748,13 @@ function xmlToPlainObject(xml: string, allowMixedContent = false): unknown {
     const attrSlice = selfClosing ? rest.trim().slice(0, -1) : rest;
     const attrs = isClose ? {} : parseXmlAttributes(attrSlice);
     if (!isClose) {
-      const node: XmlParseNode = { tag, attrs, children: {}, text: "", hasElementChildren: false };
+      if (stack.length === 1) {
+        topLevelCount++;
+        if (topLevelCount > 1) {
+          throw new Error("XML document must contain a single root element");
+        }
+      }
+      const node = createXmlNode(tag, attrs);
       if (selfClosing) {
         const parent = stack[stack.length - 1];
         appendXmlChild(parent, tag, finalizeXmlNode(node, allowMixedContent));
@@ -713,18 +762,31 @@ function xmlToPlainObject(xml: string, allowMixedContent = false): unknown {
         stack.push(node);
       }
     } else {
-      const node = stack.pop();
-      if (!node || node.tag !== tag) {
+      if (stack.length <= 1) {
+        throw new Error(`Mismatched XML closing tag </${tag}>`);
+      }
+      const node = stack.pop()!;
+      if (node.tag !== tag) {
         throw new Error(`Mismatched XML closing tag </${tag}>`);
       }
       const parent = stack[stack.length - 1];
       appendXmlChild(parent, tag, finalizeXmlNode(node, allowMixedContent));
     }
   }
+  const trailingText = decodeXmlEntities(xml.slice(lastIndex).trim());
+  if (trailingText) {
+    if (stack.length <= 1) {
+      throw new Error("Unexpected text outside XML root element");
+    }
+    stack[stack.length - 1].text += trailingText;
+  }
   if (stack.length !== 1) {
     throw new Error(`Unclosed XML tag <${stack[stack.length - 1].tag}>`);
   }
-  return stack[0].children;
+  if (topLevelCount !== 1) {
+    throw new Error("XML document must contain a single root element");
+  }
+  return { ...stack[0].children };
 }
 
 function escapeXmlText(s: string): string {
@@ -823,6 +885,14 @@ export function formatAndConvertStructuredData(
   }
 }
 
+/**
+ * Shared LCS DP cell-count ceiling (matches `DIFF_LCS_MAX_CELLS` in
+ * `crates/compressz-core/src/diff_text.rs`). 2,500,000 cells caps the
+ * `Uint32Array` DP table at ~10 MB (vs ~25 MB at 6,250,000 cells) so
+ * Rust/WASM and the TypeScript fallback emit identical diff ops.
+ */
+export const DIFF_LCS_MAX_CELLS = 2_500_000;
+
 export async function diffStructuredText(
   textA: string,
   textB: string,
@@ -880,7 +950,7 @@ export async function diffStructuredText(
     }
     const remN = n - prefix - suffix;
     const remM = m - prefix - suffix;
-    if (remN * remM <= 2_500_000) {
+    if (remN * remM <= DIFF_LCS_MAX_CELLS) {
       const stride = remM + 1;
       const dp = new Uint32Array((remN + 1) * stride);
       for (let i = remN - 1; i >= 0; i--) {

@@ -339,7 +339,11 @@ export async function videoViaWebCodecs(
       quality,
       hardwareAcceleration: "no-preference",
     };
-    if (size.resized) videoOptions.width = size.width;
+    if (size.resized) {
+      videoOptions.width = size.width;
+      videoOptions.height = size.height;
+      videoOptions.fit = "fill";
+    }
     if (options.fps && options.fps > 0) videoOptions.frameRate = options.fps;
 
     const audioOptions: Record<string, unknown> = keepAudio
