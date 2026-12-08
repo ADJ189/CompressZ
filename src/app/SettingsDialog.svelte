@@ -12,6 +12,8 @@
     type AppSettings as Settings,
     type ResourceMode,
   } from "../lib/settings";
+  import { clearToolPreferences } from "../lib/toolPreferences";
+  import { clearWorkflowMemory } from "../lib/aiOrganizer";
   import {
     BROWSER_PROFILES,
     BROWSER_PROFILE_IDS,
@@ -194,6 +196,9 @@
       if (patch.resourceLimits !== undefined) {
         s.resourceLimits = { ...s.resourceLimits, ...patch.resourceLimits };
       }
+      if (patch.appearance !== undefined) {
+        s.appearance = { ...s.appearance, ...patch.appearance };
+      }
       if (patch.gpu !== undefined) {
         s.gpu = { ...s.gpu, ...patch.gpu };
       }
@@ -218,6 +223,35 @@
     });
     settings = getSettings();
     toast("Settings updated", "success");
+  }
+
+  let importInputEl = $state<HTMLInputElement | undefined>(undefined);
+
+  function exportSettingsJson() {
+    const blob = new Blob([JSON.stringify(getSettings(), null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "compressz-settings.json";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast("Exported settings JSON", "success");
+  }
+
+  async function importSettingsJson(e: Event) {
+    const input = e.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = "";
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as Partial<Settings>;
+      if (!parsed || typeof parsed !== "object") throw new Error("Invalid JSON");
+      saveChanges(parsed);
+      toast("Imported settings JSON", "success");
+    } catch {
+      toast("Could not parse settings JSON file", "error");
+    }
   }
 
   function handleThemeChange(val: "light" | "dark" | "system") {
@@ -495,6 +529,8 @@
                       localStorage.removeItem("cz-recent-tools");
                       localStorage.removeItem("cz-favourite-tools");
                       localStorage.removeItem("cz-recommendations-v1");
+                      clearToolPreferences();
+                      clearWorkflowMemory();
                     } catch {
                       /* storage access restricted */
                     }
@@ -588,6 +624,63 @@
                 </button>
               </div>
             </div>
+
+            <div class="cz-settings-row">
+              <div>
+                <div class="cz-settings-label">Interface Density</div>
+                <div class="cz-settings-desc">Adjust card padding and control rhythm across screens</div>
+              </div>
+              <div class="cz-segmented-track" role="group" aria-label="Interface density">
+                <button
+                  type="button"
+                  class="cz-segmented-item {settings.appearance.density === 'comfortable' ? 'is-active' : ''}"
+                  aria-pressed={settings.appearance.density === "comfortable" ? "true" : "false"}
+                  onclick={() => saveChanges({ appearance: { ...settings.appearance, density: "comfortable" } })}
+                >
+                  Comfortable
+                </button>
+                <button
+                  type="button"
+                  class="cz-segmented-item {settings.appearance.density === 'compact' ? 'is-active' : ''}"
+                  aria-pressed={settings.appearance.density === "compact" ? "true" : "false"}
+                  onclick={() => saveChanges({ appearance: { ...settings.appearance, density: "compact" } })}
+                >
+                  Compact
+                </button>
+              </div>
+            </div>
+
+            <div class="cz-settings-row">
+              <div>
+                <div class="cz-settings-label">Reduce Transparency</div>
+                <div class="cz-settings-desc">Replace frosted glass backdrops with solid surfaces</div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                class="cz-btn cz-btn-sm cz-btn-pill {settings.appearance.reduceTransparency ? 'cz-btn-primary' : 'cz-btn-secondary'}"
+                aria-checked={settings.appearance.reduceTransparency ? "true" : "false"}
+                onclick={() => saveChanges({ appearance: { ...settings.appearance, reduceTransparency: !settings.appearance.reduceTransparency } })}
+              >
+                {settings.appearance.reduceTransparency ? "Enabled" : "Off"}
+              </button>
+            </div>
+
+            <div class="cz-settings-row">
+              <div>
+                <div class="cz-settings-label">High-Contrast Highlights</div>
+                <div class="cz-settings-desc">Boost active tool borders and badge legibility</div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                class="cz-btn cz-btn-sm cz-btn-pill {settings.appearance.highContrastAccents ? 'cz-btn-primary' : 'cz-btn-secondary'}"
+                aria-checked={settings.appearance.highContrastAccents ? "true" : "false"}
+                onclick={() => saveChanges({ appearance: { ...settings.appearance, highContrastAccents: !settings.appearance.highContrastAccents } })}
+              >
+                {settings.appearance.highContrastAccents ? "Enabled" : "Off"}
+              </button>
+            </div>
           </div>
 
         {:else if activeSection === "performance"}
@@ -673,6 +766,45 @@
                 {/each}
               </select>
             </div>
+
+            <div class="cz-settings-row">
+              <div>
+                <div class="cz-settings-label">FFmpeg Worker Threading</div>
+                <div class="cz-settings-desc">Force single-thread FFmpeg to minimize peak RAM on phones</div>
+              </div>
+              <div class="cz-segmented-track" role="group" aria-label="FFmpeg worker threading">
+                <button
+                  type="button"
+                  class="cz-segmented-item {settings.resourceLimits.ffmpegThreads === 'auto' ? 'is-active' : ''}"
+                  onclick={() => saveChanges({ resourceLimits: { ...settings.resourceLimits, ffmpegThreads: "auto" } })}
+                >
+                  Auto
+                </button>
+                <button
+                  type="button"
+                  class="cz-segmented-item {settings.resourceLimits.ffmpegThreads === 'single' ? 'is-active' : ''}"
+                  onclick={() => saveChanges({ resourceLimits: { ...settings.resourceLimits, ffmpegThreads: "single" } })}
+                >
+                  Single-thread
+                </button>
+              </div>
+            </div>
+
+            <div class="cz-settings-row">
+              <div>
+                <div class="cz-settings-label">Eager Blob Cleanup</div>
+                <div class="cz-settings-desc">Release intermediate object URLs immediately after export</div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                class="cz-btn cz-btn-sm cz-btn-pill {settings.resourceLimits.eagerCacheCleanup ? 'cz-btn-primary' : 'cz-btn-secondary'}"
+                aria-checked={settings.resourceLimits.eagerCacheCleanup ? "true" : "false"}
+                onclick={() => saveChanges({ resourceLimits: { ...settings.resourceLimits, eagerCacheCleanup: !settings.resourceLimits.eagerCacheCleanup } })}
+              >
+                {settings.resourceLimits.eagerCacheCleanup ? "Enabled" : "Standard"}
+              </button>
+            </div>
           </div>
 
           <div data-testid="resource-status" class="cz-sidebar-card">
@@ -753,6 +885,38 @@
                 </button>
               </div>
             </div>
+
+            <div class="cz-settings-row">
+              <div>
+                <div class="cz-settings-label">AI Workflow Habit Learning</div>
+                <div class="cz-settings-desc">Rank your frequent tools & multi-step chains locally (zero uploads)</div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                class="cz-btn cz-btn-sm cz-btn-pill {settings.ai.trackWorkflowHabits ? 'cz-btn-primary' : 'cz-btn-secondary'}"
+                aria-checked={settings.ai.trackWorkflowHabits ? "true" : "false"}
+                onclick={() => saveChanges({ ai: { ...settings.ai, trackWorkflowHabits: !settings.ai.trackWorkflowHabits } })}
+              >
+                {settings.ai.trackWorkflowHabits ? "Learning" : "Paused"}
+              </button>
+            </div>
+
+            <div class="cz-settings-row">
+              <div>
+                <div class="cz-settings-label">Smart File Organizer Hints</div>
+                <div class="cz-settings-desc">Inspect dropped files via Rust WASM to suggest optimal quality & route</div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                class="cz-btn cz-btn-sm cz-btn-pill {settings.ai.showFileAnalysisTips ? 'cz-btn-primary' : 'cz-btn-secondary'}"
+                aria-checked={settings.ai.showFileAnalysisTips ? "true" : "false"}
+                onclick={() => saveChanges({ ai: { ...settings.ai, showFileAnalysisTips: !settings.ai.showFileAnalysisTips } })}
+              >
+                {settings.ai.showFileAnalysisTips ? "Enabled" : "Hidden"}
+              </button>
+            </div>
           </div>
 
         {:else if activeSection === "suggestions"}
@@ -803,7 +967,58 @@
               </button>
             </div>
 
+            <div class="cz-settings-row">
+              <div>
+                <div class="cz-settings-label">Remember Per-Tool Quality</div>
+                <div class="cz-settings-desc">Save your last quality, bitrate, and format choice per tool</div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                class="cz-btn cz-btn-sm cz-btn-pill {settings.engines.rememberPerToolQuality ? 'cz-btn-primary' : 'cz-btn-secondary'}"
+                aria-checked={settings.engines.rememberPerToolQuality ? "true" : "false"}
+                onclick={() => saveChanges({ engines: { ...settings.engines, rememberPerToolQuality: !settings.engines.rememberPerToolQuality } })}
+              >
+                {settings.engines.rememberPerToolQuality ? "Remembering" : "Off"}
+              </button>
+            </div>
+
             <!-- Image Settings -->
+            <div class="cz-settings-row">
+              <div>
+                <div class="cz-settings-label">Preferred Image Codec Path</div>
+                <div class="cz-settings-desc">Auto lets platform + format choose Browser Canvas vs Rust WASM</div>
+              </div>
+              <select
+                class="cz-select-pill"
+                aria-label="Preferred image encoder path"
+                value={settings.engines.images.defaultEncoder}
+                onchange={(e) => saveChanges({ engines: { ...settings.engines, images: { ...settings.engines.images, defaultEncoder: (e.target as HTMLSelectElement).value as any } } })}
+              >
+                <option value="auto">Auto (Best available)</option>
+                <option value="browser">Browser Canvas / OffscreenCanvas</option>
+                <option value="rust-wasm">Rust WASM Codecs (OxiPNG / MozJPEG)</option>
+              </select>
+            </div>
+
+            <div class="cz-settings-row">
+              <div>
+                <div class="cz-settings-label">Resampling Kernel</div>
+                <div class="cz-settings-desc">Downscaling sharpness vs smoothness filter</div>
+              </div>
+              <select
+                class="cz-select-pill"
+                aria-label="Default resampling kernel"
+                value={settings.engines.images.defaultKernel}
+                onchange={(e) => saveChanges({ engines: { ...settings.engines, images: { ...settings.engines.images, defaultKernel: (e.target as HTMLSelectElement).value as any } } })}
+              >
+                <option value="lanczos3">Lanczos3 (Crisp photos)</option>
+                <option value="mitchell">Mitchell-Netravali (Balanced UI)</option>
+                <option value="catmullrom">Catmull-Rom (High detail)</option>
+                <option value="bilinear">Bilinear (Fastest)</option>
+              </select>
+            </div>
+
             <div class="cz-settings-row">
               <div>
                 <div class="cz-settings-label">Default Image Format</div>
@@ -937,6 +1152,42 @@
                 </button>
               </div>
             </div>
+
+            <div class="cz-settings-row">
+              <div>
+                <div class="cz-settings-label">Default PDF Redact DPI</div>
+                <div class="cz-settings-desc">Raster burn-in resolution when flattening redacted PDF pages</div>
+              </div>
+              <div class="cz-segmented-track" role="group" aria-label="PDF redact DPI">
+                {#each [150, 300, 600] as dpi}
+                  <button
+                    type="button"
+                    class="cz-segmented-item {settings.engines.pdf.defaultRedactDpi === dpi ? 'is-active' : ''}"
+                    onclick={() => saveChanges({ engines: { ...settings.engines, pdf: { ...settings.engines.pdf, defaultRedactDpi: dpi as 150 | 300 | 600 } } })}
+                  >
+                    {dpi} DPI
+                  </button>
+                {/each}
+              </div>
+            </div>
+
+            <div class="cz-settings-row">
+              <div>
+                <div class="cz-settings-label">Default OCR Render DPI</div>
+                <div class="cz-settings-desc">Page raster resolution fed into Tesseract / TrOCR</div>
+              </div>
+              <div class="cz-segmented-track" role="group" aria-label="OCR default DPI">
+                {#each [150, 200, 300] as dpi}
+                  <button
+                    type="button"
+                    class="cz-segmented-item {settings.engines.ocr.defaultDpi === dpi ? 'is-active' : ''}"
+                    onclick={() => saveChanges({ engines: { ...settings.engines, ocr: { ...settings.engines.ocr, defaultDpi: dpi as 150 | 200 | 300 } } })}
+                  >
+                    {dpi} DPI
+                  </button>
+                {/each}
+              </div>
+            </div>
           </div>
 
         {:else if activeSection === "privacy"}
@@ -995,6 +1246,57 @@
                 ⚠️ <strong>Warning:</strong> Disabling anonymous error diagnostics stops crash reports from being sent. Bugs and unexpected failures you encounter cannot be automatically detected or fixed by the team.
               </div>
             {/if}
+
+            <div class="cz-settings-row">
+              <div>
+                <div class="cz-settings-label">Quality & Workflow Memory</div>
+                <div class="cz-settings-desc">Clear remembered per-tool quality presets or learned frequent tool habits</div>
+              </div>
+              <div style="display:flex;gap:0.4rem;flex-wrap:wrap;">
+                <button
+                  type="button"
+                  class="cz-btn cz-btn-secondary cz-btn-sm cz-btn-pill"
+                  onclick={() => {
+                    clearToolPreferences();
+                    toast("Cleared per-tool quality memory", "success");
+                  }}
+                >
+                  Clear Quality Memory
+                </button>
+                <button
+                  type="button"
+                  class="cz-btn cz-btn-secondary cz-btn-sm cz-btn-pill"
+                  onclick={() => {
+                    clearWorkflowMemory();
+                    toast("Cleared AI workflow history", "success");
+                  }}
+                >
+                  Clear Workflow Habits
+                </button>
+              </div>
+            </div>
+
+            <div class="cz-settings-row">
+              <div>
+                <div class="cz-settings-label">Backup & Restore Settings</div>
+                <div class="cz-settings-desc">Export or import all preferences as portable JSON</div>
+              </div>
+              <div style="display:flex;gap:0.4rem;flex-wrap:wrap;">
+                <button type="button" class="cz-btn cz-btn-secondary cz-btn-sm cz-btn-pill" onclick={exportSettingsJson}>
+                  Export JSON
+                </button>
+                <button type="button" class="cz-btn cz-btn-secondary cz-btn-sm cz-btn-pill" onclick={() => importInputEl?.click()}>
+                  Import JSON
+                </button>
+                <input
+                  bind:this={importInputEl}
+                  type="file"
+                  accept="application/json,.json"
+                  style="display:none;"
+                  onchange={importSettingsJson}
+                />
+              </div>
+            </div>
           </div>
 
         {:else if activeSection === "diagnostics"}
