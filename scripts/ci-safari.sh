@@ -34,14 +34,40 @@ case "$cmd" in
       esac
     elif [[ "${EVENT_NAME:-}" = "push" || "${EVENT_NAME:-}" = "pull_request" ]]; then
       LABEL_TOKENS=""
-      for lbl in $(printf '%s' "${PR_LABELS:-}" | tr '[:upper:],' '[:lower:] ' | tr -d '[]"'); do
+      while IFS= read -r lbl; do
         case "$lbl" in
           safari|run-safari|safari-desktop|safari-mobile|safari-tablet|safari-quick|safari-media|safari-latest|safari-intel)
             LABEL_TOKENS="$LABEL_TOKENS [$lbl]"
             ;;
         esac
-      done
-      ALL_MSGS=$(printf '%s\n%s\n%s\n%s\n%s' "${HEAD_MSG:-}" "${COMMITS_JSON:-}" "${PR_TITLE:-}" "${PR_LABELS:-}" "$LABEL_TOKENS" | tr '[:upper:]' '[:lower:]')
+      done < <(python3 -c '
+import json, os, sys
+raw = (os.environ.get("PR_LABELS", "") or "").strip()
+if not raw or raw == "null":
+    items = []
+else:
+    try:
+        items = json.loads(raw)
+    except Exception as exc:
+        sys.stderr.write(f"Invalid PR_LABELS JSON: {exc}\n")
+        sys.exit(1)
+    if items is None:
+        items = []
+    elif not isinstance(items, list):
+        sys.stderr.write("PR_LABELS must be a JSON array\n")
+        sys.exit(1)
+for item in items:
+    if not isinstance(item, str):
+        continue
+    norm = item.strip().lower()
+    if "\n" in norm or "\r" in norm:
+        continue
+    if norm.startswith("[") and norm.endswith("]") and len(norm) > 2:
+        norm = norm[1:-1].strip()
+    if norm:
+        print(norm)
+')
+      ALL_MSGS=$(printf '%s\n%s\n%s\n%s' "${HEAD_MSG:-}" "${COMMITS_JSON:-}" "${PR_TITLE:-}" "$LABEL_TOKENS" | tr '[:upper:]' '[:lower:]')
       [[ "$ALL_MSGS" == *"[safari-quick]"* ]] && SUITE="quick"
       [[ "$ALL_MSGS" == *"[safari-media]"* ]] && MEDIA="1"
 
