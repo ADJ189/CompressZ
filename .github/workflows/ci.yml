@@ -69,7 +69,7 @@ jobs:
           repo = os.environ["REPO"]
           pr = os.environ["PR_NUMBER"]
           token = os.environ["GH_TOKEN"]
-          pattern = re.compile(r"^(crates/|scripts/build-wasm\.mjs$|\.github/workflows/ci\.yml$)")
+          pattern = re.compile(r"^(crates/|scripts/build-wasm\.mjs$|package\.json$|\.github/workflows/ci\.yml$)")
           page = 1
           try:
               while page <= 5:
