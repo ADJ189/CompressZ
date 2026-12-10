@@ -244,7 +244,6 @@ compressz/
 │   └── zip.test.ts       # Path traversal security & round-trip tests
 ├── public/
 │   ├── _headers          # COOP/COEP → SharedArrayBuffer (FFmpeg MT)
-│   ├── _redirects        # SPA fallback
 │   ├── favicon.svg / .png
 │   ├── robots.txt
 │   └── sitemap.xml
