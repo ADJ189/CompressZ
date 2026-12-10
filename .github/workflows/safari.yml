@@ -37,6 +37,10 @@ on:
           - macos-26
           - macos-15-intel
   push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited, labeled]
 
 permissions:
   contents: read
@@ -44,6 +48,7 @@ permissions:
 concurrency:
   group: >-
     ${{ (github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'pull_request' ||
       (github.event_name == 'push' && (
         contains(github.event.head_commit.message, '[safari]') ||
         contains(github.event.head_commit.message, '[run-safari]') ||
@@ -73,6 +78,7 @@ jobs:
     name: Build dist bundle
     if: >-
       github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'pull_request' ||
       (github.event_name == 'push' && (
         contains(github.event.head_commit.message, '[safari]') ||
         contains(github.event.head_commit.message, '[run-safari]') ||
@@ -95,28 +101,228 @@ jobs:
       ))
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
+      should_run: ${{ steps.trigger.outputs.should_run }}
       macos_runner: ${{ steps.runner.outputs.macos_runner }}
+      pr_commits: ${{ steps.trigger.outputs.pr_commits }}
     steps:
+      - name: Resolve Safari trigger
+        id: trigger
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number || '' }}
+          PR_TITLE: ${{ github.event.pull_request.title || '' }}
+          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -c '
+          import http.client
+          import json
+          import os
+          import re
+          import sys
+          import time
+          import urllib.error
+          import urllib.request
+
+          event = os.environ.get("EVENT_NAME", "")
+          out_path = os.environ["GITHUB_OUTPUT"]
+
+          def write_out(should_run: bool, pr_commits: list[str]) -> None:
+              with open(out_path, "a", encoding="utf-8") as f:
+                  f.write(f"should_run={str(should_run).lower()}\n")
+                  f.write(f"pr_commits={json.dumps(pr_commits, ensure_ascii=True)}\n")
+
+          if event != "pull_request":
+              write_out(True, [])
+              raise SystemExit(0)
+
+          tag_re = re.compile(r"\[(?:safari|run-safari|safari-(?:desktop|mobile|tablet|quick|media|latest|intel))\]", re.IGNORECASE)
+          label_re = re.compile(r"^(?:\[?(?:safari|run-safari|safari-(?:desktop|mobile|tablet|quick|media|latest|intel))\]?)$", re.IGNORECASE)
+
+          pr_title = os.environ.get("PR_TITLE", "")
+          try:
+              parsed_labels = json.loads(os.environ.get("PR_LABELS", "[]") or "[]")
+          except Exception as exc:
+              sys.stderr.write(f"Failed to parse PR_LABELS JSON: {exc}\n")
+              raise SystemExit(1)
+          labels = parsed_labels if isinstance(parsed_labels, list) else []
+
+          repo = os.environ.get("REPO", "")
+          pr_num_raw = os.environ.get("PR_NUMBER", "")
+          token = os.environ.get("GH_TOKEN", "")
+          if not repo or "/" not in repo or not pr_num_raw or not token:
+              sys.stderr.write("Missing REPO, PR_NUMBER, or GH_TOKEN for pull_request Safari trigger resolution\n")
+              raise SystemExit(1)
+          try:
+              pr_num = int(pr_num_raw)
+          except ValueError:
+              sys.stderr.write(f"Invalid PR_NUMBER: {pr_num_raw!r}\n")
+              raise SystemExit(1)
+
+          owner, name = repo.split("/", 1)
+          graphql_url = os.environ.get("GITHUB_GRAPHQL_URL") or "https://api.github.com/graphql"
+          query = """
+          query($owner: String!, $name: String!, $number: Int!, $cursor: String) {
+            repository(owner: $owner, name: $name) {
+              pullRequest(number: $number) {
+                commits(first: 100, after: $cursor) {
+                  totalCount
+                  pageInfo {
+                    hasNextPage
+                    endCursor
+                  }
+                  nodes {
+                    commit {
+                      message
+                    }
+                  }
+                }
+              }
+            }
+          }
+          """
+
+          def fetch_graphql_page(cursor: str | None) -> dict:
+              payload = json.dumps({
+                  "query": query,
+                  "variables": {
+                      "owner": owner,
+                      "name": name,
+                      "number": pr_num,
+                      "cursor": cursor,
+                  },
+              }).encode("utf-8")
+              max_attempts = 3
+              last_err = "unknown error"
+              for attempt in range(1, max_attempts + 1):
+                  req = urllib.request.Request(
+                      graphql_url,
+                      data=payload,
+                      method="POST",
+                      headers={
+                          "Authorization": f"Bearer {token}",
+                          "Accept": "application/vnd.github+json",
+                          "Content-Type": "application/json",
+                          "User-Agent": "compressz-safari-ci",
+                      },
+                  )
+                  retry_delay = min(2 ** (attempt - 1), 8)
+                  try:
+                      with urllib.request.urlopen(req, timeout=15) as resp:
+                          data = json.loads(resp.read().decode("utf-8"))
+                  except urllib.error.HTTPError as exc:
+                      body_preview = exc.read().decode("utf-8", errors="replace")[:300]
+                      last_err = f"HTTP {exc.code}: {body_preview}"
+                      is_rate_limit = exc.code == 403 and exc.headers.get("x-ratelimit-remaining") == "0"
+                      transient = exc.code in (408, 429, 500, 502, 503, 504) or is_rate_limit
+                      if not transient or attempt >= max_attempts:
+                          raise RuntimeError(last_err) from exc
+                      retry_after = exc.headers.get("retry-after")
+                      if retry_after and retry_after.isdigit():
+                          retry_delay = min(max(int(retry_after), 1), 15)
+                  except (urllib.error.URLError, TimeoutError, http.client.HTTPException, OSError, json.JSONDecodeError) as exc:
+                      last_err = f"{type(exc).__name__}: {exc}"
+                      if attempt >= max_attempts:
+                          raise RuntimeError(last_err) from exc
+                  else:
+                      if data.get("errors"):
+                          errs = json.dumps(data.get("errors"), ensure_ascii=True)[:300]
+                          last_err = f"GraphQL errors: {errs}"
+                          if attempt >= max_attempts:
+                              raise RuntimeError(last_err)
+                      else:
+                          return data
+                  time.sleep(retry_delay)
+              raise RuntimeError(last_err)
+
+          commit_msgs: list[str] = []
+          total_count: int | None = None
+          cursor: str | None = None
+          max_pages = 50
+          page = 0
+
+          try:
+              while True:
+                  data = fetch_graphql_page(cursor)
+                  pr_node = ((data.get("data") or {}).get("repository") or {}).get("pullRequest")
+                  commits_conn = (pr_node or {}).get("commits")
+                  if not isinstance(commits_conn, dict):
+                      raise RuntimeError("Missing pullRequest.commits in GitHub GraphQL response")
+
+                  if total_count is None:
+                      raw_total = commits_conn.get("totalCount")
+                      if not isinstance(raw_total, int):
+                          raise RuntimeError("Missing commits.totalCount in GitHub GraphQL response")
+                      total_count = raw_total
+
+                  nodes = commits_conn.get("nodes")
+                  if not isinstance(nodes, list):
+                      raise RuntimeError("Missing commits.nodes in GitHub GraphQL response")
+
+                  for node in nodes:
+                      msg = ((node or {}).get("commit") or {}).get("message")
+                      if not isinstance(msg, str):
+                          raise RuntimeError("Missing commit.message in GitHub GraphQL response")
+                      commit_msgs.append(msg)
+
+                  page_info = commits_conn.get("pageInfo") or {}
+                  has_next = bool(page_info.get("hasNextPage"))
+                  if not has_next:
+                      break
+                  cursor = page_info.get("endCursor")
+                  if not cursor:
+                      raise RuntimeError("Pagination indicated hasNextPage=true without endCursor")
+                  page += 1
+                  if page >= max_pages:
+                      raise RuntimeError(f"PR commit lookup truncated after {max_pages} pages ({len(commit_msgs)}/{total_count} commits)")
+          except Exception as exc:
+              sys.stderr.write(f"Safari eligibility could not be determined because PR commit lookup failed: {exc}\n")
+              raise SystemExit(1)
+
+          if total_count is None or len(commit_msgs) < total_count:
+              sys.stderr.write(
+                  f"Safari eligibility could not be determined: fetched {len(commit_msgs)} of {total_count} PR commits\n"
+              )
+              raise SystemExit(1)
+
+          matched_msgs = [msg for msg in commit_msgs if tag_re.search(msg)]
+          matched = (
+              bool(tag_re.search(pr_title))
+              or any(label_re.match(str(lbl).strip()) for lbl in labels)
+              or bool(matched_msgs)
+          )
+          write_out(matched, matched_msgs)
+          print(f"Safari pull_request trigger matched={matched} (commits={len(commit_msgs)}/{total_count})")
+          '
+
       - name: Checkout
+        if: steps.trigger.outputs.should_run == 'true'
         uses: actions/checkout@v7
 
       - name: Resolve macOS runner
         id: runner
+        if: steps.trigger.outputs.should_run == 'true'
         env:
           EVENT_NAME: ${{ github.event_name }}
           INPUT_RUNNER: ${{ inputs.runner || '' }}
           HEAD_MSG: ${{ github.event.head_commit.message || '' }}
-          COMMITS_JSON: ${{ toJSON(github.event.commits.*.message) }}
+          COMMITS_JSON: ${{ github.event_name == 'pull_request' && steps.trigger.outputs.pr_commits || toJSON(github.event.commits.*.message) }}
+          PR_TITLE: ${{ github.event.pull_request.title || '' }}
+          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
         run: |
           RUNNER="macos-15"
           if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_RUNNER" ]; then
             RUNNER="$INPUT_RUNNER"
           else
-            ALL_MSGS=$(printf '%s\n%s' "$HEAD_MSG" "$COMMITS_JSON" | tr '[:upper:]' '[:lower:]')
-            if echo "$ALL_MSGS" | grep -qF '[safari-intel]'; then
+            ALL_MSGS=$(printf '%s\n%s\n%s\n%s' "$HEAD_MSG" "$COMMITS_JSON" "$PR_TITLE" "$PR_LABELS" | tr '[:upper:]' '[:lower:]')
+            if echo "$ALL_MSGS" | grep -qE '\[safari-intel\]|"safari-intel"'; then
               RUNNER="macos-15-intel"
-            elif echo "$ALL_MSGS" | grep -qF '[safari-latest]'; then
+            elif echo "$ALL_MSGS" | grep -qE '\[safari-latest\]|"safari-latest"'; then
               RUNNER="macos-latest"
             fi
           fi
@@ -124,23 +330,27 @@ jobs:
           echo "Selected macOS runner: $RUNNER"
 
       - name: Setup Node
+        if: steps.trigger.outputs.should_run == 'true'
         uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
 
       - name: Install dependencies
+        if: steps.trigger.outputs.should_run == 'true'
         run: npm ci --ignore-scripts
 
       - name: Build
+        if: steps.trigger.outputs.should_run == 'true'
         run: npm run build
 
       - name: Upload built dist
+        if: steps.trigger.outputs.should_run == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: safari-dist
           path: dist/
-          retention-days: 1
+          retention-days: 30
 
   # Run all requested Safari targets sequentially on a single macOS VM to avoid 2x macOS queue contention.
   safari-macos:
@@ -148,6 +358,7 @@ jobs:
     needs: build-dist
     if: >-
       !cancelled() &&
+      needs.build-dist.outputs.should_run == 'true' &&
       needs.build-dist.result == 'success'
     runs-on: ${{ needs.build-dist.outputs.macos_runner || 'macos-15' }}
     timeout-minutes: 35
@@ -174,7 +385,9 @@ jobs:
           INPUT_SUITE: ${{ inputs.suite || '' }}
           INPUT_MEDIA: ${{ inputs.include_media || '' }}
           HEAD_MSG: ${{ github.event.head_commit.message || '' }}
-          COMMITS_JSON: ${{ toJSON(github.event.commits.*.message) }}
+          COMMITS_JSON: ${{ github.event_name == 'pull_request' && needs.build-dist.outputs.pr_commits || toJSON(github.event.commits.*.message) }}
+          PR_TITLE: ${{ github.event.pull_request.title || '' }}
+          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
         run: bash scripts/ci-safari.sh scope
 
       - name: Enable & start safaridriver
@@ -256,7 +469,7 @@ jobs:
             ~/.appium
             ~/.cache/compressz-prebuilt-wda
             ~/.cache/compressz-wda-derived-data
-          key: appium-xcuitest-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('.github/appium/package-lock.json', '.github/workflows/safari.yml') }}
+          key: appium-xcuitest-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.version }}-xcuitest13.8.5-${{ hashFiles('.github/appium/package-lock.json') }}
 
       - name: Install Appium & XCUITest (ephemeral)
         if: (!cancelled()) && steps.scope.outputs.run_simulator == 'true' && steps.appium-cache.outputs.cache-hit != 'true'

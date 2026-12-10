@@ -15,24 +15,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  playwright:
-    name: Playwright (${{ matrix.project }})
+  # Build dist/ once instead of running Vite inside every Playwright matrix job.
+  build:
+    name: Build dist bundle
     runs-on: ubuntu-latest
-    timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - project: chromium-desktop
-            browser: chromium
-          - project: chromium-mobile
-            browser: chromium
-          - project: webkit-desktop
-            browser: webkit
-          - project: webkit-mobile
-            browser: webkit
-          - project: firefox-desktop
-            browser: firefox
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -46,14 +33,64 @@ jobs:
       - name: Install dependencies
         run: npm ci --ignore-scripts
 
-      # Download and cache only the browser binary required for the current matrix project,
-      # rather than installing all three browser engines in every job.
+      - name: Build
+        run: npm run build
+
+      - name: Upload built dist
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-dist
+          path: dist/
+          retention-days: 30
+
+  playwright:
+    name: Playwright (${{ matrix.browser }})
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - browser: chromium
+            projects: --project=chromium-desktop --project=chromium-mobile
+          - browser: webkit
+            projects: --project=webkit-desktop --project=webkit-mobile
+          - browser: firefox
+            projects: --project=firefox-desktop
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Download built dist
+        uses: actions/download-artifact@v8
+        with:
+          name: e2e-dist
+          path: dist
+
+      - name: Resolve Playwright version
+        id: pw
+        run: |
+          PW_VERSION=$(node -e "const fs=require('fs');process.stdout.write(JSON.parse(fs.readFileSync('node_modules/@playwright/test/package.json','utf8')).version)")
+          echo "version=$PW_VERSION" >> "$GITHUB_OUTPUT"
+
+      # Download and cache only the browser binary required for the current matrix engine,
+      # keyed on @playwright/test's exact version so unrelated package bumps keep the cache warm.
       - name: Cache Playwright browser
         uses: actions/cache@v6
         id: playwright-cache
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ matrix.browser }}-${{ hashFiles('package-lock.json') }}
+          key: playwright-${{ runner.os }}-${{ matrix.browser }}-${{ steps.pw.outputs.version }}
 
       - name: Install Playwright browser
         if: steps.playwright-cache.outputs.cache-hit != 'true'
@@ -63,15 +100,16 @@ jobs:
         if: steps.playwright-cache.outputs.cache-hit == 'true'
         run: npx --no-install playwright install-deps ${{ matrix.browser }}
 
-      # playwright.config.ts webServer already runs `npm run build` + preview.
       - name: Run E2E tests
-        run: npx --no-install playwright test --project=${{ matrix.project }}
+        env:
+          PW_WEB_SERVER_CMD: node node_modules/vite/bin/vite.js preview --host 127.0.0.1 --port 4173 --strictPort
+        run: npx --no-install playwright test ${{ matrix.projects }}
 
       - name: Upload Playwright report
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: playwright-report-${{ matrix.project }}
+          name: playwright-report-${{ matrix.browser }}
           path: |
             playwright-report/
             test-results/

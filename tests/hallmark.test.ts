@@ -122,4 +122,29 @@ Deno.test("ci standards: GitHub Actions workflows are resource-efficient and non
     e2eYml.includes("playwright-cache"),
     "e2e.yml must cache Playwright browsers across runs"
   );
+  assert(
+    ciYml.includes("package\\.json$"),
+    "ci.yml must trigger Rust checks when package.json changes"
+  );
+  assert(
+    /name:\s*e2e-dist[\s\S]*?retention-days:\s*30/.test(e2eYml),
+    "e2e.yml must retain e2e-dist for 30 days to support failed job reruns"
+  );
+  assert(
+    /name:\s*safari-dist[\s\S]*?retention-days:\s*30/.test(safariYml),
+    "safari.yml must retain safari-dist for 30 days to support failed job reruns"
+  );
+  assert(
+    /pull_request:\s*\r?\n\s*branches:\s*\[main\]\s*\r?\n\s*types:\s*\[[^\]]*\bedited\b[^\]]*\]/.test(safariYml),
+    "safari.yml must trigger on pull_request edited events"
+  );
+  assert(
+    safariYml.includes("GITHUB_GRAPHQL_URL") && safariYml.includes("hasNextPage"),
+    "safari.yml must paginate PR commits via GraphQL beyond the 250-commit REST cap"
+  );
+  const ciSafariSh = await Deno.readTextFile(new URL("../scripts/ci-safari.sh", import.meta.url));
+  assert(
+    ciSafariSh.includes("json.loads") && !ciSafariSh.includes("tr '[:upper:],' '[:lower:] '"),
+    "ci-safari.sh must parse PR_LABELS as JSON instead of splitting labels into words"
+  );
 });
