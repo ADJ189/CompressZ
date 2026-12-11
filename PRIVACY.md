@@ -127,9 +127,11 @@ requested) may be retained by the CDN providers per their own privacy
 policies.
 
 Google Fonts is used for typography and is loaded from
-`fonts.googleapis.com`. Google Fonts does not provide CORS headers for CSS SRI
-(accepted low risk; mitigated by narrowing `img-src` to `'self' blob: data:` so
-CSS cannot trigger external image beacons). This may log your IP address per
+`fonts.googleapis.com`. Subresource Integrity (`integrity`) is omitted on the
+stylesheet link because Google Fonts serves User-Agent-specific CSS rules
+rather than a single fixed stylesheet across all browsers (accepted low risk;
+mitigated by narrowing `img-src` to `'self' blob: data:` so CSS cannot trigger
+external image beacons). This may log your IP address per
 [Google's privacy policy](https://policies.google.com/privacy). Heavy
 engines are downloaded on first use and cached; there is no full
 offline pack yet.

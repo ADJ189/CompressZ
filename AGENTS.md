@@ -126,7 +126,7 @@ src/routes/                route components (Svelte 5)
   ImageStudio.svelte      WebGL2 filters, .cube 3D LUT, Tone Curves, GLSL shaders, Dither, Warp & Stego
   LayoutLab.svelte        Collages, Stitch, 61 Social Presets, Code Cards & dHash64 Duplicate Finder
   ColorVectorLab.svelte   Color converter, WCAG/APCA, 42 Palette Formats, Scopes, Fractals & SVG Tracer
-  AiVisionLab.svelte      Zero-MB Document Scan & Spot-Heal + WebGPU/WASM ONNX Vision Lab
+  AiVisionLab.svelte      Zero-MB Document Scan & Spot-Heal + Rust/WASM ONNX & Candle Vision Lab
   About.svelte, Docs.svelte, Privacy.svelte, Settings.svelte
 src/components/            reusable UI atoms (Svelte 5)
   FileDropzone.svelte     drag & drop file ingestion area
@@ -249,9 +249,15 @@ multi-page PDF → ZIP).
 
 Heavy runtime engines (FFmpeg.wasm, PDF.js, pdf-lib, Tesseract.js,
 mammoth.js, html2canvas, heic2any) are **not** npm dependencies. They are
-dynamically loaded from CDNs at first use (pinned via SRI/SHA-256 in
-`src/lib/cdnIntegrity.ts`), inside the relevant `lib/*.ts` file, so the
-initial bundle stays small. Real npm dependencies are intentionally minimal:
+dynamically loaded from versioned CDN URLs at first use inside the relevant
+`lib/*.ts` file so the initial bundle stays small. SRI / SHA-256 verification
+in `src/lib/cdnIntegrity.ts` applies **only** to assets with configured pins
+(`mammoth.js`, `html2canvas`, `Tesseract.js` runtime/worker/core scripts,
+`7z-wasm`, `qpdf-wasm`, `pdf.worker.mjs`, and `zxing-wasm`); ESM imports such as
+the FFmpeg modules (`@ffmpeg/ffmpeg`, `@ffmpeg/core`), `heic2any`, and
+`pdfjs-dist`/`pdf-lib`/`fontkit` ESM wrappers, as well as Tesseract language
+`.traineddata` files, are version-pinned without SHA-256 checks in
+`cdnIntegrity.ts`. Real npm dependencies are intentionally minimal:
 `@noble/hashes`, `@noble/ciphers`, `@sentry/svelte`, `svelte`, plus build/test
 tooling. `@huggingface/transformers`, `onnxruntime-web`, React, `@types/react`,
 and `animejs` have been completely removed.
@@ -400,9 +406,9 @@ match. Several were previously wrong; don't regress them.
   by SHA-256 before execution and on cache reads (`cz-ai-models-v1`), and never
   load `.bin` pickle weights.
 - Backend selection is honest: neural inference executes in Rust/WASM
-  (`backend: "wasm"`). WebGPU WGSL shaders (`webgpuKernels.ts`) accelerate
-  post-processing stages in Vision Lab when enabled and supported. Never call
-  a WASM neural pass GPU-accelerated.
+  (`backend: "wasm"`), and Vision Lab post-processing (mask compositing,
+  inpainting, bokeh) currently runs on CPU via Rust/WASM and Canvas/RGBA
+  routines. Never call a WASM neural pass GPU-accelerated.
 - Settings → AI Engine → **Inference backend** (`ai.backend`) offers `auto`,
   `webgpu` and `wasm`. Changing it calls `unloadModels()` so the next Smart action
   releases worker/GPU memory cleanly.
