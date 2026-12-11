@@ -5,9 +5,22 @@
  */
 import { applyThemePreference, getColorScheme, getThemePreference, setColorScheme } from "./lib/theme";
 
+interface TrustedTypesPolicyLike {
+  createHTML: (s: string) => unknown;
+}
+
+let domParserPolicy: TrustedTypesPolicyLike | null = null;
+
 function isUnsafeHtmlString(html: string): boolean {
-  if (typeof DOMParser !== "undefined") {
-    const doc = new DOMParser().parseFromString(html, "text/html");
+  const hasTrustedTypes =
+    typeof window !== "undefined" &&
+    Boolean((window as unknown as { trustedTypes?: unknown }).trustedTypes);
+
+  if (typeof DOMParser !== "undefined" && (domParserPolicy || !hasTrustedTypes)) {
+    const input = domParserPolicy
+      ? (domParserPolicy.createHTML(html) as string)
+      : html;
+    const doc = new DOMParser().parseFromString(input, "text/html");
     const checkRoot = (root: ParentNode): boolean => {
       const elements = root.querySelectorAll("*");
       for (const el of elements) {
@@ -23,13 +36,14 @@ function isUnsafeHtmlString(html: string): boolean {
     };
     return checkRoot(doc);
   }
-  // Fallback for non-DOM environments: inspect inside `<...>` tags only, never text nodes.
+  // Fallback for non-DOM environments or when Trusted Types blocks helper policies:
+  // inspect inside `<...>` tags only, never text nodes.
   const tagRe = /<([^<>]*?)>/g;
   let match: RegExpExecArray | null;
   while ((match = tagRe.exec(html)) !== null) {
     const tagBody = match[1].trim();
-    if (/^\/?\s*script(?:\s|$)/i.test(tagBody)) return true;
-    if (/(?:^|\s)on[a-z]+\s*=/i.test(tagBody)) return true;
+    if (/^\/?\s*script(?:\s|\/|$)/i.test(tagBody)) return true;
+    if (/(?:^|[\s/])on[a-z]+\s*=/i.test(tagBody)) return true;
   }
   return false;
 }
@@ -47,10 +61,19 @@ if (typeof window !== "undefined") {
             createScriptURL?: (s: string) => string;
             createScript?: () => string;
           },
-        ) => unknown;
+        ) => TrustedTypesPolicyLike;
       };
     }
   ).trustedTypes;
+  if (tt) {
+    try {
+      domParserPolicy = tt.createPolicy("compressz-html-inspect", {
+        createHTML: (s: string) => s,
+      });
+    } catch {
+      /* Helper policy may already exist or policy names may be restricted */
+    }
+  }
   if (tt && !tt.defaultPolicy) {
     try {
       tt.createPolicy("default", {
