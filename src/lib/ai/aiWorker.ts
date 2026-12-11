@@ -135,14 +135,17 @@ interface VisionExports extends BaseAiExports {
 }
 
 let classifyMod: ClassifyExports | null = null;
-let classifyInitKey: string | null = null;
+let classifyModPromise: Promise<ClassifyExports> | null = null;
+const classifyInitByMod = new WeakMap<ClassifyExports, string>();
 
 let ocrMod: OcrExports | null = null;
-let trocrInitDone = false;
-let paddleInitKey: string | null = null;
+let ocrModPromise: Promise<OcrExports> | null = null;
+const trocrInitMods = new WeakSet<OcrExports>();
+const paddleInitByMod = new WeakMap<OcrExports, string>();
 
 let visionMod: VisionExports | null = null;
-const visionInitKeys = new Set<string>();
+let visionModPromise: Promise<VisionExports> | null = null;
+const visionInitByMod = new WeakMap<VisionExports, Set<string>>();
 
 function copyToWasm(exp: BaseAiExports, bytes: Uint8Array): [number, number] {
   if (bytes.byteLength === 0) return [0, 0];
@@ -245,39 +248,66 @@ async function loadAiModule<T extends BaseAiExports>(
 }
 
 async function getClassifyMod(): Promise<ClassifyExports> {
-  if (!classifyMod) {
-    classifyMod = await loadAiModule<ClassifyExports>(
+  if (classifyMod) return classifyMod;
+  if (!classifyModPromise) {
+    classifyModPromise = loadAiModule<ClassifyExports>(
       "/wasm/compressz_ai_classify_simd.wasm.gz",
       "/wasm/compressz_ai_classify.wasm.gz",
       (m) => m.cz_ai_classify_abi_version(),
       "compressz_ai_classify",
-    );
+    )
+      .then((mod) => {
+        classifyMod = mod;
+        return mod;
+      })
+      .catch((err) => {
+        classifyModPromise = null;
+        throw err;
+      });
   }
-  return classifyMod;
+  return classifyModPromise;
 }
 
 async function getOcrMod(): Promise<OcrExports> {
-  if (!ocrMod) {
-    ocrMod = await loadAiModule<OcrExports>(
+  if (ocrMod) return ocrMod;
+  if (!ocrModPromise) {
+    ocrModPromise = loadAiModule<OcrExports>(
       "/wasm/compressz_ai_ocr_simd.wasm.gz",
       "/wasm/compressz_ai_ocr.wasm.gz",
       (m) => m.cz_ai_ocr_abi_version(),
       "compressz_ai_ocr",
-    );
+    )
+      .then((mod) => {
+        ocrMod = mod;
+        return mod;
+      })
+      .catch((err) => {
+        ocrModPromise = null;
+        throw err;
+      });
   }
-  return ocrMod;
+  return ocrModPromise;
 }
 
 async function getVisionMod(): Promise<VisionExports> {
-  if (!visionMod) {
-    visionMod = await loadAiModule<VisionExports>(
+  if (visionMod) return visionMod;
+  if (!visionModPromise) {
+    visionModPromise = loadAiModule<VisionExports>(
       "/wasm/compressz_ai_vision_simd.wasm.gz",
       "/wasm/compressz_ai_vision.wasm.gz",
       (m) => m.cz_ai_vision_abi_version(),
       "compressz_ai_vision",
-    );
+    )
+      .then((mod) => {
+        visionMod = mod;
+        return mod;
+      })
+      .catch((err) => {
+        visionModPromise = null;
+        throw err;
+      });
   }
-  return visionMod;
+  return visionModPromise;
 }
 
 async function ensureVisionInit(
@@ -288,12 +318,18 @@ async function ensureVisionInit(
   label: string,
   initFn: (allocs: Array<[number, number]>, outLen: number) => number,
 ): Promise<void> {
-  if (visionInitKeys.has(key)) return;
+  let initSet = visionInitByMod.get(mod);
+  if (initSet?.has(key)) return;
   const files = await fetchSpecFiles(reqId, AI_MODEL_MANIFEST[manifestKey].files, label);
   await withWasmBuffers(mod, files, (allocs) =>
     withOutLen(mod, (outLen) => initFn(allocs, outLen)),
   );
-  visionInitKeys.add(key);
+  initSet = visionInitByMod.get(mod);
+  if (!initSet) {
+    initSet = new Set<string>();
+    visionInitByMod.set(mod, initSet);
+  }
+  initSet.add(key);
 }
 
 async function runVisionImageOp(
@@ -309,6 +345,7 @@ async function runVisionImageOp(
   await ensureVisionInit(mod, key, reqId, manifestKey, label, (allocs, outLen) =>
     initFn(mod, allocs, outLen),
   );
+  postWorkerProgress(reqId, 100, `Running ${label}...`, "inference");
   const out = await runRgbaInWasm(mod, rgbaBuf, (pImg, outLen) => runFn(mod, pImg, outLen));
   return unpackImageBufferResult(out);
 }
@@ -335,9 +372,14 @@ async function fetchSpecFiles(
   return out;
 }
 
-function postWorkerProgress(id: string, pct: number, note: string): void {
+function postWorkerProgress(
+  id: string,
+  pct: number,
+  note: string,
+  phase: "download" | "inference" = "download",
+): void {
   if (typeof self !== "undefined" && typeof self.postMessage === "function") {
-    self.postMessage({ type: "progress", id, pct, note });
+    self.postMessage({ type: "progress", id, pct, note, phase });
   }
 }
 
@@ -355,19 +397,25 @@ export type AiWorkerRequest =
 async function handleRequest(req: AiWorkerRequest): Promise<{ result: unknown; transfer?: Transferable[] }> {
   switch (req.op) {
     case "unload-all": {
-      classifyMod?.cz_ai_classify_unload();
-      classifyInitKey = null;
-      ocrMod?.cz_ocr_unload();
-      trocrInitDone = false;
-      paddleInitKey = null;
-      visionMod?.cz_vision_unload();
-      visionInitKeys.clear();
+      if (classifyMod) {
+        classifyMod.cz_ai_classify_unload();
+        classifyInitByMod.delete(classifyMod);
+      }
+      if (ocrMod) {
+        ocrMod.cz_ocr_unload();
+        trocrInitMods.delete(ocrMod);
+        paddleInitByMod.delete(ocrMod);
+      }
+      if (visionMod) {
+        visionMod.cz_vision_unload();
+        visionInitByMod.get(visionMod)?.clear();
+      }
       return { result: { ok: true } };
     }
 
     case "classify": {
       const mod = await getClassifyMod();
-      if (classifyInitKey !== req.tier) {
+      if (classifyInitByMod.get(mod) !== req.tier) {
         const isEfficient = req.tier === "efficient";
         const [cfgBytes, modelBytes] = await fetchSpecFiles(
           req.id,
@@ -381,9 +429,10 @@ async function handleRequest(req: AiWorkerRequest): Promise<{ result: unknown; t
               : mod.cz_ai_classify_init_vit(pModel, lModel, pCfg, lCfg, outLen),
           ),
         );
-        classifyInitKey = req.tier;
+        classifyInitByMod.set(mod, req.tier);
       }
 
+      postWorkerProgress(req.id, 100, "Running image classification...", "inference");
       return runRgbaJsonInWasm(mod, req.rgba, (pImg, outLen) =>
         mod.cz_ai_classify_run(pImg, req.width, req.height, req.topk, outLen),
       );
@@ -391,7 +440,7 @@ async function handleRequest(req: AiWorkerRequest): Promise<{ result: unknown; t
 
     case "trocr-line": {
       const mod = await getOcrMod();
-      if (!trocrInitDone) {
+      if (!trocrInitMods.has(mod)) {
         const [cfgBytes, tokBytes, encBytes, decBytes] = await fetchSpecFiles(
           req.id,
           AI_MODEL_MANIFEST["ocr-handwriting"].files,
@@ -415,9 +464,10 @@ async function handleRequest(req: AiWorkerRequest): Promise<{ result: unknown; t
             mod.cz_ocr_init_trocr(pEnc, lEnc, pDec, lDec, pTok, lTok, startTok, eosTok, outLen),
           ),
         );
-        trocrInitDone = true;
+        trocrInitMods.add(mod);
       }
 
+      postWorkerProgress(req.id, 100, "Recognizing handwriting line...", "inference");
       const textBytes = await runRgbaInWasm(mod, req.rgba, (pImg, outLen) =>
         mod.cz_ocr_run_trocr_line(pImg, req.width, req.height, outLen),
       );
@@ -426,7 +476,7 @@ async function handleRequest(req: AiWorkerRequest): Promise<{ result: unknown; t
 
     case "paddle-ocr": {
       const mod = await getOcrMod();
-      if (paddleInitKey !== req.language) {
+      if (paddleInitByMod.get(mod) !== req.language) {
         const recSpec =
           req.language === "chi"
             ? AI_MODEL_MANIFEST["ocr-paddle-rec-ch"].files
@@ -449,9 +499,10 @@ async function handleRequest(req: AiWorkerRequest): Promise<{ result: unknown; t
             mod.cz_ocr_init_paddle(pDet, lDet, pRec, lRec, pDict, lDict, outLen),
           ),
         );
-        paddleInitKey = req.language;
+        paddleInitByMod.set(mod, req.language);
       }
 
+      postWorkerProgress(req.id, 100, "Running PaddleOCR PP-OCRv4...", "inference");
       return runRgbaJsonInWasm(mod, req.rgba, (pImg, outLen) =>
         mod.cz_ocr_run_paddle(pImg, req.width, req.height, outLen),
       );
@@ -508,6 +559,7 @@ async function handleRequest(req: AiWorkerRequest): Promise<{ result: unknown; t
         const [[pCfg, lCfg], [pOnnx, lOnnx]] = allocs;
         return mod.cz_vision_init_onnx(2, pOnnx, lOnnx, pCfg, lCfg, outLen);
       });
+      postWorkerProgress(req.id, 100, "Running DETR privacy detection...", "inference");
       return runRgbaJsonInWasm(mod, req.rgba, (pImg, outLen) =>
         mod.cz_vision_run_privacy(pImg, req.width, req.height, req.threshold, outLen),
       );

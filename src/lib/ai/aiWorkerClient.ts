@@ -12,27 +12,76 @@ import { decodeImageBitmap } from "../imageDecode";
 import type { AiWorkerRequest } from "./aiWorker";
 
 const DEFAULT_AI_TIMEOUT_MS = 180_000;
+const MAX_DOWNLOAD_TIMEOUT_MS = 600_000;
 
-interface PendingJob {
+interface QueuedJob {
+  id: string;
+  req: AiWorkerRequest;
+  transfer: Transferable[];
+  timeoutMs: number;
+  signal?: AbortSignal;
+  onProgress?: (pct: number, note: string) => void;
   resolve: (value: unknown) => void;
   reject: (reason: unknown) => void;
-  onProgress?: (pct: number, note: string) => void;
-  timer: ReturnType<typeof setTimeout>;
+  settled: boolean;
+  stallTimer: ReturnType<typeof setTimeout> | null;
+  overallTimer: ReturnType<typeof setTimeout> | null;
+  inferenceTimer: ReturnType<typeof setTimeout> | null;
+  onAbort?: () => void;
 }
 
 let _worker: Worker | null = null;
-const _pending = new Map<string, PendingJob>();
+let _workerEpoch = 0;
+let _activeJob: QueuedJob | null = null;
+const _queue: QueuedJob[] = [];
 let _reqSeq = 0;
 
-function rejectAllPending(reason: string): void {
-  for (const [id, job] of _pending.entries()) {
-    clearTimeout(job.timer);
-    _pending.delete(id);
-    job.reject(new EngineError(reason, "ai"));
+/** Monotonically incremented whenever the underlying AI worker is terminated or replaced. */
+export function getAiWorkerEpoch(): number {
+  return _workerEpoch;
+}
+
+function clearJobTimers(job: QueuedJob): void {
+  if (job.stallTimer !== null) {
+    clearTimeout(job.stallTimer);
+    job.stallTimer = null;
+  }
+  if (job.overallTimer !== null) {
+    clearTimeout(job.overallTimer);
+    job.overallTimer = null;
+  }
+  if (job.inferenceTimer !== null) {
+    clearTimeout(job.inferenceTimer);
+    job.inferenceTimer = null;
   }
 }
 
-export function terminateAiWorker(reason = "AI worker terminated"): void {
+function detachAbortListener(job: QueuedJob): void {
+  if (job.signal && job.onAbort) {
+    job.signal.removeEventListener("abort", job.onAbort);
+    job.onAbort = undefined;
+  }
+}
+
+function settleJob(job: QueuedJob, err: unknown | null, result?: unknown): void {
+  if (job.settled) return;
+  job.settled = true;
+  clearJobTimers(job);
+  detachAbortListener(job);
+  if (_activeJob === job) {
+    _activeJob = null;
+  } else {
+    const idx = _queue.indexOf(job);
+    if (idx !== -1) _queue.splice(idx, 1);
+  }
+  if (err !== null) {
+    job.reject(err);
+  } else {
+    job.resolve(result);
+  }
+}
+
+function resetWorkerOnly(): void {
   if (_worker) {
     try {
       _worker.terminate();
@@ -41,7 +90,66 @@ export function terminateAiWorker(reason = "AI worker terminated"): void {
     }
     _worker = null;
   }
-  rejectAllPending(reason);
+  _workerEpoch += 1;
+}
+
+function failActiveJobAndRotateWorker(reason: string): void {
+  const active = _activeJob;
+  resetWorkerOnly();
+  if (active) {
+    settleJob(active, new EngineError(reason, "ai"));
+  }
+  pumpQueue();
+}
+
+export function terminateAiWorker(reason = "AI worker terminated"): void {
+  const active = _activeJob;
+  const queued = _queue.splice(0, _queue.length);
+  resetWorkerOnly();
+  if (active) {
+    settleJob(active, new EngineError(reason, "ai"));
+  }
+  for (const job of queued) {
+    settleJob(job, new EngineError(reason, "ai"));
+  }
+}
+
+function startInferenceWatchdog(job: QueuedJob): void {
+  if (job.settled || job.inferenceTimer !== null) return;
+  if (job.stallTimer !== null) {
+    clearTimeout(job.stallTimer);
+    job.stallTimer = null;
+  }
+  if (job.overallTimer !== null) {
+    clearTimeout(job.overallTimer);
+    job.overallTimer = null;
+  }
+  job.inferenceTimer = setTimeout(() => {
+    if (_activeJob === job && !job.settled) {
+      failActiveJobAndRotateWorker(`AI worker timed out after ${Math.round(job.timeoutMs / 1000)}s.`);
+    }
+  }, job.timeoutMs);
+}
+
+function armDownloadWatchdog(job: QueuedJob): void {
+  if (job.settled || job.inferenceTimer !== null) return;
+  if (job.stallTimer !== null) {
+    clearTimeout(job.stallTimer);
+  }
+  job.stallTimer = setTimeout(() => {
+    if (_activeJob === job && !job.settled) {
+      failActiveJobAndRotateWorker(`AI worker timed out after ${Math.round(job.timeoutMs / 1000)}s.`);
+    }
+  }, job.timeoutMs);
+
+  if (job.overallTimer === null) {
+    const overallMs = Math.max(job.timeoutMs, MAX_DOWNLOAD_TIMEOUT_MS);
+    job.overallTimer = setTimeout(() => {
+      if (_activeJob === job && !job.settled) {
+        failActiveJobAndRotateWorker(`AI model download timed out after ${Math.round(overallMs / 1000)}s.`);
+      }
+    }, overallMs);
+  }
 }
 
 function getOrSpawnWorker(): Worker {
@@ -51,31 +159,78 @@ function getOrSpawnWorker(): Worker {
   if (_worker) return _worker;
 
   const worker = new Worker(new URL("./aiWorker.ts", import.meta.url), { type: "module" });
-  worker.onmessage = (ev: MessageEvent<{ type: string; id: string; ok?: boolean; result?: unknown; error?: string; pct?: number; note?: string }>) => {
+  worker.onmessage = (
+    ev: MessageEvent<{
+      type: string;
+      id: string;
+      ok?: boolean;
+      result?: unknown;
+      error?: string;
+      pct?: number;
+      note?: string;
+      phase?: "download" | "inference";
+    }>,
+  ) => {
     const msg = ev.data;
     if (!msg || !msg.id) return;
-    const job = _pending.get(msg.id);
-    if (!job) return;
+    const job = _activeJob;
+    if (!job || job.id !== msg.id) return;
     if (msg.type === "progress") {
+      if (msg.phase === "inference") {
+        startInferenceWatchdog(job);
+      } else {
+        armDownloadWatchdog(job);
+      }
       job.onProgress?.(msg.pct ?? 0, msg.note ?? "");
       return;
     }
     if (msg.type === "result") {
-      clearTimeout(job.timer);
-      _pending.delete(msg.id);
       if (msg.ok) {
-        job.resolve(msg.result);
+        settleJob(job, null, msg.result);
       } else {
-        job.reject(new EngineError(msg.error || "AI inference failed in worker.", "ai"));
+        settleJob(job, new EngineError(msg.error || "AI inference failed in worker.", "ai"));
       }
+      pumpQueue();
     }
   };
   worker.onerror = (ev) => {
     const errMsg = ev?.message || "AI Web Worker crashed unexpectedly.";
-    terminateAiWorker(errMsg);
+    failActiveJobAndRotateWorker(errMsg);
   };
   _worker = worker;
   return worker;
+}
+
+function pumpQueue(): void {
+  if (_activeJob || _queue.length === 0) return;
+  const next = _queue.shift()!;
+  if (next.settled) {
+    pumpQueue();
+    return;
+  }
+  if (next.signal?.aborted) {
+    settleJob(next, new EngineError("AI operation cancelled.", "ai"));
+    pumpQueue();
+    return;
+  }
+
+  let worker: Worker;
+  try {
+    worker = getOrSpawnWorker();
+  } catch (err) {
+    settleJob(next, err);
+    pumpQueue();
+    return;
+  }
+
+  _activeJob = next;
+  armDownloadWatchdog(next);
+  try {
+    worker.postMessage(next.req, next.transfer);
+  } catch (err) {
+    settleJob(next, err);
+    pumpQueue();
+  }
 }
 
 export async function runAiWorkerRequest<T>(
@@ -90,45 +245,58 @@ export async function runAiWorkerRequest<T>(
   if (opts.signal?.aborted) {
     throw new EngineError("AI operation cancelled.", "ai");
   }
-  const worker = getOrSpawnWorker();
+  if (typeof Worker === "undefined") {
+    throw new EngineError("Web Workers are unavailable in this runtime for AI inference.", "ai");
+  }
+
   const id = `ai_${++_reqSeq}`;
   const req = buildReq(id);
   const timeoutMs = opts.timeoutMs ?? DEFAULT_AI_TIMEOUT_MS;
 
   return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      if (_pending.has(id)) {
-        _pending.delete(id);
-        terminateAiWorker(`AI worker timed out after ${Math.round(timeoutMs / 1000)}s.`);
-        reject(new EngineError(`AI worker timed out after ${Math.round(timeoutMs / 1000)}s.`, "ai"));
-      }
-    }, timeoutMs);
-
-    const onAbort = () => {
-      if (_pending.has(id)) {
-        _pending.delete(id);
-        clearTimeout(timer);
-        terminateAiWorker("AI operation cancelled by user.");
-        reject(new EngineError("AI operation cancelled.", "ai"));
-      }
-    };
-    opts.signal?.addEventListener("abort", onAbort, { once: true });
-
-    _pending.set(id, {
-      resolve: (val) => {
-        opts.signal?.removeEventListener("abort", onAbort);
-        resolve(val as T);
-      },
-      reject: (err) => {
-        opts.signal?.removeEventListener("abort", onAbort);
-        reject(err);
-      },
+    const job: QueuedJob = {
+      id,
+      req,
+      transfer: opts.transfer ?? [],
+      timeoutMs,
+      signal: opts.signal,
       onProgress: opts.onProgress,
-      timer,
-    });
+      resolve: (val) => resolve(val as T),
+      reject,
+      settled: false,
+      stallTimer: null,
+      overallTimer: null,
+      inferenceTimer: null,
+    };
 
-    worker.postMessage(req, opts.transfer ?? []);
+    if (opts.signal) {
+      const onAbort = () => {
+        if (job.settled) return;
+        if (_activeJob === job) {
+          failActiveJobAndRotateWorker("AI operation cancelled.");
+        } else {
+          settleJob(job, new EngineError("AI operation cancelled.", "ai"));
+        }
+      };
+      job.onAbort = onAbort;
+      opts.signal.addEventListener("abort", onAbort, { once: true });
+    }
+
+    _queue.push(job);
+    pumpQueue();
   });
+}
+
+function computeBoundedDimensions(
+  srcWidth: number,
+  srcHeight: number,
+  maxEdge: number,
+): { width: number; height: number } {
+  const profile = resolveBrowserProfile("auto");
+  const rawScale = Math.min(1, maxEdge / Math.max(srcWidth || 1, srcHeight || 1));
+  const targetW = Math.max(1, Math.round(srcWidth * rawScale));
+  const targetH = Math.max(1, Math.round(srcHeight * rawScale));
+  return clampCanvasDimensions(targetW, targetH, profile);
 }
 
 /**
@@ -138,12 +306,42 @@ export async function runAiWorkerRequest<T>(
 export async function extractBoundedRgba(
   input: File | Blob | string | HTMLCanvasElement,
   maxEdge = 1024,
-): Promise<{ rgba: Uint8ClampedArray; width: number; height: number }> {
+): Promise<{ rgba: Uint8ClampedArray; width: number; height: number; srcWidth: number; srcHeight: number }> {
   if (typeof HTMLCanvasElement !== "undefined" && input instanceof HTMLCanvasElement) {
-    const ctx = input.getContext("2d", { willReadFrequently: true });
-    if (!ctx) throw new EngineError("Canvas 2D context unavailable for AI extraction.", "ai");
-    const data = ctx.getImageData(0, 0, input.width, input.height).data;
-    return { rgba: data, width: input.width, height: input.height };
+    const srcWidth = input.width;
+    const srcHeight = input.height;
+    const { width, height } = computeBoundedDimensions(srcWidth, srcHeight, maxEdge);
+    if (width === srcWidth && height === srcHeight) {
+      const ctx = input.getContext("2d", { willReadFrequently: true });
+      if (!ctx) throw new EngineError("Canvas 2D context unavailable for AI extraction.", "ai");
+      const data = ctx.getImageData(0, 0, width, height).data;
+      return { rgba: data, width, height, srcWidth, srcHeight };
+    }
+    if (typeof OffscreenCanvas !== "undefined") {
+      const canvas = new OffscreenCanvas(width, height);
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      if (ctx) {
+        ctx.drawImage(input, 0, 0, width, height);
+        const img = ctx.getImageData(0, 0, width, height);
+        return { rgba: img.data, width, height, srcWidth, srcHeight };
+      }
+    }
+    if (typeof document !== "undefined") {
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      try {
+        const ctx = canvas.getContext("2d", { willReadFrequently: true });
+        if (!ctx) throw new EngineError("Canvas 2D context unavailable for AI extraction.", "ai");
+        ctx.drawImage(input, 0, 0, width, height);
+        const img = ctx.getImageData(0, 0, width, height);
+        return { rgba: img.data, width, height, srcWidth, srcHeight };
+      } finally {
+        canvas.width = 0;
+        canvas.height = 0;
+      }
+    }
+    throw new EngineError("No canvas surface available to downscale canvas for AI inference.", "ai");
   }
 
   let file: File;
@@ -164,11 +362,9 @@ export async function extractBoundedRgba(
 
   const bmp = await decodeImageBitmap(file);
   try {
-    const profile = resolveBrowserProfile("auto");
-    const rawScale = Math.min(1, maxEdge / Math.max(bmp.width || 1, bmp.height || 1));
-    const targetW = Math.max(1, Math.round(bmp.width * rawScale));
-    const targetH = Math.max(1, Math.round(bmp.height * rawScale));
-    const { width, height } = clampCanvasDimensions(targetW, targetH, profile);
+    const srcWidth = bmp.width || 1;
+    const srcHeight = bmp.height || 1;
+    const { width, height } = computeBoundedDimensions(srcWidth, srcHeight, maxEdge);
 
     if (typeof OffscreenCanvas !== "undefined") {
       const canvas = new OffscreenCanvas(width, height);
@@ -176,20 +372,23 @@ export async function extractBoundedRgba(
       if (ctx) {
         ctx.drawImage(bmp, 0, 0, width, height);
         const img = ctx.getImageData(0, 0, width, height);
-        return { rgba: img.data, width, height };
+        return { rgba: img.data, width, height, srcWidth, srcHeight };
       }
     }
     if (typeof document !== "undefined") {
       const canvas = document.createElement("canvas");
       canvas.width = width;
       canvas.height = height;
-      const ctx = canvas.getContext("2d", { willReadFrequently: true });
-      if (!ctx) throw new EngineError("Canvas 2D context unavailable.", "ai");
-      ctx.drawImage(bmp, 0, 0, width, height);
-      const img = ctx.getImageData(0, 0, width, height);
-      canvas.width = 0;
-      canvas.height = 0;
-      return { rgba: img.data, width, height };
+      try {
+        const ctx = canvas.getContext("2d", { willReadFrequently: true });
+        if (!ctx) throw new EngineError("Canvas 2D context unavailable.", "ai");
+        ctx.drawImage(bmp, 0, 0, width, height);
+        const img = ctx.getImageData(0, 0, width, height);
+        return { rgba: img.data, width, height, srcWidth, srcHeight };
+      } finally {
+        canvas.width = 0;
+        canvas.height = 0;
+      }
     }
     throw new EngineError("No canvas surface available to decode image for AI inference.", "ai");
   } finally {

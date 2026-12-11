@@ -59,13 +59,25 @@ export interface FetchVerifiedModelOptions {
   onProgress?: (loadedBytes: number, totalBytes: number, filePath: string) => void;
 }
 
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    throw new DOMException("The operation was aborted.", "AbortError");
+  }
+}
+
+function isAbortError(err: unknown): boolean {
+  return err instanceof DOMException && err.name === "AbortError";
+}
+
 async function readStreamWithLimit(
   res: Response,
   maxBytes: number,
   expectedTotal: number,
   filePath: string,
   onProgress?: (loadedBytes: number, totalBytes: number, filePath: string) => void,
+  signal?: AbortSignal,
 ): Promise<Uint8Array<ArrayBuffer>> {
+  throwIfAborted(signal);
   const contentLen = Number(res.headers.get("content-length") ?? 0);
   if (contentLen > 0 && contentLen > maxBytes) {
     throw new EngineError(
@@ -75,6 +87,7 @@ async function readStreamWithLimit(
   }
   if (!res.body) {
     const ab = await res.arrayBuffer();
+    throwIfAborted(signal);
     if (ab.byteLength > maxBytes) {
       throw new EngineError(
         `Model asset "${filePath}" size (${ab.byteLength} B) exceeds limit (${maxBytes} B).`,
@@ -89,6 +102,7 @@ async function readStreamWithLimit(
   let total = 0;
   try {
     while (true) {
+      throwIfAborted(signal);
       const { done, value } = await reader.read();
       if (done) break;
       if (value) {
@@ -104,10 +118,14 @@ async function readStreamWithLimit(
         onProgress?.(total, contentLen || expectedTotal, filePath);
       }
     }
+  } catch (err) {
+    await reader.cancel().catch(() => {});
+    throw err;
   } finally {
     reader.releaseLock();
   }
 
+  throwIfAborted(signal);
   const merged = new Uint8Array(new ArrayBuffer(total));
   let offset = 0;
   for (const c of chunks) {
@@ -121,6 +139,7 @@ export async function fetchVerifiedModelFile(
   file: VerifiedModelFileSpec,
   opts: FetchVerifiedModelOptions = {},
 ): Promise<Uint8Array<ArrayBuffer>> {
+  throwIfAborted(opts.signal);
   const url = buildPinnedHfUrl(file);
   if (!isPinnedHfAssetUrl(url)) {
     throw new EngineError(`Refusing unpinned AI model URL: ${url}`, "ai");
@@ -132,19 +151,33 @@ export async function fetchVerifiedModelFile(
   if (useCache) {
     try {
       cache = await caches.open(AI_MODEL_CACHE_NAME);
+      throwIfAborted(opts.signal);
       const cached = await cache.match(url);
       if (cached) {
-        const buf = await cached.arrayBuffer();
-        if (buf.byteLength <= file.maxBytes) {
-          const digest = await computeSha256Hex(buf);
+        throwIfAborted(opts.signal);
+        try {
+          const bytes = await readStreamWithLimit(
+            cached,
+            file.maxBytes,
+            file.bytes,
+            file.path,
+            undefined,
+            opts.signal,
+          );
+          const digest = await computeSha256Hex(bytes.buffer);
+          throwIfAborted(opts.signal);
           if (digest === expectedDigest) {
-            opts.onProgress?.(buf.byteLength, file.bytes, file.path);
-            return new Uint8Array(buf);
+            opts.onProgress?.(bytes.byteLength, file.bytes, file.path);
+            return bytes;
           }
+        } catch (err) {
+          if (isAbortError(err)) throw err;
+          // Oversized or unreadable cached response falls through to eviction + network retry
         }
         await cache.delete(url);
       }
-    } catch {
+    } catch (err) {
+      if (isAbortError(err)) throw err;
       cache = null;
     }
   }
@@ -177,6 +210,7 @@ export async function fetchVerifiedModelFile(
     file.bytes,
     file.path,
     opts.onProgress,
+    opts.signal,
   );
   const actualDigest = await computeSha256Hex(bytes.buffer);
   if (actualDigest !== expectedDigest) {

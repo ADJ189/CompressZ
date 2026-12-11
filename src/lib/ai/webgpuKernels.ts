@@ -82,6 +82,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
 let _cachedDevice: GpuDeviceLike | null = null;
 let _cachedDevicePromise: Promise<GpuDeviceLike | null> | null = null;
+let _deviceEpoch = 0;
 
 export function hasWebGpuNavigator(): boolean {
   return (
@@ -96,7 +97,8 @@ export async function acquireWebGpuDevice(): Promise<GpuDeviceLike | null> {
   if (_cachedDevice) return _cachedDevice;
   if (_cachedDevicePromise) return _cachedDevicePromise;
 
-  _cachedDevicePromise = (async () => {
+  const epoch = _deviceEpoch;
+  const pendingPromise = (async () => {
     try {
       const gpu = (navigator as unknown as {
         gpu: { requestAdapter: (opts?: { powerPreference?: string }) => Promise<{ requestDevice: () => Promise<GpuDeviceLike> } | null> };
@@ -105,13 +107,23 @@ export async function acquireWebGpuDevice(): Promise<GpuDeviceLike | null> {
       const adapter = await gpu.requestAdapter({
         powerPreference: profile.formFactor === "mobile" ? "low-power" : "high-performance",
       });
-      if (!adapter) return null;
+      if (!adapter || epoch !== _deviceEpoch) return null;
       const device = await adapter.requestDevice();
+      if (epoch !== _deviceEpoch) {
+        try {
+          device?.destroy?.();
+        } catch {
+          /* ignore */
+        }
+        return null;
+      }
       _cachedDevice = device;
       void device.lost?.then(() => {
-        if (_cachedDevice === device) {
+        if (_cachedDevice === device && epoch === _deviceEpoch) {
           _cachedDevice = null;
-          _cachedDevicePromise = null;
+          if (_cachedDevicePromise === pendingPromise) {
+            _cachedDevicePromise = null;
+          }
         }
       });
       return device;
@@ -120,12 +132,17 @@ export async function acquireWebGpuDevice(): Promise<GpuDeviceLike | null> {
     }
   })();
 
-  const dev = await _cachedDevicePromise;
-  if (!dev) _cachedDevicePromise = null;
+  _cachedDevicePromise = pendingPromise;
+  const dev = await pendingPromise;
+  if (!dev && _cachedDevicePromise === pendingPromise) {
+    _cachedDevicePromise = null;
+  }
   return dev;
 }
 
 export function disposeWebGpuKernels(): void {
+  _deviceEpoch += 1;
+  _cachedDevicePromise = null;
   if (_cachedDevice) {
     try {
       _cachedDevice.destroy?.();
@@ -133,7 +150,6 @@ export function disposeWebGpuKernels(): void {
       /* ignore */
     }
     _cachedDevice = null;
-    _cachedDevicePromise = null;
   }
 }
 
