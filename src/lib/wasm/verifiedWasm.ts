@@ -10,8 +10,85 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import { supportsWasmSimd } from "../browserProfile";
 import { WASM_RAW_SHA256, WASM_SHA256, type TrustedWasmUrl } from "./wasmChecksums";
 
-const DEFAULT_MAX_SELF_HOSTED_WASM_BYTES = 4 * 1024 * 1024;
+const DEFAULT_MAX_SELF_HOSTED_WASM_BYTES = 16 * 1024 * 1024;
 const TRUSTED_WASM_DIGESTS = new Set<string>(Object.values(WASM_SHA256));
+
+export function createWasmShimImports(
+  getMemory: () => WebAssembly.Memory | null,
+): WebAssembly.Imports {
+  const objs: unknown[] = [undefined, null, true, false];
+  const addObj = (v: unknown): number => {
+    objs.push(v);
+    return objs.length - 1;
+  };
+  const decodeStr = (ptr: number, len: number): string => {
+    const mem = getMemory();
+    if (!mem) return "WASM error";
+    return new TextDecoder().decode(new Uint8Array(mem.buffer, ptr, len));
+  };
+
+  return {
+    __wbindgen_externref_xform__: {
+      __wbindgen_externref_statics_end: () => 0,
+      __wbindgen_externref_table_grow: () => 0,
+      __wbindgen_externref_table_set_null: () => {},
+    },
+    __wbindgen_placeholder__: new Proxy(
+      {},
+      {
+        get(_target, prop) {
+          const key = String(prop);
+          if (key === "__wbindgen_object_drop_ref") {
+            return (idx: number) => {
+              objs[idx] = undefined;
+            };
+          }
+          if (key === "__wbindgen_object_clone_ref") {
+            return (idx: number) => addObj(objs[idx]);
+          }
+          if (key === "__wbindgen_describe") {
+            return () => {};
+          }
+          if (key.startsWith("__wbg___wbindgen_is_undefined")) {
+            return (idx: number) => (objs[idx] === undefined ? 1 : 0);
+          }
+          if (key.startsWith("__wbg___wbindgen_throw")) {
+            return (ptr: number, len: number) => {
+              throw new Error(decodeStr(ptr, len));
+            };
+          }
+          if (key.startsWith("__wbg_static_accessor_")) {
+            return () => addObj(globalThis);
+          }
+          if (key.startsWith("__wbg_performance_")) {
+            return () => addObj(globalThis.performance);
+          }
+          if (key.startsWith("__wbg_now_")) {
+            return (objIdx: number) => {
+              const target = objs[objIdx] as { now?: () => number } | undefined;
+              if (target && typeof target.now === "function") {
+                return target.now();
+              }
+              return Date.now();
+            };
+          }
+          if (key.startsWith("__wbg_getRandomValues_")) {
+            return (arg0: number, arg1: number, arg2?: number) => {
+              const mem = getMemory();
+              if (!mem) return;
+              const ptr = typeof arg2 === "number" ? arg1 : arg0;
+              const len = typeof arg2 === "number" ? arg2 : arg1;
+              if (len > 0 && ptr >= 0 && ptr + len <= mem.buffer.byteLength) {
+                globalThis.crypto.getRandomValues(new Uint8Array(mem.buffer, ptr, len));
+              }
+            };
+          }
+          return () => 0;
+        },
+      },
+    ),
+  };
+}
 
 export interface VerifyWasmOptions {
   expectedSha256?: string;
