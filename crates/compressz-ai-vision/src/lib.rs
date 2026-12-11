@@ -2,10 +2,10 @@
 
 use core::slice;
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
-use candle_core::{DType, Device, Module, Tensor as CandleTensor};
+use candle_core::{DType, Device, IndexOp, Module, Tensor as CandleTensor};
 use candle_nn::VarBuilder;
 use candle_transformers::models::depth_anything_v2::{DepthAnythingV2, DepthAnythingV2Config};
 use candle_transformers::models::dinov2::vit_small;
@@ -26,6 +26,16 @@ struct SamSession {
     cached_embeddings: Option<CandleTensor>,
     src_w: usize,
     src_h: usize,
+    rgba_hash: u64,
+}
+
+fn fnv1a_64(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for &b in bytes {
+        hash ^= b as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
 }
 
 #[derive(Debug, Deserialize)]
@@ -57,6 +67,141 @@ thread_local! {
     static DETR_STATE: RefCell<Option<(RtenModel, BTreeMap<usize, String>)>> = const { RefCell::new(None) };
 }
 
+fn remap_depth_anything_tensors(
+    mut raw: HashMap<String, CandleTensor>,
+) -> Result<HashMap<String, CandleTensor>, String> {
+    let is_hf_layout = raw.keys().any(|k| {
+        k.starts_with("backbone.embeddings.")
+            || k.starts_with("backbone.encoder.layer.")
+            || k.starts_with("neck.")
+            || k.starts_with("head.conv1.")
+    });
+
+    let mut mapped: HashMap<String, CandleTensor> = if is_hf_layout {
+        let mut out = HashMap::with_capacity(raw.len());
+        let direct_pairs = [
+            ("backbone.embeddings.cls_token", "backbone.cls_token"),
+            ("backbone.embeddings.position_embeddings", "backbone.pos_embed"),
+            ("backbone.embeddings.patch_embeddings.projection.weight", "backbone.patch_embed.proj.weight"),
+            ("backbone.embeddings.patch_embeddings.projection.bias", "backbone.patch_embed.proj.bias"),
+            ("backbone.layernorm.weight", "backbone.norm.weight"),
+            ("backbone.layernorm.bias", "backbone.norm.bias"),
+            ("head.conv1.weight", "depth_head.scratch.output_conv1.weight"),
+            ("head.conv1.bias", "depth_head.scratch.output_conv1.bias"),
+            ("head.conv2.weight", "depth_head.scratch.output_conv2.0.weight"),
+            ("head.conv2.bias", "depth_head.scratch.output_conv2.0.bias"),
+            ("head.conv3.weight", "depth_head.scratch.output_conv2.2.weight"),
+            ("head.conv3.bias", "depth_head.scratch.output_conv2.2.bias"),
+        ];
+        for (src, dst) in direct_pairs {
+            if let Some(t) = raw.remove(src) {
+                out.insert(dst.to_string(), t);
+            }
+        }
+
+        // DINOv2 ViT-Small has 12 transformer blocks
+        for i in 0..12usize {
+            let block_pairs = [
+                (format!("backbone.encoder.layer.{i}.layer_scale1.lambda1"), format!("backbone.blocks.{i}.ls1.gamma")),
+                (format!("backbone.encoder.layer.{i}.layer_scale2.lambda1"), format!("backbone.blocks.{i}.ls2.gamma")),
+                (format!("backbone.encoder.layer.{i}.norm1.weight"), format!("backbone.blocks.{i}.norm1.weight")),
+                (format!("backbone.encoder.layer.{i}.norm1.bias"), format!("backbone.blocks.{i}.norm1.bias")),
+                (format!("backbone.encoder.layer.{i}.norm2.weight"), format!("backbone.blocks.{i}.norm2.weight")),
+                (format!("backbone.encoder.layer.{i}.norm2.bias"), format!("backbone.blocks.{i}.norm2.bias")),
+                (format!("backbone.encoder.layer.{i}.mlp.fc1.weight"), format!("backbone.blocks.{i}.mlp.fc1.weight")),
+                (format!("backbone.encoder.layer.{i}.mlp.fc1.bias"), format!("backbone.blocks.{i}.mlp.fc1.bias")),
+                (format!("backbone.encoder.layer.{i}.mlp.fc2.weight"), format!("backbone.blocks.{i}.mlp.fc2.weight")),
+                (format!("backbone.encoder.layer.{i}.mlp.fc2.bias"), format!("backbone.blocks.{i}.mlp.fc2.bias")),
+                (format!("backbone.encoder.layer.{i}.attention.output.dense.weight"), format!("backbone.blocks.{i}.attn.proj.weight")),
+                (format!("backbone.encoder.layer.{i}.attention.output.dense.bias"), format!("backbone.blocks.{i}.attn.proj.bias")),
+            ];
+            for (src, dst) in block_pairs {
+                if let Some(t) = raw.remove(&src) {
+                    out.insert(dst, t);
+                }
+            }
+            if let (Some(qw), Some(kw), Some(vw)) = (
+                raw.remove(&format!("backbone.encoder.layer.{i}.attention.attention.query.weight")),
+                raw.remove(&format!("backbone.encoder.layer.{i}.attention.attention.key.weight")),
+                raw.remove(&format!("backbone.encoder.layer.{i}.attention.attention.value.weight")),
+            ) {
+                let qkv_w = CandleTensor::cat(&[&qw, &kw, &vw], 0)
+                    .map_err(|e| format!("Depth QKV weight concat failed at block {i}: {e}"))?;
+                out.insert(format!("backbone.blocks.{i}.attn.qkv.weight"), qkv_w);
+            }
+            if let (Some(qb), Some(kb), Some(vb)) = (
+                raw.remove(&format!("backbone.encoder.layer.{i}.attention.attention.query.bias")),
+                raw.remove(&format!("backbone.encoder.layer.{i}.attention.attention.key.bias")),
+                raw.remove(&format!("backbone.encoder.layer.{i}.attention.attention.value.bias")),
+            ) {
+                let qkv_b = CandleTensor::cat(&[&qb, &kb, &vb], 0)
+                    .map_err(|e| format!("Depth QKV bias concat failed at block {i}: {e}"))?;
+                out.insert(format!("backbone.blocks.{i}.attn.qkv.bias"), qkv_b);
+            }
+        }
+
+        for i in 0..4usize {
+            for suffix in ["weight", "bias"] {
+                if let Some(t) = raw.remove(&format!("neck.reassemble_stage.layers.{i}.projection.{suffix}")) {
+                    out.insert(format!("depth_head.projects.{i}.{suffix}"), t);
+                }
+                if i != 2 {
+                    if let Some(t) = raw.remove(&format!("neck.reassemble_stage.layers.{i}.resize.{suffix}")) {
+                        out.insert(format!("depth_head.resize_layers.{i}.{suffix}"), t);
+                    }
+                }
+            }
+            if let Some(t) = raw.remove(&format!("neck.convs.{i}.weight")) {
+                out.insert(format!("depth_head.scratch.layer{}_rn.weight", i + 1), t);
+            }
+        }
+
+        // RefineNet index mapping between native (1..=4) and HF fusion_stage.layers (3..=0)
+        for (rn_idx, hf_idx) in [(1usize, 3usize), (2, 2), (3, 1), (4, 0)] {
+            let sub_pairs = [
+                ("projection", "out_conv"),
+                ("residual_layer1.convolution1", "resConfUnit1.conv1"),
+                ("residual_layer1.convolution2", "resConfUnit1.conv2"),
+                ("residual_layer2.convolution1", "resConfUnit2.conv1"),
+                ("residual_layer2.convolution2", "resConfUnit2.conv2"),
+            ];
+            for (hf_sub, rn_sub) in sub_pairs {
+                for suffix in ["weight", "bias"] {
+                    if let Some(t) = raw.remove(&format!("neck.fusion_stage.layers.{hf_idx}.{hf_sub}.{suffix}")) {
+                        out.insert(format!("depth_head.scratch.refinenet{rn_idx}.{rn_sub}.{suffix}"), t);
+                    }
+                }
+            }
+        }
+        out
+    } else {
+        let mut out = HashMap::with_capacity(raw.len());
+        for (k, v) in raw {
+            let mapped_key = if let Some(rest) = k.strip_prefix("pretrained.") {
+                format!("backbone.{rest}")
+            } else {
+                k
+            };
+            out.insert(mapped_key, v);
+        }
+        out
+    };
+
+    // DinoVisionTransformer::new unconditionally loads `head.{weight,bias}` even though
+    // DepthAnythingV2::forward only invokes `get_intermediate_layers`.
+    if !mapped.contains_key("backbone.head.weight") {
+        let zeros_w = CandleTensor::zeros((1000, 768), DType::F32, &Device::Cpu)
+            .map_err(|e| format!("Depth head placeholder weight failed: {e}"))?;
+        mapped.insert("backbone.head.weight".to_string(), zeros_w);
+    }
+    if !mapped.contains_key("backbone.head.bias") {
+        let zeros_b = CandleTensor::zeros((1000,), DType::F32, &Device::Cpu)
+            .map_err(|e| format!("Depth head placeholder bias failed: {e}"))?;
+        mapped.insert("backbone.head.bias".to_string(), zeros_b);
+    }
+    Ok(mapped)
+}
+
 unsafe fn load_safetensors_vb(
     st_ptr: *const u8,
     st_len: usize,
@@ -83,9 +228,16 @@ pub unsafe extern "C" fn cz_vision_init_depth(
     out_len_ptr: *mut u32,
 ) -> *mut u8 {
     let res = (|| -> Result<Vec<u8>, String> {
-        let vb = unsafe {
-            load_safetensors_vb(st_ptr, st_len, "Empty depth safetensors buffer", "Depth")
-        }?;
+        let st_slice = unsafe {
+            nonempty_slice(st_ptr, st_len, "Empty depth safetensors buffer")
+        }
+        .map_err(str::to_string)?;
+        validate_safetensors_bytes(st_slice, MAX_SAFETENSORS_HEADER_BYTES)
+            .map_err(|e| e.to_string())?;
+        let raw_tensors = candle_core::safetensors::load_buffer(st_slice, &Device::Cpu)
+            .map_err(|e| format!("Depth safetensors failed: {e}"))?;
+        let mapped_tensors = remap_depth_anything_tensors(raw_tensors)?;
+        let vb = VarBuilder::from_tensors(mapped_tensors, DType::F32, &Device::Cpu);
         let backbone = Arc::new(vit_small(vb.pp("backbone")).map_err(|e| format!("DINOv2 backbone failed: {e}"))?);
         let model = DepthAnythingV2::new(backbone, DepthAnythingV2Config::vit_small(), vb)
             .map_err(|e| format!("DepthAnythingV2 head failed: {e}"))?;
@@ -154,6 +306,7 @@ pub unsafe extern "C" fn cz_vision_init_sam(
                 cached_embeddings: None,
                 src_w: 0,
                 src_h: 0,
+                rgba_hash: 0,
             });
         });
         Ok(b"ok".to_vec())
@@ -179,7 +332,12 @@ pub unsafe extern "C" fn cz_vision_run_sam(
                     return Err("MobileSAM not initialized".to_string());
                 };
 
-                if sam.cached_embeddings.is_none() || sam.src_w != w || sam.src_h != h {
+                let img_hash = fnv1a_64(rgba);
+                if sam.cached_embeddings.is_none()
+                    || sam.src_w != w
+                    || sam.src_h != h
+                    || sam.rgba_hash != img_hash
+                {
                     let mut rgb_u8 = Vec::with_capacity(w * h * 3);
                     for p in 0..w * h {
                         rgb_u8.push(rgba[p * 4]);
@@ -193,6 +351,7 @@ pub unsafe extern "C" fn cz_vision_run_sam(
                     sam.cached_embeddings = Some(emb);
                     sam.src_w = w;
                     sam.src_h = h;
+                    sam.rgba_hash = img_hash;
                 }
 
                 let emb = sam.cached_embeddings.as_ref().ok_or_else(|| "Missing SAM embeddings".to_string())?;
@@ -202,9 +361,16 @@ pub unsafe extern "C" fn cz_vision_run_sam(
                     .model
                     .forward_for_embeddings(emb, h, w, &[(nx, ny, true)], false)
                     .map_err(|e| format!("SAM decode failed: {e}"))?;
-                let mask_up = masks
-                    .interpolate2d(h, w)
+                let mask_1024 = masks
+                    .interpolate2d(1024, 1024)
                     .map_err(|e| format!("SAM mask resize failed: {e}"))?;
+                let mask_up = if w == 1024 && h == 1024 {
+                    mask_1024
+                } else {
+                    mask_1024
+                        .i((.., .., ..h, ..w))
+                        .map_err(|e| format!("SAM mask crop failed: {e}"))?
+                };
                 let flat = mask_up
                     .flatten_all()
                     .and_then(|t| t.to_vec1::<f32>())
@@ -419,12 +585,17 @@ pub unsafe extern "C" fn cz_vision_run_privacy(
                 if in_ids.is_empty() || out_ids.len() < 2 {
                     return Err("Unexpected DETR ONNX I/O signature".to_string());
                 }
+                let pv_id = model
+                    .find_node("pixel_values")
+                    .or_else(|| in_ids.first().copied())
+                    .ok_or_else(|| "Missing DETR pixel_values input".to_string())?;
+                let mut inputs = vec![(pv_id, ValueOrView::Value(Value::from(tensor)))];
+                if let Some(pm_id) = model.find_node("pixel_mask") {
+                    let mask_tensor = RtenTensor::<i32>::from_data(&[1, 800, 800], vec![1i32; 800 * 800]);
+                    inputs.push((pm_id, ValueOrView::Value(Value::from(mask_tensor))));
+                }
                 let outs = model
-                    .run(
-                        vec![(in_ids[0], ValueOrView::Value(Value::from(tensor)))],
-                        &out_ids[..2],
-                        None,
-                    )
+                    .run(inputs, &out_ids[..2], None)
                     .map_err(|e| format!("DETR run failed: {e}"))?;
                 let logits_t: RtenTensor<f32> = outs[0].clone().try_into().map_err(|e| format!("DETR logits: {e:?}"))?;
                 let boxes_t: RtenTensor<f32> = outs[1].clone().try_into().map_err(|e| format!("DETR boxes: {e:?}"))?;
@@ -495,5 +666,44 @@ mod tests {
     #[test]
     fn abi_smoke() {
         assert_eq!(cz_ai_vision_abi_version(), 1);
+        assert_ne!(fnv1a_64(&[1, 2, 3, 4]), fnv1a_64(&[1, 2, 3, 5]));
+    }
+
+    #[test]
+    fn remaps_hf_depth_anything_tensors_for_candle() {
+        let mut raw = HashMap::new();
+        raw.insert(
+            "backbone.embeddings.cls_token".to_string(),
+            CandleTensor::zeros((1, 1, 384), DType::F32, &Device::Cpu).unwrap(),
+        );
+        raw.insert(
+            "backbone.encoder.layer.0.attention.attention.query.weight".to_string(),
+            CandleTensor::ones((384, 384), DType::F32, &Device::Cpu).unwrap(),
+        );
+        raw.insert(
+            "backbone.encoder.layer.0.attention.attention.key.weight".to_string(),
+            CandleTensor::ones((384, 384), DType::F32, &Device::Cpu).unwrap(),
+        );
+        raw.insert(
+            "backbone.encoder.layer.0.attention.attention.value.weight".to_string(),
+            CandleTensor::ones((384, 384), DType::F32, &Device::Cpu).unwrap(),
+        );
+        raw.insert(
+            "neck.fusion_stage.layers.0.projection.weight".to_string(),
+            CandleTensor::zeros((64, 64, 1, 1), DType::F32, &Device::Cpu).unwrap(),
+        );
+        raw.insert(
+            "head.conv2.weight".to_string(),
+            CandleTensor::zeros((32, 32, 3, 3), DType::F32, &Device::Cpu).unwrap(),
+        );
+        let mapped = remap_depth_anything_tensors(raw).unwrap();
+        assert!(mapped.contains_key("backbone.cls_token"));
+        assert_eq!(
+            mapped["backbone.blocks.0.attn.qkv.weight"].dims(),
+            &[384 * 3, 384]
+        );
+        assert!(mapped.contains_key("depth_head.scratch.refinenet4.out_conv.weight"));
+        assert!(mapped.contains_key("depth_head.scratch.output_conv2.0.weight"));
+        assert!(mapped.contains_key("backbone.head.weight"));
     }
 }

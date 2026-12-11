@@ -408,20 +408,32 @@ pub fn dbnet_extract_boxes(
         }
     }
 
-    // Sort top-to-bottom, left-to-right reading order
-    boxes.sort_by(|a, b| {
-        let row_diff = (a.y - b.y).abs();
-        if row_diff < a.h.min(b.h) * 0.5 {
-            a.x.total_cmp(&b.x)
-        } else {
-            a.y.total_cmp(&b.y)
+    // Sort top-to-bottom, left-to-right reading order using consistent row grouping
+    // so the comparator is strictly transitive.
+    boxes.sort_by(|a, b| a.y.total_cmp(&b.y).then_with(|| a.x.total_cmp(&b.x)));
+    let mut row_start = 0usize;
+    while row_start < boxes.len() {
+        let anchor_y = boxes[row_start].y;
+        let anchor_h = boxes[row_start].h;
+        let mut row_end = row_start + 1;
+        while row_end < boxes.len() {
+            let row_thresh = anchor_h.min(boxes[row_end].h) * 0.5;
+            if (boxes[row_end].y - anchor_y).abs() < row_thresh {
+                row_end += 1;
+            } else {
+                break;
+            }
         }
-    });
+        boxes[row_start..row_end].sort_by(|a, b| {
+            a.x.total_cmp(&b.x).then_with(|| a.y.total_cmp(&b.y))
+        });
+        row_start = row_end;
+    }
     boxes
 }
 
-/// CTC greedy decoder for PaddleOCR SVTR/CRNN logits (`[seq_len, vocab_size]`).
-/// Index 0 is the CTC blank token.
+/// CTC greedy decoder for PaddleOCR SVTR/CRNN outputs (`[seq_len, vocab_size]`).
+/// Index 0 is the CTC blank token. Supports both Softmax probability outputs and raw logits.
 pub fn ctc_greedy_decode(
     logits: &[f32],
     seq_len: usize,
@@ -441,19 +453,30 @@ pub fn ctc_greedy_decode(
         let row = &logits[t * vocab_size..(t + 1) * vocab_size];
         let mut best_idx = 0usize;
         let mut best_val = f32::NEG_INFINITY;
+        let mut row_sum = 0.0_f32;
+        let mut in_unit_interval = true;
         for (i, &v) in row.iter().enumerate() {
+            if !v.is_finite() || !(-1e-4..=1.0001).contains(&v) {
+                in_unit_interval = false;
+            }
+            row_sum += v;
             if v > best_val {
                 best_val = v;
                 best_idx = i;
             }
         }
         if best_idx != 0 && best_idx != prev_idx {
-            // Compute softmax probability of best_idx
-            let mut sum_exp = 0.0_f32;
-            for &v in row {
-                sum_exp += (v - best_val).exp();
-            }
-            let prob = if sum_exp > 0.0 { 1.0 / sum_exp } else { 0.0 };
+            let is_softmax_probs = in_unit_interval && (row_sum - 1.0).abs() <= 1e-2;
+            let prob = if is_softmax_probs {
+                best_val.clamp(0.0, 1.0)
+            } else {
+                // Compute softmax probability of best_idx for raw logit outputs
+                let mut sum_exp = 0.0_f32;
+                for &v in row {
+                    sum_exp += (v - best_val).exp();
+                }
+                if sum_exp > 0.0 { 1.0 / sum_exp } else { 0.0 }
+            };
             if let Some(ch) = dict.get(best_idx - 1) {
                 text.push_str(ch);
                 conf_sum += prob;
@@ -581,5 +604,28 @@ mod tests {
         let (decoded, conf) = ctc_greedy_decode(&logits, 6, 4, &dict);
         assert_eq!(decoded, "aabc");
         assert!(conf > 0.95);
+
+        // Softmax-terminated probability rows should be averaged directly without re-applying softmax
+        let probs = [
+            0.01_f32, 0.96, 0.02, 0.01,
+            0.97, 0.01, 0.01, 0.01,
+            0.01, 0.01, 0.96, 0.02,
+        ];
+        let (prob_decoded, prob_conf) = ctc_greedy_decode(&probs, 3, 4, &dict);
+        assert_eq!(prob_decoded, "ab");
+        assert!(prob_conf > 0.95, "expected direct probability >0.95, got {prob_conf}");
+
+        // Reading-order sorting must remain transitive even when consecutive y values overlap partially
+        let mut prob_map = vec![0.0_f32; 40 * 40];
+        for (ry, rx) in [(4usize, 24usize), (8, 4), (12, 14), (28, 6)] {
+            for y in ry..ry + 4 {
+                for x in rx..rx + 4 {
+                    prob_map[y * 40 + x] = 0.9;
+                }
+            }
+        }
+        let sorted = dbnet_extract_boxes(&prob_map, 40, 40, 0.3, 0.5, 1.0);
+        assert_eq!(sorted.len(), 4);
+        assert!(sorted.last().unwrap().y > 20.0);
     }
 }

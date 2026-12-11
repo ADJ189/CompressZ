@@ -36,18 +36,24 @@ thread_local! {
 }
 
 #[derive(Debug, Serialize)]
-struct PaddleWordOut {
-    text: String,
+struct PaddleBboxOut {
     x: i32,
     y: i32,
     w: i32,
     h: i32,
+}
+
+#[derive(Debug, Serialize)]
+struct PaddleLineOut {
+    text: String,
     confidence: u32,
+    bbox: PaddleBboxOut,
 }
 
 #[derive(Debug, Serialize)]
 struct PaddleResultOut {
-    lines: Vec<PaddleWordOut>,
+    text: String,
+    lines: Vec<PaddleLineOut>,
 }
 
 unsafe fn load_rten_model(ptr: *const u8, len: usize, label: &str) -> Result<RtenModel, String> {
@@ -324,18 +330,28 @@ pub unsafe extern "C" fn cz_ocr_run_paddle(
                     let (text, conf) = ctc_greedy_decode(&logits.to_vec(), seq_len, vocab_size, &dict_refs);
                     let clean = text.trim().to_string();
                     if !clean.is_empty() {
-                        lines.push(PaddleWordOut {
+                        lines.push(PaddleLineOut {
                             text: clean,
-                            x: scaled.x.round() as i32,
-                            y: scaled.y.round() as i32,
-                            w: scaled.w.round() as i32,
-                            h: scaled.h.round() as i32,
                             confidence: (conf * 100.0).round() as u32,
+                            bbox: PaddleBboxOut {
+                                x: scaled.x.round() as i32,
+                                y: scaled.y.round() as i32,
+                                w: scaled.w.round() as i32,
+                                h: scaled.h.round() as i32,
+                            },
                         });
                     }
                 }
 
-                Ok(PaddleResultOut { lines })
+                let full_text = lines
+                    .iter()
+                    .map(|l| l.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                Ok(PaddleResultOut {
+                    text: full_text,
+                    lines,
+                })
             });
             finish_json_bytes(res)
         })
@@ -362,5 +378,34 @@ mod tests {
         let slice = unsafe { core::slice::from_raw_parts(ptr, len as usize) };
         assert_eq!(slice[0], 0);
         unsafe { cz_free(ptr, len as usize) };
+    }
+
+    #[test]
+    fn paddle_result_serializes_top_level_text_and_bbox() {
+        let empty = serde_json::to_value(PaddleResultOut {
+            text: String::new(),
+            lines: Vec::new(),
+        })
+        .unwrap();
+        assert_eq!(empty["text"], "");
+        assert_eq!(empty["lines"].as_array().unwrap().len(), 0);
+
+        let populated = serde_json::to_value(PaddleResultOut {
+            text: "Hello".to_string(),
+            lines: vec![PaddleLineOut {
+                text: "Hello".to_string(),
+                confidence: 95,
+                bbox: PaddleBboxOut {
+                    x: 10,
+                    y: 20,
+                    w: 50,
+                    h: 16,
+                },
+            }],
+        })
+        .unwrap();
+        assert_eq!(populated["text"], "Hello");
+        assert_eq!(populated["lines"][0]["bbox"]["x"], 10);
+        assert_eq!(populated["lines"][0]["bbox"]["w"], 50);
     }
 }

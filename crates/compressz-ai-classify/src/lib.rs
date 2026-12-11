@@ -255,8 +255,8 @@ pub unsafe extern "C" fn cz_ai_classify_run(
                             h,
                             *input_size,
                             *input_size,
-                            [0.485, 0.456, 0.406],
-                            [0.229, 0.224, 0.225],
+                            [0.5, 0.5, 0.5],
+                            [0.5, 0.5, 0.5],
                         )
                         .map_err(|e| e.to_string())?;
                         let tensor = RtenTensor::from_data(&[1, 3, *input_size, *input_size], nchw);
