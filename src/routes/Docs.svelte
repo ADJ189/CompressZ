@@ -57,7 +57,7 @@
     <ul>
       <li><strong>Core features:</strong> Chrome 91+, Edge 91+, Firefox 113+, Safari 16.4+</li>
       <li><strong>ZIP Archive creation:</strong> Uses native <code>CompressionStream('deflate-raw')</code>.</li>
-      <li><strong>WebGPU Acceleration:</strong> Supported browsers utilize WebGPU compute shaders for Vision Lab post-processing while neural networks execute safely in memory-isolated Rust/WASM.</li>
+      <li><strong>Local AI Vision Execution:</strong> Vision Lab neural networks and image post-processing execute locally on CPU in memory-isolated Rust/WASM and Canvas/RGBA routines.</li>
     </ul>
   </section>
 

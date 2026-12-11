@@ -251,7 +251,7 @@
 <div class="cz-page">
   <HubHeader
     title="AI Vision, Document Scan &amp; Retouch Lab"
-    description="Zero-upload on-device vision powered by isolated Rust/WASM (Candle &amp; RTen) + WebGPU post-processing, plus instant 0 MB Document Auto-Perspective Scan & Spot-Heal Inpainting."
+    description="Zero-upload on-device vision powered by isolated Rust/WASM (Candle &amp; RTen) with CPU post-processing, plus instant 0 MB Document Auto-Perspective Scan & Spot-Heal Inpainting."
     icon="ocr"
     tools={HUB_TOOLS}
     activeToolId="ai/images"
@@ -266,7 +266,7 @@
         accept="image/*"
         icon="✨"
         title={srcFile ? `${srcFile.name} (${srcW}×${srcH})` : "Drop a photo or document scan"}
-        subtitle="Instant 0 MB document quad scan & spot-heal, or local WebGPU / ONNX neural tools"
+        subtitle="Instant 0 MB document quad scan & spot-heal, or local Rust/WASM ONNX & Safetensors vision tools"
         multiple={false}
         hasFiles={Boolean(srcFile)}
         compactLabel={srcFile ? `Loaded: ${srcFile.name} (${srcW}×${srcH}) · Choose another` : "Add photo or scan"}
@@ -314,7 +314,7 @@
           {AI_VISION_MODELS.depth.modelId} (~{AI_VISION_MODELS.depth.downloadMb} MB) — Focal Depth:
           <input type="range" min="10" max="245" bind:value={depthFocal} />
         {:else if activeTab === "upscale"}
-          {AI_VISION_MODELS.upscale.modelId} (~{AI_VISION_MODELS.upscale.downloadMb} MB)
+          {AI_VISION_MODELS.upscale.modelId} (~{AI_VISION_MODELS.upscale.downloadMb} MB; max 512×512 px source edge)
         {:else if activeTab === "sam"}
           {AI_VISION_MODELS.sam.modelId} (~{AI_VISION_MODELS.sam.downloadMb} MB) — Point: X%
           <input type="number" min="0" max="100" bind:value={samX} style="width:54px" /> Y%

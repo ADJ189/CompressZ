@@ -382,8 +382,8 @@
       icon: "🤖",
       iconName: "ocr",
       name: "AI Vision, Doc Scan & Heal",
-      desc: "Instant 0 MB document perspective flatten & spot-heal inpainting plus local WebGPU/WASM background removal, depth bokeh & 2x upscale.",
-      tags: ["0 MB Scan/Heal", "WebGPU Vision"],
+      desc: "Instant 0 MB document perspective flatten & spot-heal inpainting plus local Rust/WASM background removal, depth bokeh & 2x upscale.",
+      tags: ["0 MB Scan/Heal", "WASM Vision"],
       keywords: "ai background remove rmbg depth bokeh upscale super resolution sam spot heal inpaint document scanner privacy redact",
     },
   ];

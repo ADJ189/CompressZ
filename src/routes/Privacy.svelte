@@ -53,17 +53,18 @@
   <section class="cz-content-section">
     <h2 class="cz-content-heading">3. Runtime Asset Disclosures</h2>
     <p>
-      Public runtimes and model weights (e.g. Tesseract language data, commit-pinned Hugging Face
-      Safetensors &amp; ONNX weights executed inside our self-hosted Rust/WASM worker, FFmpeg WASM,
-      QPDF WASM, optional 7-Zip WASM, JPEG XL / MozJPEG image codecs, fallback OxiPNG / TIFF / UPNG
-      codecs when self-hosted Rust WASM is unavailable, and ZXing barcode WASM)
-      are downloaded on first use from public CDNs (jsdelivr.net, huggingface.co / Hugging Face LFS
-      CDNs, esm.sh, tessdata.projectnaptha.com) and cached locally after SHA-256 verification.
-      Engine binaries are cached in browser <code>CacheStorage</code> under
-      <code>compressz-engines-v1</code>, and verified AI model weights are cached under
-      <code>cz-ai-models-v1</code> (clearable directly from AI Vision Lab); you can remove cached
-      engine binaries and model weights anytime by clearing site data / storage for this site in your
-      browser settings. Your document content is never included in these download requests.
+      Public runtimes and model weights are downloaded on first use from public CDNs
+      (<code>jsdelivr.net</code>, <code>huggingface.co</code> / Hugging Face LFS CDNs,
+      <code>esm.sh</code>, <code>tessdata.projectnaptha.com</code>). SHA-256 verification applies
+      to commit-pinned AI model weights (cached in <code>cz-ai-models-v1</code>) and the CDN
+      assets with configured pins in <code>cdnIntegrity.ts</code> (mammoth.js, html2canvas,
+      Tesseract.js runtime/worker/core scripts, PDF.js worker, 7-Zip WASM, QPDF WASM, and ZXing
+      WASM, cached in <code>compressz-engines-v1</code>). Versioned ESM modules and data files
+      without configured pins (such as FFmpeg WASM modules, <code>heic2any</code>, fallback image
+      codecs, and Tesseract language data) are loaded by versioned CDN URL without SHA-256 checks.
+      You can remove cached engine binaries and model weights anytime from AI Vision Lab or by
+      clearing site data / storage in your browser settings. Your document content is never
+      included in these download requests.
     </p>
   </section>
 
