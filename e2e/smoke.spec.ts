@@ -309,20 +309,21 @@ test("AI settings expose model tier and inference backend", async ({ page }) => 
   const dialog = await openSettingsSection(page, "AI engine");
 
   await expect(dialog.getByText(/AI engine — local/i)).toBeVisible();
-  await expect(dialog.getByText("Inference backend")).toBeVisible();
-  await expect(
-    dialog.getByRole("button", { name: "WebGPU first" }),
-  ).toBeVisible();
-  await expect(dialog.getByRole("button", { name: "CPU (WASM)" })).toBeVisible();
+  await expect(dialog.getByText("Model Tier", { exact: true })).toBeVisible();
+  const tierGroup = dialog.getByRole("group", { name: "Model tier selection" });
+  await expect(tierGroup.getByRole("button", { name: "Efficient" })).toBeVisible();
+  await expect(tierGroup.getByRole("button", { name: "Powerful" })).toBeVisible();
 
-  // Picking the CPU path must persist the explicit preference (not just look
-  // selected), so a later session does not silently re-enable WebGPU.
-  await dialog.getByRole("button", { name: "CPU (WASM)" }).click();
-  const backend = await page.evaluate(() => {
+  await expect(dialog.getByText("Inference Backend")).toBeVisible();
+  await expect(dialog.getByText("Rust/WASM (CPU)")).toBeVisible();
+
+  // Selecting Powerful model tier must persist in cz-settings-v2.
+  await tierGroup.getByRole("button", { name: "Powerful" }).click();
+  const modelTier = await page.evaluate(() => {
     const raw = localStorage.getItem("cz-settings-v2");
-    return raw ? JSON.parse(raw).ai?.backend : null;
+    return raw ? JSON.parse(raw).ai?.modelTier : null;
   });
-  expect(backend).toBe("wasm");
+  expect(modelTier).toBe("powerful");
   expect(problems).toEqual([]);
 });
 
