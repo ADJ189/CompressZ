@@ -1,0 +1,18 @@
+[package]
+name = "compressz-ai-ocr"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Self-hosted Rust/WASM OCR engines (TrOCR handwriting + PaddleOCR PP-OCRv4) for CompressZ"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+compressz-ffi = { path = "../compressz-ffi" }
+compressz-ai-common = { path = "../compressz-ai-common" }
+rten = "0.28.0"
+rten-tensor = "0.28.0"
+tokenizers = { version = "0.23.2", default-features = false, features = ["fancy-regex"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
