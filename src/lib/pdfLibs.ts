@@ -10,6 +10,7 @@
  * these instead of redeclaring them.
  */
 
+import { fetchVerifiedBlobUrl } from "./cdnIntegrity";
 import { EngineError, toErrorMessage } from "./engineError";
 import type { EngineWarning } from "./types";
 
@@ -47,32 +48,37 @@ export function getPdfWorkerFallbackWarning(): EngineWarning | null {
 
 async function resolvePdfWorkerSrc(cdnWorkerUrl: string): Promise<string> {
   if (_pdfWorkerBlobUrl) return _pdfWorkerBlobUrl;
-  try {
-    if (
-      typeof fetch === "function" &&
-      typeof URL !== "undefined" &&
-      typeof URL.createObjectURL === "function"
-    ) {
-      const res = await fetch(cdnWorkerUrl);
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
-      }
-      const code = await res.text();
-      _pdfWorkerBlobUrl = URL.createObjectURL(
-        new Blob([code], { type: "text/javascript" }),
-      );
-      _pdfWorkerFallbackWarning = null;
-      return _pdfWorkerBlobUrl;
-    }
-    throw new Error("Blob Worker URL creation unavailable");
-  } catch (err) {
+  if (
+    typeof fetch !== "function" ||
+    typeof URL === "undefined" ||
+    typeof URL.createObjectURL !== "function"
+  ) {
     _pdfWorkerFallbackWarning = {
       code: "pdf-worker-cdn-fallback",
       engine: "pdfjs",
       severity: "info",
       message:
         "PDF.js worker could not be isolated as a same-origin blob; using CDN worker URL (Safari/WebKit may fall back to main-thread parsing).",
-      detail: toErrorMessage(err, "worker fetch failed"),
+      detail: "Blob Worker URL creation unavailable",
+    };
+    return cdnWorkerUrl;
+  }
+  try {
+    _pdfWorkerBlobUrl = await fetchVerifiedBlobUrl(cdnWorkerUrl, "text/javascript");
+    _pdfWorkerFallbackWarning = null;
+    return _pdfWorkerBlobUrl;
+  } catch (err) {
+    const msg = toErrorMessage(err, "worker fetch failed");
+    if (/integrity check/i.test(msg)) {
+      throw err;
+    }
+    _pdfWorkerFallbackWarning = {
+      code: "pdf-worker-cdn-fallback",
+      engine: "pdfjs",
+      severity: "info",
+      message:
+        "PDF.js worker could not be isolated as a same-origin blob; using CDN worker URL (Safari/WebKit may fall back to main-thread parsing).",
+      detail: msg,
     };
     return cdnWorkerUrl;
   }

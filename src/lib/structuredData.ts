@@ -103,13 +103,24 @@ export function parseCsvRows(input: string): string[][] {
   return rows.filter((r) => !(r.length === 1 && r[0] === ""));
 }
 
+const RESERVED_MAPPING_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function assertSafeMappingKey(key: string, context: string): string {
+  if (RESERVED_MAPPING_KEYS.has(key)) {
+    throw new Error(`Reserved property key "${key}" is disallowed in ${context}.`);
+  }
+  return key;
+}
+
 export function csvToJsonRecords(input: string): Record<string, unknown>[] {
   const rows = parseCsvRows(input);
   if (rows.length === 0) return [];
-  const headers = rows[0].map((h, i) => h.trim() || `col_${i + 1}`);
+  const headers = rows[0].map((h, i) =>
+    assertSafeMappingKey(h.trim() || `col_${i + 1}`, "CSV headers"),
+  );
   const records: Record<string, unknown>[] = [];
   for (let r = 1; r < rows.length; r++) {
-    const rec: Record<string, unknown> = {};
+    const rec = Object.create(null) as Record<string, unknown>;
     for (let c = 0; c < headers.length; c++) {
       const raw = rows[r][c] ?? "";
       const trimmed = raw.trim();
@@ -134,20 +145,23 @@ export function csvToJsonRecords(input: string): Record<string, unknown>[] {
   return records;
 }
 
-function escapeCsvCell(val: unknown): string {
-  const s =
+function escapeCsvCell(val: unknown, sanitizeFormulas = true): string {
+  let s =
     val === null || val === undefined
       ? ""
       : typeof val === "object"
         ? JSON.stringify(val)
         : String(val);
+  if (sanitizeFormulas && /^[=+\-@\t\r]/.test(s)) {
+    s = `'${s}`;
+  }
   if (/[",\r\n]/.test(s)) {
     return `"${s.replace(/"/g, '""')}"`;
   }
   return s;
 }
 
-export function jsonRecordsToCsv(data: unknown): string {
+export function jsonRecordsToCsv(data: unknown, sanitizeFormulas = true): string {
   const arr = Array.isArray(data) ? data : [data];
   if (arr.length === 0) return "";
   if (arr.every((item) => item && typeof item === "object" && !Array.isArray(item))) {
@@ -156,13 +170,19 @@ export function jsonRecordsToCsv(data: unknown): string {
       for (const k of Object.keys(obj)) headerSet.add(k);
     }
     const headers = Array.from(headerSet);
-    const lines = [headers.map(escapeCsvCell).join(",")];
+    const lines = [headers.map((h) => escapeCsvCell(h, sanitizeFormulas)).join(",")];
     for (const obj of arr as Record<string, unknown>[]) {
-      lines.push(headers.map((h) => escapeCsvCell(obj[h])).join(","));
+      lines.push(headers.map((h) => escapeCsvCell(obj[h], sanitizeFormulas)).join(","));
     }
     return lines.join("\n");
   }
-  return arr.map((row) => (Array.isArray(row) ? row.map(escapeCsvCell).join(",") : escapeCsvCell(row))).join("\n");
+  return arr
+    .map((row) =>
+      Array.isArray(row)
+        ? row.map((cell) => escapeCsvCell(cell, sanitizeFormulas)).join(",")
+        : escapeCsvCell(row, sanitizeFormulas),
+    )
+    .join("\n");
 }
 
 function decodeDoubleQuotedYaml(raw: string): string {
@@ -247,14 +267,16 @@ export function parseSimpleYaml(input: string): unknown {
     .replace(/\r\n?/g, "\n")
     .split("\n")
     .filter((l) => l.trim().length > 0 && !l.trim().startsWith("#"));
-  if (lines.length === 0) return {};
+  if (lines.length === 0) return Object.create(null);
 
   interface StackFrame {
     indent: number;
     container: Record<string, unknown> | unknown[];
   }
   const firstTrim = lines[0].trim();
-  const root: Record<string, unknown> | unknown[] = firstTrim.startsWith("- ") ? [] : {};
+  const root: Record<string, unknown> | unknown[] = firstTrim.startsWith("- ")
+    ? []
+    : (Object.create(null) as Record<string, unknown>);
   const stack: StackFrame[] = [{ indent: -1, container: root }];
 
   for (let i = 0; i < lines.length; i++) {
@@ -273,9 +295,9 @@ export function parseSimpleYaml(input: string): unknown {
       if (!targetArr) throw new Error(`Invalid YAML list item at line ${i + 1}`);
       const colonIdx = findYamlMappingColon(rest);
       if (colonIdx > 0) {
-        const key = unquoteYamlKey(rest.slice(0, colonIdx));
+        const key = assertSafeMappingKey(unquoteYamlKey(rest.slice(0, colonIdx)), "YAML mappings");
         const valRaw = rest.slice(colonIdx + 1).trim();
-        const itemObj: Record<string, unknown> = {};
+        const itemObj = Object.create(null) as Record<string, unknown>;
         targetArr.push(itemObj);
         stack.push({ indent, container: itemObj });
         if (valRaw) {
@@ -284,7 +306,9 @@ export function parseSimpleYaml(input: string): unknown {
           const nextLine = lines[i + 1];
           const nextIndent = nextLine ? nextLine.search(/\S/) : -1;
           const nextIsList = nextLine ? nextLine.trim().startsWith("- ") : false;
-          const nested: Record<string, unknown> | unknown[] = nextIsList ? [] : {};
+          const nested: Record<string, unknown> | unknown[] = nextIsList
+            ? []
+            : (Object.create(null) as Record<string, unknown>);
           itemObj[key] = nested;
           const keyOffset = trimmed.slice(2).search(/\S/);
           const keyIndent = indent + 2 + (keyOffset >= 0 ? keyOffset : 0);
@@ -304,7 +328,7 @@ export function parseSimpleYaml(input: string): unknown {
     if (colonIdx <= 0) {
       throw new Error(`Expected key: value at YAML line ${i + 1}`);
     }
-    const key = unquoteYamlKey(trimmed.slice(0, colonIdx));
+    const key = assertSafeMappingKey(unquoteYamlKey(trimmed.slice(0, colonIdx)), "YAML mappings");
     const valRaw = trimmed.slice(colonIdx + 1).trim();
     if (Array.isArray(parent)) {
       throw new Error(`Unexpected object mapping inside sequence at line ${i + 1}`);
@@ -315,7 +339,9 @@ export function parseSimpleYaml(input: string): unknown {
     } else {
       const nextLine = lines[i + 1];
       const nextIsList = nextLine ? nextLine.trim().startsWith("- ") : false;
-      const child: Record<string, unknown> | unknown[] = nextIsList ? [] : {};
+      const child: Record<string, unknown> | unknown[] = nextIsList
+        ? []
+        : (Object.create(null) as Record<string, unknown>);
       parent[key] = child;
       stack.push({ indent, container: child });
     }
@@ -822,6 +848,7 @@ export function formatAndConvertStructuredData(
     outputFormat?: DataFormat;
     minify?: boolean;
     sortKeys?: boolean;
+    sanitizeFormulas?: boolean;
   } = {},
 ): FormatDataResult {
   const detectedFormat =
@@ -864,7 +891,7 @@ export function formatAndConvertStructuredData(
         output = minify ? JSON.stringify(parsed) : JSON.stringify(parsed, null, 2);
         break;
       case "csv":
-        output = jsonRecordsToCsv(parsed);
+        output = jsonRecordsToCsv(parsed, options.sanitizeFormulas ?? true);
         break;
       case "yaml":
         output = serializeSimpleYaml(parsed);

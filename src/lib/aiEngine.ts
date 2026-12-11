@@ -1,58 +1,39 @@
 /**
- * aiEngine.ts — Local, in-browser image understanding.
+ * aiEngine.ts — Local, in-browser image understanding powered by self-hosted Rust/WASM.
  *
- * Uses transformers.js (`@huggingface/transformers`) to run a real image-
- * classification model entirely on-device — no upload, no API call,
- * consistent with every other engine in this app. The package is
- * dynamically imported so it never touches the main bundle: it's only
- * fetched the first time someone actually uses a "Smart" feature, exactly
- * like FFmpeg.wasm/PaddleOCR already are.
+ * Neural classification runs inside an isolated same-origin Web Worker (`aiWorker.ts`)
+ * executing `compressz_ai_classify.wasm` (RTen pure-Rust ONNX for MobileNetV2-q8 and
+ * Hugging Face Candle for ViT-Base Safetensors) with commit-pinned weights verified
+ * against SHA-256 checksums before loading.
  *
- * Backend selection is explicit, not assumed:
- *   - WebGPU is attempted only after `navigator.gpu.requestAdapter()` and a
- *     real `requestDevice()` succeed. Transformers.js defaults to WASM, so
- *     passing `device: "webgpu"` is required to actually use the GPU.
- *   - If WebGPU load fails for any reason (adapter, unsupported dtype,
- *     memory), the loader retries the same model on WASM with q8 weights.
- *     The backend that actually succeeded is reported by `getAiRuntimeInfo`.
- *
- * What it's used for (see pages/images.ts and pages/imagesToPdf.ts):
- *   - Auto-tag: label each image with what's actually in it.
- *   - Sort by predicted label: reorder a batch alphabetically by those
- *     labels. This is NOT embedding-based visual similarity grouping — a
- *     classifier label alone can't measure visual distance.
- *   - Smart Preset: a lightweight local heuristic (no model needed) reads
- *     each image's edge density / colour palette to guess "photo" vs.
- *     "graphic-or-document" and suggests the compression settings that
- *     tend to suit that content type — the model tells you *what* it is,
- *     this tells you *how busy* it looks, and together they drive the
- *     one-click "Apply suggestions" action.
- *
- * Model choice is intentionally two-tier (see Settings → AI Engine):
- *   'efficient' → a ~14MB MobileNet — fast, low memory, good enough for
- *                 sorting/tagging on modest phones.
- *   'powerful'  → a ~90MB ViT-Base — slower first load, meaningfully more
- *                 accurate labels, better suited to desktop-class devices.
- * Settings → Performance Mode picks the tier automatically per the
- * recommendation from lib/platform.ts, but can be overridden.
+ * Honest backend reporting:
+ *   - Neural classifier inference runs in CPU Rust/WASM (`backend: "wasm"`).
+ *   - WebGPU is reserved for explicit WGSL compute post-processing in `Vision Lab`
+ *     when enabled by settings and supported by hardware.
  */
 
 import { decodeImageBitmap } from "./imageDecode";
 import { getSettings, resolveExecutionProfile } from "./settings";
 import { toErrorMessage } from "./engineError";
+import { AI_MODEL_MANIFEST } from "./ai/modelManifest";
+import {
+  extractBoundedRgba,
+  runAiWorkerRequest,
+  terminateAiWorker,
+} from "./ai/aiWorkerClient";
+import {
+  acquireWebGpuDevice,
+  disposeWebGpuKernels,
+  hasWebGpuNavigator,
+} from "./ai/webgpuKernels";
 import type { EngineWarning } from "./types";
-// The exact onnxruntime-web version bundled with @huggingface/transformers —
-// injected at build time (see vite.config.ts) by reading the installed
-// package directly, since onnxruntime-web's package.json isn't exposed
-// through its "exports" map and so can't be imported as a module here.
-declare const __ORT_VERSION__: string;
 
 export type AiModelTier = "efficient" | "powerful";
 export type AiBackend = "webgpu" | "wasm";
 
 const MODEL_IDS: Record<AiModelTier, string> = {
-  efficient: "Xenova/mobilenet_v2_1.0_224",
-  powerful: "Xenova/vit-base-patch16-224",
+  efficient: AI_MODEL_MANIFEST["classify-efficient"].id,
+  powerful: AI_MODEL_MANIFEST["classify-powerful"].id,
 };
 
 /** Model ID shown in diagnostics — keep this in sync with MODEL_IDS. */
@@ -74,7 +55,7 @@ export interface ContentGuess {
 
 export interface SmartAnalysis {
   file: File;
-  tag: AiTag | null; // null if classification failed — the rest of the analysis still applies
+  tag: AiTag | null;
   content: ContentGuess;
 }
 
@@ -84,13 +65,8 @@ export function aiSupported(): boolean {
   return typeof WebAssembly !== "undefined";
 }
 
-/**
- * True when the WebGPU API exists. This is only a cheap gate — it does not
- * prove an adapter/device can actually be created. `canUseWebGpu()` does the
- * real feature test below.
- */
 export function hasWebGpuApi(): boolean {
-  return typeof navigator !== "undefined" && !!(navigator as any).gpu;
+  return hasWebGpuNavigator();
 }
 
 let _webgpuProbe: Promise<boolean> | null = null;
@@ -99,42 +75,41 @@ async function canUseWebGpu(): Promise<boolean> {
   if (!hasWebGpuApi()) return false;
   if (!_webgpuProbe) {
     _webgpuProbe = (async () => {
-      try {
-        const adapter = await (navigator as any).gpu.requestAdapter();
-        if (!adapter) return false;
-        // Adapter presence alone isn't enough: some browsers expose it but
-        // fail to create a device (software blocklist, exhausted budget).
-        const device = await adapter.requestDevice?.();
-        device?.destroy?.();
-        return true;
-      } catch {
-        return false;
-      }
+      const dev = await acquireWebGpuDevice();
+      return dev !== null;
     })();
   }
   return _webgpuProbe;
 }
 
-// ── Model loading (lazy, cached per tier) ────────────────────
+export async function probeWebGpu(): Promise<boolean> {
+  return canUseWebGpu();
+}
+
+// ── Classifier state & test hook ─────────────────────────────
 
 type Classifier = (
-  input: any,
-  opts?: any,
+  input: File | string,
+  opts?: { topk?: number },
 ) => Promise<{ label: string; score: number }[]>;
+
 interface LoadedClassifierInfo {
   classifier: Classifier;
   backend: AiBackend;
   fallbackWarning: EngineWarning | null;
 }
+
 const pipelines = new Map<AiModelTier, Promise<LoadedClassifierInfo>>();
 const loadedBackends = new Map<AiModelTier, AiBackend>();
 let _lastLoaded: { tier: AiModelTier; backend: AiBackend } | null = null;
 let _lastFallbackWarning: EngineWarning | null = null;
+
 type PipelineLoader = (
   task: string,
   model: string,
   opts: Record<string, unknown>,
-) => Promise<Classifier>;
+) => Promise<(input: unknown, opts?: unknown) => Promise<{ label: string; score: number }[]>>;
+
 let _pipelineLoaderOverrideForTesting: PipelineLoader | null = null;
 
 /** Test-only injection hook for offline getClassifier / getAiRuntimeInfo tests. */
@@ -145,8 +120,7 @@ export function setAiPipelineForTesting(fn: PipelineLoader | null): void {
 
 /**
  * What the last successful model load actually used. Null until a model has
- * loaded in this session; useful for Settings diagnostics and for not
- * claiming "WebGPU" when the WASM fallback ran.
+ * loaded in this session; never claims "WebGPU" when WASM ran.
  */
 export function getAiRuntimeInfo(): {
   tier: AiModelTier;
@@ -168,45 +142,14 @@ interface LoadAttempt {
   dtype?: "q8" | "fp16" | "fp32";
 }
 
-export async function probeWebGpu(): Promise<boolean> {
-  return canUseWebGpu();
-}
-
-export async function getConfiguredTransformersModule(): Promise<typeof import("@huggingface/transformers")> {
-  const mod = await import("@huggingface/transformers");
-  const { env } = mod;
-  env.allowLocalModels = false;
-  env.useBrowserCache = true;
-  if (env.backends.onnx?.wasm) {
-    const ortVer = typeof __ORT_VERSION__ !== "undefined" ? __ORT_VERSION__ : "latest";
-    env.backends.onnx.wasm.wasmPaths = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ortVer}/dist/`;
-    const execProfile = resolveExecutionProfile();
-    const isolated =
-      typeof globalThis !== "undefined" &&
-      Boolean((globalThis as { crossOriginIsolated?: boolean }).crossOriginIsolated);
-    env.backends.onnx.wasm.numThreads = isolated
-      ? Math.max(1, execProfile.browserProfile.wasm.onnxMaxThreads)
-      : 1;
-  }
-  return mod;
-}
-
-async function configureTransformersEnv(): Promise<any> {
-  if (_pipelineLoaderOverrideForTesting) {
-    return _pipelineLoaderOverrideForTesting;
-  }
-  const { pipeline } = await getConfiguredTransformersModule();
-  return pipeline;
-}
-
-async function loadClassifier(
+async function loadTestOverrideClassifier(
   tier: AiModelTier,
   attempts: LoadAttempt[],
   warnOnWasmFallback: boolean,
-  unavailableDetail?: string,
-  onProgress?: (pct: number, note: string) => void,
+  unavailableDetail: string | undefined,
+  onProgress: ((pct: number, note: string) => void) | undefined,
+  pipeline: PipelineLoader,
 ): Promise<LoadedClassifierInfo> {
-  const pipeline = await configureTransformersEnv();
   let lastError: unknown = null;
   let webGpuError: unknown = null;
 
@@ -214,23 +157,11 @@ async function loadClassifier(
     try {
       onProgress?.(
         0,
-        attempt.backend === "webgpu"
-          ? "Loading model on WebGPU…"
-          : "Loading model on WASM…",
+        attempt.backend === "webgpu" ? "Loading model on WebGPU…" : "Loading model on WASM…",
       );
       const clf = await pipeline("image-classification", MODEL_IDS[tier], {
-        ...(attempt.backend === "webgpu"
-          ? { device: "webgpu" }
-          : { device: "wasm" }),
+        device: attempt.backend,
         ...(attempt.dtype ? { dtype: attempt.dtype } : {}),
-        progress_callback: (e: any) => {
-          if (e?.status === "progress" && typeof e.progress === "number") {
-            onProgress?.(
-              Math.round(e.progress),
-              `Downloading ${e.file ?? "model"}…`,
-            );
-          }
-        },
       });
       loadedBackends.set(tier, attempt.backend);
       let fallbackWarning: EngineWarning | null = null;
@@ -250,7 +181,14 @@ async function loadClassifier(
       _lastFallbackWarning = fallbackWarning;
       onProgress?.(100, "Ready");
       return {
-        classifier: ((input: any, opts?: any) => clf(input, opts)) as Classifier,
+        classifier: (async (input, opts) => {
+          const url = typeof input === "string" ? input : URL.createObjectURL(input);
+          try {
+            return await clf(url, opts);
+          } finally {
+            if (typeof input !== "string") URL.revokeObjectURL(url);
+          }
+        }) as Classifier,
         backend: attempt.backend,
         fallbackWarning,
       };
@@ -275,10 +213,6 @@ async function getClassifier(
   let p = pipelines.get(tier);
   if (!p) {
     p = (async () => {
-      // Settings → AI Engine → Inference backend. 'wasm' is an explicit
-      // opt-out: never probe or attempt WebGPU in that case. 'auto' and
-      // 'webgpu' both feature-test the adapter, and every path still falls
-      // back to WASM rather than making Smart features unavailable.
       let preference: "auto" | "webgpu" | "wasm" = "auto";
       let resolvedBackend: "webgpu" | "wasm" = "wasm";
       try {
@@ -288,39 +222,75 @@ async function getClassifier(
       } catch {
         /* settings unavailable (test/SSR) — fall back to conservative WASM */
       }
-      const canWebGpu =
-        resolvedBackend !== "wasm" && (await canUseWebGpu());
-      // Dtype matters per backend: q8 is the small, tested WASM export; WebGPU
-      // tries fp16 first (smaller/faster on supported GPUs) then fp32 for
-      // exports that don't publish an fp16 variant. WASM is always the final
-      // fallback, so a WebGPU failure never makes Smart features unavailable.
-      const attempts: LoadAttempt[] = canWebGpu
-        ? [
-            { backend: "webgpu", dtype: "fp16" },
-            { backend: "webgpu", dtype: "fp32" },
-            { backend: "wasm", dtype: "q8" },
-            { backend: "wasm" },
-          ]
-        : [
-            { backend: "wasm", dtype: "q8" },
-            { backend: "wasm" },
-          ];
-      const warnOnWasmFallback = preference === "webgpu" || canWebGpu;
-      const unavailableDetail =
-        preference === "webgpu" && !canWebGpu
-          ? "WebGPU adapter or device unavailable"
-          : undefined;
-      return loadClassifier(
-        tier,
-        attempts,
-        warnOnWasmFallback,
-        unavailableDetail,
-        onProgress,
-      );
+
+      if (_pipelineLoaderOverrideForTesting) {
+        const canWebGpu = resolvedBackend !== "wasm" && (await canUseWebGpu());
+        const attempts: LoadAttempt[] = canWebGpu
+          ? [
+              { backend: "webgpu", dtype: "fp16" },
+              { backend: "webgpu", dtype: "fp32" },
+              { backend: "wasm", dtype: "q8" },
+              { backend: "wasm" },
+            ]
+          : [
+              { backend: "wasm", dtype: "q8" },
+              { backend: "wasm" },
+            ];
+        const warnOnWasmFallback = preference === "webgpu" || canWebGpu;
+        const unavailableDetail =
+          preference === "webgpu" && !canWebGpu
+            ? "WebGPU adapter or device unavailable"
+            : undefined;
+        return loadTestOverrideClassifier(
+          tier,
+          attempts,
+          warnOnWasmFallback,
+          unavailableDetail,
+          onProgress,
+          _pipelineLoaderOverrideForTesting,
+        );
+      }
+
+      const fallbackWarning: EngineWarning | null =
+        preference === "webgpu"
+          ? {
+              code: "ai-webgpu-wasm-fallback",
+              engine: "ai",
+              severity: "info",
+              message:
+                "Image classification runs in isolated Rust/WASM rather than WebGPU compute shaders.",
+              detail: `Using self-hosted Rust/WASM (${tier === "efficient" ? "RTen ONNX" : "Candle Safetensors"})`,
+            }
+          : null;
+
+      loadedBackends.set(tier, "wasm");
+      _lastLoaded = { tier, backend: "wasm" };
+      _lastFallbackWarning = fallbackWarning;
+
+      const classifier: Classifier = async (input, opts) => {
+        const { rgba, width, height } = await extractBoundedRgba(input, 384);
+        const buf = rgba.buffer.slice(rgba.byteOffset, rgba.byteOffset + rgba.byteLength) as ArrayBuffer;
+        return await runAiWorkerRequest<{ label: string; score: number }[]>(
+          (id) => ({
+            id,
+            op: "classify",
+            tier,
+            rgba: buf,
+            width,
+            height,
+            topk: opts?.topk ?? 1,
+          }),
+          { transfer: [buf], onProgress },
+        );
+      };
+
+      return {
+        classifier,
+        backend: "wasm",
+        fallbackWarning,
+      };
     })();
 
-    // Don't cache a failed load — otherwise one offline/transient failure
-    // makes every later "Smart" action fail until the page is reloaded.
     p.catch(() => {
       if (pipelines.get(tier) === p) pipelines.delete(tier);
       loadedBackends.delete(tier);
@@ -338,12 +308,15 @@ async function getClassifier(
   return loaded.classifier;
 }
 
-/** Drop cached pipelines (e.g. if the user switches AI Engine tier mid-session and wants to free memory). Cached model *weights* stay in the browser cache — only the in-memory session is released. */
+/** Drop cached pipelines and release the isolated AI worker + GPU buffers. */
 export function unloadModels() {
   pipelines.clear();
   loadedBackends.clear();
   _lastLoaded = null;
   _lastFallbackWarning = null;
+  _webgpuProbe = null;
+  disposeWebGpuKernels();
+  terminateAiWorker("AI models unloaded");
 }
 
 // ── Classification ────────────────────────────────────────────
@@ -355,21 +328,15 @@ export async function classifyImage(
 ): Promise<AiTag | null> {
   try {
     const clf = await getClassifier(tier, onProgress);
-    const url = URL.createObjectURL(file);
-    try {
-      const out = await clf(url, { topk: 1 });
-      if (!out?.length) return null;
-      return { label: cleanLabel(out[0].label), score: out[0].score };
-    } finally {
-      URL.revokeObjectURL(url);
-    }
+    const out = await clf(file, { topk: 1 });
+    if (!out?.length) return null;
+    return { label: cleanLabel(out[0].label), score: out[0].score };
   } catch {
-    return null; // model failed to load (offline, unsupported browser, etc.) — caller degrades gracefully
+    return null;
   }
 }
 
 function cleanLabel(raw: string): string {
-  // ImageNet-style labels are often comma-separated synonyms ("tabby cat, tabby") — keep the first, title-case it.
   const first = raw.split(",")[0].trim();
   return first.replace(/\b\w/g, (c) => c.toUpperCase());
 }
@@ -379,7 +346,7 @@ function cleanLabel(raw: string): string {
 export async function guessContentType(file: File): Promise<ContentGuess> {
   try {
     const bmp = await decodeImageBitmap(file);
-    const size = 64; // downsample hard — this only needs a rough texture signal, not detail
+    const size = 64;
     const canvas = document.createElement("canvas");
     canvas.width = size;
     canvas.height = size;
@@ -394,11 +361,6 @@ export async function guessContentType(file: File): Promise<ContentGuess> {
       canvas.height = 0;
     }
 
-    // Edge density: average gradient magnitude between horizontally adjacent
-    // pixels. Flat illustrations/screenshots/documents have large uniform
-    // regions (low average gradient); photos have continuous tonal variation
-    // (higher average gradient). Also count distinct quantized colours —
-    // graphics/screenshots tend to use far fewer than photos.
     let gradSum = 0,
       gradCount = 0;
     const colors = new Set<number>();
@@ -408,7 +370,7 @@ export async function guessContentType(file: File): Promise<ContentGuess> {
         const r = data[i],
           g = data[i + 1],
           b = data[i + 2];
-        colors.add(((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4)); // 4-bit-per-channel bucket
+        colors.add(((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4));
         if (x < size - 1) {
           const j = i + 4;
           gradSum +=
@@ -476,12 +438,6 @@ export async function smartAnalyze(
   return out;
 }
 
-/**
- * Stable sort of a file list by predicted AI label (falls back to filename
- * for files whose label lookup failed). This groups images with the same
- * predicted class next to each other; it is not embedding-based visual
- * similarity. The name says exactly what it does so the UI can too.
- */
 export function sortByPredictedLabel(
   files: File[],
   analysis: SmartAnalysis[],
@@ -494,10 +450,6 @@ export function sortByPredictedLabel(
     .sort((a, b) => {
       const la = labelOf.get(a) ?? null;
       const lb = labelOf.get(b) ?? null;
-      // Files whose classification failed sort after every labelled file,
-      // ordered by filename among themselves. A "~" prefix used to be used
-      // here, but localeCompare treats punctuation as near-zero weight, so
-      // unlabelled files could sort first instead of last.
       if (la === null && lb !== null) return 1;
       if (la !== null && lb === null) return -1;
       return (la ?? a.name).localeCompare(lb ?? b.name);

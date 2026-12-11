@@ -14,7 +14,9 @@
  */
 
 import { EngineError, toErrorMessage } from "./engineError";
+import { applyScriptSri, fetchVerifiedBlobUrl } from "./cdnIntegrity";
 import { supportsWasmSimd } from "./browserProfile";
+import { extractBoundedRgba, runAiWorkerRequest } from "./ai/aiWorkerClient";
 import type { EngineWarning } from "./types";
 
 export type OcrProfile = "auto" | "printed" | "handwriting" | "mixed";
@@ -83,9 +85,6 @@ export const TESS_CORE_NOSIMD =
 export const TESS_LANGS = "https://tessdata.projectnaptha.com/4.0.0";
 export const TESS_WKR =
   "https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/worker.min.js";
-
-export const PADDLE_CDN =
-  "https://cdn.jsdelivr.net/npm/@paddle-js-models/ocr@0.0.11/dist/index.js";
 
 // Validated languages per engine
 export const TESSERACT_LANGUAGES: ReadonlySet<OcrLanguage> = new Set([
@@ -193,9 +192,19 @@ async function getTesseractWorkerInternal(
     }
 
     activeTessLang = targetLang;
+    const rawCoreUrl = supportsWasmSimd() ? TESS_CORE : TESS_CORE_NOSIMD;
+    let workerPath = TESS_WKR;
+    let corePath = rawCoreUrl;
+    if (typeof document !== "undefined" && typeof fetch === "function" && typeof Blob !== "undefined") {
+      [workerPath, corePath] = await Promise.all([
+        fetchVerifiedBlobUrl(TESS_WKR, "text/javascript"),
+        fetchVerifiedBlobUrl(rawCoreUrl, "text/javascript"),
+      ]);
+    }
     const worker = await Tesseract.createWorker(targetLang, 1, {
-      workerPath: TESS_WKR,
-      corePath: supportsWasmSimd() ? TESS_CORE : TESS_CORE_NOSIMD,
+      workerPath,
+      corePath,
+      workerBlobURL: false,
       langPath: TESS_LANGS,
       logger: (m: any) => {
         if (m.status === "recognizing text" && typeof m.progress === "number") {
@@ -259,6 +268,7 @@ export function loadTesseract(): Promise<any> {
 
   tessLoadPromise = new Promise((resolve, reject) => {
     const s = document.createElement("script");
+    applyScriptSri(s, TESS_UMD);
     s.src = TESS_UMD;
     const timer = setTimeout(() => {
       tessLoadPromise = null;
@@ -302,6 +312,93 @@ export async function runPrintedOcr(
     !options.language || options.language === "auto"
       ? "eng"
       : options.language;
+  const warnings: string[] = [];
+  const engineWarnings: EngineWarning[] = [];
+
+  if (options.preferredEngine === "paddle") {
+    const canTryRustPaddle =
+      !options.symbolMode &&
+      typeof Worker !== "undefined" &&
+      (baseLang === "eng" || baseLang === "chi_sim" || baseLang === "chi_tra" || baseLang === "jpn" || baseLang === "kor");
+    if (canTryRustPaddle) {
+      try {
+        options.onProgress?.(0.05, "Running Rust/WASM PaddleOCR PP-OCRv4...");
+        let rgba: Uint8ClampedArray;
+        let width: number;
+        let height: number;
+        if (typeof ImageData !== "undefined" && imageSource instanceof ImageData) {
+          rgba = imageSource.data;
+          width = imageSource.width;
+          height = imageSource.height;
+        } else {
+          const extracted = await extractBoundedRgba(imageSource as HTMLCanvasElement | Blob, 2048);
+          rgba = extracted.rgba;
+          width = extracted.width;
+          height = extracted.height;
+        }
+        const buf = rgba.buffer.slice(rgba.byteOffset, rgba.byteOffset + rgba.byteLength) as ArrayBuffer;
+        const paddleLang = baseLang === "eng" ? "eng" : "chi";
+        const paddleRes = await runAiWorkerRequest<{
+          lines: Array<{
+            text: string;
+            confidence: number;
+            bbox: { x: number; y: number; w: number; h: number };
+          }>;
+          text: string;
+        }>(
+          (id) => ({ id, op: "paddle-ocr", language: paddleLang, rgba: buf, width, height }),
+          {
+            transfer: [buf],
+            onProgress: (pct, note) => options.onProgress?.(pct / 100, note),
+          },
+        );
+        const mappedLines: OcrLineResult[] = paddleRes.lines.map((l) => ({
+          text: l.text,
+          confidence: l.confidence,
+          bbox: l.bbox,
+          words: l.text.split(/\s+/).filter(Boolean).map((w) => ({
+            text: w,
+            x: l.bbox.x,
+            y: l.bbox.y,
+            w: 0,
+            h: l.bbox.h,
+            confidence: l.confidence,
+          })),
+        }));
+        const avgConf = mappedLines.length > 0
+          ? Math.round(mappedLines.reduce((s, l) => s + l.confidence, 0) / mappedLines.length)
+          : 0;
+        return {
+          text: paddleRes.text,
+          confidence: avgConf,
+          lines: mappedLines,
+          engineId: "paddle",
+          language: options.language ?? "eng",
+          profile: "printed",
+          executionTimeMs: Math.round(performance.now() - startTime),
+        };
+      } catch (err) {
+        const msg = `Rust PaddleOCR fallback to Tesseract: ${toErrorMessage(err, "unavailable")}`;
+        warnings.push(msg);
+        engineWarnings.push({
+          code: "paddle-fallback-tesseract",
+          engine: "ocr",
+          severity: "warn",
+          message: msg,
+        });
+      }
+    } else {
+      const msg = "PaddleOCR PP-OCRv4 unavailable for this configuration; ran Tesseract OCR instead.";
+      warnings.push(msg);
+      engineWarnings.push({
+        code: "paddle-fallback-tesseract",
+        engine: "ocr",
+        severity: "warn",
+        message: msg,
+      });
+    }
+  }
+
   const lang = options.symbolMode ? `${baseLang}+equ` : (options.language ?? "eng");
 
   const result = await enqueueTessJob(async () => {
@@ -325,19 +422,6 @@ export async function runPrintedOcr(
   });
 
   const lines: OcrLineResult[] = [];
-  const warnings: string[] = [];
-  const engineWarnings: EngineWarning[] = [];
-
-  if (options.preferredEngine === "paddle") {
-    const msg = "PaddleOCR is not enabled in this build; ran Tesseract OCR instead.";
-    warnings.push(msg);
-    engineWarnings.push({
-      code: "paddle-fallback-tesseract",
-      engine: "ocr",
-      severity: "warn",
-      message: msg,
-    });
-  }
 
   const rawLines = result.data?.lines ?? [];
   for (const l of rawLines) {

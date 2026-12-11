@@ -18,6 +18,8 @@ import { computeCrc32 } from "./wasmMath";
 import { rsEncodeGf8, rsDecodeGf8 } from "./reedSolomon";
 import { getCoreWasm } from "./wasm/coreWasm";
 import { argon2idWasm } from "./wasm/cryptoWasm";
+import { deriveArgon2idOffThread } from "./argon2Worker";
+import { EngineError } from "./engineError";
 
 export type VaultCipher = "aes-256-gcm" | "xchacha20-poly1305";
 export type VaultFecRedundancy = 0 | 5 | 10 | 20;
@@ -36,6 +38,8 @@ export interface VaultEncryptOptions {
   anonymizeFilename?: boolean;
   fecRedundancyPct?: VaultFecRedundancy;
   argon2Params?: VaultArgon2Params;
+  allowHighKdfCost?: boolean;
+  signal?: AbortSignal;
   onProgress?: (ratio: number, status?: string) => void;
   sink?: (chunk: Uint8Array) => Promise<void>;
 }
@@ -506,7 +510,27 @@ const MAX_ARGON2_T = 32;
 const MIN_ARGON2_M_KIB = 256;
 const MAX_ARGON2_M_KIB = 262_144; // 256 MiB DoS cap
 const MAX_ARGON2_P = 8;
+/** Default safe Argon2id work ceiling: 4x desktop default (t=3 * m=65536 KiB = 196608 -> 786432). */
+export const DEFAULT_ARGON2_WORK_BUDGET = 3 * 65_536 * 4;
 const MAX_META_CIPHER_BYTES = 65_536;
+
+export class KdfBudgetExceededError extends EngineError {
+  readonly params: VaultArgon2Params;
+  readonly budget: number;
+
+  constructor(params: VaultArgon2Params, budget: number = DEFAULT_ARGON2_WORK_BUDGET) {
+    const requested = params.t * params.mKiB;
+    const requestedMiB = Math.round(params.mKiB / 1024);
+    super(
+      `This vault requests high Argon2id parameters (t=${params.t}, m=${requestedMiB} MiB, p=${params.p}; cost ${requested.toLocaleString()} KiB-passes exceeds the ${budget.toLocaleString()} ceiling). Confirm to proceed.`,
+      "vault",
+    );
+    this.name = "KdfBudgetExceededError";
+    this.params = params;
+    this.budget = budget;
+    Object.setPrototypeOf(this, KdfBudgetExceededError.prototype);
+  }
+}
 
 export function isCz26Header(headerBytes: Uint8Array): boolean {
   return (
@@ -549,7 +573,7 @@ function parityCountFromFecLevel(level: number): number {
   return 0;
 }
 
-function validateArgon2Params(params: VaultArgon2Params): void {
+function validateArgon2Params(params: VaultArgon2Params, allowHighKdfCost = false): void {
   if (
     !Number.isInteger(params.t) ||
     params.t < 1 ||
@@ -561,9 +585,13 @@ function validateArgon2Params(params: VaultArgon2Params): void {
     params.p < 1 ||
     params.p > MAX_ARGON2_P
   ) {
-    throw new Error(
+    throw new EngineError(
       `Unsupported or unsafe Argon2id parameters (t=${params.t}, m=${params.mKiB} KiB, p=${params.p}).`,
+      "vault",
     );
+  }
+  if (!allowHighKdfCost && params.t * params.mKiB > DEFAULT_ARGON2_WORK_BUDGET) {
+    throw new KdfBudgetExceededError(params, DEFAULT_ARGON2_WORK_BUDGET);
   }
 }
 
@@ -601,18 +629,36 @@ async function deriveMasterKeyArgon2id(
   passphrase: string,
   salt: Uint8Array,
   params: VaultArgon2Params,
+  allowHighKdfCost = false,
+  signal?: AbortSignal,
 ): Promise<Uint8Array> {
-  validateArgon2Params(params);
+  validateArgon2Params(params, allowHighKdfCost);
+  if (signal?.aborted) {
+    throw new DOMException("Vault operation aborted", "AbortError");
+  }
   const pwdBytes = TEXT_ENCODER.encode(passphrase);
-  const wasmKey = await argon2idWasm(pwdBytes, salt, params.t, params.mKiB, params.p, 32);
-  if (wasmKey) return wasmKey;
-  return await argon2idAsync(pwdBytes, salt, {
-    t: params.t,
-    m: params.mKiB,
-    p: params.p,
-    dkLen: 32,
-    asyncTick: 10,
-  });
+  try {
+    try {
+      const workerKey = await deriveArgon2idOffThread(pwdBytes, salt, params, signal);
+      if (workerKey) return workerKey;
+    } catch (workerErr) {
+      if ((workerErr as { name?: string })?.name === "AbortError") throw workerErr;
+      if ((workerErr as Error)?.message !== "ARGON2_WORKER_UNAVAILABLE") {
+        throw workerErr;
+      }
+    }
+    const wasmKey = await argon2idWasm(pwdBytes, salt, params.t, params.mKiB, params.p, 32);
+    if (wasmKey) return wasmKey;
+    return await argon2idAsync(pwdBytes, salt, {
+      t: params.t,
+      m: params.mKiB,
+      p: params.p,
+      dkLen: 32,
+      asyncTick: 10,
+    });
+  } finally {
+    pwdBytes.fill(0);
+  }
 }
 
 function deriveSubkeyAndNonce(
@@ -933,7 +979,7 @@ export async function encryptVaultV2(
     mKiB: rawArgon2Params.mKiB,
     p: rawArgon2Params.p,
   };
-  validateArgon2Params(argon2Params);
+  validateArgon2Params(argon2Params, Boolean(opts.allowHighKdfCost));
 
   const metaJson = JSON.stringify({
     name: sanitizeRestoredFilename(opts.originalName),
@@ -959,7 +1005,13 @@ export async function encryptVaultV2(
   const baseNonce = crypto.getRandomValues(new Uint8Array(24));
 
   opts.onProgress?.(0.05, `Deriving 256-bit key (Argon2id ${Math.round(argon2Params.mKiB / 1024)} MiB)...`);
-  const masterKey = await deriveMasterKeyArgon2id(passphrase, salt, argon2Params);
+  const masterKey = await deriveMasterKeyArgon2id(
+    passphrase,
+    salt,
+    argon2Params,
+    Boolean(opts.allowHighKdfCost),
+    opts.signal,
+  );
 
   // Build 84-byte fixed header; fill metaCipherLen after encrypting metadata with header[0..80] or fixed length
   const header = new Uint8Array(CZ26_FIXED_HEADER_BYTES);
@@ -977,66 +1029,87 @@ export async function encryptVaultV2(
   header.set(baseNonce, 56);
   hdv.setUint32(80, metaCipherLen >>> 0, false);
 
-  const { key: metaKey, nonce: metaNonce } = deriveSubkeyAndNonce(
-    masterKey,
-    baseNonce,
-    TEXT_ENCODER.encode("compressz-cz26-meta-v1"),
-    nonceLen,
-  );
-  const metaCiphertext = await aeadEncrypt(cipher, metaKey, metaNonce, metaPlain, header);
-
   const collected: BlobPart[] = [];
   const emit = async (chunk: Uint8Array) => {
     if (opts.sink) await opts.sink(chunk);
     else collected.push(new Uint8Array(chunk));
   };
 
-  if (fecEnabled) {
-    const headerSlot = wrapWithCrc32Slot(header);
-    await emit(headerSlot);
-    await emit(headerSlot);
-    await emit(headerSlot);
-    await emit(encodeFecStripe(metaCiphertext, parityShardsCount));
-  } else {
-    await emit(header);
-    await emit(metaCiphertext);
-  }
-
-  let offset = 0;
-  let chunkIndex = 0;
-
-  do {
-    const end = Math.min(total, offset + chunkSize);
-    const isFinal = end >= total;
-    const plain = new Uint8Array(await input.slice(offset, end).arrayBuffer());
-    const { key: chunkKey, nonce: chunkNonce, aad } = deriveCz26ChunkParams(
-      header,
+  try {
+    const { key: metaKey, nonce: metaNonce } = deriveSubkeyAndNonce(
       masterKey,
       baseNonce,
+      TEXT_ENCODER.encode("compressz-cz26-meta-v1"),
       nonceLen,
-      chunkIndex,
-      isFinal,
     );
-    const cipherBytes = await aeadEncrypt(cipher, chunkKey, chunkNonce, plain, aad);
-
-    const frameHead = buildVaultFrameHead(plain.byteLength, isFinal, cipherBytes.byteLength);
+    let metaCiphertext: Uint8Array;
+    try {
+      metaCiphertext = await aeadEncrypt(cipher, metaKey, metaNonce, metaPlain, header);
+    } finally {
+      metaKey.fill(0);
+      metaNonce.fill(0);
+      metaPlain.fill(0);
+    }
 
     if (fecEnabled) {
-      const fullFrame = concatU8(frameHead, cipherBytes);
-      await emit(encodeFecStripe(fullFrame, parityShardsCount));
+      const headerSlot = wrapWithCrc32Slot(header);
+      await emit(headerSlot);
+      await emit(headerSlot);
+      await emit(headerSlot);
+      await emit(encodeFecStripe(metaCiphertext, parityShardsCount));
     } else {
-      await emit(frameHead);
-      await emit(cipherBytes);
+      await emit(header);
+      await emit(metaCiphertext);
     }
 
-    offset = end;
-    chunkIndex++;
-    if (total > 0) {
-      opts.onProgress?.(0.15 + (offset / total) * 0.85, `Encrypting chunks (${Math.round((offset / total) * 100)}%)...`);
-    }
-  } while (offset < total);
+    let offset = 0;
+    let chunkIndex = 0;
 
-  masterKey.fill(0);
+    do {
+      if (opts.signal?.aborted) {
+        throw new DOMException("Vault operation aborted", "AbortError");
+      }
+      const end = Math.min(total, offset + chunkSize);
+      const isFinal = end >= total;
+      const plain = new Uint8Array(await input.slice(offset, end).arrayBuffer());
+      const { key: chunkKey, nonce: chunkNonce, aad } = deriveCz26ChunkParams(
+        header,
+        masterKey,
+        baseNonce,
+        nonceLen,
+        chunkIndex,
+        isFinal,
+      );
+      let cipherBytes: Uint8Array;
+      let plainLen: number;
+      try {
+        plainLen = plain.byteLength;
+        cipherBytes = await aeadEncrypt(cipher, chunkKey, chunkNonce, plain, aad);
+      } finally {
+        chunkKey.fill(0);
+        chunkNonce.fill(0);
+        plain.fill(0);
+      }
+
+      const frameHead = buildVaultFrameHead(plainLen, isFinal, cipherBytes.byteLength);
+
+      if (fecEnabled) {
+        const fullFrame = concatU8(frameHead, cipherBytes);
+        await emit(encodeFecStripe(fullFrame, parityShardsCount));
+      } else {
+        await emit(frameHead);
+        await emit(cipherBytes);
+      }
+
+      offset = end;
+      chunkIndex++;
+      if (total > 0) {
+        opts.onProgress?.(0.15 + (offset / total) * 0.85, `Encrypting chunks (${Math.round((offset / total) * 100)}%)...`);
+      }
+    } while (offset < total);
+  } finally {
+    masterKey.fill(0);
+  }
   opts.onProgress?.(1, "Vault encrypted.");
   return new Blob(collected, { type: "application/octet-stream" });
 }
@@ -1073,10 +1146,28 @@ function resolveCz26FecHeader(probe: Uint8Array): ResolvedCz26Header | null {
   };
 }
 
+function probeIndicatesCz26FecHeader(probe: Uint8Array): boolean {
+  if (probe.length < CZ26_FEC_HEADER_TOTAL_BYTES) return false;
+  for (let copy = 0; copy < CZ26_HEADER_COPIES; copy++) {
+    const start = copy * CZ26_HEADER_SLOT_BYTES;
+    const slot = probe.subarray(start, start + CZ26_FIXED_HEADER_BYTES);
+    if (isCz26Header(slot) && slot[4] === CZ26_VERSION && (slot[7] & CZ26_FLAG_FEC) !== 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function resolveCz26HeaderFromProbe(probe: Uint8Array): ResolvedCz26Header | null {
   const fecHeader = resolveCz26FecHeader(probe);
   if (fecHeader) {
     return fecHeader;
+  }
+  if (probeIndicatesCz26FecHeader(probe)) {
+    throw new EngineError(
+      "CZ26 vault header is corrupted and Reed-Solomon FEC triple-slot recovery failed.",
+      "vault",
+    );
   }
   if (probe.length >= CZ26_FIXED_HEADER_BYTES && isCz26Header(probe)) {
     return {
@@ -1089,7 +1180,7 @@ function resolveCz26HeaderFromProbe(probe: Uint8Array): ResolvedCz26Header | nul
 }
 
 export function isCz26OrRecoverableHeader(probe: Uint8Array): boolean {
-  return isCz26Header(probe) || resolveCz26FecHeader(probe) !== null;
+  return isCz26Header(probe) || resolveCz26FecHeader(probe) !== null || probeIndicatesCz26FecHeader(probe);
 }
 
 async function tryRecoverCz26Header(
@@ -1099,7 +1190,7 @@ async function tryRecoverCz26Header(
   const probe = new Uint8Array(await input.slice(0, probeSize).arrayBuffer());
   const resolved = resolveCz26HeaderFromProbe(probe);
   if (!resolved) {
-    throw new Error("Invalid file header: not a CompressZ CZ26 vault.");
+    throw new EngineError("Invalid file header: not a CompressZ CZ26 vault.", "vault");
   }
   return resolved;
 }
@@ -1111,6 +1202,8 @@ async function decryptCz26Vault(
     onProgress?: (ratio: number, status?: string) => void;
     sink?: (chunk: Uint8Array) => Promise<void>;
     onMetadataResolved?: (meta: VaultDecryptMetadata) => void;
+    allowHighKdfCost?: boolean;
+    signal?: AbortSignal;
   } = {},
 ): Promise<Blob> {
   if (input.size < CZ26_FIXED_HEADER_BYTES + 16 + 9 + 16) {
@@ -1157,7 +1250,7 @@ async function decryptCz26Vault(
     mKiB: hdv.getUint32(12, false),
     p: hdv.getUint32(16, false),
   };
-  validateArgon2Params(argon2Params);
+  validateArgon2Params(argon2Params, Boolean(opts.allowHighKdfCost));
 
   const chunkSize = hdv.getUint32(20, false);
   if (chunkSize < MIN_VAULT_CHUNK_BYTES || chunkSize > MAX_VAULT_CHUNK_BYTES) {
@@ -1171,7 +1264,13 @@ async function decryptCz26Vault(
   }
 
   opts.onProgress?.(0.05, `Deriving 256-bit key (Argon2id ${Math.round(argon2Params.mKiB / 1024)} MiB)...`);
-  const masterKey = await deriveMasterKeyArgon2id(passphrase, salt, argon2Params);
+  const masterKey = await deriveMasterKeyArgon2id(
+    passphrase,
+    salt,
+    argon2Params,
+    Boolean(opts.allowHighKdfCost),
+    opts.signal,
+  );
 
   let fecRepairedBytes = headerRepaired;
   let fecRepairedStripes = headerRepaired > 0 ? 1 : 0;
@@ -1211,6 +1310,9 @@ async function decryptCz26Vault(
       metaPlain = await aeadDecrypt(cipher, metaKey, metaNonce, metaCipherBytes, header);
     } catch {
       throw new Error("Decryption failed: incorrect password or corrupted header/metadata.");
+    } finally {
+      metaKey.fill(0);
+      metaNonce.fill(0);
     }
 
     let restoredName: string | undefined;
@@ -1226,6 +1328,8 @@ async function decryptCz26Vault(
       }
     } catch {
       throw new Error("Decryption failed: corrupted vault metadata.");
+    } finally {
+      metaPlain.fill(0);
     }
 
     const collected: BlobPart[] = [];
@@ -1303,18 +1407,24 @@ async function decryptCz26Vault(
         isFinal,
       );
 
-      let plain: Uint8Array;
+      let plain: Uint8Array | null = null;
       try {
-        plain = await aeadDecrypt(cipher, chunkKey, chunkNonce, cipherBytes, aad);
-      } catch {
-        throw new Error("Decryption failed: incorrect password or corrupted ciphertext.");
-      }
+        try {
+          plain = await aeadDecrypt(cipher, chunkKey, chunkNonce, cipherBytes, aad);
+        } catch {
+          throw new Error("Decryption failed: incorrect password or corrupted ciphertext.");
+        }
 
-      if (plain.byteLength !== plainLen) {
-        throw new Error("Decryption failed: chunk length mismatch.");
-      }
+        if (plain.byteLength !== plainLen) {
+          throw new Error("Decryption failed: chunk length mismatch.");
+        }
 
-      await emit(plain);
+        await emit(plain);
+      } finally {
+        chunkKey.fill(0);
+        chunkNonce.fill(0);
+        plain?.fill(0);
+      }
       chunkIndex++;
       opts.onProgress?.(0.15 + (offset / input.size) * 0.85, `Decrypting & verifying (${Math.round((offset / input.size) * 100)}%)...`);
 
@@ -1360,6 +1470,8 @@ export async function decryptVault(
     sink?: (chunk: Uint8Array) => Promise<void>;
     forceLegacy?: boolean;
     onMetadataResolved?: (meta: VaultDecryptMetadata) => void;
+    allowHighKdfCost?: boolean;
+    signal?: AbortSignal;
   } = {},
 ): Promise<Blob> {
   if (!passphrase) {

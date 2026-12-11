@@ -6,6 +6,8 @@
  * persistence (`compressz-engines-v1`).
  */
 
+import { blobUrlFromVerifiedBytes, fetchVerifiedCdnBytes } from "./cdnIntegrity";
+
 export const QPDF_ESM_URL =
   "https://cdn.jsdelivr.net/npm/@neslinesli93/qpdf-wasm@0.3.0/+esm";
 export const QPDF_WASM_URL =
@@ -32,32 +34,12 @@ let _qpdfPromise: Promise<QpdfModuleLike> | null = null;
 async function getWorkerQpdf(): Promise<QpdfModuleLike> {
   if (_qpdfPromise) return _qpdfPromise;
   _qpdfPromise = (async () => {
-    let wasmUrl = QPDF_WASM_URL;
     let blobUrlToRevoke: string | null = null;
-    if (typeof caches !== "undefined") {
-      try {
-        const cache = await caches.open("compressz-engines-v1");
-        let res = await cache.match(QPDF_WASM_URL);
-        if (!res) {
-          const net = await fetch(QPDF_WASM_URL);
-          if (net.ok) {
-            await cache.put(QPDF_WASM_URL, net.clone());
-            res = net;
-          }
-        }
-        if (res) {
-          const bytes = await res.arrayBuffer();
-          blobUrlToRevoke = URL.createObjectURL(
-            new Blob([bytes], { type: "application/wasm" }),
-          );
-          wasmUrl = blobUrlToRevoke;
-        }
-      } catch {
-        // Fallback to direct CDN URL
-      }
-    }
-
     try {
+      const bytes = await fetchVerifiedCdnBytes(QPDF_WASM_URL);
+      blobUrlToRevoke = blobUrlFromVerifiedBytes(bytes, "application/wasm");
+      const wasmUrl = blobUrlToRevoke;
+
       const mod = (await import(/* @vite-ignore */ QPDF_ESM_URL)) as {
         default?: (opts: Record<string, unknown>) => Promise<QpdfModuleLike>;
       };

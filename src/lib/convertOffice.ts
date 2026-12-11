@@ -19,6 +19,7 @@
  * the UI, not hidden.
  */
 import { readZip, zipSupported } from "./zip";
+import { applyScriptSri } from "./cdnIntegrity";
 import { PDFLIB_ESM } from "./pdfLibs";
 import {
   convertDocxToVectorPdf,
@@ -27,30 +28,42 @@ import {
 } from "./conversions/vectorOfficePdf";
 
 const MAMMOTH_ESM =
-  "https://cdn.jsdelivr.net/npm/mammoth@1.9.1/mammoth.browser.min.js";
-const H2C_ESM = "https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/+esm";
+  "https://cdn.jsdelivr.net/npm/mammoth@1.11.0/mammoth.browser.min.js";
+const H2C_UMD =
+  "https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js";
 
-// ── mammoth loader (UMD script, exposes window.mammoth) ────────
-let mammothLoading: Promise<any> | null = null;
-function loadMammoth(): Promise<any> {
-  if ((window as any).mammoth) return Promise.resolve((window as any).mammoth);
-  if (mammothLoading) return mammothLoading;
-  mammothLoading = new Promise((resolve, reject) => {
+// ── Shared pinned UMD loader (mammoth.js, html2canvas) ────────
+const umdLoadingCache = new Map<string, Promise<any>>();
+function loadPinnedUmd(url: string, globalKey: string, label: string): Promise<any> {
+  const existing = (window as any)[globalKey];
+  if (existing) return Promise.resolve(existing);
+  const inflight = umdLoadingCache.get(url);
+  if (inflight) return inflight;
+  const p = new Promise((resolve, reject) => {
     const s = document.createElement("script");
-    s.src = MAMMOTH_ESM;
+    applyScriptSri(s, url);
+    s.src = url;
     s.onload = () => {
-      const m = (window as any).mammoth;
-      if (m) resolve(m);
-      else reject(new Error("mammoth not found on window after load"));
+      const lib = (window as any)[globalKey];
+      if (lib) resolve(lib);
+      else reject(new Error(`${globalKey} not found on window after load`));
     };
-    s.onerror = () =>
-      reject(new Error("Failed to load mammoth.js (docx reader)"));
+    s.onerror = () => reject(new Error(`Failed to load ${label}`));
     document.head.appendChild(s);
   }).catch((err) => {
-    mammothLoading = null;
+    umdLoadingCache.delete(url);
     throw err;
   });
-  return mammothLoading;
+  umdLoadingCache.set(url, p);
+  return p;
+}
+
+function loadMammoth(): Promise<any> {
+  return loadPinnedUmd(MAMMOTH_ESM, "mammoth", "mammoth.js (docx reader)");
+}
+
+function loadHtml2Canvas(): Promise<any> {
+  return loadPinnedUmd(H2C_UMD, "html2canvas", "html2canvas renderer");
 }
 
 // ── DOCX ─────────────────────────────────────────────────────
@@ -343,8 +356,7 @@ export async function htmlToPdf(
   onProgress?: (pct: number) => void,
   startPct = 0,
 ): Promise<Blob> {
-  const h2cMod = (await import(/* @vite-ignore */ H2C_ESM)) as any;
-  const html2canvas = h2cMod.default ?? h2cMod;
+  const html2canvas = await loadHtml2Canvas();
   const { PDFDocument } = (await import(/* @vite-ignore */ PDFLIB_ESM)) as any;
   onProgress?.(startPct + 10);
 

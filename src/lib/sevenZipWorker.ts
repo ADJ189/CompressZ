@@ -7,6 +7,8 @@
  * worker using a `blob:` URL for the WASM binary.
  */
 
+import { blobUrlFromVerifiedBytes, fetchVerifiedCdnBytes } from "./cdnIntegrity";
+
 export const SEVENZIP_ESM_URL =
   "https://cdn.jsdelivr.net/npm/7z-wasm@1.2.0/7zz.es6.js";
 export const SEVENZIP_WASM_URL =
@@ -33,7 +35,6 @@ export interface SevenZipModuleLike {
   callMain: (args: string[]) => number;
 }
 
-const ENGINE_CACHE_NAME = "compressz-engines-v1";
 let _modulePromise: Promise<SevenZipModuleLike> | null = null;
 const _logSink = {
   out: (_line: string) => {},
@@ -45,34 +46,8 @@ export function emitSevenZipStdoutForTesting(line: string): void {
 }
 
 async function fetchCachedWasmBlobUrl(): Promise<string> {
-  let response: Response | undefined;
-  if (typeof caches !== "undefined") {
-    try {
-      const cache = await caches.open(ENGINE_CACHE_NAME);
-      response = (await cache.match(SEVENZIP_WASM_URL)) ?? undefined;
-      if (!response) {
-        const net = await fetch(SEVENZIP_WASM_URL);
-        if (!net.ok) {
-          throw new Error(`Failed to fetch 7zz.wasm (HTTP ${net.status})`);
-        }
-        await cache.put(SEVENZIP_WASM_URL, net.clone());
-        response = net;
-      }
-    } catch {
-      // Fall through to direct fetch when Cache API is blocked/unavailable
-    }
-  }
-
-  if (!response) {
-    const net = await fetch(SEVENZIP_WASM_URL);
-    if (!net.ok) {
-      throw new Error(`Failed to fetch 7zz.wasm (HTTP ${net.status})`);
-    }
-    response = net;
-  }
-
-  const bytes = await response.arrayBuffer();
-  return URL.createObjectURL(new Blob([bytes], { type: "application/wasm" }));
+  const bytes = await fetchVerifiedCdnBytes(SEVENZIP_WASM_URL);
+  return blobUrlFromVerifiedBytes(bytes, "application/wasm");
 }
 
 export async function getSevenZipModule(): Promise<SevenZipModuleLike> {
