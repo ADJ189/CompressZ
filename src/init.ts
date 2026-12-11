@@ -5,6 +5,60 @@
  */
 import { applyThemePreference, getColorScheme, getThemePreference, setColorScheme } from "./lib/theme";
 
+// Enforce Trusted Types defense-in-depth (`require-trusted-types-for 'script'`).
+if (typeof window !== "undefined") {
+  const tt = (
+    window as unknown as {
+      trustedTypes?: {
+        defaultPolicy?: unknown;
+        createPolicy: (
+          name: string,
+          rules: {
+            createHTML?: (s: string) => string;
+            createScriptURL?: (s: string) => string;
+            createScript?: () => string;
+          },
+        ) => unknown;
+      };
+    }
+  ).trustedTypes;
+  if (tt && !tt.defaultPolicy) {
+    try {
+      tt.createPolicy("default", {
+        createHTML: (html: string) => {
+          if (/<script\b/i.test(html) || /\son[a-z]+\s*=/i.test(html)) {
+            throw new TypeError("Blocked potentially unsafe HTML sink under Trusted Types policy.");
+          }
+          return html;
+        },
+        createScriptURL: (url: string) => {
+          if (url.startsWith("blob:") || (url.startsWith("/") && !url.startsWith("//"))) {
+            return url;
+          }
+          try {
+            const parsed = new URL(url, window.location.origin);
+            if (parsed.origin === window.location.origin) {
+              return parsed.toString();
+            }
+            const allowedHosts = new Set(["cdn.jsdelivr.net", "esm.sh"]);
+            if (parsed.protocol === "https:" && allowedHosts.has(parsed.hostname)) {
+              return parsed.toString();
+            }
+          } catch {
+            /* fall through */
+          }
+          throw new TypeError(`Blocked untrusted script URL under Trusted Types policy: ${url}`);
+        },
+        createScript: () => {
+          throw new TypeError("Inline string script execution is disabled by Trusted Types policy.");
+        },
+      });
+    } catch {
+      /* Policy may already exist in hot-reload or constrained test realms */
+    }
+  }
+}
+
 try {
   setColorScheme(getColorScheme());
   applyThemePreference(getThemePreference());
