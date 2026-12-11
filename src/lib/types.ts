@@ -253,6 +253,16 @@ export function getOutputExtension(result: CompressResult): string {
  * empty or unrecognised so callers can fall back to a requested format.
  * Parameter suffixes (`audio/ogg; codecs=opus`) are ignored.
  */
+export interface MammothLibrary {
+  convertToHtml: (input: { arrayBuffer: ArrayBuffer }) => Promise<{ value: string }>;
+  extractRawText: (input: { arrayBuffer: ArrayBuffer }) => Promise<{ value: string }>;
+}
+
+export type Html2CanvasRenderer = (
+  element: HTMLElement,
+  options?: Record<string, unknown>,
+) => Promise<HTMLCanvasElement>;
+
 export function extensionForMime(type: string): string | null {
   const mime = type.toLowerCase().split(";")[0].trim();
   switch (mime) {

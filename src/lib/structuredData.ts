@@ -146,13 +146,14 @@ export function csvToJsonRecords(input: string): Record<string, unknown>[] {
 }
 
 function escapeCsvCell(val: unknown, sanitizeFormulas = true): string {
+  const isFiniteNum = typeof val === "number" && Number.isFinite(val);
   let s =
     val === null || val === undefined
       ? ""
       : typeof val === "object"
         ? JSON.stringify(val)
         : String(val);
-  if (sanitizeFormulas && /^[=+\-@\t\r]/.test(s)) {
+  if (sanitizeFormulas && !isFiniteNum && /^[=+\-@\t\r]/.test(s)) {
     s = `'${s}`;
   }
   if (/[",\r\n]/.test(s)) {

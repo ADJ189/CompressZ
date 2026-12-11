@@ -71,11 +71,13 @@ export async function getQpdf(customLoader?: () => Promise<any>): Promise<any> {
 
       const verifiedWasmBytes = await fetchVerifiedCdnBytes(QPDF_WASM_URL);
       const wasmBlobUrl = blobUrlFromVerifiedBytes(verifiedWasmBytes, "application/wasm");
-
-      // Load version-locked ESM module
-      const mod = await import(/* @vite-ignore */ QPDF_ESM_URL);
-      const initQpdf = mod.default || mod;
-      if (typeof initQpdf === "function") {
+      try {
+        // Load version-locked ESM module
+        const mod = await import(/* @vite-ignore */ QPDF_ESM_URL);
+        const initQpdf = mod.default || mod;
+        if (typeof initQpdf !== "function") {
+          throw new Error("QPDF module does not export an initializer function");
+        }
         // This build captures `console.log.bind(console)` /
         // `console.error.bind(console)` when the factory runs, and never reads
         // the `print`/`printErr` options. Bridge console across init so the
@@ -94,15 +96,14 @@ export async function getQpdf(customLoader?: () => Promise<any>): Promise<any> {
             printErr: (text: string) => sink.err(text),
           });
         } finally {
-          URL.revokeObjectURL(wasmBlobUrl);
           // eslint-disable-next-line no-console -- deliberate: restore the app's console
           console.log = originalConsoleLog;
           console.error = originalConsoleError;
         }
         return _qpdfModule;
+      } finally {
+        URL.revokeObjectURL(wasmBlobUrl);
       }
-      URL.revokeObjectURL(wasmBlobUrl);
-      throw new Error("QPDF module does not export an initializer function");
     } catch (err: any) {
       _loadPromise = null;
       throw new EngineError(

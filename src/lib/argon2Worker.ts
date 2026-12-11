@@ -17,7 +17,8 @@ interface Argon2WorkerRequest {
 
 interface Argon2WorkerResponse {
   id: number;
-  ok: boolean;
+  type?: "started" | "result";
+  ok?: boolean;
   key?: ArrayBuffer;
   error?: string;
 }
@@ -30,6 +31,7 @@ if (
     const { id, pwdBytes, salt, params } = ev.data;
     const pwdView = new Uint8Array(pwdBytes);
     const saltView = new Uint8Array(salt);
+    self.postMessage({ id, type: "started" } satisfies Argon2WorkerResponse);
     try {
       let key = await argon2idWasm(pwdView, saltView, params.t, params.mKiB, params.p, 32);
       if (!key) {
@@ -44,11 +46,12 @@ if (
       const copy = new Uint8Array(key.byteLength);
       copy.set(key);
       key.fill(0);
-      const res: Argon2WorkerResponse = { id, ok: true, key: copy.buffer };
+      const res: Argon2WorkerResponse = { id, type: "result", ok: true, key: copy.buffer };
       self.postMessage(res, { transfer: [copy.buffer] });
     } catch (err) {
       const res: Argon2WorkerResponse = {
         id,
+        type: "result",
         ok: false,
         error: err instanceof Error ? err.message : String(err),
       };
@@ -91,6 +94,7 @@ export async function deriveArgon2idOffThread(
 
     const id = ++_jobId;
     let settled = false;
+    let derivationStarted = false;
 
     const cleanup = () => {
       if (signal) signal.removeEventListener("abort", onAbort);
@@ -114,6 +118,10 @@ export async function deriveArgon2idOffThread(
 
     worker.onmessage = (ev: MessageEvent<Argon2WorkerResponse>) => {
       if (settled || ev.data?.id !== id) return;
+      if (ev.data.type === "started") {
+        derivationStarted = true;
+        return;
+      }
       settled = true;
       cleanup();
       if (ev.data.ok && ev.data.key) {
@@ -127,7 +135,11 @@ export async function deriveArgon2idOffThread(
       if (settled) return;
       settled = true;
       cleanup();
-      reject(new Error(ev?.message || "Argon2id worker crashed"));
+      if (!derivationStarted) {
+        reject(new Error("ARGON2_WORKER_UNAVAILABLE"));
+      } else {
+        reject(new Error(ev?.message || "Argon2id worker crashed"));
+      }
     };
 
     const pwdCopy = new Uint8Array(pwdBytes);
@@ -138,6 +150,14 @@ export async function deriveArgon2idOffThread(
       salt: saltCopy.buffer,
       params,
     };
-    worker.postMessage(req, [pwdCopy.buffer, saltCopy.buffer]);
+    try {
+      worker.postMessage(req, [pwdCopy.buffer, saltCopy.buffer]);
+    } catch {
+      if (!settled) {
+        settled = true;
+        cleanup();
+        reject(new Error("ARGON2_WORKER_UNAVAILABLE"));
+      }
+    }
   });
 }

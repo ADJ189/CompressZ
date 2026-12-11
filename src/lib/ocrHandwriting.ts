@@ -11,16 +11,35 @@
  */
 
 import { AI_MODEL_MANIFEST } from "./ai/modelManifest";
-import { extractBoundedRgba, runAiWorkerRequest, terminateAiWorker } from "./ai/aiWorkerClient";
+import {
+  extractBoundedRgba,
+  getAiWorkerEpoch,
+  runAiWorkerRequest,
+  terminateAiWorker,
+} from "./ai/aiWorkerClient";
+import { EngineError } from "./engineError";
 import type { OcrLineResult, OcrPageResult } from "./ocrEngines";
 
 export const TROCR_MODEL_ID = AI_MODEL_MANIFEST["ocr-handwriting"].id;
 export const TROCR_ESTIMATED_DOWNLOAD_MB = AI_MODEL_MANIFEST["ocr-handwriting"].estimatedMb;
 
-let modelWarmed = false;
+let warmedWorkerEpoch: number | null = null;
+
+function isAbortError(err: unknown): boolean {
+  return (
+    (err instanceof DOMException && err.name === "AbortError") ||
+    (err instanceof Error && err.name === "AbortError")
+  );
+}
+
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    throw new DOMException("Handwriting OCR cancelled.", "AbortError");
+  }
+}
 
 export async function isHandwritingModelLoaded(): Promise<boolean> {
-  return modelWarmed;
+  return warmedWorkerEpoch !== null && warmedWorkerEpoch === getAiWorkerEpoch();
 }
 
 export function getHandwritingBackend(): "webgpu" | "wasm" {
@@ -28,7 +47,7 @@ export function getHandwritingBackend(): "webgpu" | "wasm" {
 }
 
 export async function unloadHandwritingModel(): Promise<void> {
-  modelWarmed = false;
+  warmedWorkerEpoch = null;
   terminateAiWorker("Handwriting model unloaded");
 }
 
@@ -44,7 +63,7 @@ export function detectTextLines(
   canvas: HTMLCanvasElement,
 ): Array<{ y: number; h: number }> {
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
-  if (!ctx) return [{ y: 0, h: canvas.height }];
+  if (!ctx || canvas.width <= 0 || canvas.height <= 0) return [];
 
   const { width, height } = canvas;
   const imgData = ctx.getImageData(0, 0, width, height);
@@ -93,7 +112,7 @@ export function detectTextLines(
     lines.push({ y: startY, h: height - startY });
   }
 
-  return lines.length > 0 ? lines : [{ y: 0, h: height }];
+  return lines;
 }
 
 /** Run handwriting OCR over an image canvas in isolated Rust/WASM TrOCR worker. */
@@ -104,16 +123,26 @@ export async function runHandwritingOcr(
     signal?: AbortSignal;
   } = {},
 ): Promise<OcrPageResult> {
+  throwIfAborted(options.signal);
   const startTime = performance.now();
   const lineBands = detectTextLines(canvas);
+  if (lineBands.length === 0) {
+    throw new EngineError(
+      "Handwriting line segmentation failed: no text line bands detected.",
+      "ai",
+    );
+  }
   const lines: OcrLineResult[] = [];
   const fullTextPieces: string[] = [];
   const warnings: string[] = [
     "Handwriting recognition scoped to English text only (Rust/WASM TrOCR). Formulas and technical notation preserved visually.",
   ];
 
+  let succeededLines = 0;
+  let lastLineError: unknown = null;
   const totalLines = lineBands.length;
   for (let i = 0; i < totalLines; i++) {
+    throwIfAborted(options.signal);
     const band = lineBands[i];
     options.onProgress?.(
       i / totalLines,
@@ -140,6 +169,7 @@ export async function runHandwritingOcr(
       }
 
       const { rgba, width, height } = await extractBoundedRgba(lineCanvas, 1024);
+      throwIfAborted(options.signal);
       const buf = rgba.buffer.slice(rgba.byteOffset, rgba.byteOffset + rgba.byteLength) as ArrayBuffer;
       const text = await runAiWorkerRequest<string>(
         (id) => ({ id, op: "trocr-line", rgba: buf, width, height }),
@@ -151,7 +181,8 @@ export async function runHandwritingOcr(
           },
         },
       );
-      modelWarmed = true;
+      succeededLines += 1;
+      warmedWorkerEpoch = getAiWorkerEpoch();
       const cleanText = text.trim();
       if (cleanText) {
         fullTextPieces.push(cleanText);
@@ -170,11 +201,25 @@ export async function runHandwritingOcr(
         });
       }
     } catch (err) {
+      if (
+        options.signal?.aborted ||
+        isAbortError(err) ||
+        (err instanceof EngineError && /cancelled|aborted/i.test(err.message))
+      ) {
+        throw err;
+      }
+      lastLineError = err;
       warnings.push(`Line ${i + 1} extraction failed: ${(err as Error).message}`);
     } finally {
       lineCanvas.width = 0;
       lineCanvas.height = 0;
     }
+  }
+
+  if (succeededLines === 0 && lastLineError !== null) {
+    throw lastLineError instanceof Error
+      ? lastLineError
+      : new EngineError(String(lastLineError), "ai");
   }
 
   options.onProgress?.(1.0, "Handwriting recognition complete.");

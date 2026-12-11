@@ -302,6 +302,12 @@ export function isCz25StreamHeader(headerBytes: Uint8Array, totalSize?: number):
   return true;
 }
 
+function throwIfVaultAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    throw new DOMException("Vault operation aborted", "AbortError");
+  }
+}
+
 async function decryptLegacyBlob(
   input: Blob,
   passphrase: string,
@@ -309,13 +315,18 @@ async function decryptLegacyBlob(
     onProgress?: (ratio: number) => void;
     sink?: (chunk: Uint8Array) => Promise<void>;
     onFormatResolved?: (format: "cz25s" | "cz25") => void;
+    signal?: AbortSignal;
   },
   allowSinkWrite = true,
 ): Promise<Blob> {
+  throwIfVaultAborted(opts.signal);
   const full = new Uint8Array(await input.arrayBuffer());
+  throwIfVaultAborted(opts.signal);
   const plain = await decryptFileAesGcm(full, passphrase);
+  throwIfVaultAborted(opts.signal);
   if (opts.sink && allowSinkWrite) {
-    await opts.sink(plain);
+    await opts.sink(new Uint8Array(plain));
+    throwIfVaultAborted(opts.signal);
     opts.onProgress?.(1);
     opts.onFormatResolved?.("cz25");
     return new Blob([], { type: "application/octet-stream" });
@@ -333,8 +344,10 @@ export async function decryptStreamAesGcm(
     sink?: (chunk: Uint8Array) => Promise<void>;
     forceLegacy?: boolean;
     onFormatResolved?: (format: "cz25s" | "cz25") => void;
+    signal?: AbortSignal;
   } = {},
 ): Promise<Blob> {
+  throwIfVaultAborted(opts.signal);
   if (!passphrase) {
     throw new Error("Password cannot be empty.");
   }
@@ -343,6 +356,7 @@ export async function decryptStreamAesGcm(
   }
 
   const headBytes = new Uint8Array(await input.slice(0, Math.min(8, input.size)).arrayBuffer());
+  throwIfVaultAborted(opts.signal);
   const headMagic = TEXT_DECODER.decode(headBytes.subarray(0, 4));
   const provisionalStream = isCz25StreamHeader(headBytes, input.size);
   if (headMagic === "CZ25" && (opts.forceLegacy || !provisionalStream)) {
@@ -362,6 +376,7 @@ export async function decryptStreamAesGcm(
   let outputCallbackFailed = false;
   try {
     const header = new Uint8Array(await input.slice(0, STREAM_HEADER_BYTES).arrayBuffer());
+    throwIfVaultAborted(opts.signal);
     const version = header[5];
     if (version !== 1) {
       throw new Error(`Unsupported CZ25S stream version ${version}.`);
@@ -369,9 +384,11 @@ export async function decryptStreamAesGcm(
     const salt = header.subarray(8, 24);
     const baseIv = header.subarray(24, 36);
     const key = await deriveLegacyAes256Key(passphrase, salt, "decrypt");
+    throwIfVaultAborted(opts.signal);
 
     const collected: BlobPart[] = [];
     const emit = async (chunk: Uint8Array) => {
+      throwIfVaultAborted(opts.signal);
       try {
         if (opts.sink) {
           streamWroteToSink = true;
@@ -390,6 +407,7 @@ export async function decryptStreamAesGcm(
     let sawFinal = false;
 
     while (offset < input.size) {
+      throwIfVaultAborted(opts.signal);
       if (chunkIndex >= MAX_STREAM_FRAME_COUNT) {
         throw new Error("Decryption failed: encrypted stream exceeds maximum frame count.");
       }
@@ -397,6 +415,7 @@ export async function decryptStreamAesGcm(
         throw new Error("Decryption failed: truncated encrypted chunk header.");
       }
       const frameHead = new Uint8Array(await input.slice(offset, offset + 9).arrayBuffer());
+      throwIfVaultAborted(opts.signal);
       const dv = new DataView(frameHead.buffer);
       const plainLen = dv.getUint32(0, false);
       const isFinalFlag = frameHead[4];
@@ -416,6 +435,7 @@ export async function decryptStreamAesGcm(
       const cipherBytes = new Uint8Array(
         await input.slice(offset, offset + cipherLen).arrayBuffer(),
       );
+      throwIfVaultAborted(opts.signal);
       offset += cipherLen;
 
       const isFinal = isFinalFlag === 1;
@@ -431,6 +451,7 @@ export async function decryptStreamAesGcm(
       } catch {
         throw new Error("Decryption failed: incorrect password or corrupted ciphertext.");
       }
+      throwIfVaultAborted(opts.signal);
 
       if (plainBuf.byteLength !== plainLen) {
         throw new Error("Decryption failed: chunk length mismatch.");
@@ -459,6 +480,7 @@ export async function decryptStreamAesGcm(
       throw new Error("Decryption failed: encrypted stream was truncated before the final chunk.");
     }
 
+    throwIfVaultAborted(opts.signal);
     try {
       opts.onProgress?.(1);
     } catch (err) {
@@ -468,7 +490,10 @@ export async function decryptStreamAesGcm(
     opts.onFormatResolved?.("cz25s");
     return new Blob(collected, { type: "application/octet-stream" });
   } catch (streamErr) {
+    const isAborted =
+      opts.signal?.aborted || (streamErr as { name?: string })?.name === "AbortError";
     const canAutoFallbackLegacy =
+      !isAborted &&
       provisionalStream &&
       headMagic === "CZ25" &&
       input.size <= MAX_AUTO_LEGACY_COLLISION_BYTES &&
@@ -625,6 +650,20 @@ function concatU8(...parts: Uint8Array[]): Uint8Array {
   return concatUint8Arrays(parts);
 }
 
+type Argon2idTestOverride = (
+  pwdBytes: Uint8Array,
+  salt: Uint8Array,
+  params: VaultArgon2Params,
+  signal?: AbortSignal,
+) => Promise<Uint8Array>;
+
+let _argon2idOverrideForTesting: Argon2idTestOverride | null = null;
+
+/** Test-only hook to observe KDF invocations after work-budget validation. */
+export function setArgon2idForTesting(fn: Argon2idTestOverride | null): void {
+  _argon2idOverrideForTesting = fn;
+}
+
 async function deriveMasterKeyArgon2id(
   passphrase: string,
   salt: Uint8Array,
@@ -633,29 +672,52 @@ async function deriveMasterKeyArgon2id(
   signal?: AbortSignal,
 ): Promise<Uint8Array> {
   validateArgon2Params(params, allowHighKdfCost);
-  if (signal?.aborted) {
-    throw new DOMException("Vault operation aborted", "AbortError");
-  }
+  throwIfVaultAborted(signal);
   const pwdBytes = TEXT_ENCODER.encode(passphrase);
   try {
+    if (_argon2idOverrideForTesting) {
+      const testKey = await _argon2idOverrideForTesting(pwdBytes, salt, params, signal);
+      if (signal?.aborted) {
+        testKey.fill(0);
+        throw new DOMException("Vault operation aborted", "AbortError");
+      }
+      return testKey;
+    }
     try {
       const workerKey = await deriveArgon2idOffThread(pwdBytes, salt, params, signal);
-      if (workerKey) return workerKey;
+      if (workerKey) {
+        if (signal?.aborted) {
+          workerKey.fill(0);
+          throw new DOMException("Vault operation aborted", "AbortError");
+        }
+        return workerKey;
+      }
     } catch (workerErr) {
       if ((workerErr as { name?: string })?.name === "AbortError") throw workerErr;
       if ((workerErr as Error)?.message !== "ARGON2_WORKER_UNAVAILABLE") {
         throw workerErr;
       }
     }
+    throwIfVaultAborted(signal);
     const wasmKey = await argon2idWasm(pwdBytes, salt, params.t, params.mKiB, params.p, 32);
+    if (signal?.aborted) {
+      wasmKey?.fill(0);
+      throw new DOMException("Vault operation aborted", "AbortError");
+    }
     if (wasmKey) return wasmKey;
-    return await argon2idAsync(pwdBytes, salt, {
+    throwIfVaultAborted(signal);
+    const jsKey = await argon2idAsync(pwdBytes, salt, {
       t: params.t,
       m: params.mKiB,
       p: params.p,
       dkLen: 32,
       asyncTick: 10,
     });
+    if (signal?.aborted) {
+      jsKey.fill(0);
+      throw new DOMException("Vault operation aborted", "AbortError");
+    }
+    return jsKey;
   } finally {
     pwdBytes.fill(0);
   }
@@ -987,131 +1049,140 @@ export async function encryptVaultV2(
     anonymized: Boolean(opts.anonymizeFilename),
   });
   const metaPlain = TEXT_ENCODER.encode(metaJson);
-  const metaCipherLen = metaPlain.length + 16;
-  if (metaCipherLen < 16 || metaCipherLen > MAX_META_CIPHER_BYTES) {
-    throw new Error("Invalid CZ26 metadata envelope length.");
-  }
-
-  const fecRedundancyPct: VaultFecRedundancy = opts.fecRedundancyPct ?? 0;
-  const fecLevel = fecLevelFromPct(fecRedundancyPct);
-  const parityShardsCount = parityCountFromFecLevel(fecLevel);
-  const fecEnabled = parityShardsCount > 0;
-
-  let flags = 0;
-  if (opts.anonymizeFilename) flags |= CZ26_FLAG_ANONYMIZE;
-  if (fecEnabled) flags |= CZ26_FLAG_FEC | (fecLevel << CZ26_FLAG_FEC_SHIFT);
-
-  const salt = crypto.getRandomValues(new Uint8Array(32));
-  const baseNonce = crypto.getRandomValues(new Uint8Array(24));
-
-  opts.onProgress?.(0.05, `Deriving 256-bit key (Argon2id ${Math.round(argon2Params.mKiB / 1024)} MiB)...`);
-  const masterKey = await deriveMasterKeyArgon2id(
-    passphrase,
-    salt,
-    argon2Params,
-    Boolean(opts.allowHighKdfCost),
-    opts.signal,
-  );
-
-  // Build 84-byte fixed header; fill metaCipherLen after encrypting metadata with header[0..80] or fixed length
-  const header = new Uint8Array(CZ26_FIXED_HEADER_BYTES);
-  const hdv = new DataView(header.buffer);
-  header.set(CZ26_MAGIC, 0);
-  header[4] = CZ26_VERSION;
-  header[5] = cipherId;
-  header[6] = CZ26_KDF_ARGON2ID;
-  header[7] = flags;
-  hdv.setUint32(8, argon2Params.t >>> 0, false);
-  hdv.setUint32(12, argon2Params.mKiB >>> 0, false);
-  hdv.setUint32(16, argon2Params.p >>> 0, false);
-  hdv.setUint32(20, chunkSize >>> 0, false);
-  header.set(salt, 24);
-  header.set(baseNonce, 56);
-  hdv.setUint32(80, metaCipherLen >>> 0, false);
-
-  const collected: BlobPart[] = [];
-  const emit = async (chunk: Uint8Array) => {
-    if (opts.sink) await opts.sink(chunk);
-    else collected.push(new Uint8Array(chunk));
-  };
-
   try {
-    const { key: metaKey, nonce: metaNonce } = deriveSubkeyAndNonce(
-      masterKey,
-      baseNonce,
-      TEXT_ENCODER.encode("compressz-cz26-meta-v1"),
-      nonceLen,
+    const metaCipherLen = metaPlain.length + 16;
+    if (metaCipherLen < 16 || metaCipherLen > MAX_META_CIPHER_BYTES) {
+      throw new Error("Invalid CZ26 metadata envelope length.");
+    }
+
+    const fecRedundancyPct: VaultFecRedundancy = opts.fecRedundancyPct ?? 0;
+    const fecLevel = fecLevelFromPct(fecRedundancyPct);
+    const parityShardsCount = parityCountFromFecLevel(fecLevel);
+    const fecEnabled = parityShardsCount > 0;
+
+    let flags = 0;
+    if (opts.anonymizeFilename) flags |= CZ26_FLAG_ANONYMIZE;
+    if (fecEnabled) flags |= CZ26_FLAG_FEC | (fecLevel << CZ26_FLAG_FEC_SHIFT);
+
+    const salt = crypto.getRandomValues(new Uint8Array(32));
+    const baseNonce = crypto.getRandomValues(new Uint8Array(24));
+
+    opts.onProgress?.(0.05, `Deriving 256-bit key (Argon2id ${Math.round(argon2Params.mKiB / 1024)} MiB)...`);
+    const masterKey = await deriveMasterKeyArgon2id(
+      passphrase,
+      salt,
+      argon2Params,
+      Boolean(opts.allowHighKdfCost),
+      opts.signal,
     );
-    let metaCiphertext: Uint8Array;
+
+    // Build 84-byte fixed header; fill metaCipherLen after encrypting metadata with header[0..80] or fixed length
+    const header = new Uint8Array(CZ26_FIXED_HEADER_BYTES);
+    const hdv = new DataView(header.buffer);
+    header.set(CZ26_MAGIC, 0);
+    header[4] = CZ26_VERSION;
+    header[5] = cipherId;
+    header[6] = CZ26_KDF_ARGON2ID;
+    header[7] = flags;
+    hdv.setUint32(8, argon2Params.t >>> 0, false);
+    hdv.setUint32(12, argon2Params.mKiB >>> 0, false);
+    hdv.setUint32(16, argon2Params.p >>> 0, false);
+    hdv.setUint32(20, chunkSize >>> 0, false);
+    header.set(salt, 24);
+    header.set(baseNonce, 56);
+    hdv.setUint32(80, metaCipherLen >>> 0, false);
+
+    const collected: BlobPart[] = [];
+    const emit = async (chunk: Uint8Array) => {
+      throwIfVaultAborted(opts.signal);
+      if (opts.sink) await opts.sink(chunk);
+      else collected.push(new Uint8Array(chunk));
+    };
+
     try {
-      metaCiphertext = await aeadEncrypt(cipher, metaKey, metaNonce, metaPlain, header);
-    } finally {
-      metaKey.fill(0);
-      metaNonce.fill(0);
-      metaPlain.fill(0);
-    }
-
-    if (fecEnabled) {
-      const headerSlot = wrapWithCrc32Slot(header);
-      await emit(headerSlot);
-      await emit(headerSlot);
-      await emit(headerSlot);
-      await emit(encodeFecStripe(metaCiphertext, parityShardsCount));
-    } else {
-      await emit(header);
-      await emit(metaCiphertext);
-    }
-
-    let offset = 0;
-    let chunkIndex = 0;
-
-    do {
-      if (opts.signal?.aborted) {
-        throw new DOMException("Vault operation aborted", "AbortError");
-      }
-      const end = Math.min(total, offset + chunkSize);
-      const isFinal = end >= total;
-      const plain = new Uint8Array(await input.slice(offset, end).arrayBuffer());
-      const { key: chunkKey, nonce: chunkNonce, aad } = deriveCz26ChunkParams(
-        header,
+      throwIfVaultAborted(opts.signal);
+      const { key: metaKey, nonce: metaNonce } = deriveSubkeyAndNonce(
         masterKey,
         baseNonce,
+        TEXT_ENCODER.encode("compressz-cz26-meta-v1"),
         nonceLen,
-        chunkIndex,
-        isFinal,
       );
-      let cipherBytes: Uint8Array;
-      let plainLen: number;
+      let metaCiphertext: Uint8Array;
       try {
-        plainLen = plain.byteLength;
-        cipherBytes = await aeadEncrypt(cipher, chunkKey, chunkNonce, plain, aad);
+        metaCiphertext = await aeadEncrypt(cipher, metaKey, metaNonce, metaPlain, header);
       } finally {
-        chunkKey.fill(0);
-        chunkNonce.fill(0);
-        plain.fill(0);
+        metaKey.fill(0);
+        metaNonce.fill(0);
+        metaPlain.fill(0);
       }
-
-      const frameHead = buildVaultFrameHead(plainLen, isFinal, cipherBytes.byteLength);
 
       if (fecEnabled) {
-        const fullFrame = concatU8(frameHead, cipherBytes);
-        await emit(encodeFecStripe(fullFrame, parityShardsCount));
+        const headerSlot = wrapWithCrc32Slot(header);
+        await emit(headerSlot);
+        await emit(headerSlot);
+        await emit(headerSlot);
+        await emit(encodeFecStripe(metaCiphertext, parityShardsCount));
       } else {
-        await emit(frameHead);
-        await emit(cipherBytes);
+        await emit(header);
+        await emit(metaCiphertext);
       }
 
-      offset = end;
-      chunkIndex++;
-      if (total > 0) {
-        opts.onProgress?.(0.15 + (offset / total) * 0.85, `Encrypting chunks (${Math.round((offset / total) * 100)}%)...`);
-      }
-    } while (offset < total);
+      let offset = 0;
+      let chunkIndex = 0;
+
+      do {
+        throwIfVaultAborted(opts.signal);
+        const end = Math.min(total, offset + chunkSize);
+        const isFinal = end >= total;
+        const plain = new Uint8Array(await input.slice(offset, end).arrayBuffer());
+        throwIfVaultAborted(opts.signal);
+        const { key: chunkKey, nonce: chunkNonce, aad } = deriveCz26ChunkParams(
+          header,
+          masterKey,
+          baseNonce,
+          nonceLen,
+          chunkIndex,
+          isFinal,
+        );
+        let cipherBytes: Uint8Array;
+        let plainLen: number;
+        try {
+          plainLen = plain.byteLength;
+          cipherBytes = await aeadEncrypt(cipher, chunkKey, chunkNonce, plain, aad);
+        } finally {
+          chunkKey.fill(0);
+          chunkNonce.fill(0);
+          plain.fill(0);
+        }
+
+        const frameHead = buildVaultFrameHead(plainLen, isFinal, cipherBytes.byteLength);
+
+        if (fecEnabled) {
+          const fullFrame = concatU8(frameHead, cipherBytes);
+          const encodedStripe = encodeFecStripe(fullFrame, parityShardsCount);
+          throwIfVaultAborted(opts.signal);
+          await emit(encodedStripe);
+        } else {
+          await emit(frameHead);
+          await emit(cipherBytes);
+        }
+        throwIfVaultAborted(opts.signal);
+
+        offset = end;
+        chunkIndex++;
+        if (total > 0) {
+          opts.onProgress?.(0.15 + (offset / total) * 0.85, `Encrypting chunks (${Math.round((offset / total) * 100)}%)...`);
+        }
+      } while (offset < total);
+    } finally {
+      masterKey.fill(0);
+    }
+    throwIfVaultAborted(opts.signal);
+    opts.onProgress?.(1, "Vault encrypted.");
+    return new Blob(collected, { type: "application/octet-stream" });
   } finally {
-    masterKey.fill(0);
+    metaPlain.fill(0);
   }
-  opts.onProgress?.(1, "Vault encrypted.");
-  return new Blob(collected, { type: "application/octet-stream" });
 }
 
 interface ResolvedCz26Header {
@@ -1158,10 +1229,32 @@ function probeIndicatesCz26FecHeader(probe: Uint8Array): boolean {
   return false;
 }
 
-function resolveCz26HeaderFromProbe(probe: Uint8Array): ResolvedCz26Header | null {
+function isLegacyCz25Prefix(probe: Uint8Array, totalSize?: number): boolean {
+  if (isCz25StreamHeader(probe, totalSize)) return true;
+  return probe.length >= 4 && TEXT_DECODER.decode(probe.subarray(0, 4)) === "CZ25";
+}
+
+function resolveCz26HeaderFromProbe(
+  probe: Uint8Array,
+  totalSize?: number,
+): ResolvedCz26Header | null {
   const fecHeader = resolveCz26FecHeader(probe);
   if (fecHeader) {
     return fecHeader;
+  }
+  if (probe.length >= CZ26_FIXED_HEADER_BYTES && isCz26Header(probe)) {
+    const flags = probe[7];
+    const isFec = (flags & CZ26_FLAG_FEC) !== 0;
+    if (!isFec) {
+      return {
+        header: new Uint8Array(probe.subarray(0, CZ26_FIXED_HEADER_BYTES)),
+        headerEndOffset: CZ26_FIXED_HEADER_BYTES,
+        fecRepairedBytes: 0,
+      };
+    }
+  }
+  if (isLegacyCz25Prefix(probe, totalSize)) {
+    return null;
   }
   if (probeIndicatesCz26FecHeader(probe)) {
     throw new EngineError(
@@ -1169,18 +1262,14 @@ function resolveCz26HeaderFromProbe(probe: Uint8Array): ResolvedCz26Header | nul
       "vault",
     );
   }
-  if (probe.length >= CZ26_FIXED_HEADER_BYTES && isCz26Header(probe)) {
-    return {
-      header: new Uint8Array(probe.subarray(0, CZ26_FIXED_HEADER_BYTES)),
-      headerEndOffset: CZ26_FIXED_HEADER_BYTES,
-      fecRepairedBytes: 0,
-    };
-  }
   return null;
 }
 
-export function isCz26OrRecoverableHeader(probe: Uint8Array): boolean {
-  return isCz26Header(probe) || resolveCz26FecHeader(probe) !== null || probeIndicatesCz26FecHeader(probe);
+export function isCz26OrRecoverableHeader(probe: Uint8Array, totalSize?: number): boolean {
+  if (resolveCz26FecHeader(probe) !== null) return true;
+  if (isCz26Header(probe)) return true;
+  if (isLegacyCz25Prefix(probe, totalSize)) return false;
+  return probeIndicatesCz26FecHeader(probe);
 }
 
 async function tryRecoverCz26Header(
@@ -1188,7 +1277,7 @@ async function tryRecoverCz26Header(
 ): Promise<ResolvedCz26Header> {
   const probeSize = Math.min(input.size, CZ26_FEC_HEADER_TOTAL_BYTES);
   const probe = new Uint8Array(await input.slice(0, probeSize).arrayBuffer());
-  const resolved = resolveCz26HeaderFromProbe(probe);
+  const resolved = resolveCz26HeaderFromProbe(probe, input.size);
   if (!resolved) {
     throw new EngineError("Invalid file header: not a CompressZ CZ26 vault.", "vault");
   }
@@ -1206,13 +1295,16 @@ async function decryptCz26Vault(
     signal?: AbortSignal;
   } = {},
 ): Promise<Blob> {
+  throwIfVaultAborted(opts.signal);
   if (input.size < CZ26_FIXED_HEADER_BYTES + 16 + 9 + 16) {
     throw new Error("Invalid CZ26 vault: file is too small or truncated.");
   }
   await getCoreWasm();
+  throwIfVaultAborted(opts.signal);
 
   const { header, headerEndOffset, fecRepairedBytes: headerRepaired } =
     await tryRecoverCz26Header(input);
+  throwIfVaultAborted(opts.signal);
 
   const version = header[4];
   if (version !== CZ26_VERSION) {
@@ -1271,12 +1363,14 @@ async function decryptCz26Vault(
     Boolean(opts.allowHighKdfCost),
     opts.signal,
   );
+  throwIfVaultAborted(opts.signal);
 
   let fecRepairedBytes = headerRepaired;
   let fecRepairedStripes = headerRepaired > 0 ? 1 : 0;
   let offset = headerEndOffset;
 
   try {
+    throwIfVaultAborted(opts.signal);
     let metaCipherBytes: Uint8Array;
     if (fecEnabled) {
       const stripeRes = await readAndDecodeFecStripe(
@@ -1285,6 +1379,7 @@ async function decryptCz26Vault(
         parityShardsCount,
         "CZ26 FEC metadata",
       );
+      throwIfVaultAborted(opts.signal);
       metaCipherBytes = stripeRes.frameBytes;
       offset = stripeRes.nextOffset;
       fecRepairedBytes += stripeRes.repairedBytes;
@@ -1296,6 +1391,7 @@ async function decryptCz26Vault(
       metaCipherBytes = new Uint8Array(
         await input.slice(offset, offset + metaCipherLen).arrayBuffer(),
       );
+      throwIfVaultAborted(opts.signal);
       offset += metaCipherLen;
     }
 
@@ -1334,7 +1430,8 @@ async function decryptCz26Vault(
 
     const collected: BlobPart[] = [];
     const emit = async (chunk: Uint8Array) => {
-      if (opts.sink) await opts.sink(chunk);
+      throwIfVaultAborted(opts.signal);
+      if (opts.sink) await opts.sink(new Uint8Array(chunk));
       else collected.push(new Uint8Array(chunk));
     };
 
@@ -1342,6 +1439,7 @@ async function decryptCz26Vault(
     let sawFinal = false;
 
     while (offset < input.size) {
+      throwIfVaultAborted(opts.signal);
       if (chunkIndex >= MAX_STREAM_FRAME_COUNT) {
         throw new Error("Decryption failed: vault stream exceeds maximum frame count.");
       }
@@ -1356,6 +1454,7 @@ async function decryptCz26Vault(
           parityShardsCount,
           "FEC chunk",
         );
+        throwIfVaultAborted(opts.signal);
         offset = stripeRes.nextOffset;
         fecRepairedBytes += stripeRes.repairedBytes;
         fecRepairedStripes += stripeRes.repairedStripes;
@@ -1370,6 +1469,7 @@ async function decryptCz26Vault(
           throw new Error("Decryption failed: truncated encrypted chunk header.");
         }
         frameHead = new Uint8Array(await input.slice(offset, offset + 9).arrayBuffer());
+        throwIfVaultAborted(opts.signal);
         offset += 9;
         const fdv = new DataView(frameHead.buffer);
         const cipherLen = fdv.getUint32(5, false);
@@ -1383,6 +1483,7 @@ async function decryptCz26Vault(
         cipherBytes = new Uint8Array(
           await input.slice(offset, offset + cipherLen).arrayBuffer(),
         );
+        throwIfVaultAborted(opts.signal);
         offset += cipherLen;
       }
 
@@ -1414,6 +1515,7 @@ async function decryptCz26Vault(
         } catch {
           throw new Error("Decryption failed: incorrect password or corrupted ciphertext.");
         }
+        throwIfVaultAborted(opts.signal);
 
         if (plain.byteLength !== plainLen) {
           throw new Error("Decryption failed: chunk length mismatch.");
@@ -1441,6 +1543,7 @@ async function decryptCz26Vault(
       throw new Error("Decryption failed: encrypted vault was truncated before the final chunk.");
     }
 
+    throwIfVaultAborted(opts.signal);
     opts.onProgress?.(1, "Decryption verified.");
     opts.onMetadataResolved?.({
       format: "cz26",
@@ -1474,6 +1577,7 @@ export async function decryptVault(
     signal?: AbortSignal;
   } = {},
 ): Promise<Blob> {
+  throwIfVaultAborted(opts.signal);
   if (!passphrase) {
     throw new Error("Password cannot be empty.");
   }
@@ -1483,21 +1587,26 @@ export async function decryptVault(
 
   const probeLen = Math.min(input.size, CZ26_FEC_HEADER_TOTAL_BYTES);
   const head = new Uint8Array(await input.slice(0, probeLen).arrayBuffer());
+  throwIfVaultAborted(opts.signal);
 
-  const resolvedHeader = resolveCz26HeaderFromProbe(head);
-  if (!opts.forceLegacy && (isCz26Header(head) || resolvedHeader !== null)) {
-    return await decryptCz26Vault(input, passphrase, opts);
+  if (!opts.forceLegacy) {
+    const resolvedHeader = resolveCz26HeaderFromProbe(head, input.size);
+    if (isCz26Header(head) || resolvedHeader !== null) {
+      return await decryptCz26Vault(input, passphrase, opts);
+    }
   }
 
   let legacyFmt: "cz25s" | "cz25" = "cz25";
   const out = await decryptStreamAesGcm(input, passphrase, {
     forceLegacy: opts.forceLegacy,
     sink: opts.sink,
+    signal: opts.signal,
     onProgress: (r) => opts.onProgress?.(r),
     onFormatResolved: (fmt) => {
       legacyFmt = fmt;
     },
   });
+  throwIfVaultAborted(opts.signal);
   opts.onMetadataResolved?.({
     format: legacyFmt,
     cipher: "aes-256-gcm",

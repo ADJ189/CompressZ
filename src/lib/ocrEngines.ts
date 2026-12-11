@@ -117,8 +117,6 @@ export const PADDLE_LANGUAGES: ReadonlySet<OcrLanguage> = new Set([
   "eng",
   "chi_sim",
   "chi_tra",
-  "jpn",
-  "kor",
 ]);
 
 /**
@@ -144,7 +142,21 @@ let activeTessLang: string | null = null;
 let activeTessPromise: Promise<unknown> | null = null;
 let activeTessProgress: ((progress: number, status: string) => void) | undefined;
 let activeTessUses = 0;
+let activeTessBlobUrls: string[] = [];
 let tessJobChain: Promise<void> = Promise.resolve();
+
+function revokeBlobUrls(urls: readonly string[]): void {
+  if (typeof URL === "undefined" || typeof URL.revokeObjectURL !== "function") return;
+  for (const u of urls) {
+    if (u.startsWith("blob:")) {
+      try {
+        URL.revokeObjectURL(u);
+      } catch {
+        // Ignored
+      }
+    }
+  }
+}
 
 function enqueueTessJob<T>(fn: () => Promise<T>): Promise<T> {
   const next = tessJobChain.then(fn, fn);
@@ -187,6 +199,8 @@ async function getTesseractWorkerInternal(
       } catch {
         // Ignored
       }
+      revokeBlobUrls(activeTessBlobUrls);
+      activeTessBlobUrls = [];
       activeTessWorker = null;
       activeTessLang = null;
     }
@@ -195,26 +209,45 @@ async function getTesseractWorkerInternal(
     const rawCoreUrl = supportsWasmSimd() ? TESS_CORE : TESS_CORE_NOSIMD;
     let workerPath = TESS_WKR;
     let corePath = rawCoreUrl;
+    const createdBlobUrls: string[] = [];
     if (typeof document !== "undefined" && typeof fetch === "function" && typeof Blob !== "undefined") {
-      [workerPath, corePath] = await Promise.all([
+      const [wkrRes, coreRes] = await Promise.allSettled([
         fetchVerifiedBlobUrl(TESS_WKR, "text/javascript"),
         fetchVerifiedBlobUrl(rawCoreUrl, "text/javascript"),
       ]);
+      if (wkrRes.status === "fulfilled") createdBlobUrls.push(wkrRes.value);
+      if (coreRes.status === "fulfilled") createdBlobUrls.push(coreRes.value);
+      if (wkrRes.status === "rejected" || coreRes.status === "rejected") {
+        revokeBlobUrls(createdBlobUrls);
+        throw wkrRes.status === "rejected"
+          ? wkrRes.reason
+          : (coreRes as PromiseRejectedResult).reason;
+      }
+      workerPath = wkrRes.value;
+      // Tesseract's getCore checks `corePath.slice(-2) === 'js'` before loading the single core file.
+      corePath = coreRes.value.endsWith(".js") ? coreRes.value : `${coreRes.value}#.js`;
     }
-    const worker = await Tesseract.createWorker(targetLang, 1, {
-      workerPath,
-      corePath,
-      workerBlobURL: false,
-      langPath: TESS_LANGS,
-      logger: (m: any) => {
-        if (m.status === "recognizing text" && typeof m.progress === "number") {
-          activeTessProgress?.(m.progress, "Recognising printed text...");
-        } else if (typeof m.status === "string") {
-          activeTessProgress?.(0, m.status);
-        }
-      },
-    });
+    let worker: any;
+    try {
+      worker = await Tesseract.createWorker(targetLang, 1, {
+        workerPath,
+        corePath,
+        workerBlobURL: false,
+        langPath: TESS_LANGS,
+        logger: (m: any) => {
+          if (m.status === "recognizing text" && typeof m.progress === "number") {
+            activeTessProgress?.(m.progress, "Recognising printed text...");
+          } else if (typeof m.status === "string") {
+            activeTessProgress?.(0, m.status);
+          }
+        },
+      });
+    } catch (err) {
+      revokeBlobUrls(createdBlobUrls);
+      throw err;
+    }
 
+    activeTessBlobUrls = createdBlobUrls;
     activeTessWorker = worker;
     return worker;
   })();
@@ -253,6 +286,8 @@ export async function terminateOcrWorkers(): Promise<void> {
       } catch {
         // Ignored
       }
+      revokeBlobUrls(activeTessBlobUrls);
+      activeTessBlobUrls = [];
       activeTessWorker = null;
       activeTessLang = null;
     }
@@ -295,6 +330,72 @@ export function loadTesseract(): Promise<any> {
   return tessLoadPromise;
 }
 
+function appendLowConfidenceWarning(
+  overallConfidence: number,
+  lineCount: number,
+  warnings: string[],
+  engineWarnings: EngineWarning[],
+): void {
+  if (overallConfidence < 60 && lineCount > 0) {
+    const msg = "Low OCR confidence detected; review page preview for fidelity.";
+    warnings.push(msg);
+    engineWarnings.push({
+      code: "ocr-low-confidence",
+      engine: "ocr",
+      severity: "warn",
+      message: msg,
+      detail: `Page confidence: ${overallConfidence}%`,
+    });
+  }
+}
+
+async function extractBoundedOcrRgba(
+  imageSource: HTMLCanvasElement | Blob | ImageData,
+  maxEdge = 2048,
+): Promise<{ rgba: Uint8ClampedArray; width: number; height: number; srcWidth: number; srcHeight: number }> {
+  if (typeof ImageData !== "undefined" && imageSource instanceof ImageData) {
+    const srcWidth = imageSource.width;
+    const srcHeight = imageSource.height;
+    if (typeof OffscreenCanvas !== "undefined") {
+      const srcCanvas = new OffscreenCanvas(srcWidth, srcHeight);
+      const srcCtx = srcCanvas.getContext("2d", { willReadFrequently: true });
+      if (srcCtx) {
+        srcCtx.putImageData(imageSource, 0, 0);
+        if (Math.max(srcWidth, srcHeight) <= maxEdge) {
+          return { rgba: imageSource.data, width: srcWidth, height: srcHeight, srcWidth, srcHeight };
+        }
+        const scale = maxEdge / Math.max(srcWidth, srcHeight);
+        const targetW = Math.max(1, Math.round(srcWidth * scale));
+        const targetH = Math.max(1, Math.round(srcHeight * scale));
+        const dstCanvas = new OffscreenCanvas(targetW, targetH);
+        const dstCtx = dstCanvas.getContext("2d", { willReadFrequently: true });
+        if (dstCtx) {
+          dstCtx.drawImage(srcCanvas, 0, 0, targetW, targetH);
+          const resized = dstCtx.getImageData(0, 0, targetW, targetH).data;
+          return { rgba: resized, width: targetW, height: targetH, srcWidth, srcHeight };
+        }
+      }
+    }
+    if (typeof document !== "undefined") {
+      const srcCanvas = document.createElement("canvas");
+      srcCanvas.width = srcWidth;
+      srcCanvas.height = srcHeight;
+      try {
+        const srcCtx = srcCanvas.getContext("2d", { willReadFrequently: true });
+        if (srcCtx) {
+          srcCtx.putImageData(imageSource, 0, 0);
+          return await extractBoundedRgba(srcCanvas, maxEdge);
+        }
+      } finally {
+        srcCanvas.width = 0;
+        srcCanvas.height = 0;
+      }
+    }
+    return { rgba: imageSource.data, width: srcWidth, height: srcHeight, srcWidth, srcHeight };
+  }
+  return extractBoundedRgba(imageSource as HTMLCanvasElement | Blob, maxEdge);
+}
+
 /**
  * Run printed text OCR on an image canvas or Blob using Tesseract.
  */
@@ -319,23 +420,12 @@ export async function runPrintedOcr(
     const canTryRustPaddle =
       !options.symbolMode &&
       typeof Worker !== "undefined" &&
-      (baseLang === "eng" || baseLang === "chi_sim" || baseLang === "chi_tra" || baseLang === "jpn" || baseLang === "kor");
+      PADDLE_LANGUAGES.has(baseLang);
     if (canTryRustPaddle) {
       try {
         options.onProgress?.(0.05, "Running Rust/WASM PaddleOCR PP-OCRv4...");
-        let rgba: Uint8ClampedArray;
-        let width: number;
-        let height: number;
-        if (typeof ImageData !== "undefined" && imageSource instanceof ImageData) {
-          rgba = imageSource.data;
-          width = imageSource.width;
-          height = imageSource.height;
-        } else {
-          const extracted = await extractBoundedRgba(imageSource as HTMLCanvasElement | Blob, 2048);
-          rgba = extracted.rgba;
-          width = extracted.width;
-          height = extracted.height;
-        }
+        const extracted = await extractBoundedOcrRgba(imageSource, 2048);
+        const { rgba, width, height, srcWidth, srcHeight } = extracted;
         const buf = rgba.buffer.slice(rgba.byteOffset, rgba.byteOffset + rgba.byteLength) as ArrayBuffer;
         const paddleLang = baseLang === "eng" ? "eng" : "chi";
         const paddleRes = await runAiWorkerRequest<{
@@ -352,22 +442,46 @@ export async function runPrintedOcr(
             onProgress: (pct, note) => options.onProgress?.(pct / 100, note),
           },
         );
-        const mappedLines: OcrLineResult[] = paddleRes.lines.map((l) => ({
-          text: l.text,
-          confidence: l.confidence,
-          bbox: l.bbox,
-          words: l.text.split(/\s+/).filter(Boolean).map((w) => ({
-            text: w,
-            x: l.bbox.x,
-            y: l.bbox.y,
-            w: 0,
-            h: l.bbox.h,
+        const sx = width > 0 ? srcWidth / width : 1;
+        const sy = height > 0 ? srcHeight / height : 1;
+        const mappedLines: OcrLineResult[] = paddleRes.lines.map((l) => {
+          const scaledBbox = {
+            x: Math.round(l.bbox.x * sx),
+            y: Math.round(l.bbox.y * sy),
+            w: Math.max(1, Math.round(l.bbox.w * sx)),
+            h: Math.max(1, Math.round(l.bbox.h * sy)),
+          };
+          const tokens = l.text.split(/\s+/).filter(Boolean);
+          const totalChars = tokens.reduce((sum, t) => sum + t.length, 0);
+          let cursorX = scaledBbox.x;
+          const words: OcrWordBox[] = tokens.map((word, idx) => {
+            const remainingW = Math.max(1, scaledBbox.x + scaledBbox.w - cursorX);
+            const wordW =
+              idx === tokens.length - 1
+                ? remainingW
+                : Math.max(1, Math.round((word.length / Math.max(1, totalChars)) * scaledBbox.w));
+            const box: OcrWordBox = {
+              text: word,
+              x: Math.round(cursorX),
+              y: scaledBbox.y,
+              w: wordW,
+              h: scaledBbox.h,
+              confidence: l.confidence,
+            };
+            cursorX += wordW;
+            return box;
+          });
+          return {
+            text: l.text,
             confidence: l.confidence,
-          })),
-        }));
+            bbox: scaledBbox,
+            words,
+          };
+        });
         const avgConf = mappedLines.length > 0
           ? Math.round(mappedLines.reduce((s, l) => s + l.confidence, 0) / mappedLines.length)
           : 0;
+        appendLowConfidenceWarning(avgConf, mappedLines.length, warnings, engineWarnings);
         return {
           text: paddleRes.text,
           confidence: avgConf,
@@ -375,6 +489,8 @@ export async function runPrintedOcr(
           engineId: "paddle",
           language: options.language ?? "eng",
           profile: "printed",
+          ...(warnings.length > 0 ? { warnings } : {}),
+          ...(engineWarnings.length > 0 ? { engineWarnings } : {}),
           executionTimeMs: Math.round(performance.now() - startTime),
         };
       } catch (err) {
@@ -448,17 +564,7 @@ export async function runPrintedOcr(
   }
 
   const overallConfidence = Math.round(result.data?.confidence ?? 0);
-  if (overallConfidence < 60 && lines.length > 0) {
-    const msg = "Low OCR confidence detected; review page preview for fidelity.";
-    warnings.push(msg);
-    engineWarnings.push({
-      code: "ocr-low-confidence",
-      engine: "ocr",
-      severity: "warn",
-      message: msg,
-      detail: `Page confidence: ${overallConfidence}%`,
-    });
-  }
+  appendLowConfidenceWarning(overallConfidence, lines.length, warnings, engineWarnings);
 
   return {
     text: result.data?.text?.trim() ?? "",

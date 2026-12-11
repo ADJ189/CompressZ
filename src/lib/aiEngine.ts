@@ -18,9 +18,11 @@ import { toErrorMessage } from "./engineError";
 import { AI_MODEL_MANIFEST } from "./ai/modelManifest";
 import {
   extractBoundedRgba,
+  getAiWorkerEpoch,
   runAiWorkerRequest,
   terminateAiWorker,
 } from "./ai/aiWorkerClient";
+import { EngineError } from "./engineError";
 import {
   acquireWebGpuDevice,
   disposeWebGpuKernels,
@@ -90,19 +92,22 @@ export async function probeWebGpu(): Promise<boolean> {
 
 type Classifier = (
   input: File | string,
-  opts?: { topk?: number },
+  opts?: { topk?: number; onProgress?: (pct: number, note: string) => void },
 ) => Promise<{ label: string; score: number }[]>;
 
 interface LoadedClassifierInfo {
   classifier: Classifier;
   backend: AiBackend;
   fallbackWarning: EngineWarning | null;
+  confirmed: boolean;
+  workerEpoch?: number;
 }
 
 const pipelines = new Map<AiModelTier, Promise<LoadedClassifierInfo>>();
 const loadedBackends = new Map<AiModelTier, AiBackend>();
-let _lastLoaded: { tier: AiModelTier; backend: AiBackend } | null = null;
+let _lastLoaded: { tier: AiModelTier; backend: AiBackend; workerEpoch?: number } | null = null;
 let _lastFallbackWarning: EngineWarning | null = null;
+let _modelGeneration = 0;
 
 type PipelineLoader = (
   task: string,
@@ -129,6 +134,9 @@ export function getAiRuntimeInfo(): {
   lastFallbackWarning?: EngineWarning;
 } | null {
   if (!_lastLoaded) return null;
+  if (_lastLoaded.workerEpoch !== undefined && _lastLoaded.workerEpoch !== getAiWorkerEpoch()) {
+    return null;
+  }
   return {
     tier: _lastLoaded.tier,
     model: MODEL_IDS[_lastLoaded.tier],
@@ -191,6 +199,7 @@ async function loadTestOverrideClassifier(
         }) as Classifier,
         backend: attempt.backend,
         fallbackWarning,
+        confirmed: true,
       };
     } catch (err) {
       lastError = err;
@@ -251,26 +260,38 @@ async function getClassifier(
         );
       }
 
-      const fallbackWarning: EngineWarning | null =
-        preference === "webgpu"
+      let fallbackWarning: EngineWarning | null = null;
+      if (preference === "webgpu") {
+        const canWebGpu = await canUseWebGpu();
+        fallbackWarning = canWebGpu
           ? {
               code: "ai-webgpu-wasm-fallback",
               engine: "ai",
               severity: "info",
               message:
-                "Image classification runs in isolated Rust/WASM rather than WebGPU compute shaders.",
+                "Image classification ran in isolated Rust/WASM by design rather than WebGPU.",
               detail: `Using self-hosted Rust/WASM (${tier === "efficient" ? "RTen ONNX" : "Candle Safetensors"})`,
             }
-          : null;
+          : {
+              code: "ai-webgpu-wasm-fallback",
+              engine: "ai",
+              severity: "warn",
+              message: "WebGPU is unavailable on this device; image classification ran in CPU/WASM.",
+              detail: "WebGPU adapter or device unavailable",
+            };
+      }
 
-      loadedBackends.set(tier, "wasm");
-      _lastLoaded = { tier, backend: "wasm" };
-      _lastFallbackWarning = fallbackWarning;
-
+      const pipelineGen = _modelGeneration;
       const classifier: Classifier = async (input, opts) => {
+        if (pipelineGen !== _modelGeneration) {
+          throw new EngineError("AI models were unloaded.", "ai");
+        }
         const { rgba, width, height } = await extractBoundedRgba(input, 384);
+        if (pipelineGen !== _modelGeneration) {
+          throw new EngineError("AI models were unloaded while preparing classification.", "ai");
+        }
         const buf = rgba.buffer.slice(rgba.byteOffset, rgba.byteOffset + rgba.byteLength) as ArrayBuffer;
-        return await runAiWorkerRequest<{ label: string; score: number }[]>(
+        const result = await runAiWorkerRequest<{ label: string; score: number }[]>(
           (id) => ({
             id,
             op: "classify",
@@ -280,14 +301,22 @@ async function getClassifier(
             height,
             topk: opts?.topk ?? 1,
           }),
-          { transfer: [buf], onProgress },
+          { transfer: [buf], onProgress: opts?.onProgress ?? onProgress },
         );
+        if (pipelineGen === _modelGeneration) {
+          const workerEpoch = getAiWorkerEpoch();
+          loadedBackends.set(tier, "wasm");
+          _lastLoaded = { tier, backend: "wasm", workerEpoch };
+          _lastFallbackWarning = fallbackWarning;
+        }
+        return result;
       };
 
       return {
         classifier,
         backend: "wasm",
         fallbackWarning,
+        confirmed: false,
       };
     })();
 
@@ -303,13 +332,16 @@ async function getClassifier(
   }
 
   const loaded = await p;
-  _lastLoaded = { tier, backend: loaded.backend };
-  _lastFallbackWarning = loaded.fallbackWarning;
+  if (loaded.confirmed) {
+    _lastLoaded = { tier, backend: loaded.backend };
+    _lastFallbackWarning = loaded.fallbackWarning;
+  }
   return loaded.classifier;
 }
 
 /** Drop cached pipelines and release the isolated AI worker + GPU buffers. */
 export function unloadModels() {
+  _modelGeneration += 1;
   pipelines.clear();
   loadedBackends.clear();
   _lastLoaded = null;
@@ -328,7 +360,7 @@ export async function classifyImage(
 ): Promise<AiTag | null> {
   try {
     const clf = await getClassifier(tier, onProgress);
-    const out = await clf(file, { topk: 1 });
+    const out = await clf(file, { topk: 1, onProgress });
     if (!out?.length) return null;
     return { label: cleanLabel(out[0].label), score: out[0].score };
   } catch {
