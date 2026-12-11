@@ -126,3 +126,26 @@ jobs:
       - name: Run Rust tests & clippy
         if: steps.changes.outputs.should_run == 'true'
         run: npm run test:rust
+
+  dependency-audit:
+    name: Dependency advisory gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Audit npm production dependencies
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Install cargo-audit
+        uses: taiki-e/install-action@cargo-audit
+
+      - name: Audit Rust workspace dependencies
+        run: cargo audit --file crates/Cargo.lock --config .github/audit-allowlist.toml
