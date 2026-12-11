@@ -471,6 +471,66 @@ pub fn ctc_greedy_decode(
     (text, mean_conf)
 }
 
+/// Computes numerically stable softmax probabilities for a logit slice.
+pub fn softmax_probs(logits: &[f32]) -> Vec<f32> {
+    if logits.is_empty() {
+        return Vec::new();
+    }
+    let max_val = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    let mut exps: Vec<f32> = logits.iter().map(|&v| (v - max_val).exp()).collect();
+    let sum: f32 = exps.iter().sum();
+    if sum > 0.0 && sum.is_finite() {
+        for v in &mut exps {
+            *v /= sum;
+        }
+    }
+    exps
+}
+
+/// Serializes a fallible result value to UTF-8 JSON bytes for FFI status packing.
+pub fn finish_json_bytes<T: Serialize>(res: Result<T, String>) -> Result<Vec<u8>, String> {
+    let val = res?;
+    serde_json::to_vec(&val).map_err(|e| format!("Serialize error: {e}"))
+}
+
+/// Allocates a payload buffer prefixed with little-endian `(w, h)` `u32` dimensions.
+pub fn pack_dim_header(w: usize, h: usize, extra_cap: usize) -> Vec<u8> {
+    let mut payload = Vec::with_capacity(8 + extra_cap);
+    payload.extend_from_slice(&(w as u32).to_le_bytes());
+    payload.extend_from_slice(&(h as u32).to_le_bytes());
+    payload
+}
+
+/// Normalizes a floating-point scalar map to `[u32 w][u32 h][w*h u8]` with optional nearest-neighbor resampling from `src_dims`.
+pub fn normalize_map_u8_payload(
+    data: &[f32],
+    w: usize,
+    h: usize,
+    src_dims: Option<(usize, usize)>,
+) -> Vec<u8> {
+    let min_v = data.iter().copied().fold(f32::INFINITY, f32::min);
+    let max_v = data.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    let span = (max_v - min_v).max(1e-6);
+    let quantize = |v: f32| (((v - min_v) / span) * 255.0).round().clamp(0.0, 255.0) as u8;
+
+    let mut payload = pack_dim_header(w, h, w.saturating_mul(h));
+    match src_dims {
+        Some((sw, sh)) if sw > 0 && sh > 0 => {
+            for y in 0..h {
+                let sy = (y * sh / h.max(1)).min(sh - 1);
+                for x in 0..w {
+                    let sx = (x * sw / w.max(1)).min(sw - 1);
+                    payload.push(quantize(data[sy * sw + sx]));
+                }
+            }
+        }
+        _ => {
+            payload.extend(data.iter().copied().map(quantize));
+        }
+    }
+    payload
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
