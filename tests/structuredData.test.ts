@@ -297,6 +297,21 @@ Deno.test("structuredData: escapes CSV formula prefixes by default (L-5) and rej
   assert(sanitized.output.includes("'-2+3"), "Expected escaped '-'");
   assert(sanitized.output.includes("'@SUM(A1)"), "Expected escaped '@'");
 
+  // Finite negative numbers must round-trip without formula-prefix escaping
+  const numericJson = JSON.stringify([{ temp: -42, delta: -3.14, formulaStr: "-2+3" }]);
+  const numericCsv = formatAndConvertStructuredData(numericJson, {
+    inputFormat: "json",
+    outputFormat: "csv",
+  });
+  assertEquals(numericCsv.valid, true);
+  assert(numericCsv.output.includes("-42,-3.14,'-2+3"), `Expected unescaped negative numbers, got: ${numericCsv.output}`);
+  const numericBack = formatAndConvertStructuredData(numericCsv.output, {
+    inputFormat: "csv",
+    outputFormat: "json",
+  });
+  assertEquals(numericBack.valid, true);
+  assertEquals(JSON.parse(numericBack.output), [{ temp: -42, delta: -3.14, formulaStr: "'-2+3" }]);
+
   const verbatim = formatAndConvertStructuredData(formulaJson, {
     inputFormat: "json",
     outputFormat: "csv",

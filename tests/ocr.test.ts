@@ -1,4 +1,5 @@
 import { assert, assertEquals } from "./assert.ts";
+import { AI_MODEL_MANIFEST } from "../src/lib/ai/modelManifest.ts";
 import {
   isLanguageSupported,
   runPrintedOcr,
@@ -21,9 +22,11 @@ Deno.test("ocrEngines: validates language support correctly per engine", () => {
   assertEquals(isLanguageSupported("tesseract", "ben"), true);
   assertEquals(isLanguageSupported("tesseract", "chi_sim"), true);
 
-  // Paddle supports CJK + Latin
+  // Paddle supports English & Chinese (only bundled models)
   assertEquals(isLanguageSupported("paddle", "chi_sim"), true);
   assertEquals(isLanguageSupported("paddle", "eng"), true);
+  assertEquals(isLanguageSupported("paddle", "jpn"), false);
+  assertEquals(isLanguageSupported("paddle", "kor"), false);
   assertEquals(isLanguageSupported("paddle", "hin"), false);
 
   // TrOCR is English-only candidate
@@ -35,7 +38,12 @@ Deno.test("ocrEngines: validates language support correctly per engine", () => {
 
 Deno.test("ocrHandwriting: pinned candidate model and size disclosure", () => {
   assertEquals(TROCR_MODEL_ID, "Xenova/trocr-small-handwritten");
-  assert(TROCR_ESTIMATED_DOWNLOAD_MB >= 50 && TROCR_ESTIMATED_DOWNLOAD_MB <= 200);
+  const totalBytes = AI_MODEL_MANIFEST["ocr-handwriting"].files.reduce(
+    (sum, f) => sum + f.bytes,
+    0,
+  );
+  const expectedMb = Math.round(totalBytes / (1024 * 1024));
+  assertEquals(TROCR_ESTIMATED_DOWNLOAD_MB, expectedMb);
 });
 
 Deno.test("ocrEngines: symbolMode preserves selected language with +equ and defaults to eng+equ", async () => {

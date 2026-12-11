@@ -1,8 +1,9 @@
 import { gunzipSync } from "node:zlib";
 import { readFileSync } from "node:fs";
 import { assert, assertEquals, assertMatch, assertRejects } from "./assert.ts";
-import { AI_MODEL_MANIFEST, isPinnedHfAssetUrl } from "../src/lib/ai/modelManifest.ts";
+import { AI_MODEL_MANIFEST, buildPinnedHfUrl, isPinnedHfAssetUrl } from "../src/lib/ai/modelManifest.ts";
 import {
+  AI_MODEL_CACHE_NAME,
   clearAiModelCache,
   computeSha256Hex,
   fetchVerifiedModelFile,
@@ -99,10 +100,76 @@ Deno.test("verifiedModelFetch verifies SHA-256 on download and cache hit, reject
   });
   assertEquals(Array.from(okBytes), Array.from(payload));
 
-  // Cache helpers are safe in non-DOM test runtimes
-  const info = await inspectAiModelCache();
-  assertEquals(info.available, false);
-  await clearAiModelCache();
+  // Cache-hit path without custom fetcher: seed valid cache entry, assert zero network calls,
+  // then replace with same-size tampered bytes and assert cache eviction + verified network replacement.
+  const origCaches = (globalThis as { caches?: CacheStorage }).caches;
+  const origFetch = globalThis.fetch;
+  const cacheStore = new Map<string, Response>();
+  const keyOf = (req: RequestInfo | URL): string =>
+    typeof req === "string" ? req : req instanceof URL ? req.href : req.url;
+  const mockCache: Cache = {
+    match: async (req) => cacheStore.get(keyOf(req))?.clone(),
+    put: async (req, res) => {
+      cacheStore.set(keyOf(req), res.clone());
+    },
+    delete: async (req) => cacheStore.delete(keyOf(req)),
+    keys: async () => [...cacheStore.keys()].map((u) => new Request(u)),
+    add: async () => {},
+    addAll: async () => {},
+    matchAll: async () => [],
+  };
+  Object.defineProperty(globalThis, "caches", {
+    value: {
+      open: async (name: string) => {
+        if (name !== AI_MODEL_CACHE_NAME) throw new Error(`unexpected cache ${name}`);
+        return mockCache;
+      },
+      has: async (name: string) => name === AI_MODEL_CACHE_NAME && cacheStore.size > 0,
+      delete: async () => {
+        cacheStore.clear();
+        return true;
+      },
+      keys: async () => (cacheStore.size > 0 ? [AI_MODEL_CACHE_NAME] : []),
+      match: async () => undefined,
+    } as unknown as CacheStorage,
+    configurable: true,
+  });
+
+  try {
+    const pinnedUrl = buildPinnedHfUrl(specFile);
+    await mockCache.put(pinnedUrl, new Response(payload, { status: 200 }));
+    let networkCalls = 0;
+    globalThis.fetch = (async () => {
+      networkCalls += 1;
+      throw new Error("Network must not be called on valid cache hit");
+    }) as typeof fetch;
+
+    const cachedHit = await fetchVerifiedModelFile(specFile);
+    assertEquals(networkCalls, 0);
+    assertEquals(Array.from(cachedHit), Array.from(payload));
+
+    // Replace cached entry with different bytes of the exact same length
+    const tamperedSameLen = new Uint8Array(payload);
+    tamperedSameLen[tamperedSameLen.length - 2] = tamperedSameLen[tamperedSameLen.length - 2] === 49 ? 50 : 49;
+    await mockCache.put(pinnedUrl, new Response(tamperedSameLen, { status: 200 }));
+    globalThis.fetch = (async () => {
+      networkCalls += 1;
+      return new Response(payload, {
+        status: 200,
+        headers: { "content-length": String(payload.byteLength) },
+      });
+    }) as typeof fetch;
+
+    const refreshed = await fetchVerifiedModelFile(specFile);
+    assertEquals(networkCalls, 1);
+    assertEquals(Array.from(refreshed), Array.from(payload));
+    const reCached = await mockCache.match(pinnedUrl);
+    assert(reCached !== undefined, "Evicted cache entry must be replaced with verified bytes");
+    assertEquals(Array.from(new Uint8Array(await reCached.arrayBuffer())), Array.from(payload));
+  } finally {
+    globalThis.fetch = origFetch;
+    Object.defineProperty(globalThis, "caches", { value: origCaches, configurable: true });
+  }
 });
 
 Deno.test("self-hosted Rust AI WASM modules instantiate with verified SHA-256 and pass ABI check", async () => {

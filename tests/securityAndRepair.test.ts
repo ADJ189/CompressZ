@@ -43,6 +43,7 @@ import {
   MAX_AUTO_LEGACY_COLLISION_BYTES,
   DEFAULT_ARGON2_WORK_BUDGET,
   KdfBudgetExceededError,
+  setArgon2idForTesting,
   type VaultDecryptMetadata,
 } from "../src/lib/fileEncryption.ts";
 
@@ -864,16 +865,21 @@ Deno.test("fileEncryption: H-2 enforces Argon2id work budget before deriving unl
   dv.setUint32(20, 4 * 1024 * 1024, false);
   dv.setUint32(80, 32, false);
 
-  const startedAt = performance.now();
+  let kdfCalls = 0;
+  setArgon2idForTesting(async () => {
+    kdfCalls += 1;
+    return new Uint8Array(32);
+  });
   let caught: unknown = null;
   try {
     await decryptVault(new Blob([crafted]), "wrong-pw");
   } catch (err) {
     caught = err;
+  } finally {
+    setArgon2idForTesting(null);
   }
-  const elapsedMs = performance.now() - startedAt;
   assertEquals(caught instanceof KdfBudgetExceededError, true);
-  assertEquals(elapsedMs < 1000, true, `Budget rejection must happen before Argon2id runs (took ${elapsedMs}ms)`);
+  assertEquals(kdfCalls, 0, "Budget rejection must happen before Argon2id runs");
   assertEquals(DEFAULT_ARGON2_WORK_BUDGET, 3 * 65536 * 4);
 
   // Legitimate high-cost vault slightly above budget (32 * 25600 = 819200 > 786432) unlocks when allowHighKdfCost=true
@@ -915,6 +921,7 @@ Deno.test("fileEncryption: L-2 distinguishes corrupted FEC header recovery from 
   } catch (err) {
     msg = (err as Error).message;
   }
-  assertEquals(/FEC|recovery failed/i.test(msg), true, `Expected FEC recovery diagnostic, got: ${msg}`);
+  assertEquals(/triple-slot recovery failed/i.test(msg), true, `Expected triple-slot recovery diagnostic, got: ${msg}`);
+  assertEquals(/corrupted FEC stripe descriptor/i.test(msg), false);
   assertEquals(/not a CompressZ CZ26 vault/i.test(msg), false);
 });
