@@ -2,19 +2,9 @@
 // strip-oversized-assets.mjs
 //
 // Cloudflare Pages rejects any single deployed file over 25MiB
-// ("Pages only supports files up to 25 MiB in size"). Vite statically
-// bundles onnxruntime-web's threaded+SIMD+asyncify WASM binary
-// (ort-wasm-simd-threaded.asyncify-*.wasm, ~26MB) into dist/assets purely
-// because it's referenced via `new URL(..., import.meta.url)` somewhere in
-// onnxruntime-web's loader — regardless of whether that specific backend
-// variant is ever actually selected at runtime.
-//
-// aiEngine.ts sets `env.backends.onnx.wasm.wasmPaths` to load onnxruntime-web's
-// WASM binaries from a CDN instead of a local path, so this bundled local
-// copy is always dead weight. Delete anything over the limit (with a safety
-// margin) from the build output so a future dependency bump that produces a
-// different/larger asset fails loudly in CI instead of silently breaking
-// deployment — and so this script isn't hardcoded to one specific filename.
+// ("Pages only supports files up to 25 MiB in size").
+// Delete anything disposable over the limit (with a safety margin) or fail loudly
+// in CI instead of silently breaking deployment.
 //
 // Run automatically as part of `npm run build` (see package.json).
 
@@ -93,8 +83,8 @@ async function main() {
       "[strip-oversized-assets] No oversized assets found — nothing to strip.",
     );
   } else {
-    console.log(
-      `[strip-oversized-assets] Stripped ${removed} file(s). Make sure any code referencing them (e.g. aiEngine.ts's onnxruntime wasmPaths) loads them from a CDN instead of a local path.`,
+      console.log(
+      `[strip-oversized-assets] Stripped ${removed} disposable asset(s).`,
     );
   }
 }

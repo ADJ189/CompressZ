@@ -22,6 +22,9 @@ const CRATES = [
   { pkg: "compressz-crypto", wasmName: "compressz_crypto", simd: true, gzip: false },
   { pkg: "compressz-codecs", wasmName: "compressz_codecs", simd: true, gzip: false },
   { pkg: "compressz-office", wasmName: "compressz_office", simd: false, gzip: true },
+  { pkg: "compressz-ai-classify", wasmName: "compressz_ai_classify", simd: true, gzip: true },
+  { pkg: "compressz-ai-ocr", wasmName: "compressz_ai_ocr", simd: true, gzip: true },
+  { pkg: "compressz-ai-vision", wasmName: "compressz_ai_vision", simd: true, gzip: true },
 ];
 const MAX_WASM_UNCOMPRESSED_BYTES = 64 * 1024 * 1024;
 const MAX_WASM_ASSET_BYTES = 24 * 1024 * 1024;
@@ -122,22 +125,31 @@ function buildVariant(simd) {
     env.RUSTFLAGS = [env.RUSTFLAGS, "-C target-feature=+simd128"].filter(Boolean).join(" ");
   }
 
-  const pkgArgs = activeCrates.flatMap((c) => ["-p", c.pkg]);
-  execFileSync(
-    cargoBin,
-    [
-      "build",
-      "--manifest-path",
-      MANIFEST,
-      ...pkgArgs,
-      "--target",
-      "wasm32-unknown-unknown",
-      "--target-dir",
-      targetDir,
-      "--release",
-    ],
-    { cwd: ROOT, stdio: "inherit", env },
-  );
+  const buildSubgroup = (subCrates) => {
+    if (subCrates.length === 0) return;
+    const pkgArgs = subCrates.flatMap((c) => ["-p", c.pkg]);
+    execFileSync(
+      cargoBin,
+      [
+        "build",
+        "--manifest-path",
+        MANIFEST,
+        ...pkgArgs,
+        "--target",
+        "wasm32-unknown-unknown",
+        "--target-dir",
+        targetDir,
+        "--release",
+      ],
+      { cwd: ROOT, stdio: "inherit", env },
+    );
+  };
+
+  // Build pure no-import crates independently from typst/candle/rten crates so
+  // Cargo workspace feature unification never injects `__wbindgen_*` imports
+  // into `compressz_codecs.wasm` or `compressz_imaging.wasm`.
+  buildSubgroup(activeCrates.filter((c) => !c.pkg.startsWith("compressz-ai-") && c.pkg !== "compressz-office"));
+  buildSubgroup(activeCrates.filter((c) => c.pkg.startsWith("compressz-ai-") || c.pkg === "compressz-office"));
 
   for (const { wasmName, gzip } of activeCrates) {
     const builtWasm = join(targetDir, "wasm32-unknown-unknown", "release", `${wasmName}.wasm`);
