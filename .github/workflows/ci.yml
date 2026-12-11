@@ -150,4 +150,6 @@ jobs:
           tool: cargo-audit
 
       - name: Audit Rust workspace dependencies
-        run: cargo audit --file crates/Cargo.lock
+        run: |
+          test -f .cargo/audit.toml || { echo "::error::Missing .cargo/audit.toml allowlist"; exit 1; }
+          cargo audit --file crates/Cargo.lock
