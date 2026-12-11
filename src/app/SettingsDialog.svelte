@@ -837,15 +837,15 @@
           <div class="cz-settings-group">
             <div class="cz-settings-row">
               <div>
-                <div class="cz-settings-label">AI engine — local</div>
-                <div class="cz-settings-desc">Client-side neural processing with ONNX Runtime Web</div>
+                <div class="cz-settings-label">AI engine — local Rust/WASM</div>
+                <div class="cz-settings-desc">Isolated Rust/WASM neural inference (Candle Safetensors &amp; RTen ONNX)</div>
               </div>
             </div>
 
             <div class="cz-settings-row">
               <div>
                 <div class="cz-settings-label">Model Tier</div>
-                <div class="cz-settings-desc">MobileNet (~14 MB) vs ViT (~85 MB)</div>
+                <div class="cz-settings-desc">MobileNetV2 q8 (~4 MB) vs ViT-Base Safetensors (~330 MB)</div>
               </div>
               <div class="cz-segmented-track" role="group" aria-label="Model tier selection">
                 <button
