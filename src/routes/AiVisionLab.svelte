@@ -251,7 +251,7 @@
 <div class="cz-page">
   <HubHeader
     title="AI Vision, Document Scan &amp; Retouch Lab"
-    description="Zero-upload on-device vision powered by WebGPU / ONNX WASM, plus instant 0 MB Document Auto-Perspective Scan & Spot-Heal Inpainting."
+    description="Zero-upload on-device vision powered by isolated Rust/WASM (Candle &amp; RTen) + WebGPU post-processing, plus instant 0 MB Document Auto-Perspective Scan & Spot-Heal Inpainting."
     icon="ocr"
     tools={HUB_TOOLS}
     activeToolId="ai/images"

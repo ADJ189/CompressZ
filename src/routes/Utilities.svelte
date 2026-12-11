@@ -134,6 +134,7 @@
   let dataOutFormat = $state<DataFormat>("json");
   let dataMinify = $state(false);
   let dataSortKeys = $state(false);
+  let dataSanitizeFormulas = $state(true);
 
   const formattedDataResult = $derived(
     formatAndConvertStructuredData(dataInput, {
@@ -141,6 +142,7 @@
       outputFormat: dataOutFormat,
       minify: dataMinify,
       sortKeys: dataSortKeys,
+      sanitizeFormulas: dataSanitizeFormulas,
     }),
   );
 
@@ -482,6 +484,12 @@
             <input type="checkbox" bind:checked={dataSortKeys} />
             <span>Sort Keys</span>
           </label>
+          {#if dataOutFormat === "csv"}
+            <label class="cz-check-inline" title="Prefixes formula-like cells (=, +, -, @, tab, CR) with ' to prevent spreadsheet execution">
+              <input type="checkbox" bind:checked={dataSanitizeFormulas} />
+              <span>Escape CSV Formulas</span>
+            </label>
+          {/if}
         </div>
 
         <div class="cz-data-split">
