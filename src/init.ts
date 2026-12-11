@@ -5,6 +5,35 @@
  */
 import { applyThemePreference, getColorScheme, getThemePreference, setColorScheme } from "./lib/theme";
 
+function isUnsafeHtmlString(html: string): boolean {
+  if (typeof DOMParser !== "undefined") {
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    const checkRoot = (root: ParentNode): boolean => {
+      const elements = root.querySelectorAll("*");
+      for (const el of elements) {
+        if (el.tagName === "SCRIPT") return true;
+        for (const attr of el.attributes) {
+          if (attr.name.toLowerCase().startsWith("on")) return true;
+        }
+        if (el.tagName === "TEMPLATE" && "content" in el) {
+          if (checkRoot((el as HTMLTemplateElement).content)) return true;
+        }
+      }
+      return false;
+    };
+    return checkRoot(doc);
+  }
+  // Fallback for non-DOM environments: inspect inside `<...>` tags only, never text nodes.
+  const tagRe = /<([^<>]*?)>/g;
+  let match: RegExpExecArray | null;
+  while ((match = tagRe.exec(html)) !== null) {
+    const tagBody = match[1].trim();
+    if (/^\/?\s*script(?:\s|$)/i.test(tagBody)) return true;
+    if (/(?:^|\s)on[a-z]+\s*=/i.test(tagBody)) return true;
+  }
+  return false;
+}
+
 // Enforce Trusted Types defense-in-depth (`require-trusted-types-for 'script'`).
 if (typeof window !== "undefined") {
   const tt = (
@@ -26,7 +55,7 @@ if (typeof window !== "undefined") {
     try {
       tt.createPolicy("default", {
         createHTML: (html: string) => {
-          if (/<script\b/i.test(html) || /\son[a-z]+\s*=/i.test(html)) {
+          if (isUnsafeHtmlString(html)) {
             throw new TypeError("Blocked potentially unsafe HTML sink under Trusted Types policy.");
           }
           return html;
