@@ -52,17 +52,15 @@ GitHub re-review and Cloudflare Pages deployment specification, see
 
 ### Verification checklist (run all before calling work done)
 
-1. `npm test` (or `deno test --allow-read --allow-env` locally) — runs all 38 suites (280+ tests) offline (quality guard, recommendations, resource manager, zip/tar security, settings, OCR engines, searchable PDF, PDF to Markdown, output fidelity, engine errors, privacy parity, package standards, tool landing, and Hallmark anti-slop rules).
+1. `npm test` (or `deno test --allow-read --allow-env` locally) — runs all suites offline (66+ test files, 440+ tests — run `npm test` to see the exact current count).
 2. `npm run typecheck` — must be clean. This runs `tsc --noEmit` **and**
    `svelte-check`; `tsc` alone never inspects `.svelte` files, so a clean
    `tsc` is not evidence that the UI type-checks.
-3. `npm run lint` — must be **0 errors**. The repo currently has ~190
+3. `npm run lint` — must be **0 errors**. The repo currently has ~185
    pre-existing `@typescript-eslint/no-explicit-any` warnings; do not add new
    ones, but do not treat the existing count as failure.
-4. `npm run build` — must succeed. The log should show
-   `[strip-oversized-assets] Removing ort-wasm-simd-threaded.asyncify-*.wasm`;
-   `dist/assets` must contain **no file ≥ 24 MiB** (Cloudflare Pages rejects
-   any single file over 25 MiB).
+4. `npm run build` — must succeed; `dist/assets` and `dist/wasm` must contain
+   **no file ≥ 24 MiB** (Cloudflare Pages rejects any single file over 25 MiB).
 5. `npm run test:e2e` — the `chromium-desktop`, `chromium-mobile`,
    `webkit-desktop`, `webkit-mobile` and `firefox-desktop` projects must pass.
    The config caps workers at 3 by default (overridable via `PW_WORKERS`)
@@ -177,7 +175,8 @@ src/lib/                   pure framework-independent TypeScript engines
   theme.ts                 light / dark / system preference
   platform.ts              device detection + performance-tier recommendation
   gpu.ts / webgl.ts        shared canvas helpers + one shared WebGL2 context
-  aiEngine.ts / aiVision.ts  transformers.js classifier & Vision Lab (WebGPU→WASM + CacheStorage)
+  aiEngine.ts / aiVision.ts  self-hosted Rust/WASM (Candle + RTen) classifier & Vision Lab
+  ai/                      modelManifest.ts, verifiedModelFetch.ts, aiWorker.ts, aiWorkerClient.ts, webgpuKernels.ts
   filters/                 50+ filter presets, .cube 3D LUTs, Tone Curves, WebGL2 ping-pong shaders, 14 dithers + ASCII
   imageEdit/               4-corner homography warp, 26 vector shape masks, grid split, watermark & CZSG LSB stego
   layout/collageStitch.ts  Collage/Stitch planners, 61 social presets, zero-dep code tokenizer & SVG cards
@@ -249,12 +248,13 @@ format, because encoders fall back (AVIF → WebP) and convert (GIF → WebM,
 multi-page PDF → ZIP).
 
 Heavy runtime engines (FFmpeg.wasm, PDF.js, pdf-lib, Tesseract.js,
-PaddleOCR/Paddle.js, mammoth.js, html2canvas, heic2any) are **not** npm
-dependencies. They are dynamically loaded from CDNs at first use, inside the
-relevant `lib/*.ts` file, so the initial bundle stays small. Real npm
-dependencies are intentionally minimal: `@huggingface/transformers`, `@noble/hashes`,
-`@noble/ciphers`, `@sentry/svelte`, `svelte`, plus build/test tooling. React, `@types/react`, and `animejs` have been
-completely removed.
+mammoth.js, html2canvas, heic2any) are **not** npm dependencies. They are
+dynamically loaded from CDNs at first use (pinned via SRI/SHA-256 in
+`src/lib/cdnIntegrity.ts`), inside the relevant `lib/*.ts` file, so the
+initial bundle stays small. Real npm dependencies are intentionally minimal:
+`@noble/hashes`, `@noble/ciphers`, `@sentry/svelte`, `svelte`, plus build/test
+tooling. `@huggingface/transformers`, `onnxruntime-web`, React, `@types/react`,
+and `animejs` have been completely removed.
 
 ## Engine truths (do not overstate these)
 
@@ -354,10 +354,11 @@ match. Several were previously wrong; don't regress them.
 ### OCR (Printed Text & Handwriting Recognition)
 - **Printed Text OCR:**
   - **Tesseract.js 5 is the stable default.** `auto` resolves to Tesseract.
-  - **PaddleOCR PP-OCRv3 is optional and experimental.** It is the lightweight
-    PP-OCRv3 detection/classification/recognition pipeline via Paddle.js/WebGL,
-    *not* PaddleOCR-VL 1.5 (a ~0.9B vision-language model the app never loads).
-    Never label it as a VLM or as layout/table-aware.
+  - **PaddleOCR PP-OCRv4** runs inside `compressz_ai_ocr.wasm` (`rten` ONNX DBNet
+    + SVTR + pure-Rust box unclip & CTC decode using commit-pinned Hugging Face
+    `deepghs/paddleocr` + `monkt/paddleocr-onnx` dictionaries), automatically
+    falling back to Tesseract (`paddle-fallback-tesseract` `EngineWarning`) when
+    unavailable or in unsupported configurations. Never label it as a VLM.
   - Math/Greek symbol mode always runs on Tesseract (`<language>+equ`, defaulting to `eng+equ`), regardless
     of the selected engine.
   - OCR page seeds engine/language from Settings → Compression → OCR defaults
@@ -377,33 +378,34 @@ match. Several were previously wrong; don't regress them.
     real crash bug.
 - **English Handwriting Recognition:**
   - Dedicated mode in `src/lib/ocrHandwriting.ts`, distinct from printed OCR.
-  - Candidate model: `Xenova/trocr-small-handwritten` (~145 MB estimated download, cached on-device).
+  - Candidate model: `Xenova/trocr-small-handwritten` (quantized encoder/decoder
+    + tokenizer, ~65 MB commit-pinned download, SHA-256 verified and cached under `cz-ai-models-v1`).
   - Explicitly scoped to English handwriting only; surfaces a clear disclaimer
     and size disclosure before download.
   - Operates on cropped, line-segmented text crops (`detectTextLines`) via
     horizontal projection profiling; never attempts full-page arbitrary scans
     in a single unsegmented pass.
-  - Hardware probing: verifies WebGPU device creation before inference; falls
-    back gracefully to WASM CPU inference.
+  - Honest runtime reporting: neural inference runs in isolated Rust/WASM
+    (`getHandwritingBackend()` returns `"wasm"`).
   - **Zero LaTeX Hallucination:** Never attempts to hallucinate handwritten math
     or formulas into fake LaTeX code. Handwritten equations and diagrams are
     preserved as visual crops.
 
 ### Local AI / Smart Analyze
-- `@huggingface/transformers` with ImageNet-style classification:
-  `Xenova/mobilenet_v2_1.0_224` (efficient) or
-  `Xenova/vit-base-patch16-224` (powerful).
-- Backend selection is honest: feature-test `navigator.gpu.requestAdapter()`
-  **and** `requestDevice()`, try WebGPU fp16/fp32, then fall back to WASM
-  (q8/default). `getAiRuntimeInfo()` must report the backend that actually
-  succeeded. Never call a WASM run GPU-accelerated.
+- Self-hosted Rust/WASM engine (`compressz_ai_classify.wasm` / `compressz_ai_vision.wasm`)
+  inside isolated worker `aiWorker.ts`:
+  `onnx-community/mobilenet_v2_1.0_224` (`efficient`, RTen ONNX q8, ~4 MB) or
+  `google/vit-base-patch16-224` (`powerful`, Candle Safetensors, ~330 MB).
+- All Hugging Face weights are pinned to immutable 40-char commit SHAs, verified
+  by SHA-256 before execution and on cache reads (`cz-ai-models-v1`), and never
+  load `.bin` pickle weights.
+- Backend selection is honest: neural inference executes in Rust/WASM
+  (`backend: "wasm"`). WebGPU WGSL shaders (`webgpuKernels.ts`) accelerate
+  post-processing stages in Vision Lab when enabled and supported. Never call
+  a WASM neural pass GPU-accelerated.
 - Settings → AI Engine → **Inference backend** (`ai.backend`) offers `auto`,
-  `webgpu` and `wasm`. `wasm` is an explicit CPU opt-out and skips the WebGPU
-  probe entirely; `webgpu` still falls back to WASM rather than disabling the
-  feature. Changing it calls `unloadModels()` so the next Smart action uses
-  the new path; cached weights stay in the browser.
-- `onnxruntime-web` WASM binaries load from jsDelivr via `wasmPaths`; the
-  locally bundled asyncify WASM is dead weight and is stripped after build.
+  `webgpu` and `wasm`. Changing it calls `unloadModels()` so the next Smart action
+  releases worker/GPU memory cleanly.
 - `sortByPredictedLabel()` orders by the classifier's predicted label. Smart
   Analyze does **not** compute embeddings or visual-similarity groups. The
   separate `guessContentType()` heuristic (edge density + palette size) only
@@ -530,12 +532,12 @@ match. Several were previously wrong; don't regress them.
   URLs, filenames and paths. Do not add a second error-reporting path or send
   anything richer than a scrubbed stack/message.
 - CDN hosts currently used at runtime: `cdn.jsdelivr.net` (PDF.js, pdf-lib,
-  Tesseract.js, PaddleOCR, QPDF WASM, mammoth.js, html2canvas, heic2any,
-  onnxruntime-web), `esm.sh` (FFmpeg.wasm, Mediabunny, heic2any),
-  `tessdata.projectnaptha.com`
-  (Tesseract language data), `paddlejs.bj.bcebos.com` (PaddleOCR weights),
-  `fonts.googleapis.com` (typography), `sentry.io` (opt-out crash
-  diagnostics), and Hugging Face for model weights.
+  Tesseract.js runtime/worker/WASM cores, QPDF WASM, mammoth.js, html2canvas,
+  7z-wasm, zxing-wasm — pinned via SRI/SHA-256 where supported), `esm.sh`
+  (FFmpeg.wasm, Mediabunny, heic2any, jSquash), `tessdata.projectnaptha.com`
+  (Tesseract language data), `fonts.googleapis.com` / `fonts.gstatic.com`
+  (typography), `sentry.io` (opt-out crash diagnostics), and `huggingface.co` +
+  HF LFS CDNs (commit-pinned, SHA-256-verified AI/OCR model weights).
 - Only static assets/model weights and scrubbed crash events leave the device;
   never file content.
 - localStorage keys: `theme` (`light`/`dark`/`system`), `cz-settings-v2`,
@@ -596,8 +598,10 @@ match. Several were previously wrong; don't regress them.
   `fileURLToPath()` so it also works on Windows (`new URL(...).pathname`
   produced an invalid `/C:/…` path and silently skipped everything).
 - `npm run build` remains the Cloudflare-compatible command. CI uses npm only.
-- COOP/COEP headers in `vite.config.ts` (dev) and `public/_headers`
-  (production) enable SharedArrayBuffer for multithreaded FFmpeg.
+- COOP/COEP (`Cross-Origin-Embedder-Policy: credentialless`) headers in `vite.config.ts`
+  (dev) and `public/_headers` (production) enable `SharedArrayBuffer` for
+  multithreaded FFmpeg on Chromium and Firefox desktop; Safari ignores
+  `credentialless` and cleanly falls back to single-threaded FFmpeg.wasm.
 
 ## Known limitations / deferred work
 
@@ -607,10 +611,10 @@ Do not claim these ship until they do:
   physical hardware verification remains a separate manual release step.
 - AST-aware SVG optimisation (current optimiser is regex/token based).
 - Embedding-based visual-similarity grouping for Smart Analyze.
-- Pinned model revisions / offline model packs.
-- PaddleOCR PP-OCRv5 benchmark or official PaddleOCR.js migration.
-- Full offline mode (heavy engines are cached after first use, but there is
-  no offline pack yet).
+- Full offline mode / pre-bundled offline model packs (models are commit-pinned
+  and SHA-256-verified on first download and cached under `cz-ai-models-v1`,
+  but heavyweight CDN engines/weights still require initial network access).
+- PaddleOCR PP-OCRv5 benchmark.
 
 ## Changelog & docs
 

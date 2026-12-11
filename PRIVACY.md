@@ -76,17 +76,18 @@ privacy-relevant summary is:
   sent to esm.sh.
 - **PDF.js** — loaded from jsDelivr (`cdn.jsdelivr.net`) (PDF rendering).
 - **pdf-lib** — loaded from `cdn.jsdelivr.net` (PDF generation).
-- **Tesseract.js** — loaded from `cdn.jsdelivr.net` and
-  `tessdata.projectnaptha.com` (OCR engine and trained language data).
-- **🤗 Transformers.js** — bundled at build time; model weights for image
-  classification (`Xenova/mobilenet_v2_1.0_224`, `Xenova/vit-base-patch16-224`)
-  and English handwriting recognition (`Xenova/trocr-small-handwritten`) are
-  downloaded from Hugging Face's CDN on first use, then cached by your browser.
-  Inference is executed on-device — nothing is uploaded to Hugging Face or anywhere else.
-- **PaddleOCR / PP-OCRv3** — loaded from `cdn.jsdelivr.net` and
-  `paddlejs.bj.bcebos.com` (optional OCR runtime and model weights).
-- **mammoth.js** and **html2canvas** — loaded from jsDelivr (`cdn.jsdelivr.net`)
-  (Word document conversion).
+- **Tesseract.js** — loaded from `cdn.jsdelivr.net` (runtime/worker/WASM verified via SRI & SHA-256) and
+  `tessdata.projectnaptha.com` (trained language data).
+- **Self-hosted Rust AI Engine (`compressz_ai_classify.wasm`, `compressz_ai_ocr.wasm`, `compressz_ai_vision.wasm`)** —
+  compiled directly into `'self'` `/wasm/*` using Hugging Face `Candle` (Safetensors), `RTen` (pure-Rust ONNX),
+  and `tokenizers`, running inside an isolated same-origin Web Worker. Commit-pinned model weights
+  (`onnx-community/mobilenet_v2_1.0_224`, `google/vit-base-patch16-224`, `Xenova/trocr-small-handwritten`,
+  and `deepghs/paddleocr` PP-OCRv4 + `monkt/paddleocr-onnx` dictionaries) are fetched directly from
+  `huggingface.co` (following Hugging Face LFS CDN redirects on `cdn-lfs*.huggingface.co`, `*.cdn.hf.co`,
+  and `cas-bridge.xethub.hf.co`) only on demand and verified against hardcoded SHA-256 checksums before loading.
+  Zero pickle weights are ever fetched, and nothing is uploaded.
+- **mammoth.js** and **html2canvas** — loaded from jsDelivr (`cdn.jsdelivr.net`) with browser-enforced SRI
+  (`Word` / `HTML → PDF` conversion).
 - **heic2any** — loaded from `esm.sh` only when a HEIC/HEIF file can't
   be decoded natively.
 - **@jsquash/avif** — loaded from `esm.sh` only when AVIF output is requested
@@ -103,12 +104,10 @@ privacy-relevant summary is:
 - **@jsquash/oxipng** — self-hosted pure-Rust PNG optimizer (`compressz_codecs.wasm`) runs locally first; loaded from `esm.sh` only as a fallback if self-hosted WASM is unavailable. PNG bytes stay in this tab; nothing is uploaded.
 - **utif** — self-hosted pure-Rust TIFF codec (`compressz_codecs.wasm`) runs locally first; loaded from `esm.sh` only as a fallback if self-hosted WASM is unavailable. Image data stays in this tab; nothing is uploaded.
 - **upng-js** — self-hosted pure-Rust quantized PNG/APNG codec (`compressz_codecs.wasm`) runs locally first; loaded from `esm.sh` only as a fallback if self-hosted WASM is unavailable. Image data stays in this tab; nothing is uploaded.
-- **zxing-wasm** — loaded from `cdn.jsdelivr.net` only when generating QR/1D/2D
+- **zxing-wasm** — loaded from `cdn.jsdelivr.net` (WASM binary digest-verified before execution) only when generating QR/1D/2D
   barcodes or scanning barcodes from an image when native `BarcodeDetector` is
   unavailable. All image pixels and payloads stay in this tab; nothing is uploaded.
-- **onnxruntime-web** — loaded from `cdn.jsdelivr.net` for local AI
-  inference.
-- **QPDF WASM** — loaded from `cdn.jsdelivr.net` for AES-256 PDF encryption,
+- **QPDF WASM** — loaded from `cdn.jsdelivr.net` (SHA-256 verified) for AES-256 PDF encryption,
   password removal and deep cross-reference repair in PDF Suite. The PDF bytes
   are processed inside the WebAssembly module in this tab; nothing is uploaded.
 - **Noto Sans (OCR text layer)** — the Unicode font embedded into searchable
@@ -128,10 +127,18 @@ requested) may be retained by the CDN providers per their own privacy
 policies.
 
 Google Fonts is used for typography and is loaded from
-`fonts.googleapis.com`. This may log your IP address per
+`fonts.googleapis.com`. Google Fonts does not provide CORS headers for CSS SRI
+(accepted low risk; mitigated by narrowing `img-src` to `'self' blob: data:` so
+CSS cannot trigger external image beacons). This may log your IP address per
 [Google's privacy policy](https://policies.google.com/privacy). Heavy
 engines are downloaded on first use and cached; there is no full
 offline pack yet.
+
+Cross-Origin Opener/Embedder headers (`COOP: same-origin` + `COEP: credentialless`)
+enable `SharedArrayBuffer` multithreaded FFmpeg on Chromium and Firefox desktop,
+while Safari ignores `credentialless` and cleanly falls back to single-threaded WASM.
+Strict-Transport-Security (`max-age=31536000; includeSubDomains`) omits `preload`
+intentionally until domain configuration is finalized.
 
 - **Anonymous Error Diagnostics (Sentry)** — to detect crashes, unhandled
   exceptions, and WASM engine failures, anonymous diagnostics are sent to
@@ -184,11 +191,12 @@ file metadata, file contents, or file paths are stored in localStorage. The
 home page's "Pinned & recent" panel stores tool route names only.
 
 Model/binary caches (including `CacheStorage` entries such as
-`compressz-engines-v1` for QPDF and 7-Zip WASM, and `transformers-cache` for
-optional local ONNX vision models such as `briaai/RMBG-1.4`,
-`onnx-community/depth-anything-v2-small`, `Xenova/swin2SR-classical-sr-x2-64`,
-`Xenova/slimsam-77-uniform`, and `Xenova/detr-resnet-50` downloadable on demand
-from `huggingface.co` / `cdn-lfs.huggingface.co`) and temporary OPFS scratch files
+`compressz-engines-v1` for QPDF, 7-Zip, Tesseract worker/core, PDF.js worker, and ZXing WASM, and `cz-ai-models-v1`
+— plus legacy `transformers-cache` cleared alongside it — for optional commit-pinned,
+SHA-256-verified Hugging Face AI models such as `briaai/RMBG-1.4`,
+`depth-anything/Depth-Anything-V2-Small-hf`, `Xenova/swin2SR-classical-sr-x2-64`,
+`lmz/candle-sam`, and `Xenova/detr-resnet-50` downloadable on demand
+from `huggingface.co` / Hugging Face LFS CDNs) and temporary OPFS scratch files
 (`cz-tmp`, retained up to 60 seconds after fallback Blob downloads or until
 cleared/unmounted, with 10-minute stale sweeps if the tab is closed early) are
 managed by your browser's HTTP, `CacheStorage`, OPFS, and IndexedDB storage and
