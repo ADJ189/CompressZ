@@ -281,3 +281,41 @@ Deno.test("structuredData: handles edge cases across JSON, CSV, YAML, XML, and l
     `<p xml:space="preserve"><span xml:space="default"><a>1</a><b>2</b></span></p>`,
   );
 });
+
+Deno.test("structuredData: escapes CSV formula prefixes by default (L-5) and rejects reserved prototype keys in CSV/YAML (L-6)", () => {
+  const formulaJson = JSON.stringify([
+    { name: "Alice", eq: '=HYPERLINK("http://x","click")', plus: "+1+1", minus: "-2+3", at: "@SUM(A1)", tab: "\tcmd", cr: "\rcmd" },
+  ]);
+
+  const sanitized = formatAndConvertStructuredData(formulaJson, {
+    inputFormat: "json",
+    outputFormat: "csv",
+  });
+  assertEquals(sanitized.valid, true);
+  assert(sanitized.output.includes("'=HYPERLINK"), `Expected escaped '=', got: ${sanitized.output}`);
+  assert(sanitized.output.includes("'+1+1"), "Expected escaped '+'");
+  assert(sanitized.output.includes("'-2+3"), "Expected escaped '-'");
+  assert(sanitized.output.includes("'@SUM(A1)"), "Expected escaped '@'");
+
+  const verbatim = formatAndConvertStructuredData(formulaJson, {
+    inputFormat: "json",
+    outputFormat: "csv",
+    sanitizeFormulas: false,
+  });
+  assertEquals(verbatim.valid, true);
+  assert(!verbatim.output.includes("'=HYPERLINK"), "sanitizeFormulas: false must preserve raw formulas");
+
+  for (const reserved of ["__proto__", "constructor", "prototype"]) {
+    const csvProto = formatAndConvertStructuredData(`${reserved},val\nx,1`, {
+      inputFormat: "csv",
+      outputFormat: "json",
+    });
+    assertEquals(csvProto.valid, false, `CSV header '${reserved}' must be rejected`);
+
+    const yamlProto = formatAndConvertStructuredData(`${reserved}: test`, {
+      inputFormat: "yaml",
+      outputFormat: "json",
+    });
+    assertEquals(yamlProto.valid, false, `YAML key '${reserved}' must be rejected`);
+  }
+});

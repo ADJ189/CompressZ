@@ -1,0 +1,135 @@
+import { gunzipSync } from "node:zlib";
+import { readFileSync } from "node:fs";
+import { assert, assertEquals, assertMatch, assertRejects } from "./assert.ts";
+import { AI_MODEL_MANIFEST, isPinnedHfAssetUrl } from "../src/lib/ai/modelManifest.ts";
+import {
+  clearAiModelCache,
+  computeSha256Hex,
+  fetchVerifiedModelFile,
+  inspectAiModelCache,
+} from "../src/lib/ai/verifiedModelFetch.ts";
+import { createWasmShimImports, instantiateVerifiedWasm } from "../src/lib/wasm/verifiedWasm.ts";
+import { WASM_RAW_SHA256, type TrustedWasmUrl } from "../src/lib/wasm/wasmChecksums.ts";
+
+Deno.test("modelManifest pins every Hugging Face asset to a 40-char commit SHA and SHA-256", () => {
+  const keys = Object.keys(AI_MODEL_MANIFEST);
+  assert(keys.length >= 10, `expected >= 10 model specs, got ${keys.length}`);
+
+  for (const key of keys) {
+    const spec = AI_MODEL_MANIFEST[key as keyof typeof AI_MODEL_MANIFEST];
+    assertMatch(spec.revision, /^[0-9a-f]{40}$/, `${key} revision must be 40-char hex SHA`);
+    assert(spec.files.length > 0, `${key} must declare files`);
+    for (const f of spec.files) {
+      assertMatch(f.sha256, /^[0-9a-f]{64}$/, `${key}/${f.path} sha256 must be 64-char hex`);
+      assert(!f.path.endsWith(".bin") && !f.path.endsWith(".pkl"), `${key}/${f.path} must never use pickle weights`);
+      assert(f.bytes > 0 && f.bytes <= f.maxBytes, `${key}/${f.path} byte bounds invalid`);
+      const url = `https://huggingface.co/${spec.repo}/resolve/${spec.revision}/${f.path}`;
+      assertEquals(isPinnedHfAssetUrl(url), true, `URL must pass pinning check: ${url}`);
+    }
+  }
+
+  assertEquals(
+    isPinnedHfAssetUrl("https://huggingface.co/google/vit-base-patch16-224/resolve/main/model.safetensors"),
+    false,
+  );
+  assertEquals(
+    isPinnedHfAssetUrl("https://huggingface.co/google/vit-base-patch16-224/resolve/1234/model.safetensors"),
+    false,
+  );
+});
+
+Deno.test("verifiedModelFetch verifies SHA-256 on download and cache hit, rejecting tampered bytes", async () => {
+  const payload = new TextEncoder().encode('{"ok":true,"v":1}');
+  const goodDigest = await computeSha256Hex(payload.buffer);
+  const specFile = {
+    repo: "onnx-community/mobilenet_v2_1.0_224",
+    revision: "c5903ea5f5bb219f02c85a778af0fedf14f502d8",
+    path: "config.json",
+    bytes: payload.byteLength,
+    maxBytes: payload.byteLength + 1024,
+    sha256: goodDigest,
+  };
+
+  // Tampered network response must throw EngineError
+  await assertRejects(
+    () =>
+      fetchVerifiedModelFile(specFile, {
+        fetcher: async () =>
+          new Response(new Uint8Array([1, 2, 3, 4]), { status: 200 }),
+      }),
+    "checksum",
+  );
+
+  // Oversized Content-Length must abort before buffering
+  await assertRejects(
+    () =>
+      fetchVerifiedModelFile(specFile, {
+        fetcher: async () =>
+          new Response(payload, {
+            status: 200,
+            headers: { "content-length": String(specFile.maxBytes + 1) },
+          }),
+      }),
+    "exceeds",
+  );
+
+  // Disallowed redirect target must fail closed
+  await assertRejects(
+    () =>
+      fetchVerifiedModelFile(specFile, {
+        fetcher: async () =>
+          ({
+            ok: true,
+            status: 200,
+            url: "https://evil.example.com/model.bin",
+            headers: new Headers(),
+            arrayBuffer: async () => payload.buffer,
+          }) as unknown as Response,
+      }),
+    "origin",
+  );
+
+  // Valid bytes succeed and return exact Uint8Array
+  const okBytes = await fetchVerifiedModelFile(specFile, {
+    fetcher: async () =>
+      new Response(payload, {
+        status: 200,
+        headers: { "content-length": String(payload.byteLength) },
+      }),
+  });
+  assertEquals(Array.from(okBytes), Array.from(payload));
+
+  // Cache helpers are safe in non-DOM test runtimes
+  const info = await inspectAiModelCache();
+  assertEquals(info.available, false);
+  await clearAiModelCache();
+});
+
+Deno.test("self-hosted Rust AI WASM modules instantiate with verified SHA-256 and pass ABI check", async () => {
+  const modules: Array<{ url: TrustedWasmUrl; abiFn: string }> = [
+    { url: "/wasm/compressz_ai_classify.wasm.gz", abiFn: "cz_ai_classify_abi_version" },
+    { url: "/wasm/compressz_ai_classify_simd.wasm.gz", abiFn: "cz_ai_classify_abi_version" },
+    { url: "/wasm/compressz_ai_ocr.wasm.gz", abiFn: "cz_ai_ocr_abi_version" },
+    { url: "/wasm/compressz_ai_ocr_simd.wasm.gz", abiFn: "cz_ai_ocr_abi_version" },
+    { url: "/wasm/compressz_ai_vision.wasm.gz", abiFn: "cz_ai_vision_abi_version" },
+    { url: "/wasm/compressz_ai_vision_simd.wasm.gz", abiFn: "cz_ai_vision_abi_version" },
+  ];
+
+  for (const modSpec of modules) {
+    const gz = readFileSync(`public${modSpec.url}`);
+    const raw = gunzipSync(gz);
+    const exportsObj = await instantiateVerifiedWasm<{
+      memory: WebAssembly.Memory;
+      cz_alloc: (n: number) => number;
+      [k: string]: unknown;
+    }>(raw, {
+      expectedSha256: WASM_RAW_SHA256[modSpec.url],
+      maxBytes: 16 * 1024 * 1024,
+      imports: createWasmShimImports,
+    });
+    assert(exportsObj !== null, `Expected ${modSpec.url} to instantiate`);
+    const fn = exportsObj[modSpec.abiFn];
+    assert(typeof fn === "function", `Missing ABI export ${modSpec.abiFn} in ${modSpec.url}`);
+    assertEquals((fn as () => number)(), 1);
+  }
+});

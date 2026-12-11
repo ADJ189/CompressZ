@@ -41,6 +41,8 @@ import {
   isCz25StreamHeader,
   isCz26Header,
   MAX_AUTO_LEGACY_COLLISION_BYTES,
+  DEFAULT_ARGON2_WORK_BUDGET,
+  KdfBudgetExceededError,
   type VaultDecryptMetadata,
 } from "../src/lib/fileEncryption.ts";
 
@@ -845,4 +847,74 @@ Deno.test("fileEncryption: encryptStreamAesGcm validates chunkSize, frame count 
   );
   assertEquals(reportedFmt, "cz25");
   assertEquals(await recovered.text(), "explicit legacy recovery");
+});
+
+Deno.test("fileEncryption: H-2 enforces Argon2id work budget before deriving unless allowHighKdfCost is set", async () => {
+  // Craft a CZ26 header requesting max-cap Argon2id (t=32, mKiB=262144 => 8,388,608 KiB-passes > DEFAULT_ARGON2_WORK_BUDGET)
+  const crafted = new Uint8Array(84 + 32 + 9 + 16);
+  crafted.set(new TextEncoder().encode("CZ26"), 0);
+  crafted[4] = 1; // version
+  crafted[5] = 1; // AES-256-GCM
+  crafted[6] = 1; // Argon2id
+  crafted[7] = 0; // flags
+  const dv = new DataView(crafted.buffer);
+  dv.setUint32(8, 32, false);
+  dv.setUint32(12, 262_144, false);
+  dv.setUint32(16, 8, false);
+  dv.setUint32(20, 4 * 1024 * 1024, false);
+  dv.setUint32(80, 32, false);
+
+  const startedAt = performance.now();
+  let caught: unknown = null;
+  try {
+    await decryptVault(new Blob([crafted]), "wrong-pw");
+  } catch (err) {
+    caught = err;
+  }
+  const elapsedMs = performance.now() - startedAt;
+  assertEquals(caught instanceof KdfBudgetExceededError, true);
+  assertEquals(elapsedMs < 1000, true, `Budget rejection must happen before Argon2id runs (took ${elapsedMs}ms)`);
+  assertEquals(DEFAULT_ARGON2_WORK_BUDGET, 3 * 65536 * 4);
+
+  // Legitimate high-cost vault slightly above budget (32 * 25600 = 819200 > 786432) unlocks when allowHighKdfCost=true
+  const highParams = { t: 32, mKiB: 25_600, p: 1 };
+  const encHigh = await encryptVaultV2(new Blob(["high-kdf-ok"]), "pw-high", {
+    argon2Params: highParams,
+    allowHighKdfCost: true,
+  });
+  let blockedErr: unknown = null;
+  try {
+    await decryptVault(encHigh, "pw-high");
+  } catch (err) {
+    blockedErr = err;
+  }
+  assertEquals(blockedErr instanceof KdfBudgetExceededError, true);
+
+  const unlocked = await decryptVault(encHigh, "pw-high", { allowHighKdfCost: true });
+  assertEquals(await unlocked.text(), "high-kdf-ok");
+});
+
+Deno.test("fileEncryption: L-2 distinguishes corrupted FEC header recovery from non-vault files", async () => {
+  const enc = await encryptVaultV2(new Blob(["fec-header-test"]), "pw-fec", {
+    fecRedundancyPct: 10,
+    argon2Params: { t: 1, mKiB: 1024, p: 1 },
+  });
+  const bytes = new Uint8Array(await enc.arrayBuffer());
+  // Corrupt different positions in all 3 88-byte header slots so triple-slot majority + CRC32 both fail,
+  // while leaving CZ26 magic + FEC flag intact in slot 0 (or slot 1).
+  bytes[24] ^= 0xff;
+  bytes[25] ^= 0xff;
+  bytes[88 + 24] ^= 0xaa;
+  bytes[88 + 26] ^= 0xaa;
+  bytes[176 + 24] ^= 0x55;
+  bytes[176 + 27] ^= 0x55;
+
+  let msg = "";
+  try {
+    await decryptVault(new Blob([bytes]), "pw-fec");
+  } catch (err) {
+    msg = (err as Error).message;
+  }
+  assertEquals(/FEC|recovery failed/i.test(msg), true, `Expected FEC recovery diagnostic, got: ${msg}`);
+  assertEquals(/not a CompressZ CZ26 vault/i.test(msg), false);
 });

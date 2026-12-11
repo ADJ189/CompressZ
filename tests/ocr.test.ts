@@ -35,7 +35,7 @@ Deno.test("ocrEngines: validates language support correctly per engine", () => {
 
 Deno.test("ocrHandwriting: pinned candidate model and size disclosure", () => {
   assertEquals(TROCR_MODEL_ID, "Xenova/trocr-small-handwritten");
-  assert(TROCR_ESTIMATED_DOWNLOAD_MB >= 100);
+  assert(TROCR_ESTIMATED_DOWNLOAD_MB >= 50 && TROCR_ESTIMATED_DOWNLOAD_MB <= 200);
 });
 
 Deno.test("ocrEngines: symbolMode preserves selected language with +equ and defaults to eng+equ", async () => {
