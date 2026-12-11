@@ -19,12 +19,12 @@ CompressZ runs all AI inference inside memory-safe Rust/WebAssembly engines isol
 
 | Framework | Primary Task | Execution Runtime | Acceleration Scope |
 | :--- | :--- | :--- | :--- |
-| **Hugging Face Candle + Safetensors** (`compressz-ai-*`) | ViT-Base classification, Depth-Anything-V2, MobileSAM | Rust/WASM (`cpu`, isolated worker) | WGSL WebGPU compositing shaders for Vision Lab post-processing |
-| **RTen Pure-Rust ONNX + `tokenizers`** | MobileNetV2 q8, TrOCR Handwriting, PaddleOCR PP-OCRv4, RMBG-1.4, Swin2SR, DETR | Rust/WASM (`cpu`, isolated worker) | Optional WebGPU compositing / UI hardware acceleration |
+| **Hugging Face Candle + Safetensors** (`compressz-ai-*`) | ViT-Base classification, Depth-Anything-V2, MobileSAM | Rust/WASM (`cpu`, isolated worker) | CPU Rust/WASM + Canvas/RGBA post-processing in Vision Lab |
+| **RTen Pure-Rust ONNX + `tokenizers`** | MobileNetV2 q8, TrOCR Handwriting, PaddleOCR PP-OCRv4, RMBG-1.4, Swin2SR, DETR | Rust/WASM (`cpu`, isolated worker) | CPU Rust/WASM + Canvas/RGBA post-processing in Vision Lab |
 
 ### 2.1 Honest Backend Reporting Policy
 - **Isolated Rust/WASM Neural Inference**: Neural network forward passes execute strictly in self-hosted Rust/WASM (`compressz_ai_classify.wasm`, `compressz_ai_ocr.wasm`, `compressz_ai_vision.wasm`) compiled without `unsafe` FFI leaks or arbitrary Python pickle loaders, and are honestly reported as `"wasm"`.
-- **WebGPU Compute Kernels**: When enabled by settings and supported by hardware, WebGPU WGSL compute shaders accelerate post-processing stages (e.g., alpha matting) while honoring device buffer bounds.
+- **CPU Post-Processing**: Vision Lab post-processing stages (alpha mask compositing, Spot-Heal inpainting, and depth bokeh) run on CPU via Rust/WASM (`compressz_imaging.wasm`) and TypeScript RGBA routines.
 
 ---
 
