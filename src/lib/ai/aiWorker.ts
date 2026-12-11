@@ -13,6 +13,7 @@ import {
   createWasmShimImports,
   loadTrustedWasmPair,
 } from "../wasm/verifiedWasm";
+import type { TrustedWasmUrl } from "../wasm/wasmChecksums";
 import { AI_MODEL_MANIFEST, type VerifiedModelFileSpec } from "./modelManifest";
 import { fetchVerifiedModelFile } from "./verifiedModelFetch";
 
@@ -177,46 +178,139 @@ function withOutLen(exp: BaseAiExports, fn: (outLenPtr: number) => number): Uint
   }
 }
 
-async function getClassifyMod(): Promise<ClassifyExports> {
-  if (classifyMod) return classifyMod;
-  const loaded = await loadTrustedWasmPair<ClassifyExports>(
-    "/wasm/compressz_ai_classify_simd.wasm.gz",
-    "/wasm/compressz_ai_classify.wasm.gz",
-    { gzip: true, maxBytes: 16 * 1024 * 1024, imports: createWasmShimImports },
-  );
-  if (!loaded || loaded.cz_ai_classify_abi_version() !== 1) {
-    throw new Error("Failed to load verified compressz_ai_classify WASM module.");
+async function withWasmBuffers<T>(
+  exp: BaseAiExports,
+  buffers: readonly Uint8Array[],
+  fn: (allocs: Array<[number, number]>) => T,
+): Promise<T> {
+  const allocs: Array<[number, number]> = [];
+  try {
+    for (const buf of buffers) {
+      allocs.push(copyToWasm(exp, buf));
+    }
+    return fn(allocs);
+  } finally {
+    for (const [ptr, len] of allocs) {
+      if (ptr && len > 0) exp.cz_free(ptr, len);
+    }
   }
-  classifyMod = loaded;
+}
+
+async function runRgbaInWasm(
+  exp: BaseAiExports,
+  rgbaBuf: ArrayBuffer,
+  fn: (ptr: number, outLenPtr: number) => number,
+): Promise<Uint8Array> {
+  const rgba = new Uint8Array(rgbaBuf);
+  return withWasmBuffers(exp, [rgba], ([[pImg]]) =>
+    withOutLen(exp, (outLen) => fn(pImg, outLen)),
+  );
+}
+
+async function runRgbaJsonInWasm(
+  exp: BaseAiExports,
+  rgbaBuf: ArrayBuffer,
+  fn: (ptr: number, outLenPtr: number) => number,
+): Promise<{ result: unknown }> {
+  const jsonBytes = await runRgbaInWasm(exp, rgbaBuf, fn);
+  return { result: JSON.parse(new TextDecoder().decode(jsonBytes)) };
+}
+
+function unpackImageBufferResult(out: Uint8Array): {
+  result: { buffer: ArrayBuffer; width: number; height: number };
+  transfer: Transferable[];
+} {
+  const dv = new DataView(out.buffer, out.byteOffset, out.byteLength);
+  const w = dv.getUint32(0, true);
+  const h = dv.getUint32(4, true);
+  const data = out.slice(8);
+  return { result: { buffer: data.buffer, width: w, height: h }, transfer: [data.buffer] };
+}
+
+async function loadAiModule<T extends BaseAiExports>(
+  simdUrl: TrustedWasmUrl,
+  baseUrl: TrustedWasmUrl,
+  getAbi: (mod: T) => number,
+  moduleName: string,
+): Promise<T> {
+  const loaded = await loadTrustedWasmPair<T>(simdUrl, baseUrl, {
+    gzip: true,
+    maxBytes: 16 * 1024 * 1024,
+    imports: createWasmShimImports,
+  });
+  if (!loaded || getAbi(loaded) !== 1) {
+    throw new Error(`Failed to load verified ${moduleName} WASM module.`);
+  }
   return loaded;
+}
+
+async function getClassifyMod(): Promise<ClassifyExports> {
+  if (!classifyMod) {
+    classifyMod = await loadAiModule<ClassifyExports>(
+      "/wasm/compressz_ai_classify_simd.wasm.gz",
+      "/wasm/compressz_ai_classify.wasm.gz",
+      (m) => m.cz_ai_classify_abi_version(),
+      "compressz_ai_classify",
+    );
+  }
+  return classifyMod;
 }
 
 async function getOcrMod(): Promise<OcrExports> {
-  if (ocrMod) return ocrMod;
-  const loaded = await loadTrustedWasmPair<OcrExports>(
-    "/wasm/compressz_ai_ocr_simd.wasm.gz",
-    "/wasm/compressz_ai_ocr.wasm.gz",
-    { gzip: true, maxBytes: 16 * 1024 * 1024, imports: createWasmShimImports },
-  );
-  if (!loaded || loaded.cz_ai_ocr_abi_version() !== 1) {
-    throw new Error("Failed to load verified compressz_ai_ocr WASM module.");
+  if (!ocrMod) {
+    ocrMod = await loadAiModule<OcrExports>(
+      "/wasm/compressz_ai_ocr_simd.wasm.gz",
+      "/wasm/compressz_ai_ocr.wasm.gz",
+      (m) => m.cz_ai_ocr_abi_version(),
+      "compressz_ai_ocr",
+    );
   }
-  ocrMod = loaded;
-  return loaded;
+  return ocrMod;
 }
 
 async function getVisionMod(): Promise<VisionExports> {
-  if (visionMod) return visionMod;
-  const loaded = await loadTrustedWasmPair<VisionExports>(
-    "/wasm/compressz_ai_vision_simd.wasm.gz",
-    "/wasm/compressz_ai_vision.wasm.gz",
-    { gzip: true, maxBytes: 16 * 1024 * 1024, imports: createWasmShimImports },
-  );
-  if (!loaded || loaded.cz_ai_vision_abi_version() !== 1) {
-    throw new Error("Failed to load verified compressz_ai_vision WASM module.");
+  if (!visionMod) {
+    visionMod = await loadAiModule<VisionExports>(
+      "/wasm/compressz_ai_vision_simd.wasm.gz",
+      "/wasm/compressz_ai_vision.wasm.gz",
+      (m) => m.cz_ai_vision_abi_version(),
+      "compressz_ai_vision",
+    );
   }
-  visionMod = loaded;
-  return loaded;
+  return visionMod;
+}
+
+async function ensureVisionInit(
+  mod: VisionExports,
+  key: string,
+  reqId: string,
+  manifestKey: keyof typeof AI_MODEL_MANIFEST,
+  label: string,
+  initFn: (allocs: Array<[number, number]>, outLen: number) => number,
+): Promise<void> {
+  if (visionInitKeys.has(key)) return;
+  const files = await fetchSpecFiles(reqId, AI_MODEL_MANIFEST[manifestKey].files, label);
+  await withWasmBuffers(mod, files, (allocs) =>
+    withOutLen(mod, (outLen) => initFn(allocs, outLen)),
+  );
+  visionInitKeys.add(key);
+}
+
+async function runVisionImageOp(
+  key: string,
+  reqId: string,
+  manifestKey: keyof typeof AI_MODEL_MANIFEST,
+  label: string,
+  rgbaBuf: ArrayBuffer,
+  initFn: (mod: VisionExports, allocs: Array<[number, number]>, outLen: number) => number,
+  runFn: (mod: VisionExports, pImg: number, outLen: number) => number,
+): Promise<{ result: { buffer: ArrayBuffer; width: number; height: number }; transfer: Transferable[] }> {
+  const mod = await getVisionMod();
+  await ensureVisionInit(mod, key, reqId, manifestKey, label, (allocs, outLen) =>
+    initFn(mod, allocs, outLen),
+  );
+  const out = await runRgbaInWasm(mod, rgbaBuf, (pImg, outLen) => runFn(mod, pImg, outLen));
+  return unpackImageBufferResult(out);
 }
 
 async function fetchSpecFiles(
@@ -274,52 +368,25 @@ async function handleRequest(req: AiWorkerRequest): Promise<{ result: unknown; t
     case "classify": {
       const mod = await getClassifyMod();
       if (classifyInitKey !== req.tier) {
-        if (req.tier === "efficient") {
-          const [cfgBytes, onnxBytes] = await fetchSpecFiles(
-            req.id,
-            AI_MODEL_MANIFEST["classify-efficient"].files,
-            "MobileNetV2 (WASM)",
-          );
-          const [pOnnx, lOnnx] = copyToWasm(mod, onnxBytes);
-          const [pCfg, lCfg] = copyToWasm(mod, cfgBytes);
-          try {
-            withOutLen(mod, (outLen) =>
-              mod.cz_ai_classify_init_onnx(pOnnx, lOnnx, pCfg, lCfg, outLen),
-            );
-          } finally {
-            mod.cz_free(pOnnx, lOnnx);
-            mod.cz_free(pCfg, lCfg);
-          }
-        } else {
-          const [cfgBytes, stBytes] = await fetchSpecFiles(
-            req.id,
-            AI_MODEL_MANIFEST["classify-powerful"].files,
-            "ViT-Base (Candle Safetensors)",
-          );
-          const [pSt, lSt] = copyToWasm(mod, stBytes);
-          const [pCfg, lCfg] = copyToWasm(mod, cfgBytes);
-          try {
-            withOutLen(mod, (outLen) =>
-              mod.cz_ai_classify_init_vit(pSt, lSt, pCfg, lCfg, outLen),
-            );
-          } finally {
-            mod.cz_free(pSt, lSt);
-            mod.cz_free(pCfg, lCfg);
-          }
-        }
+        const isEfficient = req.tier === "efficient";
+        const [cfgBytes, modelBytes] = await fetchSpecFiles(
+          req.id,
+          AI_MODEL_MANIFEST[isEfficient ? "classify-efficient" : "classify-powerful"].files,
+          isEfficient ? "MobileNetV2 (WASM)" : "ViT-Base (Candle Safetensors)",
+        );
+        await withWasmBuffers(mod, [modelBytes, cfgBytes], ([[pModel, lModel], [pCfg, lCfg]]) =>
+          withOutLen(mod, (outLen) =>
+            isEfficient
+              ? mod.cz_ai_classify_init_onnx(pModel, lModel, pCfg, lCfg, outLen)
+              : mod.cz_ai_classify_init_vit(pModel, lModel, pCfg, lCfg, outLen),
+          ),
+        );
         classifyInitKey = req.tier;
       }
 
-      const rgba = new Uint8Array(req.rgba);
-      const [pImg, lImg] = copyToWasm(mod, rgba);
-      try {
-        const jsonBytes = withOutLen(mod, (outLen) =>
-          mod.cz_ai_classify_run(pImg, req.width, req.height, req.topk, outLen),
-        );
-        return { result: JSON.parse(new TextDecoder().decode(jsonBytes)) };
-      } finally {
-        mod.cz_free(pImg, lImg);
-      }
+      return runRgbaJsonInWasm(mod, req.rgba, (pImg, outLen) =>
+        mod.cz_ai_classify_run(pImg, req.width, req.height, req.topk, outLen),
+      );
     }
 
     case "trocr-line": {
@@ -343,31 +410,18 @@ async function handleRequest(req: AiWorkerRequest): Promise<{ result: unknown; t
         } catch {
           /* defaults 2, 2 */
         }
-        const [pEnc, lEnc] = copyToWasm(mod, encBytes);
-        const [pDec, lDec] = copyToWasm(mod, decBytes);
-        const [pTok, lTok] = copyToWasm(mod, tokBytes);
-        try {
+        await withWasmBuffers(mod, [encBytes, decBytes, tokBytes], ([[pEnc, lEnc], [pDec, lDec], [pTok, lTok]]) =>
           withOutLen(mod, (outLen) =>
             mod.cz_ocr_init_trocr(pEnc, lEnc, pDec, lDec, pTok, lTok, startTok, eosTok, outLen),
-          );
-        } finally {
-          mod.cz_free(pEnc, lEnc);
-          mod.cz_free(pDec, lDec);
-          mod.cz_free(pTok, lTok);
-        }
+          ),
+        );
         trocrInitDone = true;
       }
 
-      const rgba = new Uint8Array(req.rgba);
-      const [pImg, lImg] = copyToWasm(mod, rgba);
-      try {
-        const textBytes = withOutLen(mod, (outLen) =>
-          mod.cz_ocr_run_trocr_line(pImg, req.width, req.height, outLen),
-        );
-        return { result: new TextDecoder().decode(textBytes) };
-      } finally {
-        mod.cz_free(pImg, lImg);
-      }
+      const textBytes = await runRgbaInWasm(mod, req.rgba, (pImg, outLen) =>
+        mod.cz_ocr_run_trocr_line(pImg, req.width, req.height, outLen),
+      );
+      return { result: new TextDecoder().decode(textBytes) };
     }
 
     case "paddle-ocr": {
@@ -390,191 +444,73 @@ async function handleRequest(req: AiWorkerRequest): Promise<{ result: unknown; t
         const [recBytes] = await fetchSpecFiles(req.id, recSpec, "PaddleOCR PP-OCRv4 Rec");
         const [dictBytes] = await fetchSpecFiles(req.id, dictSpec, "PaddleOCR Dict");
 
-        const [pDet, lDet] = copyToWasm(mod, detBytes);
-        const [pRec, lRec] = copyToWasm(mod, recBytes);
-        const [pDict, lDict] = copyToWasm(mod, dictBytes);
-        try {
+        await withWasmBuffers(mod, [detBytes, recBytes, dictBytes], ([[pDet, lDet], [pRec, lRec], [pDict, lDict]]) =>
           withOutLen(mod, (outLen) =>
             mod.cz_ocr_init_paddle(pDet, lDet, pRec, lRec, pDict, lDict, outLen),
-          );
-        } finally {
-          mod.cz_free(pDet, lDet);
-          mod.cz_free(pRec, lRec);
-          mod.cz_free(pDict, lDict);
-        }
+          ),
+        );
         paddleInitKey = req.language;
       }
 
-      const rgba = new Uint8Array(req.rgba);
-      const [pImg, lImg] = copyToWasm(mod, rgba);
-      try {
-        const jsonBytes = withOutLen(mod, (outLen) =>
-          mod.cz_ocr_run_paddle(pImg, req.width, req.height, outLen),
-        );
-        return { result: JSON.parse(new TextDecoder().decode(jsonBytes)) };
-      } finally {
-        mod.cz_free(pImg, lImg);
-      }
+      return runRgbaJsonInWasm(mod, req.rgba, (pImg, outLen) =>
+        mod.cz_ocr_run_paddle(pImg, req.width, req.height, outLen),
+      );
     }
 
-    case "vision-depth": {
-      const mod = await getVisionMod();
-      if (!visionInitKeys.has("depth")) {
-        const [stBytes] = await fetchSpecFiles(
-          req.id,
-          AI_MODEL_MANIFEST["vision-depth"].files,
-          "Depth-Anything-V2",
-        );
-        const [pSt, lSt] = copyToWasm(mod, stBytes);
-        try {
-          withOutLen(mod, (outLen) => mod.cz_vision_init_depth(pSt, lSt, outLen));
-        } finally {
-          mod.cz_free(pSt, lSt);
-        }
-        visionInitKeys.add("depth");
-      }
-      const rgba = new Uint8Array(req.rgba);
-      const [pImg, lImg] = copyToWasm(mod, rgba);
-      try {
-        const out = withOutLen(mod, (outLen) =>
-          mod.cz_vision_run_depth(pImg, req.width, req.height, outLen),
-        );
-        const dv = new DataView(out.buffer, out.byteOffset, out.byteLength);
-        const w = dv.getUint32(0, true);
-        const h = dv.getUint32(4, true);
-        const data = out.slice(8);
-        return { result: { buffer: data.buffer, width: w, height: h }, transfer: [data.buffer] };
-      } finally {
-        mod.cz_free(pImg, lImg);
-      }
-    }
+    case "vision-depth":
+      return runVisionImageOp(
+        "depth",
+        req.id,
+        "vision-depth",
+        "Depth-Anything-V2",
+        req.rgba,
+        (mod, [[pSt, lSt]], outLen) => mod.cz_vision_init_depth(pSt, lSt, outLen),
+        (mod, pImg, outLen) => mod.cz_vision_run_depth(pImg, req.width, req.height, outLen),
+      );
 
-    case "vision-sam": {
-      const mod = await getVisionMod();
-      if (!visionInitKeys.has("sam")) {
-        const [stBytes] = await fetchSpecFiles(
-          req.id,
-          AI_MODEL_MANIFEST["vision-sam"].files,
-          "MobileSAM",
-        );
-        const [pSt, lSt] = copyToWasm(mod, stBytes);
-        try {
-          withOutLen(mod, (outLen) => mod.cz_vision_init_sam(pSt, lSt, outLen));
-        } finally {
-          mod.cz_free(pSt, lSt);
-        }
-        visionInitKeys.add("sam");
-      }
-      const rgba = new Uint8Array(req.rgba);
-      const [pImg, lImg] = copyToWasm(mod, rgba);
-      try {
-        const out = withOutLen(mod, (outLen) =>
+    case "vision-sam":
+      return runVisionImageOp(
+        "sam",
+        req.id,
+        "vision-sam",
+        "MobileSAM",
+        req.rgba,
+        (mod, [[pSt, lSt]], outLen) => mod.cz_vision_init_sam(pSt, lSt, outLen),
+        (mod, pImg, outLen) =>
           mod.cz_vision_run_sam(pImg, req.width, req.height, req.pointX, req.pointY, outLen),
-        );
-        const dv = new DataView(out.buffer, out.byteOffset, out.byteLength);
-        const w = dv.getUint32(0, true);
-        const h = dv.getUint32(4, true);
-        const data = out.slice(8);
-        return { result: { buffer: data.buffer, width: w, height: h }, transfer: [data.buffer] };
-      } finally {
-        mod.cz_free(pImg, lImg);
-      }
-    }
+      );
 
-    case "vision-rmbg": {
-      const mod = await getVisionMod();
-      if (!visionInitKeys.has("rmbg")) {
-        const [onnxBytes] = await fetchSpecFiles(
-          req.id,
-          AI_MODEL_MANIFEST["vision-rmbg"].files,
-          "RMBG-1.4",
-        );
-        const [pOnnx, lOnnx] = copyToWasm(mod, onnxBytes);
-        try {
-          withOutLen(mod, (outLen) => mod.cz_vision_init_onnx(0, pOnnx, lOnnx, 0, 0, outLen));
-        } finally {
-          mod.cz_free(pOnnx, lOnnx);
-        }
-        visionInitKeys.add("rmbg");
-      }
-      const rgba = new Uint8Array(req.rgba);
-      const [pImg, lImg] = copyToWasm(mod, rgba);
-      try {
-        const out = withOutLen(mod, (outLen) =>
-          mod.cz_vision_run_rmbg(pImg, req.width, req.height, outLen),
-        );
-        const dv = new DataView(out.buffer, out.byteOffset, out.byteLength);
-        const w = dv.getUint32(0, true);
-        const h = dv.getUint32(4, true);
-        const data = out.slice(8);
-        return { result: { buffer: data.buffer, width: w, height: h }, transfer: [data.buffer] };
-      } finally {
-        mod.cz_free(pImg, lImg);
-      }
-    }
+    case "vision-rmbg":
+      return runVisionImageOp(
+        "rmbg",
+        req.id,
+        "vision-rmbg",
+        "RMBG-1.4",
+        req.rgba,
+        (mod, [[pOnnx, lOnnx]], outLen) => mod.cz_vision_init_onnx(0, pOnnx, lOnnx, 0, 0, outLen),
+        (mod, pImg, outLen) => mod.cz_vision_run_rmbg(pImg, req.width, req.height, outLen),
+      );
 
-    case "vision-upscale": {
-      const mod = await getVisionMod();
-      if (!visionInitKeys.has("upscale")) {
-        const [onnxBytes] = await fetchSpecFiles(
-          req.id,
-          AI_MODEL_MANIFEST["vision-upscale"].files,
-          "Swin2SR 2x",
-        );
-        const [pOnnx, lOnnx] = copyToWasm(mod, onnxBytes);
-        try {
-          withOutLen(mod, (outLen) => mod.cz_vision_init_onnx(1, pOnnx, lOnnx, 0, 0, outLen));
-        } finally {
-          mod.cz_free(pOnnx, lOnnx);
-        }
-        visionInitKeys.add("upscale");
-      }
-      const rgba = new Uint8Array(req.rgba);
-      const [pImg, lImg] = copyToWasm(mod, rgba);
-      try {
-        const out = withOutLen(mod, (outLen) =>
-          mod.cz_vision_run_upscale(pImg, req.width, req.height, outLen),
-        );
-        const dv = new DataView(out.buffer, out.byteOffset, out.byteLength);
-        const w = dv.getUint32(0, true);
-        const h = dv.getUint32(4, true);
-        const data = out.slice(8);
-        return { result: { buffer: data.buffer, width: w, height: h }, transfer: [data.buffer] };
-      } finally {
-        mod.cz_free(pImg, lImg);
-      }
-    }
+    case "vision-upscale":
+      return runVisionImageOp(
+        "upscale",
+        req.id,
+        "vision-upscale",
+        "Swin2SR 2x",
+        req.rgba,
+        (mod, [[pOnnx, lOnnx]], outLen) => mod.cz_vision_init_onnx(1, pOnnx, lOnnx, 0, 0, outLen),
+        (mod, pImg, outLen) => mod.cz_vision_run_upscale(pImg, req.width, req.height, outLen),
+      );
 
     case "vision-privacy": {
       const mod = await getVisionMod();
-      if (!visionInitKeys.has("privacy")) {
-        const [cfgBytes, onnxBytes] = await fetchSpecFiles(
-          req.id,
-          AI_MODEL_MANIFEST["vision-privacy"].files,
-          "DETR Privacy Detector",
-        );
-        const [pOnnx, lOnnx] = copyToWasm(mod, onnxBytes);
-        const [pCfg, lCfg] = copyToWasm(mod, cfgBytes);
-        try {
-          withOutLen(mod, (outLen) =>
-            mod.cz_vision_init_onnx(2, pOnnx, lOnnx, pCfg, lCfg, outLen),
-          );
-        } finally {
-          mod.cz_free(pOnnx, lOnnx);
-          mod.cz_free(pCfg, lCfg);
-        }
-        visionInitKeys.add("privacy");
-      }
-      const rgba = new Uint8Array(req.rgba);
-      const [pImg, lImg] = copyToWasm(mod, rgba);
-      try {
-        const jsonBytes = withOutLen(mod, (outLen) =>
-          mod.cz_vision_run_privacy(pImg, req.width, req.height, req.threshold, outLen),
-        );
-        return { result: JSON.parse(new TextDecoder().decode(jsonBytes)) };
-      } finally {
-        mod.cz_free(pImg, lImg);
-      }
+      await ensureVisionInit(mod, "privacy", req.id, "vision-privacy", "DETR Privacy Detector", (allocs, outLen) => {
+        const [[pCfg, lCfg], [pOnnx, lOnnx]] = allocs;
+        return mod.cz_vision_init_onnx(2, pOnnx, lOnnx, pCfg, lCfg, outLen);
+      });
+      return runRgbaJsonInWasm(mod, req.rgba, (pImg, outLen) =>
+        mod.cz_vision_run_privacy(pImg, req.width, req.height, req.threshold, outLen),
+      );
     }
   }
 }

@@ -8,6 +8,7 @@
 
 import { type AiBackend } from "./aiEngine.ts";
 import { AI_MODEL_MANIFEST } from "./ai/modelManifest.ts";
+import type { AiWorkerRequest } from "./ai/aiWorker.ts";
 import { extractBoundedRgba, runAiWorkerRequest } from "./ai/aiWorkerClient.ts";
 import { clearAiModelCache, inspectAiModelCache } from "./ai/verifiedModelFetch.ts";
 import { toErrorMessage } from "./engineError.ts";
@@ -475,33 +476,74 @@ function normalizeImageOutput(val: unknown): RawMaskOutput | null {
   return null;
 }
 
+async function postVisionWorkerBuffer<TRes>(
+  imageBlobUrl: string,
+  maxDim: number,
+  buildReq: (id: string, rgba: ArrayBuffer, width: number, height: number) => AiWorkerRequest,
+  onProgress?: (note: string) => void,
+): Promise<TRes> {
+  const { rgba, width, height } = await extractBoundedRgba(imageBlobUrl, maxDim);
+  const buf = rgba.buffer.slice(rgba.byteOffset, rgba.byteOffset + rgba.byteLength) as ArrayBuffer;
+  return runAiWorkerRequest<TRes>(
+    (id) => buildReq(id, buf, width, height),
+    { transfer: [buf], onProgress: (_pct, note) => onProgress?.(note) },
+  );
+}
+
+function toRawMaskOutput(
+  workerOut: { buffer: ArrayBuffer; width: number; height: number },
+  channels: number,
+): RawMaskOutput {
+  return {
+    data: new Uint8Array(workerOut.buffer),
+    width: workerOut.width,
+    height: workerOut.height,
+    channels,
+  };
+}
+
+async function runVisionMaskWorker(
+  modelKey: "rmbg" | "depth" | "upscale",
+  op: "vision-rmbg" | "vision-depth" | "vision-upscale",
+  maxDim: number,
+  channels: number,
+  imageBlobUrl: string,
+  onProgress: ((note: string) => void) | undefined,
+  runTestPipeline: (backend: AiBackend, runner: VisionPipelineRunner) => Promise<RawMaskOutput>,
+): Promise<{ result: RawMaskOutput; meta: VisionExecutionMeta }> {
+  return runVisionTask(modelKey, onProgress, async (backend, runner) => {
+    if (_visionLoaderOverrideForTesting) {
+      return runTestPipeline(backend, runner);
+    }
+    const workerOut = await postVisionWorkerBuffer<{ buffer: ArrayBuffer; width: number; height: number }>(
+      imageBlobUrl,
+      maxDim,
+      (id, rgba, width, height) => ({ id, op, rgba, width, height }),
+      onProgress,
+    );
+    return toRawMaskOutput(workerOut, channels);
+  });
+}
+
 export async function runBackgroundRemoval(
   imageBlobUrl: string,
   onProgress?: (note: string) => void,
 ): Promise<{ mask: RawMaskOutput; meta: VisionExecutionMeta }> {
-  const { result, meta } = await runVisionTask("rmbg", onProgress, async (backend, runner) => {
-    if (_visionLoaderOverrideForTesting) {
+  const { result, meta } = await runVisionMaskWorker(
+    "rmbg",
+    "vision-rmbg",
+    1024,
+    1,
+    imageBlobUrl,
+    onProgress,
+    async (backend, runner) => {
       const fn = await runner("background-removal", AI_VISION_MODELS.rmbg.modelId, { device: backend });
       const out = await fn(imageBlobUrl);
-      const first = Array.isArray(out) ? out[0] : out;
-      const raw = normalizeImageOutput(first);
+      const raw = normalizeImageOutput(Array.isArray(out) ? out[0] : out);
       if (!raw) throw new Error("Background removal model returned no foreground image.");
       return raw;
-    }
-
-    const { rgba, width, height } = await extractBoundedRgba(imageBlobUrl, 1024);
-    const buf = rgba.buffer.slice(rgba.byteOffset, rgba.byteOffset + rgba.byteLength) as ArrayBuffer;
-    const workerOut = await runAiWorkerRequest<{ buffer: ArrayBuffer; width: number; height: number }>(
-      (id) => ({ id, op: "vision-rmbg", rgba: buf, width, height }),
-      { transfer: [buf], onProgress: (_pct, note) => onProgress?.(note) },
-    );
-    return {
-      data: new Uint8Array(workerOut.buffer),
-      width: workerOut.width,
-      height: workerOut.height,
-      channels: 1,
-    };
-  });
+    },
+  );
   return { mask: result, meta };
 }
 
@@ -509,28 +551,21 @@ export async function runDepthEstimation(
   imageBlobUrl: string,
   onProgress?: (note: string) => void,
 ): Promise<{ depth: RawMaskOutput; meta: VisionExecutionMeta }> {
-  const { result, meta } = await runVisionTask("depth", onProgress, async (backend, runner) => {
-    if (_visionLoaderOverrideForTesting) {
+  const { result, meta } = await runVisionMaskWorker(
+    "depth",
+    "vision-depth",
+    1024,
+    1,
+    imageBlobUrl,
+    onProgress,
+    async (backend, runner) => {
       const fn = await runner("depth-estimation", AI_VISION_MODELS.depth.modelId, { device: backend });
       const out = (await fn(imageBlobUrl)) as Record<string, unknown>;
       const raw = normalizeImageOutput(out?.depth ?? out);
       if (!raw) throw new Error("Depth estimation returned invalid depth tensor.");
       return raw;
-    }
-
-    const { rgba, width, height } = await extractBoundedRgba(imageBlobUrl, 1024);
-    const buf = rgba.buffer.slice(rgba.byteOffset, rgba.byteOffset + rgba.byteLength) as ArrayBuffer;
-    const workerOut = await runAiWorkerRequest<{ buffer: ArrayBuffer; width: number; height: number }>(
-      (id) => ({ id, op: "vision-depth", rgba: buf, width, height }),
-      { transfer: [buf], onProgress: (_pct, note) => onProgress?.(note) },
-    );
-    return {
-      data: new Uint8Array(workerOut.buffer),
-      width: workerOut.width,
-      height: workerOut.height,
-      channels: 1,
-    };
-  });
+    },
+  );
   return { depth: result, meta };
 }
 
@@ -538,29 +573,21 @@ export async function runSuperResolution2x(
   imageBlobUrl: string,
   onProgress?: (note: string) => void,
 ): Promise<{ upscaled: RawMaskOutput; meta: VisionExecutionMeta }> {
-  const { result, meta } = await runVisionTask("upscale", onProgress, async (backend, runner) => {
-    if (_visionLoaderOverrideForTesting) {
+  const { result, meta } = await runVisionMaskWorker(
+    "upscale",
+    "vision-upscale",
+    512,
+    3,
+    imageBlobUrl,
+    onProgress,
+    async (backend, runner) => {
       const fn = await runner("image-to-image", AI_VISION_MODELS.upscale.modelId, { device: backend });
       const out = await fn(imageBlobUrl);
-      const first = Array.isArray(out) ? out[0] : out;
-      const raw = normalizeImageOutput(first);
+      const raw = normalizeImageOutput(Array.isArray(out) ? out[0] : out);
       if (!raw) throw new Error("Super-resolution model returned no upscaled output.");
       return raw;
-    }
-
-    const { rgba, width, height } = await extractBoundedRgba(imageBlobUrl, 512);
-    const buf = rgba.buffer.slice(rgba.byteOffset, rgba.byteOffset + rgba.byteLength) as ArrayBuffer;
-    const workerOut = await runAiWorkerRequest<{ buffer: ArrayBuffer; width: number; height: number }>(
-      (id) => ({ id, op: "vision-upscale", rgba: buf, width, height }),
-      { transfer: [buf], onProgress: (_pct, note) => onProgress?.(note) },
-    );
-    return {
-      data: new Uint8Array(workerOut.buffer),
-      width: workerOut.width,
-      height: workerOut.height,
-      channels: 3,
-    };
-  });
+    },
+  );
   return { upscaled: result, meta };
 }
 
@@ -576,13 +603,13 @@ export async function runPrivacyObjectDetection(
       return Array.isArray(out) ? (out as PrivacyDetectionBox[]) : [];
     }
 
-    const { rgba, width, height } = await extractBoundedRgba(imageBlobUrl, 1024);
-    const buf = rgba.buffer.slice(rgba.byteOffset, rgba.byteOffset + rgba.byteLength) as ArrayBuffer;
-    const rawBoxes = await runAiWorkerRequest<
+    const rawBoxes = await postVisionWorkerBuffer<
       Array<{ label: string; score: number; box_: { xmin: number; ymin: number; xmax: number; ymax: number }; box?: { xmin: number; ymin: number; xmax: number; ymax: number } }>
     >(
-      (id) => ({ id, op: "vision-privacy", rgba: buf, width, height, threshold }),
-      { transfer: [buf], onProgress: (_pct, note) => onProgress?.(note) },
+      imageBlobUrl,
+      1024,
+      (id, rgba, width, height) => ({ id, op: "vision-privacy", rgba, width, height, threshold }),
+      onProgress,
     );
     return rawBoxes.map((b) => ({
       label: b.label,
@@ -602,19 +629,14 @@ export async function runPointSegmentationSam(
   const metaInfo = AI_VISION_MODELS.sam;
   return runScheduled({ kind: "ai", label: metaInfo.label }, async () => {
     onProgress?.("Running MobileSAM in Rust/WASM...");
-    const { rgba, width, height } = await extractBoundedRgba(imageBlobUrl, 1024);
-    const buf = rgba.buffer.slice(rgba.byteOffset, rgba.byteOffset + rgba.byteLength) as ArrayBuffer;
-    const workerOut = await runAiWorkerRequest<{ buffer: ArrayBuffer; width: number; height: number }>(
-      (id) => ({ id, op: "vision-sam", rgba: buf, width, height, pointX, pointY }),
-      { transfer: [buf], onProgress: (_pct, note) => onProgress?.(note) },
+    const workerOut = await postVisionWorkerBuffer<{ buffer: ArrayBuffer; width: number; height: number }>(
+      imageBlobUrl,
+      1024,
+      (id, rgba, width, height) => ({ id, op: "vision-sam", rgba, width, height, pointX, pointY }),
+      onProgress,
     );
     return {
-      mask: {
-        data: new Uint8Array(workerOut.buffer),
-        width: workerOut.width,
-        height: workerOut.height,
-        channels: 1,
-      },
+      mask: toRawMaskOutput(workerOut, 1),
       meta: { backend: "wasm", modelId: metaInfo.modelId, warnings: [] },
     };
   });
