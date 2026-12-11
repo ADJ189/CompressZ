@@ -1,6 +1,6 @@
 #![allow(clippy::missing_safety_doc)]
 
-use core::{ptr, slice};
+use core::slice;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
@@ -8,8 +8,10 @@ use candle_core::{DType, Device, Tensor as CandleTensor};
 use candle_nn::VarBuilder;
 use candle_transformers::models::vit::{Config as VitConfig, Model as VitModel};
 use compressz_ai_common::{
-    rgba_to_nchw_f32, validate_safetensors_bytes, MAX_SAFETENSORS_HEADER_BYTES,
+    finish_json_bytes, rgba_to_nchw_f32, softmax_probs, validate_safetensors_bytes,
+    MAX_SAFETENSORS_HEADER_BYTES,
 };
+use compressz_ffi::{nonempty_slice, pack_status, run_rgba_status};
 use rten::{Model as RtenModel, Value, ValueOrView};
 use rten_tensor::{AsView, Tensor as RtenTensor};
 use serde::{Deserialize, Serialize};
@@ -73,27 +75,6 @@ thread_local! {
     static CLASSIFIER_STATE: RefCell<Option<LoadedClassifier>> = const { RefCell::new(None) };
 }
 
-fn pack_status(status: u8, payload: &[u8], out_len_ptr: *mut u32) -> *mut u8 {
-    let total = payload.len().saturating_add(1);
-    let ptr = compressz_ffi::alloc_bytes(total);
-    if ptr.is_null() {
-        if !out_len_ptr.is_null() {
-            unsafe { *out_len_ptr = 0 };
-        }
-        return ptr::null_mut();
-    }
-    unsafe {
-        *ptr = status;
-        if !payload.is_empty() {
-            ptr::copy_nonoverlapping(payload.as_ptr(), ptr.add(1), payload.len());
-        }
-        if !out_len_ptr.is_null() {
-            *out_len_ptr = u32::try_from(total).unwrap_or(0);
-        }
-    }
-    ptr
-}
-
 fn parse_labels(cfg: &HfClassifyConfig) -> Vec<String> {
     if cfg.id2label.is_empty() {
         return Vec::new();
@@ -119,14 +100,7 @@ fn softmax_topk(logits: &[f32], labels: &[String], topk: usize) -> Vec<ClassifyP
     if logits.is_empty() || topk == 0 {
         return Vec::new();
     }
-    let max_val = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-    let mut exps: Vec<f32> = logits.iter().map(|&v| (v - max_val).exp()).collect();
-    let sum: f32 = exps.iter().sum();
-    if sum > 0.0 && sum.is_finite() {
-        for v in &mut exps {
-            *v /= sum;
-        }
-    }
+    let exps = softmax_probs(logits);
     let mut indexed: Vec<(usize, f32)> = exps.into_iter().enumerate().collect();
     indexed.sort_by(|a, b| b.1.total_cmp(&a.1));
     indexed
@@ -168,11 +142,14 @@ pub unsafe extern "C" fn cz_ai_classify_init_onnx(
     cfg_len: usize,
     out_len_ptr: *mut u32,
 ) -> *mut u8 {
-    if onnx_ptr.is_null() || onnx_len == 0 || cfg_ptr.is_null() || cfg_len == 0 {
-        return pack_status(1, b"Empty ONNX model or config buffer", out_len_ptr);
-    }
-    let onnx_bytes = unsafe { slice::from_raw_parts(onnx_ptr, onnx_len) }.to_vec();
-    let cfg_bytes = unsafe { slice::from_raw_parts(cfg_ptr, cfg_len) };
+    let onnx_bytes = match unsafe { nonempty_slice(onnx_ptr, onnx_len, "Empty ONNX model or config buffer") } {
+        Ok(s) => s.to_vec(),
+        Err(msg) => return unsafe { pack_status(1, msg.as_bytes(), out_len_ptr) },
+    };
+    let cfg_bytes = match unsafe { nonempty_slice(cfg_ptr, cfg_len, "Empty ONNX model or config buffer") } {
+        Ok(s) => s,
+        Err(msg) => return unsafe { pack_status(1, msg.as_bytes(), out_len_ptr) },
+    };
 
     let cfg: HfClassifyConfig = match serde_json::from_slice(cfg_bytes) {
         Ok(c) => c,
@@ -204,14 +181,17 @@ pub unsafe extern "C" fn cz_ai_classify_init_vit(
     cfg_len: usize,
     out_len_ptr: *mut u32,
 ) -> *mut u8 {
-    if st_ptr.is_null() || st_len == 0 || cfg_ptr.is_null() || cfg_len == 0 {
-        return pack_status(1, b"Empty safetensors or config buffer", out_len_ptr);
-    }
-    let st_slice = unsafe { slice::from_raw_parts(st_ptr, st_len) };
+    let st_slice = match unsafe { nonempty_slice(st_ptr, st_len, "Empty safetensors or config buffer") } {
+        Ok(s) => s,
+        Err(msg) => return unsafe { pack_status(1, msg.as_bytes(), out_len_ptr) },
+    };
     if let Err(e) = validate_safetensors_bytes(st_slice, MAX_SAFETENSORS_HEADER_BYTES) {
-        return pack_status(1, e.to_string().as_bytes(), out_len_ptr);
+        return unsafe { pack_status(1, e.to_string().as_bytes(), out_len_ptr) };
     }
-    let cfg_bytes = unsafe { slice::from_raw_parts(cfg_ptr, cfg_len) };
+    let cfg_bytes = match unsafe { nonempty_slice(cfg_ptr, cfg_len, "Empty safetensors or config buffer") } {
+        Ok(s) => s,
+        Err(msg) => return unsafe { pack_status(1, msg.as_bytes(), out_len_ptr) },
+    };
     let cfg: HfClassifyConfig = match serde_json::from_slice(cfg_bytes) {
         Ok(c) => c,
         Err(e) => return pack_status(1, format!("Invalid ViT config.json: {e}").as_bytes(), out_len_ptr),
@@ -260,72 +240,59 @@ pub unsafe extern "C" fn cz_ai_classify_run(
     topk: u32,
     out_len_ptr: *mut u32,
 ) -> *mut u8 {
-    let w = src_w as usize;
-    let h = src_h as usize;
-    let Some(byte_len) = w.checked_mul(h).and_then(|p| p.checked_mul(4)) else {
-        return pack_status(1, b"Image dimension overflow", out_len_ptr);
-    };
-    if rgba_ptr.is_null() || byte_len == 0 {
-        return pack_status(1, b"Empty image buffer", out_len_ptr);
-    }
-    let rgba = unsafe { slice::from_raw_parts(rgba_ptr, byte_len) };
-
-    let res: Result<Vec<ClassifyPrediction>, String> = CLASSIFIER_STATE.with(|cell| {
-        let borrow = cell.borrow();
-        let Some(loaded) = borrow.as_ref() else {
-            return Err("Classifier not initialized".to_string());
-        };
-        match loaded {
-            LoadedClassifier::Onnx { model, labels, input_size } => {
-                let nchw = rgba_to_nchw_f32(
-                    rgba,
-                    w,
-                    h,
-                    *input_size,
-                    *input_size,
-                    [0.485, 0.456, 0.406],
-                    [0.229, 0.224, 0.225],
-                )
-                .map_err(|e| e.to_string())?;
-                let tensor = RtenTensor::from_data(&[1, 3, *input_size, *input_size], nchw);
-                let val: Value = tensor.into();
-                let out = model
-                    .run_one(ValueOrView::Value(val), None)
-                    .map_err(|e| format!("RTen inference failed: {e}"))?;
-                let out_tensor: RtenTensor<f32> =
-                    out.try_into().map_err(|e| format!("Unexpected output tensor: {e:?}"))?;
-                let logits = out_tensor.to_vec();
-                Ok(softmax_topk(&logits, labels, topk.max(1) as usize))
-            }
-            LoadedClassifier::Vit { model, labels, input_size } => {
-                let nchw = rgba_to_nchw_f32(
-                    rgba,
-                    w,
-                    h,
-                    *input_size,
-                    *input_size,
-                    [0.5, 0.5, 0.5],
-                    [0.5, 0.5, 0.5],
-                )
-                .map_err(|e| e.to_string())?;
-                let xs = CandleTensor::from_vec(nchw, (1, 3, *input_size, *input_size), &Device::Cpu)
-                    .map_err(|e| format!("Tensor build failed: {e}"))?;
-                let out = model.forward(&xs).map_err(|e| format!("ViT forward failed: {e}"))?;
-                let logits = out
-                    .squeeze(0)
-                    .and_then(|t| t.to_vec1::<f32>())
-                    .map_err(|e| format!("Logits extract failed: {e}"))?;
-                Ok(softmax_topk(&logits, labels, topk.max(1) as usize))
-            }
-        }
-    });
-
-    match res {
-        Ok(preds) => match serde_json::to_vec(&preds) {
-            Ok(json) => pack_status(0, &json, out_len_ptr),
-            Err(e) => pack_status(1, format!("Serialize error: {e}").as_bytes(), out_len_ptr),
-        },
-        Err(msg) => pack_status(1, msg.as_bytes(), out_len_ptr),
+    unsafe {
+        run_rgba_status(rgba_ptr, src_w, src_h, out_len_ptr, |rgba, w, h| {
+            let res: Result<Vec<ClassifyPrediction>, String> = CLASSIFIER_STATE.with(|cell| {
+                let borrow = cell.borrow();
+                let Some(loaded) = borrow.as_ref() else {
+                    return Err("Classifier not initialized".to_string());
+                };
+                match loaded {
+                    LoadedClassifier::Onnx { model, labels, input_size } => {
+                        let nchw = rgba_to_nchw_f32(
+                            rgba,
+                            w,
+                            h,
+                            *input_size,
+                            *input_size,
+                            [0.485, 0.456, 0.406],
+                            [0.229, 0.224, 0.225],
+                        )
+                        .map_err(|e| e.to_string())?;
+                        let tensor = RtenTensor::from_data(&[1, 3, *input_size, *input_size], nchw);
+                        let val: Value = tensor.into();
+                        let out = model
+                            .run_one(ValueOrView::Value(val), None)
+                            .map_err(|e| format!("RTen inference failed: {e}"))?;
+                        let out_tensor: RtenTensor<f32> =
+                            out.try_into().map_err(|e| format!("Unexpected output tensor: {e:?}"))?;
+                        let logits = out_tensor.to_vec();
+                        Ok(softmax_topk(&logits, labels, topk.max(1) as usize))
+                    }
+                    LoadedClassifier::Vit { model, labels, input_size } => {
+                        let nchw = rgba_to_nchw_f32(
+                            rgba,
+                            w,
+                            h,
+                            *input_size,
+                            *input_size,
+                            [0.5, 0.5, 0.5],
+                            [0.5, 0.5, 0.5],
+                        )
+                        .map_err(|e| e.to_string())?;
+                        let xs = CandleTensor::from_vec(nchw, (1, 3, *input_size, *input_size), &Device::Cpu)
+                            .map_err(|e| format!("Tensor build failed: {e}"))?;
+                        let out = model.forward(&xs).map_err(|e| format!("ViT forward failed: {e}"))?;
+                        let logits = out
+                            .squeeze(0)
+                            .and_then(|t| t.to_vec1::<f32>())
+                            .map_err(|e| format!("Logits extract failed: {e}"))?;
+                        Ok(softmax_topk(&logits, labels, topk.max(1) as usize))
+                    }
+                }
+            });
+            finish_json_bytes(res)
+        })
     }
 }
 
