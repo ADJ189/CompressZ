@@ -10,6 +10,7 @@
  */
 import { sha256 } from "@noble/hashes/sha2.js";
 import { EngineError } from "../engineError";
+import { fetchViaPagesOrCdn } from "../cfCdn";
 import { buildPinnedHfUrl, isPinnedHfAssetUrl, type VerifiedModelFileSpec } from "./modelManifest";
 
 export async function computeSha256Hex(data: Uint8Array | ArrayBuffer): Promise<string> {
@@ -182,18 +183,23 @@ export async function fetchVerifiedModelFile(
     }
   }
 
-  const fetcher = opts.fetcher ?? fetch;
-  const res = await fetcher(url, {
+  const requestInit: RequestInit = {
     mode: "cors",
     credentials: "omit",
     cache: "no-store",
     redirect: "follow",
     signal: opts.signal,
-  });
+  };
+  const res = opts.fetcher
+    ? await opts.fetcher(url, requestInit)
+    : await fetchViaPagesOrCdn(url, { init: requestInit });
 
-  if (res.url && !isAllowedModelHost(res.url)) {
+  const isProxied = res.headers.get("x-cz-cdn-proxy") === "1";
+  const upstreamUrl = res.headers.get("x-cz-upstream-url");
+  const redirectTargetToVerify = isProxied ? upstreamUrl : res.url;
+  if (redirectTargetToVerify && !isAllowedModelHost(redirectTargetToVerify)) {
     throw new EngineError(
-      `Blocked unexpected AI model redirect origin: ${new URL(res.url).hostname}`,
+      `Blocked unexpected AI model redirect origin: ${new URL(redirectTargetToVerify).hostname}`,
       "ai",
     );
   }
