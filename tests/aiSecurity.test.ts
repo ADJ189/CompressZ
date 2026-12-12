@@ -166,6 +166,25 @@ Deno.test("verifiedModelFetch verifies SHA-256 on download and cache hit, reject
     const reCached = await mockCache.match(pinnedUrl);
     assert(reCached !== undefined, "Evicted cache entry must be replaced with verified bytes");
     assertEquals(Array.from(new Uint8Array(await reCached.arrayBuffer())), Array.from(payload));
+
+    // Failure path: when cached bytes are corrupted and the network retry fails,
+    // the invalid entry must remain evicted from mockCache.
+    await mockCache.put(pinnedUrl, new Response(tamperedSameLen, { status: 200 }));
+    globalThis.fetch = (async () => {
+      return new Response(null, { status: 500, statusText: "Server Error" });
+    }) as typeof fetch;
+    let failedRetry = false;
+    try {
+      await fetchVerifiedModelFile(specFile);
+    } catch {
+      failedRetry = true;
+    }
+    assert(failedRetry, "Tampered cache with failed network retry must reject");
+    assertEquals(
+      await mockCache.match(pinnedUrl),
+      undefined,
+      "Invalid cached entry must remain deleted when network retry fails",
+    );
   } finally {
     globalThis.fetch = origFetch;
     Object.defineProperty(globalThis, "caches", { value: origCaches, configurable: true });
@@ -198,5 +217,68 @@ Deno.test("self-hosted Rust AI WASM modules instantiate with verified SHA-256 an
     const fn = exportsObj[modSpec.abiFn];
     assert(typeof fn === "function", `Missing ABI export ${modSpec.abiFn} in ${modSpec.url}`);
     assertEquals((fn as () => number)(), 1);
+  }
+});
+
+Deno.test("verifiedModelFetch aborts stalled stream reads immediately and clearAiModelCache reports delete failures", async () => {
+  const payload = new TextEncoder().encode("stream-abort-payload");
+  const specFile = {
+    repo: "onnx-community/mobilenet_v2_1.0_224",
+    revision: "a".repeat(40),
+    path: "stalled-model.bin",
+    sha256: await computeSha256Hex(payload.buffer),
+    bytes: payload.byteLength,
+    maxBytes: payload.byteLength + 1024,
+  };
+
+  const origFetch = globalThis.fetch;
+  const origCaches = Object.getOwnPropertyDescriptor(globalThis, "caches");
+  const ac = new AbortController();
+
+  globalThis.fetch = (async () => {
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array([1, 2, 3]));
+      },
+    });
+    return new Response(body, {
+      status: 200,
+      headers: { "content-length": String(payload.byteLength) },
+    });
+  }) as typeof fetch;
+
+  Object.defineProperty(globalThis, "caches", {
+    value: {
+      open: async () => ({
+        match: async () => undefined,
+        put: async () => {},
+        delete: async () => false,
+        keys: async () => [],
+      }),
+      delete: async () => {
+        throw new Error("Quota/storage locked");
+      },
+    },
+    configurable: true,
+  });
+
+  try {
+    setTimeout(() => ac.abort(), 10);
+    let abortErrName = "";
+    try {
+      await fetchVerifiedModelFile(specFile, { signal: ac.signal });
+    } catch (err) {
+      abortErrName = (err as { name?: string }).name ?? "";
+    }
+    assertEquals(abortErrName, "AbortError");
+    const cleared = await clearAiModelCache();
+    assertEquals(cleared, false, "Storage delete failure must report false");
+  } finally {
+    globalThis.fetch = origFetch;
+    if (origCaches) {
+      Object.defineProperty(globalThis, "caches", origCaches);
+    } else {
+      delete (globalThis as Record<string, unknown>).caches;
+    }
   }
 });

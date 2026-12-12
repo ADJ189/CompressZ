@@ -925,3 +925,70 @@ Deno.test("fileEncryption: L-2 distinguishes corrupted FEC header recovery from 
   assertEquals(/corrupted FEC stripe descriptor/i.test(msg), false);
   assertEquals(/not a CompressZ CZ26 vault/i.test(msg), false);
 });
+
+Deno.test("fileEncryption: cleared FEC bit in slot 0 does not bypass triple-slot FEC recovery check", async () => {
+  const enc = await encryptVaultV2(new Blob(["slot0-cleared-fec"]), "pw-fec-slot0", {
+    fecRedundancyPct: 10,
+    argon2Params: { t: 1, mKiB: 1024, p: 1 },
+  });
+  const bytes = new Uint8Array(await enc.arrayBuffer());
+  // Clear FEC flag bit in slot 0 while breaking all 3 CRC32/RS blocks (slot 1 still has FEC bit)
+  bytes[7] &= ~0x01;
+  bytes[24] ^= 0xff;
+  bytes[25] ^= 0xff;
+  bytes[88 + 24] ^= 0xaa;
+  bytes[88 + 26] ^= 0xaa;
+  bytes[176 + 24] ^= 0x55;
+  bytes[176 + 27] ^= 0x55;
+
+  let msg = "";
+  try {
+    await decryptVault(new Blob([bytes]), "pw-fec-slot0");
+  } catch (err) {
+    msg = (err as Error).message;
+  }
+  assertEquals(
+    /triple-slot recovery failed/i.test(msg),
+    true,
+    `Expected FEC triple-slot recovery failure when slot 0 FEC bit cleared, got: ${msg}`,
+  );
+});
+
+Deno.test("fileEncryption: aborts triggered during final onProgress reject instead of returning success", async () => {
+  const acEnc = new AbortController();
+  let encErrName = "";
+  try {
+    await encryptVaultV2(new Blob(["abort-final-progress"]), "pw-abort", {
+      argon2Params: { t: 1, mKiB: 1024, p: 1 },
+      signal: acEnc.signal,
+      onProgress: (ratio) => {
+        if (ratio === 1) acEnc.abort();
+      },
+    });
+  } catch (err) {
+    encErrName = (err as { name?: string }).name ?? "";
+  }
+  assertEquals(encErrName, "AbortError");
+
+  const validEnc = await encryptVaultV2(new Blob(["abort-dec-progress"]), "pw-abort", {
+    argon2Params: { t: 1, mKiB: 1024, p: 1 },
+  });
+  const acDec = new AbortController();
+  let metadataPublished = false;
+  let decErrName = "";
+  try {
+    await decryptVault(validEnc, "pw-abort", {
+      signal: acDec.signal,
+      onProgress: (ratio) => {
+        if (ratio === 1) acDec.abort();
+      },
+      onMetadataResolved: () => {
+        metadataPublished = true;
+      },
+    });
+  } catch (err) {
+    decErrName = (err as { name?: string }).name ?? "";
+  }
+  assertEquals(decErrName, "AbortError");
+  assertEquals(metadataPublished, false);
+});
