@@ -9,40 +9,30 @@
   Cross-Origin-Resource-Policy: same-origin
   Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob: https://cdn.jsdelivr.net https://esm.sh; worker-src 'self' blob: https://cdn.jsdelivr.net; child-src 'self' blob:; connect-src 'self' blob: data: https://cdn.jsdelivr.net https://esm.sh https://tessdata.projectnaptha.com https://huggingface.co https://cdn-lfs.huggingface.co https://cdn-lfs-us-1.huggingface.co https://cdn-lfs-eu-1.huggingface.co https://*.cdn.hf.co https://cas-bridge.xethub.hf.co https://fonts.googleapis.com https://fonts.gstatic.com https://*.ingest.us.sentry.io https://*.sentry.io; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' blob: data:; media-src 'self' blob: data:; frame-src 'self' blob: data:; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'
 
+/
+  Cache-Control: public, max-age=0, must-revalidate
+
+/index.html
+  Cache-Control: public, max-age=0, must-revalidate
+
+/earlyTheme.js
+  Cache-Control: public, max-age=3600, stale-while-revalidate=86400
+
 /*.wasm
   Content-Type: application/wasm
+  Access-Control-Allow-Origin: *
   Cache-Control: public, max-age=31536000, immutable
 
-/wasm/compressz_office.wasm.gz
-  Content-Type: application/octet-stream
-  Cache-Control: public, no-cache
+/wasm/*.wasm
+  Content-Type: application/wasm
+  Access-Control-Allow-Origin: *
+  Cache-Control: public, max-age=31536000, immutable
 
-/wasm/compressz_ai_classify.wasm.gz
+/wasm/*.wasm.gz
   Content-Type: application/octet-stream
-  Cache-Control: public, no-cache
-
-/wasm/compressz_ai_classify_simd.wasm.gz
-  Content-Type: application/octet-stream
-  Cache-Control: public, no-cache
-
-/wasm/compressz_ai_ocr.wasm.gz
-  Content-Type: application/octet-stream
-  Cache-Control: public, no-cache
-
-/wasm/compressz_ai_ocr_simd.wasm.gz
-  Content-Type: application/octet-stream
-  Cache-Control: public, no-cache
-
-/wasm/compressz_ai_vision.wasm.gz
-  Content-Type: application/octet-stream
-  Cache-Control: public, no-cache
-
-/wasm/compressz_ai_vision_simd.wasm.gz
-  Content-Type: application/octet-stream
-  Cache-Control: public, no-cache
+  Access-Control-Allow-Origin: *
+  Cache-Control: public, max-age=31536000, immutable
 
 /assets/*
-  Cache-Control: public, max-age=31536000, immutable
-
-/fonts/*
+  Access-Control-Allow-Origin: *
   Cache-Control: public, max-age=31536000, immutable
