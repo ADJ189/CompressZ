@@ -42,6 +42,7 @@ export interface Par2CreateOptions {
   redundancyPct?: Par2RedundancyPct;
   blockSize?: number;
   onProgress?: (ratio: number, message: string) => void;
+  signal?: AbortSignal;
 }
 
 export interface Par2CreateResult {

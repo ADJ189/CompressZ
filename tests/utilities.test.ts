@@ -2,6 +2,7 @@ import { assert, assertEquals } from "./assert.ts";
 import { buildRenamedFilename, previewBatchRename } from "../src/lib/batchRename.ts";
 import { computeHashes, compareHash } from "../src/lib/hashTools.ts";
 import { bytesToDataUri, decodeBase64Payload } from "../src/lib/base64Tools.ts";
+import { EngineError } from "../src/lib/engineError.ts";
 
 Deno.test("utilities/batchRename: expands tokens, sanitizes traversal, and deduplicates", () => {
   const name1 = buildRenamedFilename("{name}_{w}x{h}_{n:03}.{ext}", {
@@ -65,4 +66,18 @@ Deno.test("utilities/base64: round-trips Data URI, raw Base64, URL-safe Base64, 
   const dec2 = decodeBase64Payload(`  ${rawB64}\n`);
   assertEquals(dec2.mime, "image/png");
   assertEquals(Array.from(dec2.bytes), Array.from(pngHeader));
+});
+
+Deno.test("utilities/base64: rejects malformed Base64 with typed EngineError (L-7)", () => {
+  for (const bad of ["", "not@valid!base64", "abcde", "ab=cd"]) {
+    let caught: unknown = null;
+    try {
+      decodeBase64Payload(bad);
+    } catch (err) {
+      caught = err;
+    }
+    assert(caught instanceof EngineError, `Expected EngineError for "${bad}", got ${String(caught)}`);
+    assertEquals((caught as EngineError).engine, "input");
+    assert(!/DOMException|Failed to execute 'atob'/i.test((caught as Error).message));
+  }
 });

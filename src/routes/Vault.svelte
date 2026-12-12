@@ -11,6 +11,7 @@
     isCz25StreamHeader,
     isCz26OrRecoverableHeader,
     MAX_AUTO_LEGACY_COLLISION_BYTES,
+    KdfBudgetExceededError,
     type VaultCipher,
     type VaultFecRedundancy,
     type VaultDecryptMetadata,
@@ -56,6 +57,7 @@
   );
 
   let isBusy = $state(false);
+  let isCommitting = $state(false);
   let isInspecting = $state(false);
   let isSaving = $state(false);
   let progress = $state(0);
@@ -63,6 +65,8 @@
   let errorMsg = $state<string | null>(null);
   let repairNotice = $state<string | null>(null);
   let canRetryLegacy = $state(false);
+  let highKdfErrorFile = $state<File | null>(null);
+  let activeAbort: AbortController | null = null;
   let resultInfo = $state<{
     filename: string;
     bytes: number;
@@ -97,6 +101,8 @@
   onDestroy(() => {
     inspectSeq++;
     activeRunId++;
+    activeAbort?.abort();
+    activeAbort = null;
     clearResultInfo(true);
   });
 
@@ -108,6 +114,7 @@
     errorMsg = null;
     repairNotice = null;
     canRetryLegacy = false;
+    highKdfErrorFile = null;
     clearResultInfo();
     if (focusTab) {
       (next === "encrypt" ? encryptTabEl : decryptTabEl)?.focus();
@@ -137,6 +144,7 @@
     errorMsg = null;
     repairNotice = null;
     canRetryLegacy = false;
+    highKdfErrorFile = null;
     clearResultInfo();
     try {
       const head = new Uint8Array(await file.slice(0, Math.min(264, file.size)).arrayBuffer());
@@ -191,6 +199,7 @@
         errorMsg = null;
         repairNotice = null;
         canRetryLegacy = false;
+        highKdfErrorFile = null;
         clearResultInfo();
       } else {
         void inspectAndSelect(staged.file);
@@ -236,7 +245,7 @@
     return `vault-${Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")}.cz26`;
   }
 
-  async function handleRun(forceLegacyRetry = false) {
+  async function handleRun(forceLegacyRetry = false, allowHighKdfCost = false) {
     // Capture a complete input snapshot before any await so later UI edits cannot mutate this job.
     const snapshotFile = targetFile;
     if (!snapshotFile || isBusy || isInspecting) return;
@@ -259,7 +268,11 @@
     }
 
     const opId = ++activeRunId;
+    const controller = new AbortController();
+    activeAbort?.abort();
+    activeAbort = controller;
     isBusy = true;
+    isCommitting = false;
     progress = 0.05;
     statusMessage =
       snapshotMode === "encrypt"
@@ -268,9 +281,15 @@
     errorMsg = null;
     repairNotice = null;
     canRetryLegacy = false;
+    highKdfErrorFile = null;
     clearResultInfo();
 
-    const isCurrentOp = () => opId === activeRunId;
+    const isCurrentOp = () => opId === activeRunId && !controller.signal.aborted;
+    const throwIfAborted = () => {
+      if (controller.signal.aborted) {
+        throw new DOMException("Vault operation aborted", "AbortError");
+      }
+    };
     let releaseWake: () => Promise<void> = async () => {};
     let wasAmbiguousLargeDecrypt = false;
     try {
@@ -302,16 +321,33 @@
                   originalName: snapshotFile.name,
                   originalMime: snapshotFile.type,
                   anonymizeFilename: snapshotAnon,
+                  signal: controller.signal,
                   onProgress: (r, msg) => {
-                    if (!isCurrentOp()) return;
+                    if (!isCurrentOp()) {
+            if (opId === activeRunId && controller.signal.aborted) {
+              errorMsg = "Vault operation cancelled.";
+            }
+            return;
+          }
                     progress = r;
                     if (msg) statusMessage = msg;
                   },
                   sink: writeChunk,
                 });
+                throwIfAborted();
+                if (opId === activeRunId) {
+                  isCommitting = true;
+                  statusMessage = "Finalizing file save...";
+                }
               }),
+            { signal: controller.signal },
           );
-          if (!isCurrentOp()) return;
+          if (!isCurrentOp()) {
+            if (opId === activeRunId && controller.signal.aborted) {
+              errorMsg = "Vault operation cancelled.";
+            }
+            return;
+          }
           resultInfo = {
             filename: outName,
             bytes: bytesWritten,
@@ -337,17 +373,27 @@
                   originalName: snapshotFile.name,
                   originalMime: snapshotFile.type,
                   anonymizeFilename: snapshotAnon,
+                  signal: controller.signal,
                   onProgress: (r, msg) => {
-                    if (!isCurrentOp()) return;
+                    if (!isCurrentOp()) {
+            if (opId === activeRunId && controller.signal.aborted) {
+              errorMsg = "Vault operation cancelled.";
+            }
+            return;
+          }
                     progress = r;
                     if (msg) statusMessage = msg;
                   },
                   sink: writeChunk,
                 });
               }, "application/octet-stream"),
+            { signal: controller.signal },
           );
           if (!isCurrentOp()) {
             await staged.cleanup().catch(() => {});
+            if (opId === activeRunId && controller.signal.aborted) {
+              errorMsg = "Vault operation cancelled.";
+            }
             return;
           }
           resultInfo = {
@@ -376,14 +422,27 @@
                 originalName: snapshotFile.name,
                 originalMime: snapshotFile.type,
                 anonymizeFilename: snapshotAnon,
+                signal: controller.signal,
                 onProgress: (r, msg) => {
-                  if (!isCurrentOp()) return;
+                  if (!isCurrentOp()) {
+            if (opId === activeRunId && controller.signal.aborted) {
+              errorMsg = "Vault operation cancelled.";
+            }
+            return;
+          }
                   progress = r;
                   if (msg) statusMessage = msg;
                 },
               }),
+            { signal: controller.signal },
           );
-          if (!isCurrentOp()) return;
+          throwIfAborted();
+          if (!isCurrentOp()) {
+            if (opId === activeRunId && controller.signal.aborted) {
+              errorMsg = "Vault operation cancelled.";
+            }
+            return;
+          }
 
           let par2Blob: Blob | undefined;
           let par2Filename: string | undefined;
@@ -392,14 +451,20 @@
             try {
               statusMessage = "Generating .par2 recovery parity...";
               const encBytes = new Uint8Array(await outBlob.arrayBuffer());
+              throwIfAborted();
               const par2Res = await createPar2Async([{ name: outName, data: encBytes }], {
                 redundancyPct: (snapshotFec > 0 ? snapshotFec : 10) as Par2RedundancyPct,
+                signal: controller.signal,
               });
+              throwIfAborted();
               par2Blob = new Blob([par2Res.combinedPar2 as unknown as BlobPart], {
                 type: "application/octet-stream",
               });
               par2Filename = `${outName}.par2`;
             } catch (par2Err) {
+              if ((par2Err as { name?: string })?.name === "AbortError" || controller.signal.aborted) {
+                throw new DOMException("Vault operation aborted", "AbortError");
+              }
               par2Blob = undefined;
               par2Filename = undefined;
               const msg = par2Err instanceof Error ? par2Err.message : String(par2Err);
@@ -408,7 +473,13 @@
           } else if (snapshotPar2) {
             par2Warning = `Encrypted ${outName} — .par2 sidecar skipped (output exceeds 64 MiB limit)`;
           }
-          if (!isCurrentOp()) return;
+          throwIfAborted();
+          if (!isCurrentOp()) {
+            if (opId === activeRunId && controller.signal.aborted) {
+              errorMsg = "Vault operation cancelled.";
+            }
+            return;
+          }
 
           resultInfo = {
             filename: outName,
@@ -429,7 +500,8 @@
         const headBytes = new Uint8Array(
           await snapshotFile.slice(0, Math.min(264, snapshotFile.size)).arrayBuffer(),
         );
-        const isCz26 = isCz26OrRecoverableHeader(headBytes);
+        throwIfAborted();
+        const isCz26 = isCz26OrRecoverableHeader(headBytes, snapshotFile.size);
         const isCz25Stream = !isCz26 && isCz25StreamHeader(headBytes, snapshotFile.size);
         wasAmbiguousLargeDecrypt =
           !forceLegacyRetry &&
@@ -444,11 +516,18 @@
               await stageProducerToTempBlob(async (writeChunk) => {
                 await decryptVault(snapshotFile, snapshotPassphrase, {
                   forceLegacy: forceLegacyRetry,
+                  allowHighKdfCost,
+                  signal: controller.signal,
                   onMetadataResolved: (m) => {
                     metaBox.value = m;
                   },
                   onProgress: (r, msg) => {
-                    if (!isCurrentOp()) return;
+                    if (!isCurrentOp()) {
+            if (opId === activeRunId && controller.signal.aborted) {
+              errorMsg = "Vault operation cancelled.";
+            }
+            return;
+          }
                     progress = r;
                     if (msg) statusMessage = msg;
                     else statusMessage = `Decrypting & authenticating (${Math.round(r * 100)}%)...`;
@@ -456,9 +535,13 @@
                   sink: writeChunk,
                 });
               }, "application/octet-stream"),
+            { signal: controller.signal },
           );
           if (!isCurrentOp()) {
             await staged.cleanup().catch(() => {});
+            if (opId === activeRunId && controller.signal.aborted) {
+              errorMsg = "Vault operation cancelled.";
+            }
             return;
           }
           const meta = metaBox.value;
@@ -495,17 +578,30 @@
             async () =>
               await decryptVault(snapshotFile, snapshotPassphrase, {
                 forceLegacy: forceLegacyRetry,
+                allowHighKdfCost,
+                signal: controller.signal,
                 onMetadataResolved: (m) => {
                   metaBox.value = m;
                 },
                 onProgress: (r, msg) => {
-                  if (!isCurrentOp()) return;
+                  if (!isCurrentOp()) {
+            if (opId === activeRunId && controller.signal.aborted) {
+              errorMsg = "Vault operation cancelled.";
+            }
+            return;
+          }
                   progress = r;
                   if (msg) statusMessage = msg;
                 },
               }),
+            { signal: controller.signal },
           );
-          if (!isCurrentOp()) return;
+          if (!isCurrentOp()) {
+            if (opId === activeRunId && controller.signal.aborted) {
+              errorMsg = "Vault operation cancelled.";
+            }
+            return;
+          }
           const meta = metaBox.value;
           const outName = decryptedName(snapshotFile.name, meta?.restoredName);
           const repaired = meta?.fecRepairedBytes ?? 0;
@@ -535,14 +631,20 @@
       }
     } catch (err) {
       if ((err as { name?: string })?.name === "AbortError") {
+        if (opId === activeRunId) {
+          errorMsg = "Vault operation cancelled.";
+        }
         return;
       }
-      if (!isCurrentOp()) return;
+      if (opId !== activeRunId) return;
       canRetryLegacy = wasAmbiguousLargeDecrypt;
+      highKdfErrorFile = err instanceof KdfBudgetExceededError ? snapshotFile : null;
       const failure = entryError(err, "Vault operation failed");
       errorMsg = failure.error;
       toast(failure.error, "error", undefined, { log: failure.errorLog });
     } finally {
+      if (activeAbort === controller) activeAbort = null;
+      isCommitting = false;
       isBusy = false;
       await releaseWake();
       if (isVaultRoute(currentRoute.get())) applyStaged();
@@ -772,11 +874,33 @@
 
   {#if isBusy}
     <ProgressStatus {progress} {statusMessage} />
+    {#if !isCommitting}
+      <div style="margin-top: 0.5rem;">
+        <button
+          type="button"
+          class="cz-btn cz-btn-ghost cz-btn-sm"
+          onclick={() => activeAbort?.abort()}
+        >
+          Cancel Operation
+        </button>
+      </div>
+    {/if}
   {/if}
 
   {#if errorMsg}
     <div class="cz-error-box" role="alert">
       <strong>Vault error:</strong> {errorMsg}
+      {#if highKdfErrorFile !== null && highKdfErrorFile === targetFile && !isBusy && mode === "decrypt"}
+        <div style="margin-top: 0.65rem;">
+          <button
+            type="button"
+            class="cz-btn cz-btn-secondary cz-btn-sm"
+            onclick={() => void handleRun(false, true)}
+          >
+            Confirm &amp; Decrypt (High Memory/CPU)
+          </button>
+        </div>
+      {/if}
       {#if canRetryLegacy && !isBusy && targetFile && mode === "decrypt"}
         <div style="margin-top: 0.65rem;">
           <button

@@ -20,6 +20,9 @@ export type EngineName =
   | "tesseract"
   | "paddle"
   | "sevenzip"
+  | "vault"
+  | "ai"
+  | "input"
   | "other";
 
 export interface EngineErrorDetail {
@@ -53,6 +56,9 @@ export const ENGINE_LABELS: Record<EngineName, string> = {
   tesseract: "Tesseract",
   paddle: "PaddleOCR",
   sevenzip: "7-Zip",
+  vault: "Vault",
+  ai: "AI Engine",
+  input: "Input",
   other: "The engine",
 };
 

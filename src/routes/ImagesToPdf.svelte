@@ -235,10 +235,8 @@
       const newlyAdded = currentFiles.filter((f) => !rawFiles.includes(f));
       updateStore({ files: [...remainingSorted, ...newlyAdded] });
       toast(
-        aiWarn
-          ? "Organized images using CPU/WASM fallback (WebGPU unavailable)"
-          : "Organized images by predicted content class",
-        aiWarn ? "warn" : "success",
+        aiWarn ? aiWarn.message : "Organized images by predicted content class",
+        aiWarn ? (aiWarn.severity === "info" ? "info" : "warn") : "success",
       );
     } catch (err) {
       console.warn("[imagesToPdf:aiSmartSort] fallback:", err);

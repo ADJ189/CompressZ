@@ -1,6 +1,19 @@
-import { getConfiguredTransformersModule, probeWebGpu, type AiBackend } from "./aiEngine.ts";
-import { toErrorMessage } from "./engineError.ts";
+/**
+ * aiVision.ts — Local Vision Lab models & zero-model image restoration utilities.
+ *
+ * Neural inference runs in the isolated Rust/WASM worker (`compressz_ai_vision.wasm`)
+ * using Hugging Face Candle (Depth-Anything-V2, MobileSAM Safetensors) and RTen ONNX
+ * (RMBG-1.4, Swin2SR 2x, DETR-ResNet-50) with commit-pinned SHA-256 weight verification.
+ */
+
+import { unloadModels, type AiBackend } from "./aiEngine.ts";
+import { AI_MODEL_MANIFEST } from "./ai/modelManifest.ts";
+import type { AiWorkerRequest } from "./ai/aiWorker.ts";
+import { extractBoundedRgba, runAiWorkerRequest } from "./ai/aiWorkerClient.ts";
+import { clearAiModelCache, inspectAiModelCache } from "./ai/verifiedModelFetch.ts";
+import { EngineError, toErrorMessage } from "./engineError.ts";
 import { runScheduled } from "./resourceManager.ts";
+import { getSettings, resolveExecutionProfile } from "./settings.ts";
 import {
   depthBokehWasm,
   detectDocQuadWasm,
@@ -24,46 +37,46 @@ export interface AiVisionModelMeta {
 export const AI_VISION_MODELS: Readonly<Record<AiVisionModelKey, AiVisionModelMeta>> = {
   rmbg: {
     key: "rmbg",
-    modelId: "briaai/RMBG-1.4",
+    modelId: AI_MODEL_MANIFEST["vision-rmbg"].id,
     label: "Background Removal",
     task: "background-removal",
-    downloadMb: 44,
-    license: "Apache-2.0 / BRIA Non-Commercial notice -> use onnxruntime q8",
+    downloadMb: AI_MODEL_MANIFEST["vision-rmbg"].estimatedMb,
+    license: "Apache-2.0 / BRIA Non-Commercial notice -> RTen Rust q8 ONNX",
     description: "Salient foreground alpha matting for portraits, products, and stickers.",
   },
   depth: {
     key: "depth",
-    modelId: "onnx-community/depth-anything-v2-small",
+    modelId: AI_MODEL_MANIFEST["vision-depth"].id,
     label: "Depth Estimation",
     task: "depth-estimation",
-    downloadMb: 25,
+    downloadMb: AI_MODEL_MANIFEST["vision-depth"].estimatedMb,
     license: "Apache-2.0",
-    description: "Monocular depth map estimation for portrait bokeh and 3D lighting masks.",
+    description: "Monocular depth map estimation via Candle Safetensors for portrait bokeh.",
   },
   upscale: {
     key: "upscale",
-    modelId: "Xenova/swin2SR-classical-sr-x2-64",
+    modelId: AI_MODEL_MANIFEST["vision-upscale"].id,
     label: "2x Super-Resolution",
     task: "image-to-image",
-    downloadMb: 12,
+    downloadMb: AI_MODEL_MANIFEST["vision-upscale"].estimatedMb,
     license: "Apache-2.0",
     description: "Tiled 2x detail enhancement for avatars, illustrations, and crops.",
   },
   sam: {
     key: "sam",
-    modelId: "Xenova/slimsam-77-uniform",
+    modelId: AI_MODEL_MANIFEST["vision-sam"].id,
     label: "MobileSAM Cutout",
     task: "mask-generation",
-    downloadMb: 40,
+    downloadMb: AI_MODEL_MANIFEST["vision-sam"].estimatedMb,
     license: "Apache-2.0",
-    description: "Interactive click-point object segmentation mask.",
+    description: "Interactive click-point object segmentation via Candle Safetensors.",
   },
   privacy: {
     key: "privacy",
-    modelId: "Xenova/detr-resnet-50",
+    modelId: AI_MODEL_MANIFEST["vision-privacy"].id,
     label: "Privacy Object/Person Detector",
     task: "object-detection",
-    downloadMb: 42,
+    downloadMb: AI_MODEL_MANIFEST["vision-privacy"].estimatedMb,
     license: "Apache-2.0",
     description: "Detects people & sensitive objects on-device for instant blur/mosaic redaction.",
   },
@@ -74,11 +87,7 @@ export interface DocumentQuadResult {
   confidence: number;
 }
 
-/**
- * Zero-model, instant document boundary corner detector on RGBA buffers.
- * Computes spatial Sobel gradient energy and locates extreme diagonal-weighted
- * document corners inside an eroded search band.
- */
+/** Zero-model, instant document boundary corner detector on RGBA buffers. */
 export function detectDocumentQuad(
   src: Uint8ClampedArray,
   width: number,
@@ -97,7 +106,6 @@ export function detectDocumentQuad(
     return { corners: fallback, confidence: 0 };
   }
 
-  // Downsample to <= 96px working grid for fast Sobel gradient scoring
   const maxDim = 96;
   const scale = Math.min(1, maxDim / Math.max(width, height));
   const sw = Math.max(12, Math.round(width * scale));
@@ -171,7 +179,6 @@ export function detectDocumentQuad(
     scalePt(bl),
   ];
 
-  // Validate quad spans at least 20% of image dimensions
   const wSpan = Math.min(corners[1].x - corners[0].x, corners[2].x - corners[3].x);
   const hSpan = Math.min(corners[3].y - corners[0].y, corners[2].y - corners[1].y);
   if (wSpan < width * 0.2 || hSpan < height * 0.2) {
@@ -192,10 +199,7 @@ export async function detectDocumentQuadAsync(
   return detectDocumentQuad(src, width, height);
 }
 
-/**
- * Inward concentric Poisson/Harmonic diffusion spot-heal inpainting (0 MB model).
- * Any pixel with `mask[pixelIdx] > 0` is reconstructed iteratively from surrounding valid boundary pixels.
- */
+/** Inward concentric Poisson/Harmonic diffusion spot-heal inpainting (0 MB model). */
 export function inpaintMaskRgba(
   src: Uint8ClampedArray,
   mask: Uint8Array,
@@ -207,7 +211,6 @@ export function inpaintMaskRgba(
   const total = width * height;
   if (mask.length < total) return out;
 
-  // Onion-peel inward fill first so large holes converge immediately before smoothing
   const filled = new Uint8Array(total);
   const targets: number[] = [];
   for (let p = 0; p < total; p++) {
@@ -225,7 +228,6 @@ export function inpaintMaskRgba(
     bufB[p] = out[p * 4 + 2];
   }
 
-  // Peel boundary layers inward
   let remaining = targets;
   let guard = Math.max(width, height) + 8;
   while (remaining.length > 0 && guard-- > 0) {
@@ -267,7 +269,6 @@ export function inpaintMaskRgba(
     remaining = nextRemaining;
   }
 
-  // Jacobi harmonic smoothing inside mask
   const passes = Math.max(1, Math.min(40, Math.round(iterations)));
   for (let it = 0; it < passes; it++) {
     for (const p of targets) {
@@ -317,10 +318,7 @@ export async function inpaintMaskRgbaAsync(
   return wasmOut ?? inpaintMaskRgba(src, mask, width, height, iterations);
 }
 
-/**
- * Composites synthetic portrait Depth-of-Field lens blur given a 0..255 depth map
- * (brighter = closer) and `focalDepth` (0..255).
- */
+/** Composites synthetic portrait Depth-of-Field lens blur given a 0..255 depth map. */
 export function applyDepthBokehRgba(
   src: Uint8ClampedArray,
   depthGray: Uint8Array,
@@ -417,37 +415,40 @@ async function runVisionTask<T>(
   const warnings: EngineWarning[] = [];
 
   return runScheduled({ kind: "ai", label: metaInfo.label }, async () => {
-    const canGpu = await probeWebGpu();
-    let runner: VisionPipelineRunner;
-
-    if (_visionLoaderOverrideForTesting) {
-      runner = _visionLoaderOverrideForTesting;
-    } else {
-      const mod = await getConfiguredTransformersModule();
-      runner = mod.pipeline as unknown as VisionPipelineRunner;
+    let preference: "auto" | "webgpu" | "wasm" = "auto";
+    try {
+      const s = getSettings();
+      preference = resolveExecutionProfile(s).aiBackendPreference;
+    } catch {
+      /* test/SSR */
     }
 
-    if (canGpu) {
+    if (_visionLoaderOverrideForTesting) {
       try {
-        onProgress?.(`Running ${metaInfo.label} on WebGPU...`);
-        const result = await executor("webgpu", runner);
+        onProgress?.(`Running ${metaInfo.label} on test WASM seam...`);
+        const result = await executor("wasm", _visionLoaderOverrideForTesting);
         return {
           result,
-          meta: { backend: "webgpu", modelId: metaInfo.modelId, warnings },
+          meta: { backend: "wasm", modelId: metaInfo.modelId, warnings },
         };
       } catch (err) {
-        warnings.push({
-          code: "ai-webgpu-wasm-fallback",
-          engine: "ai",
-          message: `WebGPU fallback to WASM for ${metaInfo.label}`,
-          detail: toErrorMessage(err, "WebGPU unavailable"),
-          severity: "warn",
-        });
+        throw new Error(toErrorMessage(err, `Failed ${metaInfo.label}`), { cause: err });
       }
     }
 
-    onProgress?.(`Running ${metaInfo.label} on ONNX WASM (q8)...`);
-    const result = await executor("wasm", runner);
+    if (preference === "webgpu") {
+      warnings.push({
+        code: "ai-webgpu-wasm-fallback",
+        engine: "ai",
+        severity: "info",
+        message: `${metaInfo.label} neural inference executed in isolated Rust/WASM.`,
+      });
+    }
+
+    onProgress?.(`Running ${metaInfo.label} on Rust/WASM...`);
+    const result = await executor("wasm", async () => {
+      throw new Error("Unexpected direct runner call");
+    });
     return {
       result,
       meta: { backend: "wasm", modelId: metaInfo.modelId, warnings },
@@ -475,21 +476,99 @@ function normalizeImageOutput(val: unknown): RawMaskOutput | null {
   return null;
 }
 
+async function postVisionWorkerBuffer<TRes>(
+  imageBlobUrl: string,
+  maxDim: number,
+  buildReq: (id: string, rgba: ArrayBuffer, width: number, height: number) => AiWorkerRequest,
+  onProgress?: (note: string) => void,
+): Promise<{ result: TRes; width: number; height: number; srcWidth: number; srcHeight: number }> {
+  const { rgba, width, height, srcWidth, srcHeight } = await extractBoundedRgba(imageBlobUrl, maxDim);
+  const buf = rgba.buffer.slice(rgba.byteOffset, rgba.byteOffset + rgba.byteLength) as ArrayBuffer;
+  const result = await runAiWorkerRequest<TRes>(
+    (id) => buildReq(id, buf, width, height),
+    { transfer: [buf], onProgress: (_pct, note) => onProgress?.(note) },
+  );
+  return { result, width, height, srcWidth, srcHeight };
+}
+
+function toRawMaskOutput(
+  workerOut: { buffer: ArrayBuffer; width: number; height: number },
+  channels: number,
+): RawMaskOutput {
+  return {
+    data: new Uint8Array(workerOut.buffer),
+    width: workerOut.width,
+    height: workerOut.height,
+    channels,
+  };
+}
+
+export function resampleMaskNearest(
+  mask: RawMaskOutput,
+  targetW: number,
+  targetH: number,
+): RawMaskOutput {
+  if (mask.width === targetW && mask.height === targetH) return mask;
+  const ch = mask.channels;
+  const out = new Uint8Array(targetW * targetH * ch);
+  for (let y = 0; y < targetH; y++) {
+    const sy = Math.min(mask.height - 1, Math.floor((y * mask.height) / targetH));
+    for (let x = 0; x < targetW; x++) {
+      const sx = Math.min(mask.width - 1, Math.floor((x * mask.width) / targetW));
+      const srcIdx = (sy * mask.width + sx) * ch;
+      const dstIdx = (y * targetW + x) * ch;
+      for (let c = 0; c < ch; c++) {
+        out[dstIdx + c] = mask.data[srcIdx + c] ?? 0;
+      }
+    }
+  }
+  return { data: out, width: targetW, height: targetH, channels: ch };
+}
+
+async function runVisionMaskWorker(
+  modelKey: "rmbg" | "depth" | "upscale",
+  op: "vision-rmbg" | "vision-depth" | "vision-upscale",
+  maxDim: number,
+  channels: number,
+  imageBlobUrl: string,
+  onProgress: ((note: string) => void) | undefined,
+  runTestPipeline: (backend: AiBackend, runner: VisionPipelineRunner) => Promise<RawMaskOutput>,
+  validateSource?: (srcWidth: number, srcHeight: number) => void,
+): Promise<{ result: RawMaskOutput; meta: VisionExecutionMeta }> {
+  return runVisionTask(modelKey, onProgress, async (backend, runner) => {
+    if (_visionLoaderOverrideForTesting) {
+      return runTestPipeline(backend, runner);
+    }
+    const { rgba, width, height, srcWidth, srcHeight } = await extractBoundedRgba(imageBlobUrl, maxDim);
+    validateSource?.(srcWidth, srcHeight);
+    const buf = rgba.buffer.slice(rgba.byteOffset, rgba.byteOffset + rgba.byteLength) as ArrayBuffer;
+    const workerOut = await runAiWorkerRequest<{ buffer: ArrayBuffer; width: number; height: number }>(
+      (id) => ({ id, op, rgba: buf, width, height }),
+      { transfer: [buf], onProgress: (_pct, note) => onProgress?.(note) },
+    );
+    return toRawMaskOutput(workerOut, channels);
+  });
+}
+
 export async function runBackgroundRemoval(
   imageBlobUrl: string,
   onProgress?: (note: string) => void,
 ): Promise<{ mask: RawMaskOutput; meta: VisionExecutionMeta }> {
-  const { result, meta } = await runVisionTask("rmbg", onProgress, async (backend, runner) => {
-    const fn = await runner("background-removal", AI_VISION_MODELS.rmbg.modelId, {
-      device: backend,
-      dtype: backend === "webgpu" ? "fp16" : "q8",
-    });
-    const out = await fn(imageBlobUrl);
-    const first = Array.isArray(out) ? out[0] : out;
-    const raw = normalizeImageOutput(first);
-    if (!raw) throw new Error("Background removal model returned no foreground image.");
-    return raw;
-  });
+  const { result, meta } = await runVisionMaskWorker(
+    "rmbg",
+    "vision-rmbg",
+    1024,
+    1,
+    imageBlobUrl,
+    onProgress,
+    async (backend, runner) => {
+      const fn = await runner("background-removal", AI_VISION_MODELS.rmbg.modelId, { device: backend });
+      const out = await fn(imageBlobUrl);
+      const raw = normalizeImageOutput(Array.isArray(out) ? out[0] : out);
+      if (!raw) throw new Error("Background removal model returned no foreground image.");
+      return raw;
+    },
+  );
   return { mask: result, meta };
 }
 
@@ -497,34 +576,53 @@ export async function runDepthEstimation(
   imageBlobUrl: string,
   onProgress?: (note: string) => void,
 ): Promise<{ depth: RawMaskOutput; meta: VisionExecutionMeta }> {
-  const { result, meta } = await runVisionTask("depth", onProgress, async (backend, runner) => {
-    const fn = await runner("depth-estimation", AI_VISION_MODELS.depth.modelId, {
-      device: backend,
-      dtype: backend === "webgpu" ? "fp16" : "q8",
-    });
-    const out = (await fn(imageBlobUrl)) as Record<string, unknown>;
-    const raw = normalizeImageOutput(out?.depth ?? out);
-    if (!raw) throw new Error("Depth estimation returned invalid depth tensor.");
-    return raw;
-  });
+  const { result, meta } = await runVisionMaskWorker(
+    "depth",
+    "vision-depth",
+    1024,
+    1,
+    imageBlobUrl,
+    onProgress,
+    async (backend, runner) => {
+      const fn = await runner("depth-estimation", AI_VISION_MODELS.depth.modelId, { device: backend });
+      const out = (await fn(imageBlobUrl)) as Record<string, unknown>;
+      const raw = normalizeImageOutput(out?.depth ?? out);
+      if (!raw) throw new Error("Depth estimation returned invalid depth tensor.");
+      return raw;
+    },
+  );
   return { depth: result, meta };
 }
+
+export const MAX_UPSCALE_INPUT_EDGE = 512;
 
 export async function runSuperResolution2x(
   imageBlobUrl: string,
   onProgress?: (note: string) => void,
 ): Promise<{ upscaled: RawMaskOutput; meta: VisionExecutionMeta }> {
-  const { result, meta } = await runVisionTask("upscale", onProgress, async (backend, runner) => {
-    const fn = await runner("image-to-image", AI_VISION_MODELS.upscale.modelId, {
-      device: backend,
-      dtype: backend === "webgpu" ? "fp32" : "q8",
-    });
-    const out = await fn(imageBlobUrl);
-    const first = Array.isArray(out) ? out[0] : out;
-    const raw = normalizeImageOutput(first);
-    if (!raw) throw new Error("Super-resolution model returned no upscaled output.");
-    return raw;
-  });
+  const { result, meta } = await runVisionMaskWorker(
+    "upscale",
+    "vision-upscale",
+    MAX_UPSCALE_INPUT_EDGE,
+    3,
+    imageBlobUrl,
+    onProgress,
+    async (backend, runner) => {
+      const fn = await runner("image-to-image", AI_VISION_MODELS.upscale.modelId, { device: backend });
+      const out = await fn(imageBlobUrl);
+      const raw = normalizeImageOutput(Array.isArray(out) ? out[0] : out);
+      if (!raw) throw new Error("Super-resolution model returned no upscaled output.");
+      return raw;
+    },
+    (srcWidth, srcHeight) => {
+      if (srcWidth > MAX_UPSCALE_INPUT_EDGE || srcHeight > MAX_UPSCALE_INPUT_EDGE) {
+        throw new EngineError(
+          `2x Super-Resolution supports source images up to ${MAX_UPSCALE_INPUT_EDGE}×${MAX_UPSCALE_INPUT_EDGE} px (got ${srcWidth}×${srcHeight}). Resize or crop the image to ≤${MAX_UPSCALE_INPUT_EDGE} px per edge first.`,
+          "ai",
+        );
+      }
+    },
+  );
   return { upscaled: result, meta };
 }
 
@@ -532,14 +630,42 @@ export async function runPrivacyObjectDetection(
   imageBlobUrl: string,
   threshold = 0.5,
   onProgress?: (note: string) => void,
+  targetDims?: { width: number; height: number },
 ): Promise<{ boxes: PrivacyDetectionBox[]; meta: VisionExecutionMeta }> {
   const { result, meta } = await runVisionTask("privacy", onProgress, async (backend, runner) => {
-    const fn = await runner("object-detection", AI_VISION_MODELS.privacy.modelId, {
-      device: backend,
-      dtype: backend === "webgpu" ? "fp16" : "q8",
+    if (_visionLoaderOverrideForTesting) {
+      const fn = await runner("object-detection", AI_VISION_MODELS.privacy.modelId, { device: backend });
+      const out = await fn(imageBlobUrl, { threshold });
+      return Array.isArray(out) ? (out as PrivacyDetectionBox[]) : [];
+    }
+
+    const { result: rawBoxes, width, height, srcWidth, srcHeight } = await postVisionWorkerBuffer<
+      Array<{ label: string; score: number; box_: { xmin: number; ymin: number; xmax: number; ymax: number }; box?: { xmin: number; ymin: number; xmax: number; ymax: number } }>
+    >(
+      imageBlobUrl,
+      1024,
+      (id, rgba, w, h) => ({ id, op: "vision-privacy", rgba, width: w, height: h, threshold }),
+      onProgress,
+    );
+    const dstW = targetDims && targetDims.width > 0 ? targetDims.width : srcWidth;
+    const dstH = targetDims && targetDims.height > 0 ? targetDims.height : srcHeight;
+    const sx = width !== dstW && width > 0 ? dstW / width : 1;
+    const sy = height !== dstH && height > 0 ? dstH / height : 1;
+    return rawBoxes.map((b) => {
+      const box = b.box ?? b.box_;
+      return {
+        label: b.label,
+        score: b.score,
+        box: sx === 1 && sy === 1
+          ? box
+          : {
+              xmin: box.xmin * sx,
+              ymin: box.ymin * sy,
+              xmax: box.xmax * sx,
+              ymax: box.ymax * sy,
+            },
+      };
     });
-    const out = await fn(imageBlobUrl, { threshold });
-    return Array.isArray(out) ? (out as PrivacyDetectionBox[]) : [];
   });
   return { boxes: result, meta };
 }
@@ -549,51 +675,37 @@ export async function runPointSegmentationSam(
   pointX: number,
   pointY: number,
   onProgress?: (note: string) => void,
+  sourceDims?: { width: number; height: number },
 ): Promise<{ mask: RawMaskOutput; meta: VisionExecutionMeta }> {
-  const warnings: EngineWarning[] = [];
   const metaInfo = AI_VISION_MODELS.sam;
-
   return runScheduled({ kind: "ai", label: metaInfo.label }, async () => {
-    const mod = await getConfiguredTransformersModule();
-    const canGpu = await probeWebGpu();
-    const device: AiBackend = canGpu ? "webgpu" : "wasm";
-    onProgress?.(`Loading MobileSAM on ${device.toUpperCase()}...`);
-
-    const model = await mod.SamModel.from_pretrained(metaInfo.modelId, {
-      device,
-      dtype: device === "webgpu" ? "fp16" : "q8",
-    });
-    const samProc = (await mod.SamProcessor.from_pretrained(metaInfo.modelId)) as unknown as {
-      (img: unknown, opts: Record<string, unknown>): Promise<Record<string, unknown>>;
-      post_process_masks: (
-        pred: unknown,
-        origSizes: unknown,
-        reshapedSizes: unknown,
-      ) => Promise<Array<{ dims: number[]; data: Uint8Array | Float32Array }>>;
-    };
-    const rawImg = await mod.RawImage.read(imageBlobUrl);
-    const inputPoints = [[[pointX, pointY]]];
-    const inputs = await samProc(rawImg, { input_points: inputPoints });
-    const outputs = await model(inputs);
-    const masks = await samProc.post_process_masks(
-      outputs.pred_masks,
-      inputs.original_sizes,
-      inputs.reshaped_input_sizes,
+    onProgress?.("Running MobileSAM in Rust/WASM...");
+    const { rgba, width, height, srcWidth, srcHeight } = await extractBoundedRgba(imageBlobUrl, 1024);
+    const refW = sourceDims && sourceDims.width > 0 ? sourceDims.width : srcWidth;
+    const refH = sourceDims && sourceDims.height > 0 ? sourceDims.height : srcHeight;
+    const sx = refW !== width && refW > 0 ? width / refW : 1;
+    const sy = refH !== height && refH > 0 ? height / refH : 1;
+    const buf = rgba.buffer.slice(rgba.byteOffset, rgba.byteOffset + rgba.byteLength) as ArrayBuffer;
+    const workerOut = await runAiWorkerRequest<{
+      buffer: ArrayBuffer;
+      width: number;
+      height: number;
+    }>(
+      (id) => ({
+        id,
+        op: "vision-sam",
+        rgba: buf,
+        width,
+        height,
+        pointX: sx === 1 ? pointX : pointX * sx,
+        pointY: sy === 1 ? pointY : pointY * sy,
+      }),
+      { transfer: [buf], onProgress: (_pct, note) => onProgress?.(note) },
     );
-
-    const firstMaskTensor = masks[0];
-    const shape = firstMaskTensor.dims as number[];
-    const h = shape[shape.length - 2] ?? rawImg.height;
-    const w = shape[shape.length - 1] ?? rawImg.width;
-    const rawData = firstMaskTensor.data as Uint8Array | Float32Array;
-    const alphaMask = new Uint8Array(w * h);
-    for (let i = 0; i < w * h; i++) {
-      alphaMask[i] = Number(rawData[i]) > 0 ? 255 : 0;
-    }
-
+    const rawMask = toRawMaskOutput(workerOut, 1);
     return {
-      mask: { data: alphaMask, width: w, height: h, channels: 1 },
-      meta: { backend: device, modelId: metaInfo.modelId, warnings },
+      mask: rawMask,
+      meta: { backend: "wasm", modelId: metaInfo.modelId, warnings: [] },
     };
   });
 }
@@ -605,28 +717,15 @@ export interface CacheStats {
 }
 
 export async function inspectTransformersCache(): Promise<CacheStats> {
-  if (typeof caches === "undefined") return { supported: false, entryCount: 0, totalBytes: 0 };
-  try {
-    const cache = await caches.open("transformers-cache");
-    const keys = await cache.keys();
-    let totalBytes = 0;
-    for (const req of keys) {
-      const resp = await cache.match(req);
-      if (!resp) continue;
-      const len = resp.headers.get("content-length");
-      if (len) totalBytes += Number.parseInt(len, 10) || 0;
-    }
-    return { supported: true, entryCount: keys.length, totalBytes };
-  } catch {
-    return { supported: false, entryCount: 0, totalBytes: 0 };
-  }
+  const info = await inspectAiModelCache();
+  return {
+    supported: info.available,
+    entryCount: info.entryCount,
+    totalBytes: info.totalBytes,
+  };
 }
 
 export async function clearTransformersCache(): Promise<boolean> {
-  if (typeof caches === "undefined") return false;
-  try {
-    return await caches.delete("transformers-cache");
-  } catch {
-    return false;
-  }
+  unloadModels();
+  return clearAiModelCache();
 }

@@ -17,6 +17,7 @@
     runSuperResolution2x,
     runPrivacyObjectDetection,
     runPointSegmentationSam,
+    resampleMaskNearest,
     inspectTransformersCache,
     clearTransformersCache,
     type CacheStats,
@@ -199,15 +200,27 @@
       } else if (kind === "sam") {
         const px = Math.round((samX / 100) * srcW);
         const py = Math.round((samY / 100) * srcH);
-        const res = await runPointSegmentationSam(srcUrl, px, py, (n) => (statusMsg = n));
+        const res = await runPointSegmentationSam(
+          srcUrl,
+          px,
+          py,
+          (n) => (statusMsg = n),
+          { width: srcW, height: srcH },
+        );
+        const mask = resampleMaskNearest(res.mask, srcW, srcH);
         const cut = new Uint8ClampedArray(baseRgba);
         for (let i = 0; i < srcW * srcH; i++) {
-          cut[i * 4 + 3] = res.mask.data[i] ?? 255;
+          cut[i * 4 + 3] = mask.data[i] ?? 255;
         }
         await renderRgbaOut(cut, srcW, srcH);
         statusMsg = `MobileSAM segmented object at (${px}, ${py}).`;
       } else if (kind === "privacy") {
-        const res = await runPrivacyObjectDetection(srcUrl, 0.45, (n) => (statusMsg = n));
+        const res = await runPrivacyObjectDetection(
+          srcUrl,
+          0.45,
+          (n) => (statusMsg = n),
+          { width: srcW, height: srcH },
+        );
         detectedCount = res.boxes.length;
         const out = new Uint8ClampedArray(baseRgba);
         for (const item of res.boxes) {
@@ -242,16 +255,22 @@
   }
 
   async function purgeCache() {
-    await clearTransformersCache();
+    const cleared = await clearTransformersCache();
     cacheInfo = await inspectTransformersCache();
-    toast("Cleared cached ONNX weights from browser storage", "success");
+    if (cleared) {
+      toast("Cleared cached ONNX weights from browser storage", "success");
+    } else if (cacheInfo.supported && cacheInfo.entryCount === 0) {
+      toast("Cached ONNX weights are already empty", "info");
+    } else {
+      toast("Could not clear cached ONNX weights from browser storage", "error");
+    }
   }
 </script>
 
 <div class="cz-page">
   <HubHeader
     title="AI Vision, Document Scan &amp; Retouch Lab"
-    description="Zero-upload on-device vision powered by WebGPU / ONNX WASM, plus instant 0 MB Document Auto-Perspective Scan & Spot-Heal Inpainting."
+    description="Zero-upload on-device vision powered by isolated Rust/WASM (Candle &amp; RTen) with CPU post-processing, plus instant 0 MB Document Auto-Perspective Scan & Spot-Heal Inpainting."
     icon="ocr"
     tools={HUB_TOOLS}
     activeToolId="ai/images"
@@ -266,7 +285,7 @@
         accept="image/*"
         icon="✨"
         title={srcFile ? `${srcFile.name} (${srcW}×${srcH})` : "Drop a photo or document scan"}
-        subtitle="Instant 0 MB document quad scan & spot-heal, or local WebGPU / ONNX neural tools"
+        subtitle="Instant 0 MB document quad scan & spot-heal, or local Rust/WASM ONNX & Safetensors vision tools"
         multiple={false}
         hasFiles={Boolean(srcFile)}
         compactLabel={srcFile ? `Loaded: ${srcFile.name} (${srcW}×${srcH}) · Choose another` : "Add photo or scan"}
@@ -314,7 +333,7 @@
           {AI_VISION_MODELS.depth.modelId} (~{AI_VISION_MODELS.depth.downloadMb} MB) — Focal Depth:
           <input type="range" min="10" max="245" bind:value={depthFocal} />
         {:else if activeTab === "upscale"}
-          {AI_VISION_MODELS.upscale.modelId} (~{AI_VISION_MODELS.upscale.downloadMb} MB)
+          {AI_VISION_MODELS.upscale.modelId} (~{AI_VISION_MODELS.upscale.downloadMb} MB; max 512×512 px source edge)
         {:else if activeTab === "sam"}
           {AI_VISION_MODELS.sam.modelId} (~{AI_VISION_MODELS.sam.downloadMb} MB) — Point: X%
           <input type="number" min="0" max="100" bind:value={samX} style="width:54px" /> Y%

@@ -5,6 +5,7 @@
  * with SHA-256 verified WASM loading and explicit linear-memory cleanup.
  */
 import {
+  createWasmShimImports,
   fetchAndInstantiateTrusted,
   gunzipBytes,
   instantiateVerifiedWasm,
@@ -33,79 +34,7 @@ const MAX_OFFICE_WASM_UNCOMPRESSED_BYTES = 64 * 1024 * 1024;
 let _exportsSync: CompresszOfficeExports | null = null;
 let _exportsPromise: Promise<CompresszOfficeExports | null> | null = null;
 
-export function createOfficeWasmImports(
-  getMemory: () => WebAssembly.Memory | null,
-): WebAssembly.Imports {
-  const objs: unknown[] = [undefined, null, true, false];
-  const addObj = (v: unknown): number => {
-    objs.push(v);
-    return objs.length - 1;
-  };
-  const decodeStr = (ptr: number, len: number): string => {
-    const mem = getMemory();
-    if (!mem) return "WASM error";
-    return new TextDecoder().decode(new Uint8Array(mem.buffer, ptr, len));
-  };
-
-  return {
-    __wbindgen_externref_xform__: {
-      __wbindgen_externref_statics_end: () => 0,
-      __wbindgen_externref_table_grow: () => 0,
-      __wbindgen_externref_table_set_null: () => {},
-    },
-    __wbindgen_placeholder__: new Proxy(
-      {},
-      {
-        get(_target, prop) {
-          const key = String(prop);
-          if (key === "__wbindgen_object_drop_ref") {
-            return (idx: number) => {
-              objs[idx] = undefined;
-            };
-          }
-          if (key === "__wbindgen_object_clone_ref") {
-            return (idx: number) => addObj(objs[idx]);
-          }
-          if (key === "__wbindgen_describe") {
-            return () => {};
-          }
-          if (key.startsWith("__wbg___wbindgen_is_undefined")) {
-            return (idx: number) => (objs[idx] === undefined ? 1 : 0);
-          }
-          if (key.startsWith("__wbg___wbindgen_throw")) {
-            return (ptr: number, len: number) => {
-              throw new Error(decodeStr(ptr, len));
-            };
-          }
-          if (key.startsWith("__wbg_static_accessor_")) {
-            return () => addObj(globalThis);
-          }
-          if (key.startsWith("__wbg_performance_")) {
-            return () => addObj(globalThis.performance);
-          }
-          if (key.startsWith("__wbg_now_")) {
-            return (objIdx: number) => {
-              const target = objs[objIdx] as { now?: () => number } | undefined;
-              if (target && typeof target.now === "function") {
-                return target.now();
-              }
-              return Date.now();
-            };
-          }
-          if (key.startsWith("__wbg_getRandomValues_")) {
-            return (_ctx: number, ptr: number, len: number) => {
-              const mem = getMemory();
-              if (!mem) return;
-              const view = new Uint8Array(mem.buffer, ptr, len);
-              globalThis.crypto.getRandomValues(view);
-            };
-          }
-          return () => 0;
-        },
-      },
-    ),
-  };
-}
+export const createOfficeWasmImports = createWasmShimImports;
 
 export async function initOfficeWasmFromBytes(
   bytes: BufferSource,

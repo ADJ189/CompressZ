@@ -19,8 +19,7 @@ for your data).
 | **tesseract.js-core** | WASM core powering Tesseract.js | Apache 2.0 | https://github.com/naptha/tesseract.js-core |
 | **Tesseract OCR** | The underlying OCR engine Tesseract.js wraps, originally developed at HP and now maintained by Google | Apache 2.0 | https://github.com/tesseract-ocr/tesseract |
 | **tessdata (fast)** | Trained language data, hosted by the Tesseract.js project via `tessdata.projectnaptha.com` | Apache 2.0 | https://github.com/tesseract-ocr/tessdata_fast |
-| **PaddleOCR / PP-OCRv3** | Detection + classification + recognition models used by the optional experimental OCR engine | Apache 2.0 | https://github.com/PaddlePaddle/PaddleOCR |
-| **@paddle-js-models/ocr** | Browser/WebGL runtime that loads the PP-OCRv3 models client-side | Apache 2.0 | https://github.com/PaddlePaddle/Paddle.js |
+| **PaddleOCR / PP-OCRv4** | Self-hosted Rust/WASM ONNX PP-OCRv4 detection + recognition models via `compressz_ai_ocr.wasm` | Apache 2.0 | https://huggingface.co/deepghs/paddleocr |
 
 ## PDF
 
@@ -54,11 +53,11 @@ FFmpeg's own are triggered by using it as a dynamically-loaded library.
 
 | Project | What it does here | License | Link |
 |---|---|---|---|
-| **🤗 Transformers.js** | Runs on-device image-classification and handwriting recognition models entirely in-browser via WASM, with an optional WebGPU backend when a real adapter/device is available — no upload | Apache 2.0 | https://github.com/huggingface/transformers.js |
-| **onnxruntime-web** | WASM/WebGPU inference runtime used by Transformers.js; its binaries are loaded from jsDelivr | MIT | https://github.com/microsoft/onnxruntime |
-| **MobileNetV2 / ViT-Base (Xenova ONNX conversions)** | The two selectable model tiers (`Efficient`/`Powerful`) that back Smart Analyze and sort-by-predicted-label | Apache 2.0 | https://huggingface.co/Xenova |
-| **TrOCR Small Handwritten (Xenova ONNX conversion)** | Line-oriented candidate model powering client-side English handwriting recognition | Apache 2.0 | https://huggingface.co/Xenova/trocr-small-handwritten |
-| **RMBG-1.4 / Depth Anything V2 Small / Swin2SR / MobileSAM / DETR** | Optional on-demand ONNX vision models downloaded only when invoked in AI Vision Lab | Apache 2.0 (see Hugging Face model card) | https://huggingface.co/briaai/RMBG-1.4 |
+| **Hugging Face Candle & Safetensors** | Memory-safe pure-Rust neural network framework executing ViT-Base, Depth-Anything-V2, and MobileSAM inside CompressZ's isolated WASM worker | Apache 2.0 / MIT | https://github.com/huggingface/candle |
+| **RTen & Tokenizers** | Pure-Rust ONNX runtime (`rten`) and `fancy-regex` BPE/WordPiece tokenizer running quantized MobileNetV2, TrOCR, PaddleOCR, RMBG-1.4, Swin2SR, and DETR safely without `onnxruntime-web` | MIT / Apache 2.0 | https://github.com/robertknight/rten |
+| **MobileNetV2 q8 / ViT-Base Safetensors** | The two selectable classifier tiers (`Efficient`/`Powerful`) backing Smart Analyze | Apache 2.0 | https://huggingface.co/onnx-community/mobilenet_v2_1.0_224 |
+| **TrOCR Small Handwritten (ONNX q8)** | Line-oriented model powering client-side English handwriting recognition in `compressz_ai_ocr.wasm` | Apache 2.0 | https://huggingface.co/Xenova/trocr-small-handwritten |
+| **RMBG-1.4 / Depth Anything V2 Small / Swin2SR / MobileSAM / DETR** | Optional commit-pinned & SHA-256-verified models downloaded only on demand in AI Vision Lab | Apache 2.0 (see Hugging Face model card) | https://huggingface.co/briaai/RMBG-1.4 |
 | **ImageToolbox (Feature Inspiration)** | Inspired cleanroom TypeScript / WebGL2 implementations of Studio Filters, 14 Dithers, 42 Palette Exporters, Code Cards, SVG Tracing, and Perceptual Duplicate Clustering | Apache 2.0 | https://github.com/T8RIN/ImageToolbox |
 
 ## Image decoding & encoding

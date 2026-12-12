@@ -6,6 +6,8 @@
  * on esm.sh), which fails Same-Origin Policy and CSP `worker-src` under COOP/COEP.
  */
 
+import { probePagesProxy, toPagesCdnUrl } from "./cfCdn";
+
 export const JSQUASH_AVIF_ST_URL =
   "https://esm.sh/@jsquash/avif@1.3.0/codec/enc/avif_enc.js";
 
@@ -48,9 +50,21 @@ interface WorkerEncodeRequest {
 
 let _modulePromise: Promise<AvifWasmModule> | null = null;
 
+async function importAvifModule(): Promise<Record<string, unknown>> {
+  try {
+    return (await import(/* @vite-ignore */ JSQUASH_AVIF_ST_URL)) as Record<string, unknown>;
+  } catch (err) {
+    const proxyUrl = toPagesCdnUrl(JSQUASH_AVIF_ST_URL);
+    if (proxyUrl && (await probePagesProxy(JSQUASH_AVIF_ST_URL))) {
+      return (await import(/* @vite-ignore */ proxyUrl)) as Record<string, unknown>;
+    }
+    throw err;
+  }
+}
+
 async function getAvifModule(): Promise<AvifWasmModule> {
   if (!_modulePromise) {
-    _modulePromise = import(/* @vite-ignore */ JSQUASH_AVIF_ST_URL)
+    _modulePromise = importAvifModule()
       .then(async (imported: Record<string, unknown>) => {
         const factory = imported?.default ?? imported;
         if (typeof factory === "function") {

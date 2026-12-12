@@ -18,6 +18,7 @@
  */
 import type { OcrWordBox } from "./ocrEngines";
 import { FONTKIT_ESM, NOTO_SANS_UNICODE_FONT, PDFLIB_ESM } from "./pdfLibs";
+import { fetchViaPagesOrCdn } from "./cfCdn";
 
 export interface OcrPdfPageInput {
   /** Page raster, encoded as JPEG or PNG. */
@@ -93,7 +94,9 @@ let fontBytesPromise: Promise<Uint8Array> | null = null;
 function loadFontBytes(): Promise<Uint8Array> {
   if (fontBytesPromise) return fontBytesPromise;
   fontBytesPromise = (async () => {
-    const res = await fetch(NOTO_SANS_UNICODE_FONT, { cache: "force-cache" });
+    const res = await fetchViaPagesOrCdn(NOTO_SANS_UNICODE_FONT, {
+      init: { cache: "force-cache" },
+    });
     if (!res.ok) {
       throw new Error(
         `Could not download the OCR text-layer font (HTTP ${res.status}).`,

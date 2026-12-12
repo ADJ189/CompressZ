@@ -1,0 +1,282 @@
+/**
+ * cfCdn.test.ts — Verifies Cloudflare Pages same-origin CDN/WASM delivery
+ * (`src/lib/cfCdn.ts`, `functions/cf-cdn/[[path]].ts`, and `public/_headers`).
+ */
+import { assert, assertEquals } from "./assert.ts";
+import {
+  fetchViaPagesOrCdn,
+  isPagesProxyActive,
+  probePagesProxy,
+  resetPagesProxyStateForTesting,
+  toPagesCdnUrl,
+} from "../src/lib/cfCdn.ts";
+import {
+  handleCfCdnRequest,
+  isAllowedUpstreamHost,
+} from "../functions/cf-cdn/[[path]].ts";
+
+Deno.test("cfCdn: toPagesCdnUrl maps allowlisted hosts and rejects others", () => {
+  assertEquals(
+    toPagesCdnUrl("https://cdn.jsdelivr.net/npm/7z-wasm@1.2.0/7zz.wasm"),
+    "/cf-cdn/cdn.jsdelivr.net/npm/7z-wasm@1.2.0/7zz.wasm",
+  );
+  assertEquals(
+    toPagesCdnUrl("https://esm.sh/@jsquash/avif@1.3.0/codec/enc/avif_enc.js"),
+    "/cf-cdn/esm.sh/@jsquash/avif@1.3.0/codec/enc/avif_enc.js",
+  );
+  assertEquals(
+    toPagesCdnUrl("https://cas-bridge.xethub.hf.co/abc/model.onnx?token=1"),
+    "/cf-cdn/cas-bridge.xethub.hf.co/abc/model.onnx?token=1",
+  );
+  assertEquals(toPagesCdnUrl("https://evil.example.com/payload.wasm"), null);
+  assertEquals(toPagesCdnUrl("http://cdn.jsdelivr.net/npm/foo/bar.js"), null);
+  assertEquals(toPagesCdnUrl("not-a-url"), null);
+});
+
+Deno.test("cfCdn: fetchViaPagesOrCdn honors fetchImpl seam without rewriting", async () => {
+  resetPagesProxyStateForTesting();
+  let seenUrl = "";
+  const res = await fetchViaPagesOrCdn(
+    "https://cdn.jsdelivr.net/npm/qpdf-wasm@0.3.0/dist/qpdf.wasm",
+    {
+      fetchImpl: (async (input: RequestInfo | URL) => {
+        seenUrl = String(input);
+        return new Response(new Uint8Array([0, 97, 115, 109]), { status: 200 });
+      }) as typeof fetch,
+    },
+  );
+  assertEquals(seenUrl, "https://cdn.jsdelivr.net/npm/qpdf-wasm@0.3.0/dist/qpdf.wasm");
+  assertEquals(res.status, 200);
+  assertEquals(isPagesProxyActive(), false);
+});
+
+Deno.test("cf-cdn Pages Function: enforces allowlist, methods, redirects, and CORS headers", async () => {
+  assert(isAllowedUpstreamHost("cdn.jsdelivr.net"));
+  assert(isAllowedUpstreamHost("sub.cdn.hf.co"));
+  assert(!isAllowedUpstreamHost("evil.example.com"));
+  assert(!isAllowedUpstreamHost("127.0.0.1"));
+
+  // OPTIONS preflight
+  const preflight = await handleCfCdnRequest(
+    new Request("https://compressz.pages.dev/cf-cdn/cdn.jsdelivr.net/npm/a/b.wasm", {
+      method: "OPTIONS",
+    }),
+  );
+  assertEquals(preflight.status, 204);
+  assertEquals(preflight.headers.get("access-control-allow-origin"), "*");
+
+  // Reject POST
+  const postRes = await handleCfCdnRequest(
+    new Request("https://compressz.pages.dev/cf-cdn/cdn.jsdelivr.net/npm/a/b.wasm", {
+      method: "POST",
+    }),
+  );
+  assertEquals(postRes.status, 405);
+
+  // Reject non-allowlisted host & traversal
+  const blockedHost = await handleCfCdnRequest(
+    new Request("https://compressz.pages.dev/cf-cdn/evil.example.com/x.wasm"),
+  );
+  assertEquals(blockedHost.status, 403);
+
+  const traversal = await handleCfCdnRequest(
+    new Request("https://compressz.pages.dev/cf-cdn/cdn.jsdelivr.net/../secret"),
+  );
+  assertEquals(traversal.status, 403);
+
+  // Reject redirect to non-allowlisted host
+  const badRedirect = await handleCfCdnRequest(
+    new Request("https://compressz.pages.dev/cf-cdn/huggingface.co/model/resolve/0123456789abcdef0123456789abcdef01234567/weights.bin"),
+    undefined,
+    (async () =>
+      new Response(null, {
+        status: 302,
+        headers: { Location: "https://attacker.example.com/steal" },
+      })) as unknown as typeof fetch,
+  );
+  assertEquals(badRedirect.status, 403);
+
+  // Follow allowlisted redirect and return WASM/immutable headers
+  let calls = 0;
+  const okRes = await handleCfCdnRequest(
+    new Request("https://compressz.pages.dev/cf-cdn/cdn.jsdelivr.net/npm/7z-wasm@1.2.0/7zz.wasm"),
+    undefined,
+    (async (url: RequestInfo | URL) => {
+      calls += 1;
+      if (calls === 1) {
+        assertEquals(String(url), "https://cdn.jsdelivr.net/npm/7z-wasm@1.2.0/7zz.wasm");
+        return new Response(new Uint8Array([0x00, 0x61, 0x73, 0x6d]), { status: 200 });
+      }
+      throw new Error("Unexpected extra fetch");
+    }) as unknown as typeof fetch,
+  );
+  assertEquals(okRes.status, 200);
+  assertEquals(okRes.headers.get("content-type"), "application/wasm");
+  assertEquals(okRes.headers.get("x-cz-cdn-proxy"), "1");
+  assertEquals(okRes.headers.get("access-control-allow-origin"), "*");
+  assertEquals(okRes.headers.get("cross-origin-resource-policy"), "same-origin");
+  assertEquals(
+    okRes.headers.get("cache-control"),
+    "public, max-age=31536000, immutable",
+  );
+});
+
+Deno.test("cf-cdn Pages Function: rejects document-capable HTML/SVG content and rewrites unpinned AVIF/JXL ESM imports", async () => {
+  const htmlBlocked = await handleCfCdnRequest(
+    new Request("https://compressz.pages.dev/cf-cdn/cdn.jsdelivr.net/npm/pkg@1.0.0/index.html"),
+    undefined,
+    (async () =>
+      new Response("<html><script>alert(1)</script></html>", {
+        status: 200,
+        headers: { "Content-Type": "text/html; charset=utf-8" },
+      })) as unknown as typeof fetch,
+  );
+  assertEquals(htmlBlocked.status, 415);
+
+  const svgBlocked = await handleCfCdnRequest(
+    new Request("https://compressz.pages.dev/cf-cdn/cdn.jsdelivr.net/npm/pkg@1.0.0/icon.svg"),
+    undefined,
+    (async () =>
+      new Response("<svg xmlns='http://www.w3.org/2000/svg'></svg>", {
+        status: 200,
+        headers: { "Content-Type": "image/svg+xml" },
+      })) as unknown as typeof fetch,
+  );
+  assertEquals(svgBlocked.status, 415);
+
+  const spoofedMimeBlocked = await handleCfCdnRequest(
+    new Request("https://compressz.pages.dev/cf-cdn/cdn.jsdelivr.net/npm/pkg@1.0.0/asset"),
+    undefined,
+    (async () =>
+      new Response("<svg/>", {
+        status: 200,
+        headers: { "Content-Type": "image/svg+xml; charset=utf-8" },
+      })) as unknown as typeof fetch,
+  );
+  assertEquals(spoofedMimeBlocked.status, 415);
+
+  // Unpinned esm.sh AVIF/JXL wrapper + dependency + WASM URL rewriting
+  const wrapperJs = [
+    'export * from "/@jsquash/avif@1.3.0/es2022/codec/enc/avif_enc.mjs";',
+    'import { helper } from "/v135/helper.mjs";',
+    'const w1 = new URL("/@jsquash/avif@1.3.0/codec/enc/avif_enc.wasm", import.meta.url);',
+    'const w2 = "https://esm.sh/@jsquash/jxl@1.3.0/codec/enc/jxl_enc.wasm";',
+  ].join("\n");
+  const rewrittenRes = await handleCfCdnRequest(
+    new Request("https://compressz.pages.dev/cf-cdn/esm.sh/@jsquash/avif@1.3.0/codec/enc/avif_enc.js"),
+    undefined,
+    (async () =>
+      new Response(wrapperJs, {
+        status: 200,
+        headers: { "Content-Type": "application/javascript; charset=utf-8" },
+      })) as unknown as typeof fetch,
+  );
+  assertEquals(rewrittenRes.status, 200);
+  const rewrittenBody = await rewrittenRes.text();
+  assert(rewrittenBody.includes('"/cf-cdn/esm.sh/@jsquash/avif@1.3.0/es2022/codec/enc/avif_enc.mjs"'));
+  assert(rewrittenBody.includes('"/cf-cdn/esm.sh/v135/helper.mjs"'));
+  assert(rewrittenBody.includes('"/cf-cdn/esm.sh/@jsquash/avif@1.3.0/codec/enc/avif_enc.wasm"'));
+  assert(rewrittenBody.includes('"/cf-cdn/esm.sh/@jsquash/jxl@1.3.0/codec/enc/jxl_enc.wasm"'));
+
+  // Digest-pinned JS asset body must remain byte-for-byte unchanged
+  const pinnedBody = '/* pinned */ export const x = "/@jsquash/should-stay-untouched.js";';
+  const pinnedRes = await handleCfCdnRequest(
+    new Request("https://compressz.pages.dev/cf-cdn/cdn.jsdelivr.net/npm/mammoth@1.11.0/mammoth.browser.min.js"),
+    undefined,
+    (async () =>
+      new Response(pinnedBody, {
+        status: 200,
+        headers: { "Content-Type": "application/javascript; charset=utf-8" },
+      })) as unknown as typeof fetch,
+  );
+  assertEquals(pinnedRes.status, 200);
+  assertEquals(await pinnedRes.text(), pinnedBody);
+});
+
+Deno.test("cfCdn: probePagesProxy aborts HEAD request on deadline and localhost retries proxy on non-OK", async () => {
+  resetPagesProxyStateForTesting();
+  let observedSignal: AbortSignal | undefined;
+  let rejectedOnTimeout = false;
+  try {
+    await probePagesProxy("https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js", {
+      timeoutMs: 15,
+      fetchImpl: ((_input: RequestInfo | URL, init?: RequestInit) => {
+        observedSignal = init?.signal ?? undefined;
+        return new Promise<Response>(() => {
+          // Never resolves
+        });
+      }) as typeof fetch,
+    });
+  } catch {
+    rejectedOnTimeout = true;
+  }
+  assertEquals(rejectedOnTimeout, true);
+  assertEquals(observedSignal?.aborted, true);
+
+  resetPagesProxyStateForTesting();
+  const origFetch = globalThis.fetch;
+  const origLocDesc = Object.getOwnPropertyDescriptor(globalThis, "location");
+  Object.defineProperty(globalThis, "location", {
+    value: { hostname: "localhost" },
+    configurable: true,
+  });
+  try {
+    // 1. Direct non-OK falls back to /cf-cdn/ proxy when proxy succeeds
+    const seenUrls: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const u = String(input);
+      seenUrls.push(u);
+      if (u.startsWith("https://")) {
+        return new Response("not found", { status: 404 });
+      }
+      return new Response("ok-from-proxy", {
+        status: 200,
+        headers: { "x-cz-cdn-proxy": "1" },
+      });
+    }) as typeof fetch;
+
+    const okViaProxy = await fetchViaPagesOrCdn(
+      "https://cdn.jsdelivr.net/npm/qpdf-wasm@0.3.0/dist/qpdf.wasm",
+    );
+    assertEquals(okViaProxy.status, 200);
+    assertEquals(await okViaProxy.text(), "ok-from-proxy");
+    assertEquals(seenUrls.length, 2);
+
+    // 2. When proxy also fails on localhost, original non-OK response is returned
+    resetPagesProxyStateForTesting();
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const u = String(input);
+      if (u.startsWith("https://")) {
+        return new Response("upstream-503", { status: 503 });
+      }
+      throw new Error("proxy down");
+    }) as typeof fetch;
+
+    const origFallback = await fetchViaPagesOrCdn(
+      "https://cdn.jsdelivr.net/npm/qpdf-wasm@0.3.0/dist/qpdf.wasm",
+    );
+    assertEquals(origFallback.status, 503);
+    assertEquals(await origFallback.text(), "upstream-503");
+  } finally {
+    resetPagesProxyStateForTesting();
+    globalThis.fetch = origFetch;
+    if (origLocDesc) {
+      Object.defineProperty(globalThis, "location", origLocDesc);
+    } else {
+      delete (globalThis as Record<string, unknown>).location;
+    }
+  }
+});
+
+Deno.test("public/_headers: covers /wasm/*.wasm, immutable .wasm.gz, and HTML revalidation", async () => {
+  const headers = await Deno.readTextFile(new URL("../public/_headers", import.meta.url));
+  assert(headers.includes("/wasm/*.wasm"), "public/_headers must explicitly match /wasm/*.wasm");
+  assert(
+    headers.includes("/wasm/*.wasm.gz"),
+    "public/_headers must match /wasm/*.wasm.gz",
+  );
+  assert(
+    headers.includes("Cache-Control: public, max-age=0, must-revalidate"),
+    "public/_headers must revalidate HTML shell",
+  );
+});

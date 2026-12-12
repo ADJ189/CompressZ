@@ -3,20 +3,6 @@ import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-// Read the installed onnxruntime-web version so aiEngine.ts can
-// point its CDN-hosted WASM binaries at the exact matching build.
-let ortVersion = "1.18.0";
-try {
-  const onnxPkgPath = fileURLToPath(
-    new URL("./node_modules/onnxruntime-web/package.json", import.meta.url),
-  );
-  ortVersion =
-    (JSON.parse(readFileSync(onnxPkgPath, "utf8")).version as string) ||
-    ortVersion;
-} catch {
-  // Fallback if node_modules is not present
-}
-
 // App version for Settings → General. The fallback only matters when
 // package.json cannot be read; keep it in sync with package.json's version.
 let appVersion = "1.16.0";
@@ -42,16 +28,17 @@ const CSP = [
   "script-src 'self' 'wasm-unsafe-eval' blob: https://cdn.jsdelivr.net https://esm.sh",
   "worker-src 'self' blob: https://cdn.jsdelivr.net",
   "child-src 'self' blob:",
-  "connect-src 'self' blob: data: https://cdn.jsdelivr.net https://esm.sh https://tessdata.projectnaptha.com https://paddlejs.bj.bcebos.com https://huggingface.co https://cdn-lfs.huggingface.co https://fonts.googleapis.com https://fonts.gstatic.com https://*.ingest.us.sentry.io https://*.sentry.io",
+  "connect-src 'self' blob: data: https://cdn.jsdelivr.net https://esm.sh https://tessdata.projectnaptha.com https://huggingface.co https://cdn-lfs.huggingface.co https://cdn-lfs-us-1.huggingface.co https://cdn-lfs-eu-1.huggingface.co https://*.cdn.hf.co https://cas-bridge.xethub.hf.co https://fonts.googleapis.com https://fonts.gstatic.com https://*.ingest.us.sentry.io https://*.sentry.io",
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   "font-src 'self' data: https://fonts.gstatic.com",
-  "img-src 'self' blob: data: https:",
+  "img-src 'self' blob: data:",
   "media-src 'self' blob: data:",
   "frame-src 'self' blob: data:",
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'none'",
   "frame-ancestors 'none'",
+  "require-trusted-types-for 'script'",
 ].join("; ");
 
 export default defineConfig(({ mode }) => ({
@@ -59,7 +46,6 @@ export default defineConfig(({ mode }) => ({
   publicDir: "public",
   plugins: [svelte()],
   define: {
-    __ORT_VERSION__: JSON.stringify(ortVersion),
     __APP_VERSION__: JSON.stringify(appVersion),
   },
   build: {

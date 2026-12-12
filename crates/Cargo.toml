@@ -7,6 +7,10 @@ members = [
   "compressz-crypto",
   "compressz-codecs",
   "compressz-office",
+  "compressz-ai-common",
+  "compressz-ai-classify",
+  "compressz-ai-ocr",
+  "compressz-ai-vision",
 ]
 
 [workspace.package]

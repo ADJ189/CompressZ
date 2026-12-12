@@ -223,10 +223,8 @@ import { entryError } from "../lib/engineError";
       const newlyAddedEntries = currentFiles.filter((entry) => !analyzedIds.has(entry.id));
       updateStore({ files: [...sortedEntries, ...newlyAddedEntries] });
       toast(
-        aiWarn
-          ? "Organized files using CPU/WASM fallback (WebGPU unavailable)"
-          : "Organized files by predicted content label",
-        aiWarn ? "warn" : "success",
+        aiWarn ? aiWarn.message : "Organized files by predicted content label",
+        aiWarn ? (aiWarn.severity === "info" ? "info" : "warn") : "success",
       );
     } catch (err) {
       console.warn("[aiSmartSort] fallback:", err);
