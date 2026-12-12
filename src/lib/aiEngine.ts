@@ -221,7 +221,8 @@ async function getClassifier(
 ): Promise<Classifier> {
   let p = pipelines.get(tier);
   if (!p) {
-    p = (async () => {
+    const capturedGen = _modelGeneration;
+    p = (async (): Promise<LoadedClassifierInfo> => {
       let preference: "auto" | "webgpu" | "wasm" = "auto";
       let resolvedBackend: "webgpu" | "wasm" = "wasm";
       try {
@@ -234,6 +235,9 @@ async function getClassifier(
 
       if (_pipelineLoaderOverrideForTesting) {
         const canWebGpu = resolvedBackend !== "wasm" && (await canUseWebGpu());
+        if (capturedGen !== _modelGeneration) {
+          throw new EngineError("AI models were unloaded.", "ai");
+        }
         const attempts: LoadAttempt[] = canWebGpu
           ? [
               { backend: "webgpu", dtype: "fp16" },
@@ -263,6 +267,9 @@ async function getClassifier(
       let fallbackWarning: EngineWarning | null = null;
       if (preference === "webgpu") {
         const canWebGpu = await canUseWebGpu();
+        if (capturedGen !== _modelGeneration) {
+          throw new EngineError("AI models were unloaded.", "ai");
+        }
         fallbackWarning = canWebGpu
           ? {
               code: "ai-webgpu-wasm-fallback",
@@ -281,13 +288,12 @@ async function getClassifier(
             };
       }
 
-      const pipelineGen = _modelGeneration;
       const classifier: Classifier = async (input, opts) => {
-        if (pipelineGen !== _modelGeneration) {
+        if (capturedGen !== _modelGeneration) {
           throw new EngineError("AI models were unloaded.", "ai");
         }
         const { rgba, width, height } = await extractBoundedRgba(input, 384);
-        if (pipelineGen !== _modelGeneration) {
+        if (capturedGen !== _modelGeneration) {
           throw new EngineError("AI models were unloaded while preparing classification.", "ai");
         }
         const buf = rgba.buffer.slice(rgba.byteOffset, rgba.byteOffset + rgba.byteLength) as ArrayBuffer;
@@ -303,7 +309,7 @@ async function getClassifier(
           }),
           { transfer: [buf], onProgress: opts?.onProgress ?? onProgress },
         );
-        if (pipelineGen === _modelGeneration) {
+        if (capturedGen === _modelGeneration) {
           const workerEpoch = getAiWorkerEpoch();
           loadedBackends.set(tier, "wasm");
           _lastLoaded = { tier, backend: "wasm", workerEpoch };
@@ -322,17 +328,19 @@ async function getClassifier(
 
     p.catch(() => {
       if (pipelines.get(tier) === p) pipelines.delete(tier);
-      loadedBackends.delete(tier);
-      if (_lastLoaded?.tier === tier) {
-        _lastLoaded = null;
-        _lastFallbackWarning = null;
+      if (capturedGen === _modelGeneration) {
+        loadedBackends.delete(tier);
+        if (_lastLoaded?.tier === tier) {
+          _lastLoaded = null;
+          _lastFallbackWarning = null;
+        }
       }
     });
     pipelines.set(tier, p);
   }
 
   const loaded = await p;
-  if (loaded.confirmed) {
+  if (loaded.confirmed && pipelines.get(tier) === p) {
     _lastLoaded = { tier, backend: loaded.backend };
     _lastFallbackWarning = loaded.fallbackWarning;
   }

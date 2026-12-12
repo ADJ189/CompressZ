@@ -6,7 +6,7 @@
  * (RMBG-1.4, Swin2SR 2x, DETR-ResNet-50) with commit-pinned SHA-256 weight verification.
  */
 
-import { type AiBackend } from "./aiEngine.ts";
+import { unloadModels, type AiBackend } from "./aiEngine.ts";
 import { AI_MODEL_MANIFEST } from "./ai/modelManifest.ts";
 import type { AiWorkerRequest } from "./ai/aiWorker.ts";
 import { extractBoundedRgba, runAiWorkerRequest } from "./ai/aiWorkerClient.ts";
@@ -503,7 +503,7 @@ function toRawMaskOutput(
   };
 }
 
-function resampleMaskNearest(
+export function resampleMaskNearest(
   mask: RawMaskOutput,
   targetW: number,
   targetH: number,
@@ -630,6 +630,7 @@ export async function runPrivacyObjectDetection(
   imageBlobUrl: string,
   threshold = 0.5,
   onProgress?: (note: string) => void,
+  targetDims?: { width: number; height: number },
 ): Promise<{ boxes: PrivacyDetectionBox[]; meta: VisionExecutionMeta }> {
   const { result, meta } = await runVisionTask("privacy", onProgress, async (backend, runner) => {
     if (_visionLoaderOverrideForTesting) {
@@ -646,8 +647,10 @@ export async function runPrivacyObjectDetection(
       (id, rgba, w, h) => ({ id, op: "vision-privacy", rgba, width: w, height: h, threshold }),
       onProgress,
     );
-    const sx = width !== srcWidth && width > 0 ? srcWidth / width : 1;
-    const sy = height !== srcHeight && height > 0 ? srcHeight / height : 1;
+    const dstW = targetDims && targetDims.width > 0 ? targetDims.width : srcWidth;
+    const dstH = targetDims && targetDims.height > 0 ? targetDims.height : srcHeight;
+    const sx = width !== dstW && width > 0 ? dstW / width : 1;
+    const sy = height !== dstH && height > 0 ? dstH / height : 1;
     return rawBoxes.map((b) => {
       const box = b.box ?? b.box_;
       return {
@@ -672,13 +675,16 @@ export async function runPointSegmentationSam(
   pointX: number,
   pointY: number,
   onProgress?: (note: string) => void,
+  sourceDims?: { width: number; height: number },
 ): Promise<{ mask: RawMaskOutput; meta: VisionExecutionMeta }> {
   const metaInfo = AI_VISION_MODELS.sam;
   return runScheduled({ kind: "ai", label: metaInfo.label }, async () => {
     onProgress?.("Running MobileSAM in Rust/WASM...");
     const { rgba, width, height, srcWidth, srcHeight } = await extractBoundedRgba(imageBlobUrl, 1024);
-    const sx = srcWidth > 0 ? width / srcWidth : 1;
-    const sy = srcHeight > 0 ? height / srcHeight : 1;
+    const refW = sourceDims && sourceDims.width > 0 ? sourceDims.width : srcWidth;
+    const refH = sourceDims && sourceDims.height > 0 ? sourceDims.height : srcHeight;
+    const sx = refW !== width && refW > 0 ? width / refW : 1;
+    const sy = refH !== height && refH > 0 ? height / refH : 1;
     const buf = rgba.buffer.slice(rgba.byteOffset, rgba.byteOffset + rgba.byteLength) as ArrayBuffer;
     const workerOut = await runAiWorkerRequest<{
       buffer: ArrayBuffer;
@@ -691,14 +697,14 @@ export async function runPointSegmentationSam(
         rgba: buf,
         width,
         height,
-        pointX: pointX * sx,
-        pointY: pointY * sy,
+        pointX: sx === 1 ? pointX : pointX * sx,
+        pointY: sy === 1 ? pointY : pointY * sy,
       }),
       { transfer: [buf], onProgress: (_pct, note) => onProgress?.(note) },
     );
     const rawMask = toRawMaskOutput(workerOut, 1);
     return {
-      mask: resampleMaskNearest(rawMask, srcWidth, srcHeight),
+      mask: rawMask,
       meta: { backend: "wasm", modelId: metaInfo.modelId, warnings: [] },
     };
   });
@@ -720,5 +726,6 @@ export async function inspectTransformersCache(): Promise<CacheStats> {
 }
 
 export async function clearTransformersCache(): Promise<boolean> {
+  unloadModels();
   return clearAiModelCache();
 }

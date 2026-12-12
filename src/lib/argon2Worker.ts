@@ -5,6 +5,7 @@
  * responsive and cancellation (`AbortSignal`) immediately terminates the worker.
  */
 import { argon2idAsync } from "@noble/hashes/argon2.js";
+import { EngineError } from "./engineError";
 import { argon2idWasm } from "./wasm/cryptoWasm";
 import type { VaultArgon2Params } from "./fileEncryption";
 
@@ -81,6 +82,15 @@ export async function deriveArgon2idOffThread(
     throw new DOMException("Vault operation aborted", "AbortError");
   }
 
+  const isBrowserUi = typeof document !== "undefined";
+  const unavailableError = () =>
+    isBrowserUi
+      ? new EngineError(
+          "Could not start the Argon2id encryption worker; please reload and try again.",
+          "vault",
+        )
+      : new Error("ARGON2_WORKER_UNAVAILABLE");
+
   return await new Promise<Uint8Array>((resolve, reject) => {
     let worker: Worker;
     try {
@@ -88,7 +98,7 @@ export async function deriveArgon2idOffThread(
         type: "module",
       });
     } catch {
-      reject(new Error("ARGON2_WORKER_UNAVAILABLE"));
+      reject(unavailableError());
       return;
     }
 
@@ -136,7 +146,7 @@ export async function deriveArgon2idOffThread(
       settled = true;
       cleanup();
       if (!derivationStarted) {
-        reject(new Error("ARGON2_WORKER_UNAVAILABLE"));
+        reject(unavailableError());
       } else {
         reject(new Error(ev?.message || "Argon2id worker crashed"));
       }
@@ -156,7 +166,7 @@ export async function deriveArgon2idOffThread(
       if (!settled) {
         settled = true;
         cleanup();
-        reject(new Error("ARGON2_WORKER_UNAVAILABLE"));
+        reject(unavailableError());
       }
     }
   });

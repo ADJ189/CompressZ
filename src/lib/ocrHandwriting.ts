@@ -115,6 +115,19 @@ export function detectTextLines(
   return lines;
 }
 
+function canvasHasDarkInk(canvas: HTMLCanvasElement): boolean {
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  if (!ctx || canvas.width <= 0 || canvas.height <= 0) return false;
+  const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+  for (let i = 0; i < data.length; i += 4) {
+    const luma = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+    if (luma < 200 && data[i + 3] > 64) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** Run handwriting OCR over an image canvas in isolated Rust/WASM TrOCR worker. */
 export async function runHandwritingOcr(
   canvas: HTMLCanvasElement,
@@ -125,18 +138,28 @@ export async function runHandwritingOcr(
 ): Promise<OcrPageResult> {
   throwIfAborted(options.signal);
   const startTime = performance.now();
-  const lineBands = detectTextLines(canvas);
-  if (lineBands.length === 0) {
-    throw new EngineError(
-      "Handwriting line segmentation failed: no text line bands detected.",
-      "ai",
-    );
-  }
-  const lines: OcrLineResult[] = [];
-  const fullTextPieces: string[] = [];
+  let lineBands = detectTextLines(canvas);
   const warnings: string[] = [
     "Handwriting recognition scoped to English text only (Rust/WASM TrOCR). Formulas and technical notation preserved visually.",
   ];
+  if (lineBands.length === 0) {
+    if (canvas.width <= 0 || canvas.height <= 0 || !canvasHasDarkInk(canvas)) {
+      options.onProgress?.(1.0, "No handwriting detected on blank page.");
+      return {
+        text: "",
+        confidence: 0,
+        lines: [],
+        engineId: "trocr",
+        language: "eng",
+        profile: "handwriting",
+        warnings,
+        executionTimeMs: Math.round(performance.now() - startTime),
+      };
+    }
+    lineBands = [{ y: 0, h: canvas.height }];
+  }
+  const lines: OcrLineResult[] = [];
+  const fullTextPieces: string[] = [];
 
   let succeededLines = 0;
   let lastLineError: unknown = null;

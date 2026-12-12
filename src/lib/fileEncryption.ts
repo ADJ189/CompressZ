@@ -328,10 +328,12 @@ async function decryptLegacyBlob(
     await opts.sink(new Uint8Array(plain));
     throwIfVaultAborted(opts.signal);
     opts.onProgress?.(1);
+    throwIfVaultAborted(opts.signal);
     opts.onFormatResolved?.("cz25");
     return new Blob([], { type: "application/octet-stream" });
   }
   opts.onProgress?.(1);
+  throwIfVaultAborted(opts.signal);
   opts.onFormatResolved?.("cz25");
   return new Blob([new Uint8Array(plain)], { type: "application/octet-stream" });
 }
@@ -487,6 +489,7 @@ export async function decryptStreamAesGcm(
       outputCallbackFailed = true;
       throw err;
     }
+    throwIfVaultAborted(opts.signal);
     opts.onFormatResolved?.("cz25s");
     return new Blob(collected, { type: "application/octet-stream" });
   } catch (streamErr) {
@@ -503,7 +506,13 @@ export async function decryptStreamAesGcm(
     if (canAutoFallbackLegacy) {
       try {
         return await decryptLegacyBlob(input, passphrase, opts, true);
-      } catch {
+      } catch (fallbackErr) {
+        if (
+          opts.signal?.aborted ||
+          (fallbackErr as { name?: string })?.name === "AbortError"
+        ) {
+          throw fallbackErr;
+        }
         throw streamErr;
       }
     }
@@ -1013,6 +1022,35 @@ async function readAndDecodeFecStripe(
   };
 }
 
+async function awaitCoreWasmWithAbort(signal?: AbortSignal): Promise<void> {
+  throwIfVaultAborted(signal);
+  const wasmPromise = getCoreWasm();
+  if (!signal) {
+    await wasmPromise;
+    return;
+  }
+  await new Promise<void>((resolve, reject) => {
+    if (signal.aborted) {
+      reject(new DOMException("Vault operation aborted", "AbortError"));
+      return;
+    }
+    const onAbort = () => {
+      reject(new DOMException("Vault operation aborted", "AbortError"));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    wasmPromise.then(
+      () => {
+        signal.removeEventListener("abort", onAbort);
+        resolve();
+      },
+      (err) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(err);
+      },
+    );
+  });
+}
+
 /**
  * Encrypt a file/Blob into the CZ26 v1 format using Argon2id + HKDF-SHA512 +
  * AES-256-GCM or XChaCha20-Poly1305, optional anonymized filename metadata, and
@@ -1026,7 +1064,7 @@ export async function encryptVaultV2(
   if (!passphrase) {
     throw new Error("Password cannot be empty.");
   }
-  await getCoreWasm();
+  await awaitCoreWasmWithAbort(opts.signal);
 
   const cipher: VaultCipher = opts.cipher ?? "aes-256-gcm";
   const cipherId = cipher === "xchacha20-poly1305" ? CZ26_CIPHER_XCHACHA20 : CZ26_CIPHER_AES_GCM;
@@ -1135,23 +1173,27 @@ export async function encryptVaultV2(
         const end = Math.min(total, offset + chunkSize);
         const isFinal = end >= total;
         const plain = new Uint8Array(await input.slice(offset, end).arrayBuffer());
-        throwIfVaultAborted(opts.signal);
-        const { key: chunkKey, nonce: chunkNonce, aad } = deriveCz26ChunkParams(
-          header,
-          masterKey,
-          baseNonce,
-          nonceLen,
-          chunkIndex,
-          isFinal,
-        );
+        let chunkKey: Uint8Array | null = null;
+        let chunkNonce: Uint8Array | null = null;
         let cipherBytes: Uint8Array;
         let plainLen: number;
         try {
+          throwIfVaultAborted(opts.signal);
+          const derived = deriveCz26ChunkParams(
+            header,
+            masterKey,
+            baseNonce,
+            nonceLen,
+            chunkIndex,
+            isFinal,
+          );
+          chunkKey = derived.key;
+          chunkNonce = derived.nonce;
           plainLen = plain.byteLength;
-          cipherBytes = await aeadEncrypt(cipher, chunkKey, chunkNonce, plain, aad);
+          cipherBytes = await aeadEncrypt(cipher, chunkKey, chunkNonce, plain, derived.aad);
         } finally {
-          chunkKey.fill(0);
-          chunkNonce.fill(0);
+          chunkKey?.fill(0);
+          chunkNonce?.fill(0);
           plain.fill(0);
         }
 
@@ -1179,6 +1221,7 @@ export async function encryptVaultV2(
     }
     throwIfVaultAborted(opts.signal);
     opts.onProgress?.(1, "Vault encrypted.");
+    throwIfVaultAborted(opts.signal);
     return new Blob(collected, { type: "application/octet-stream" });
   } finally {
     metaPlain.fill(0);
@@ -1242,6 +1285,15 @@ function resolveCz26HeaderFromProbe(
   if (fecHeader) {
     return fecHeader;
   }
+  if (isLegacyCz25Prefix(probe, totalSize)) {
+    return null;
+  }
+  if (probeIndicatesCz26FecHeader(probe)) {
+    throw new EngineError(
+      "CZ26 vault header is corrupted and Reed-Solomon FEC triple-slot recovery failed.",
+      "vault",
+    );
+  }
   if (probe.length >= CZ26_FIXED_HEADER_BYTES && isCz26Header(probe)) {
     const flags = probe[7];
     const isFec = (flags & CZ26_FLAG_FEC) !== 0;
@@ -1252,15 +1304,6 @@ function resolveCz26HeaderFromProbe(
         fecRepairedBytes: 0,
       };
     }
-  }
-  if (isLegacyCz25Prefix(probe, totalSize)) {
-    return null;
-  }
-  if (probeIndicatesCz26FecHeader(probe)) {
-    throw new EngineError(
-      "CZ26 vault header is corrupted and Reed-Solomon FEC triple-slot recovery failed.",
-      "vault",
-    );
   }
   return null;
 }
@@ -1299,7 +1342,7 @@ async function decryptCz26Vault(
   if (input.size < CZ26_FIXED_HEADER_BYTES + 16 + 9 + 16) {
     throw new Error("Invalid CZ26 vault: file is too small or truncated.");
   }
-  await getCoreWasm();
+  await awaitCoreWasmWithAbort(opts.signal);
   throwIfVaultAborted(opts.signal);
 
   const { header, headerEndOffset, fecRepairedBytes: headerRepaired } =
@@ -1363,7 +1406,6 @@ async function decryptCz26Vault(
     Boolean(opts.allowHighKdfCost),
     opts.signal,
   );
-  throwIfVaultAborted(opts.signal);
 
   let fecRepairedBytes = headerRepaired;
   let fecRepairedStripes = headerRepaired > 0 ? 1 : 0;
@@ -1545,6 +1587,7 @@ async function decryptCz26Vault(
 
     throwIfVaultAborted(opts.signal);
     opts.onProgress?.(1, "Decryption verified.");
+    throwIfVaultAborted(opts.signal);
     opts.onMetadataResolved?.({
       format: "cz26",
       cipher,
