@@ -46,11 +46,11 @@ This document specifies the technical standards, toolchain invariants, and deplo
 
 ## 4. Pre-Upload Manual Re-Review Checklist
 
-- [ ] Run test suite with multiple workers: `deno test --parallel --allow-read --allow-env tests/` (100% pass rate).
-- [ ] Run Node.js test runner: `node scripts/test.mjs` (100% pass rate).
-- [ ] Run Playwright E2E via Node: `npm run test:e2e`.
-- [ ] Typecheck all engine modules: `deno check tests/*.ts src/lib/*.ts`.
-- [ ] Verify Hallmark test: `deno test --allow-read tests/hallmark.test.ts`.
-- [ ] Verify build asset sizes are under 24 MiB.
+- [ ] Run canonical unit & compliance suite: `npm test` (or `deno test --parallel --allow-read --allow-env tests/`).
+- [ ] Run strict typecheck (TS + Svelte + Pages Functions): `npm run typecheck`.
+- [ ] Run ESLint (0 errors): `npm run lint`.
+- [ ] Run Playwright E2E matrix: `npm run test:e2e`.
+- [ ] Run Rust WASM tests & clippy (when `crates/*` changed): `npm run test:rust`.
+- [ ] Verify production build & asset sizes (< 24 MiB): `npm run build`.
 - [ ] Confirm no user file bytes are sent to any external server.
 - [ ] For changes touching Safari/WebKit, verify real-hardware Safari/iOS limits per [LIMITATIONS.md](LIMITATIONS.md).
