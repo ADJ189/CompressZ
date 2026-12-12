@@ -6,6 +6,8 @@
  * Cloudflare Pages so COEP/CORS/redirect headers never break browser loads.
  */
 
+import { cdnAssetPin } from "../../src/lib/cdnIntegrity.ts";
+
 export interface CfPagesContext {
   request: Request;
   params: { path?: string | string[] };
@@ -35,6 +37,65 @@ export function isAllowedUpstreamHost(host: string): boolean {
   return false;
 }
 
+const DOCUMENT_EXTENSIONS = [
+  ".html",
+  ".htm",
+  ".xhtml",
+  ".xht",
+  ".svg",
+  ".svgz",
+  ".xml",
+  ".xsl",
+  ".xslt",
+  ".pdf",
+  ".mhtml",
+  ".mht",
+];
+
+function normalizeMimeType(contentType: string | null): string {
+  if (!contentType) return "";
+  return contentType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+}
+
+function isDocumentCapableMime(contentType: string | null): boolean {
+  const mime = normalizeMimeType(contentType);
+  if (!mime) return false;
+  if (
+    mime === "text/html" ||
+    mime === "application/xhtml+xml" ||
+    mime === "image/svg+xml" ||
+    mime === "text/xml" ||
+    mime === "application/xml" ||
+    mime === "text/xsl" ||
+    mime === "application/xslt+xml" ||
+    mime === "application/pdf" ||
+    mime === "multipart/x-mixed-replace"
+  ) {
+    return true;
+  }
+  return mime.endsWith("+xml") || mime.endsWith("+html");
+}
+
+function isDocumentCapablePath(pathname: string): boolean {
+  const lower = pathname.toLowerCase();
+  return DOCUMENT_EXTENSIONS.some((ext) => lower.endsWith(ext));
+}
+
+function isSafePassthroughMime(mime: string): boolean {
+  return (
+    mime === "application/wasm" ||
+    mime === "application/javascript" ||
+    mime === "text/javascript" ||
+    mime === "application/json" ||
+    mime === "application/octet-stream" ||
+    mime === "binary/octet-stream" ||
+    mime === "text/plain" ||
+    mime.startsWith("font/") ||
+    mime === "application/font-woff" ||
+    mime === "application/font-woff2"
+  );
+}
+
 function inferContentType(pathname: string, upstreamType: string | null): string {
   const lower = pathname.toLowerCase();
   if (lower.endsWith(".wasm")) return "application/wasm";
@@ -51,7 +112,63 @@ function inferContentType(pathname: string, upstreamType: string | null): string
   ) {
     return "application/octet-stream";
   }
-  return upstreamType || "application/octet-stream";
+  const normalized = normalizeMimeType(upstreamType);
+  if (normalized && !isDocumentCapableMime(normalized) && isSafePassthroughMime(normalized)) {
+    return upstreamType!;
+  }
+  return "application/octet-stream";
+}
+
+function toProxyPath(rawUrl: string, defaultHost: string): string | null {
+  if (rawUrl.startsWith("/cf-cdn/")) return null;
+  if (rawUrl.startsWith("/") && !rawUrl.startsWith("//")) {
+    return `/cf-cdn/${defaultHost}${rawUrl}`;
+  }
+  if (rawUrl.startsWith("https://")) {
+    try {
+      const parsed = new URL(rawUrl);
+      if (
+        parsed.protocol === "https:" &&
+        isAllowedUpstreamHost(parsed.hostname) &&
+        parsed.pathname.length > 1
+      ) {
+        return `/cf-cdn/${parsed.hostname}${parsed.pathname}${parsed.search}${parsed.hash}`;
+      }
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function rewriteProxiedJsBody(code: string, upstreamUrl: URL): string {
+  const host = upstreamUrl.hostname;
+  return code
+    .replace(
+      /(\b(?:from|import)\s*|import\s*\(\s*)(['"])(\/(?!\/|cf-cdn\/)[^'"\s]+)\2/g,
+      (_m, prefix: string, quote: string, path: string) =>
+        `${prefix}${quote}/cf-cdn/${host}${path}${quote}`,
+    )
+    .replace(
+      /(\b(?:new\s+URL|fetch|new\s+Worker)\s*\(\s*)(['"])(\/(?!\/|cf-cdn\/)[^'"\s]+)\2/g,
+      (_m, prefix: string, quote: string, path: string) =>
+        `${prefix}${quote}/cf-cdn/${host}${path}${quote}`,
+    )
+    .replace(
+      /(['"])(\/(?!\/|cf-cdn\/)(?:@[^'"\s]+|v\d+\/[^'"\s]+|npm\/[^'"\s]+|gh\/[^'"\s]+|node\/[^'"\s]+|[^'"\s]+\.(?:wasm|mjs|js)(?:[?#][^'"\s]*)?))\1/g,
+      (_m, quote: string, path: string) => `${quote}/cf-cdn/${host}${path}${quote}`,
+    )
+    .replace(
+      /(['"])(https:\/\/[a-z0-9.-]+\/[^'"\s]+)\1/g,
+      (full, quote: string, urlStr: string) => {
+        const rewritten = toProxyPath(urlStr, host);
+        return rewritten ? `${quote}${rewritten}${quote}` : full;
+      },
+    )
+    .replace(
+      /(\/\/#\s*sourceMappingURL=)(\/(?!\/|cf-cdn\/)\S+)/g,
+      (_m, prefix: string, path: string) => `${prefix}/cf-cdn/${host}${path}`,
+    );
 }
 
 function isVersionPinnedPath(pathname: string): boolean {
@@ -122,7 +239,8 @@ export async function handleCfCdnRequest(
     });
   }
 
-  let currentUrl = parseUpstreamUrl(request.url, pathParam);
+  const initialUrl = parseUpstreamUrl(request.url, pathParam);
+  let currentUrl = initialUrl;
   if (!currentUrl) {
     return new Response("Forbidden or invalid CDN target", {
       status: 403,
@@ -183,11 +301,25 @@ export async function handleCfCdnRequest(
     });
   }
 
+  const upstreamContentType = upstreamResp.headers.get("Content-Type");
+  const resolvedContentType = inferContentType(currentUrl.pathname, upstreamContentType);
+  if (
+    isDocumentCapablePath(currentUrl.pathname) ||
+    isDocumentCapableMime(upstreamContentType) ||
+    isDocumentCapableMime(resolvedContentType)
+  ) {
+    return new Response("Unsupported document-capable media type", {
+      status: 415,
+      headers: corsHeaders({
+        "Content-Type": "text/plain; charset=utf-8",
+        "Content-Security-Policy": "sandbox; default-src 'none'",
+        "Cache-Control": "no-store",
+      }),
+    });
+  }
+
   const outHeaders = corsHeaders();
-  outHeaders.set(
-    "Content-Type",
-    inferContentType(currentUrl.pathname, upstreamResp.headers.get("Content-Type")),
-  );
+  outHeaders.set("Content-Type", resolvedContentType);
   const contentLength = upstreamResp.headers.get("Content-Length");
   if (contentLength) outHeaders.set("Content-Length", contentLength);
   const etag = upstreamResp.headers.get("ETag");
@@ -202,6 +334,26 @@ export async function handleCfCdnRequest(
         : "public, max-age=86400, s-maxage=604800"
       : "no-store",
   );
+
+  const resolvedMime = normalizeMimeType(resolvedContentType);
+  const isJavaScript =
+    resolvedMime === "application/javascript" || resolvedMime === "text/javascript";
+  const isDigestPinned = Boolean(
+    cdnAssetPin(currentUrl.toString()) ||
+      (initialUrl && cdnAssetPin(initialUrl.toString())),
+  );
+
+  if (method !== "HEAD" && upstreamResp.ok && upstreamResp.body && isJavaScript && !isDigestPinned) {
+    const rawText = await upstreamResp.text();
+    const rewrittenText = rewriteProxiedJsBody(rawText, currentUrl);
+    const encoded = new TextEncoder().encode(rewrittenText);
+    outHeaders.set("Content-Length", String(encoded.byteLength));
+    return new Response(encoded, {
+      status: upstreamResp.status,
+      statusText: upstreamResp.statusText,
+      headers: outHeaders,
+    });
+  }
 
   return new Response(method === "HEAD" ? null : upstreamResp.body, {
     status: upstreamResp.status,
