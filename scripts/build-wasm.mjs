@@ -160,8 +160,8 @@ function buildVariant(simd) {
       );
     }
     const suffix = simd ? "_simd.wasm" : ".wasm";
-    // Note: `.wasm.gz` assets are served with `Cache-Control: no-cache` in `public/_headers`
-    // (never under `/*.wasm.gz` immutable) so updated bytes always revalidate.
+    // Note: `verifiedWasm.ts` versions every `.wasm`/`.wasm.gz` fetch with `?v=<sha256>`
+    // so `/wasm/*.wasm.gz` can be served with `immutable` caching in `public/_headers`.
     const fileName = gzip ? `${wasmName}${suffix}.gz` : `${wasmName}${suffix}`;
     const outWasm = join(OUT_DIR, fileName);
     const outBuf = gzip ? gzipSync(rawBuf, { level: 9 }) : rawBuf;

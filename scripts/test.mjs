@@ -170,6 +170,18 @@ try {
     await transpileFile(fullPath, outPath);
   }
 
+  // Transpile Cloudflare Pages Functions if present
+  const functionsDir = join(ROOT_DIR, "functions");
+  try {
+    for await (const fullPath of walkTsFiles(functionsDir)) {
+      const rel = relative(functionsDir, fullPath);
+      const outPath = join(CACHE_DIR, "functions", rel.replace(/\.ts$/, ".js"));
+      await transpileFile(fullPath, outPath);
+    }
+  } catch {
+    // functions/ directory is optional
+  }
+
   // Transpile test files
   const testEntries = await readdir(TEST_DIR);
   const testSuites = [];
