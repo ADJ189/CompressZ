@@ -14,7 +14,10 @@
  */
 
 import { EngineError, toErrorMessage } from "./engineError";
+import { applyScriptSri, fetchVerifiedBlobUrl } from "./cdnIntegrity";
+import { isPagesProxyActive, probePagesProxy, toPagesCdnUrl } from "./cfCdn";
 import { supportsWasmSimd } from "./browserProfile";
+import { extractBoundedRgba, runAiWorkerRequest } from "./ai/aiWorkerClient";
 import type { EngineWarning } from "./types";
 
 export type OcrProfile = "auto" | "printed" | "handwriting" | "mixed";
@@ -84,9 +87,6 @@ export const TESS_LANGS = "https://tessdata.projectnaptha.com/4.0.0";
 export const TESS_WKR =
   "https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/worker.min.js";
 
-export const PADDLE_CDN =
-  "https://cdn.jsdelivr.net/npm/@paddle-js-models/ocr@0.0.11/dist/index.js";
-
 // Validated languages per engine
 export const TESSERACT_LANGUAGES: ReadonlySet<OcrLanguage> = new Set([
   "auto",
@@ -118,8 +118,6 @@ export const PADDLE_LANGUAGES: ReadonlySet<OcrLanguage> = new Set([
   "eng",
   "chi_sim",
   "chi_tra",
-  "jpn",
-  "kor",
 ]);
 
 /**
@@ -145,7 +143,21 @@ let activeTessLang: string | null = null;
 let activeTessPromise: Promise<unknown> | null = null;
 let activeTessProgress: ((progress: number, status: string) => void) | undefined;
 let activeTessUses = 0;
+let activeTessBlobUrls: string[] = [];
 let tessJobChain: Promise<void> = Promise.resolve();
+
+function revokeBlobUrls(urls: readonly string[]): void {
+  if (typeof URL === "undefined" || typeof URL.revokeObjectURL !== "function") return;
+  for (const u of urls) {
+    if (u.startsWith("blob:")) {
+      try {
+        URL.revokeObjectURL(u);
+      } catch {
+        // Ignored
+      }
+    }
+  }
+}
 
 function enqueueTessJob<T>(fn: () => Promise<T>): Promise<T> {
   const next = tessJobChain.then(fn, fn);
@@ -188,24 +200,58 @@ async function getTesseractWorkerInternal(
       } catch {
         // Ignored
       }
+      revokeBlobUrls(activeTessBlobUrls);
+      activeTessBlobUrls = [];
       activeTessWorker = null;
       activeTessLang = null;
     }
 
     activeTessLang = targetLang;
-    const worker = await Tesseract.createWorker(targetLang, 1, {
-      workerPath: TESS_WKR,
-      corePath: supportsWasmSimd() ? TESS_CORE : TESS_CORE_NOSIMD,
-      langPath: TESS_LANGS,
-      logger: (m: any) => {
-        if (m.status === "recognizing text" && typeof m.progress === "number") {
-          activeTessProgress?.(m.progress, "Recognising printed text...");
-        } else if (typeof m.status === "string") {
-          activeTessProgress?.(0, m.status);
-        }
-      },
-    });
+    const rawCoreUrl = supportsWasmSimd() ? TESS_CORE : TESS_CORE_NOSIMD;
+    let workerPath = TESS_WKR;
+    let corePath = rawCoreUrl;
+    const createdBlobUrls: string[] = [];
+    if (typeof document !== "undefined" && typeof fetch === "function" && typeof Blob !== "undefined") {
+      const [wkrRes, coreRes] = await Promise.allSettled([
+        fetchVerifiedBlobUrl(TESS_WKR, "text/javascript"),
+        fetchVerifiedBlobUrl(rawCoreUrl, "text/javascript"),
+      ]);
+      if (wkrRes.status === "fulfilled") createdBlobUrls.push(wkrRes.value);
+      if (coreRes.status === "fulfilled") createdBlobUrls.push(coreRes.value);
+      if (wkrRes.status === "rejected" || coreRes.status === "rejected") {
+        revokeBlobUrls(createdBlobUrls);
+        throw wkrRes.status === "rejected"
+          ? wkrRes.reason
+          : (coreRes as PromiseRejectedResult).reason;
+      }
+      workerPath = wkrRes.value;
+      // Tesseract's getCore checks `corePath.slice(-2) === 'js'` before loading the single core file.
+      corePath = coreRes.value.endsWith(".js") ? coreRes.value : `${coreRes.value}#.js`;
+    }
+    let worker: any;
+    try {
+      const langPath = isPagesProxyActive()
+        ? (toPagesCdnUrl(TESS_LANGS) ?? TESS_LANGS)
+        : TESS_LANGS;
+      worker = await Tesseract.createWorker(targetLang, 1, {
+        workerPath,
+        corePath,
+        workerBlobURL: false,
+        langPath,
+        logger: (m: any) => {
+          if (m.status === "recognizing text" && typeof m.progress === "number") {
+            activeTessProgress?.(m.progress, "Recognising printed text...");
+          } else if (typeof m.status === "string") {
+            activeTessProgress?.(0, m.status);
+          }
+        },
+      });
+    } catch (err) {
+      revokeBlobUrls(createdBlobUrls);
+      throw err;
+    }
 
+    activeTessBlobUrls = createdBlobUrls;
     activeTessWorker = worker;
     return worker;
   })();
@@ -244,6 +290,8 @@ export async function terminateOcrWorkers(): Promise<void> {
       } catch {
         // Ignored
       }
+      revokeBlobUrls(activeTessBlobUrls);
+      activeTessBlobUrls = [];
       activeTessWorker = null;
       activeTessLang = null;
     }
@@ -258,31 +306,124 @@ export function loadTesseract(): Promise<any> {
   if (tessLoadPromise) return tessLoadPromise;
 
   tessLoadPromise = new Promise((resolve, reject) => {
-    const s = document.createElement("script");
-    s.src = TESS_UMD;
-    const timer = setTimeout(() => {
-      tessLoadPromise = null;
-      s.remove();
-      reject(new EngineError("Timed out loading Tesseract.js runtime from CDN", "tesseract"));
-    }, 30_000);
-    s.onload = () => {
-      clearTimeout(timer);
-      const lib = (window as any).Tesseract;
-      if (!lib) {
+    const attachScript = (srcUrl: string, allowProxyFallback: boolean) => {
+      const s = document.createElement("script");
+      applyScriptSri(s, TESS_UMD);
+      s.src = srcUrl;
+      const timer = setTimeout(() => {
         tessLoadPromise = null;
-        reject(new EngineError("Tesseract.js global unavailable after script load", "tesseract"));
-        return;
-      }
-      resolve(lib);
+        s.remove();
+        reject(new EngineError("Timed out loading Tesseract.js runtime from CDN", "tesseract"));
+      }, 30_000);
+      s.onload = () => {
+        clearTimeout(timer);
+        const lib = (window as any).Tesseract;
+        if (!lib) {
+          tessLoadPromise = null;
+          reject(new EngineError("Tesseract.js global unavailable after script load", "tesseract"));
+          return;
+        }
+        resolve(lib);
+      };
+      s.onerror = () => {
+        clearTimeout(timer);
+        s.remove();
+        const proxyUrl = allowProxyFallback ? toPagesCdnUrl(TESS_UMD) : null;
+        if (proxyUrl) {
+          void probePagesProxy(TESS_UMD, { timeoutMs: 5_000 }).then(
+            (active) => {
+              if (active) {
+                attachScript(proxyUrl, false);
+                return;
+              }
+              tessLoadPromise = null;
+              reject(new EngineError("Failed to load Tesseract.js runtime from CDN", "tesseract"));
+            },
+            () => {
+              tessLoadPromise = null;
+              reject(new EngineError("Timed out probing CDN proxy for Tesseract.js runtime", "tesseract"));
+            },
+          );
+          return;
+        }
+        tessLoadPromise = null;
+        reject(new EngineError("Failed to load Tesseract.js runtime from CDN", "tesseract"));
+      };
+      document.head.appendChild(s);
     };
-    s.onerror = () => {
-      clearTimeout(timer);
-      tessLoadPromise = null;
-      reject(new EngineError("Failed to load Tesseract.js runtime from CDN", "tesseract"));
-    };
-    document.head.appendChild(s);
+
+    const initialSrc = isPagesProxyActive()
+      ? (toPagesCdnUrl(TESS_UMD) ?? TESS_UMD)
+      : TESS_UMD;
+    attachScript(initialSrc, initialSrc === TESS_UMD);
   });
   return tessLoadPromise;
+}
+
+function appendLowConfidenceWarning(
+  overallConfidence: number,
+  lineCount: number,
+  warnings: string[],
+  engineWarnings: EngineWarning[],
+): void {
+  if (overallConfidence < 60 && lineCount > 0) {
+    const msg = "Low OCR confidence detected; review page preview for fidelity.";
+    warnings.push(msg);
+    engineWarnings.push({
+      code: "ocr-low-confidence",
+      engine: "ocr",
+      severity: "warn",
+      message: msg,
+      detail: `Page confidence: ${overallConfidence}%`,
+    });
+  }
+}
+
+async function extractBoundedOcrRgba(
+  imageSource: HTMLCanvasElement | Blob | ImageData,
+  maxEdge = 2048,
+): Promise<{ rgba: Uint8ClampedArray; width: number; height: number; srcWidth: number; srcHeight: number }> {
+  if (typeof ImageData !== "undefined" && imageSource instanceof ImageData) {
+    const srcWidth = imageSource.width;
+    const srcHeight = imageSource.height;
+    if (typeof OffscreenCanvas !== "undefined") {
+      const srcCanvas = new OffscreenCanvas(srcWidth, srcHeight);
+      const srcCtx = srcCanvas.getContext("2d", { willReadFrequently: true });
+      if (srcCtx) {
+        srcCtx.putImageData(imageSource, 0, 0);
+        if (Math.max(srcWidth, srcHeight) <= maxEdge) {
+          return { rgba: imageSource.data, width: srcWidth, height: srcHeight, srcWidth, srcHeight };
+        }
+        const scale = maxEdge / Math.max(srcWidth, srcHeight);
+        const targetW = Math.max(1, Math.round(srcWidth * scale));
+        const targetH = Math.max(1, Math.round(srcHeight * scale));
+        const dstCanvas = new OffscreenCanvas(targetW, targetH);
+        const dstCtx = dstCanvas.getContext("2d", { willReadFrequently: true });
+        if (dstCtx) {
+          dstCtx.drawImage(srcCanvas, 0, 0, targetW, targetH);
+          const resized = dstCtx.getImageData(0, 0, targetW, targetH).data;
+          return { rgba: resized, width: targetW, height: targetH, srcWidth, srcHeight };
+        }
+      }
+    }
+    if (typeof document !== "undefined") {
+      const srcCanvas = document.createElement("canvas");
+      srcCanvas.width = srcWidth;
+      srcCanvas.height = srcHeight;
+      try {
+        const srcCtx = srcCanvas.getContext("2d", { willReadFrequently: true });
+        if (srcCtx) {
+          srcCtx.putImageData(imageSource, 0, 0);
+          return await extractBoundedRgba(srcCanvas, maxEdge);
+        }
+      } finally {
+        srcCanvas.width = 0;
+        srcCanvas.height = 0;
+      }
+    }
+    return { rgba: imageSource.data, width: srcWidth, height: srcHeight, srcWidth, srcHeight };
+  }
+  return extractBoundedRgba(imageSource as HTMLCanvasElement | Blob, maxEdge);
 }
 
 /**
@@ -302,6 +443,108 @@ export async function runPrintedOcr(
     !options.language || options.language === "auto"
       ? "eng"
       : options.language;
+  const warnings: string[] = [];
+  const engineWarnings: EngineWarning[] = [];
+
+  if (options.preferredEngine === "paddle") {
+    const canTryRustPaddle =
+      !options.symbolMode &&
+      typeof Worker !== "undefined" &&
+      PADDLE_LANGUAGES.has(baseLang);
+    if (canTryRustPaddle) {
+      try {
+        options.onProgress?.(0.05, "Running Rust/WASM PaddleOCR PP-OCRv4...");
+        const extracted = await extractBoundedOcrRgba(imageSource, 2048);
+        const { rgba, width, height, srcWidth, srcHeight } = extracted;
+        const buf = rgba.buffer.slice(rgba.byteOffset, rgba.byteOffset + rgba.byteLength) as ArrayBuffer;
+        const paddleLang = baseLang === "eng" ? "eng" : "chi";
+        const paddleRes = await runAiWorkerRequest<{
+          lines: Array<{
+            text: string;
+            confidence: number;
+            bbox: { x: number; y: number; w: number; h: number };
+          }>;
+          text: string;
+        }>(
+          (id) => ({ id, op: "paddle-ocr", language: paddleLang, rgba: buf, width, height }),
+          {
+            transfer: [buf],
+            onProgress: (pct, note) => options.onProgress?.(pct / 100, note),
+          },
+        );
+        const sx = width > 0 ? srcWidth / width : 1;
+        const sy = height > 0 ? srcHeight / height : 1;
+        const mappedLines: OcrLineResult[] = paddleRes.lines.map((l) => {
+          const scaledBbox = {
+            x: Math.round(l.bbox.x * sx),
+            y: Math.round(l.bbox.y * sy),
+            w: Math.max(1, Math.round(l.bbox.w * sx)),
+            h: Math.max(1, Math.round(l.bbox.h * sy)),
+          };
+          const tokens = l.text.split(/\s+/).filter(Boolean);
+          const totalChars = tokens.reduce((sum, t) => sum + t.length, 0);
+          let cursorX = scaledBbox.x;
+          const words: OcrWordBox[] = tokens.map((word, idx) => {
+            const remainingW = Math.max(1, scaledBbox.x + scaledBbox.w - cursorX);
+            const wordW =
+              idx === tokens.length - 1
+                ? remainingW
+                : Math.max(1, Math.round((word.length / Math.max(1, totalChars)) * scaledBbox.w));
+            const box: OcrWordBox = {
+              text: word,
+              x: Math.round(cursorX),
+              y: scaledBbox.y,
+              w: wordW,
+              h: scaledBbox.h,
+              confidence: l.confidence,
+            };
+            cursorX += wordW;
+            return box;
+          });
+          return {
+            text: l.text,
+            confidence: l.confidence,
+            bbox: scaledBbox,
+            words,
+          };
+        });
+        const avgConf = mappedLines.length > 0
+          ? Math.round(mappedLines.reduce((s, l) => s + l.confidence, 0) / mappedLines.length)
+          : 0;
+        appendLowConfidenceWarning(avgConf, mappedLines.length, warnings, engineWarnings);
+        return {
+          text: paddleRes.text,
+          confidence: avgConf,
+          lines: mappedLines,
+          engineId: "paddle",
+          language: options.language ?? "eng",
+          profile: "printed",
+          ...(warnings.length > 0 ? { warnings } : {}),
+          ...(engineWarnings.length > 0 ? { engineWarnings } : {}),
+          executionTimeMs: Math.round(performance.now() - startTime),
+        };
+      } catch (err) {
+        const msg = `Rust PaddleOCR fallback to Tesseract: ${toErrorMessage(err, "unavailable")}`;
+        warnings.push(msg);
+        engineWarnings.push({
+          code: "paddle-fallback-tesseract",
+          engine: "ocr",
+          severity: "warn",
+          message: msg,
+        });
+      }
+    } else {
+      const msg = "PaddleOCR PP-OCRv4 unavailable for this configuration; ran Tesseract OCR instead.";
+      warnings.push(msg);
+      engineWarnings.push({
+        code: "paddle-fallback-tesseract",
+        engine: "ocr",
+        severity: "warn",
+        message: msg,
+      });
+    }
+  }
+
   const lang = options.symbolMode ? `${baseLang}+equ` : (options.language ?? "eng");
 
   const result = await enqueueTessJob(async () => {
@@ -325,19 +568,6 @@ export async function runPrintedOcr(
   });
 
   const lines: OcrLineResult[] = [];
-  const warnings: string[] = [];
-  const engineWarnings: EngineWarning[] = [];
-
-  if (options.preferredEngine === "paddle") {
-    const msg = "PaddleOCR is not enabled in this build; ran Tesseract OCR instead.";
-    warnings.push(msg);
-    engineWarnings.push({
-      code: "paddle-fallback-tesseract",
-      engine: "ocr",
-      severity: "warn",
-      message: msg,
-    });
-  }
 
   const rawLines = result.data?.lines ?? [];
   for (const l of rawLines) {
@@ -364,17 +594,7 @@ export async function runPrintedOcr(
   }
 
   const overallConfidence = Math.round(result.data?.confidence ?? 0);
-  if (overallConfidence < 60 && lines.length > 0) {
-    const msg = "Low OCR confidence detected; review page preview for fidelity.";
-    warnings.push(msg);
-    engineWarnings.push({
-      code: "ocr-low-confidence",
-      engine: "ocr",
-      severity: "warn",
-      message: msg,
-      detail: `Page confidence: ${overallConfidence}%`,
-    });
-  }
+  appendLowConfidenceWarning(overallConfidence, lines.length, warnings, engineWarnings);
 
   return {
     text: result.data?.text?.trim() ?? "",

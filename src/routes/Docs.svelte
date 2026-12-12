@@ -30,7 +30,7 @@
     <ul>
       <li><strong>Printed text:</strong> Tesseract.js 5 LSTM neural OCR running in WebAssembly. Supports 100+ languages.</li>
       <li><strong>Searchable PDF:</strong> PDFs and images are accepted. Each page is rasterised, recognised and embedded one at a time with an invisible, selectable text layer, and the route can also export plain text or both. The text layer uses an embedded Noto Sans subset, so Latin, Cyrillic, Greek and Vietnamese are searchable; characters outside that coverage are reported rather than written as tofu.</li>
-      <li><strong>Handwriting (English):</strong> Dedicated line-oriented recognition powered by TrOCR (Xenova/trocr-small-handwritten). Runs locally via Transformers.js with WebGPU or WASM fallback.</li>
+      <li><strong>Handwriting (English):</strong> Dedicated line-oriented recognition powered by TrOCR (Xenova/trocr-small-handwritten) running inside our self-hosted Rust/WASM worker with commit-pinned SHA-256 weight verification.</li>
       <li><strong>Math & Technical formulas:</strong> Handwritten formulas and equations are visually preserved as crops to prevent synthetic LaTeX hallucinations.</li>
     </ul>
   </section>
@@ -57,7 +57,7 @@
     <ul>
       <li><strong>Core features:</strong> Chrome 91+, Edge 91+, Firefox 113+, Safari 16.4+</li>
       <li><strong>ZIP Archive creation:</strong> Uses native <code>CompressionStream('deflate-raw')</code>.</li>
-      <li><strong>WebGPU Acceleration:</strong> Supported browsers utilize hardware WebGPU for local Transformers.js models.</li>
+      <li><strong>Local AI Vision Execution:</strong> Vision Lab neural networks and image post-processing execute locally on CPU in memory-isolated Rust/WASM and Canvas/RGBA routines.</li>
     </ul>
   </section>
 

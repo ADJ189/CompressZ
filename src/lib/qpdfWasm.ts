@@ -7,6 +7,7 @@
  */
 
 import { EngineError } from "./engineError";
+import { blobUrlFromVerifiedBytes, fetchVerifiedCdnBytes } from "./cdnIntegrity";
 
 let _qpdfModule: any = null;
 let _loadPromise: Promise<any> | null = null;
@@ -58,16 +59,25 @@ export async function getQpdf(customLoader?: () => Promise<any>): Promise<any> {
         return _qpdfModule;
       }
 
-      // Check if pre-configured on window
-      if (typeof window !== "undefined" && (window as any).qpdfModule) {
+      // Check if pre-configured on window in development/test harnesses only
+      if (
+        (import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV &&
+        typeof window !== "undefined" &&
+        (window as any).qpdfModule
+      ) {
         _qpdfModule = (window as any).qpdfModule;
         return _qpdfModule;
       }
 
-      // Load version-locked ESM module
-      const mod = await import(/* @vite-ignore */ QPDF_ESM_URL);
-      const initQpdf = mod.default || mod;
-      if (typeof initQpdf === "function") {
+      const verifiedWasmBytes = await fetchVerifiedCdnBytes(QPDF_WASM_URL);
+      const wasmBlobUrl = blobUrlFromVerifiedBytes(verifiedWasmBytes, "application/wasm");
+      try {
+        // Load version-locked ESM module
+        const mod = await import(/* @vite-ignore */ QPDF_ESM_URL);
+        const initQpdf = mod.default || mod;
+        if (typeof initQpdf !== "function") {
+          throw new Error("QPDF module does not export an initializer function");
+        }
         // This build captures `console.log.bind(console)` /
         // `console.error.bind(console)` when the factory runs, and never reads
         // the `print`/`printErr` options. Bridge console across init so the
@@ -80,7 +90,7 @@ export async function getQpdf(customLoader?: () => Promise<any>): Promise<any> {
         console.error = (...data: unknown[]) => sink.err(data.map(String).join(" "));
         try {
           _qpdfModule = await initQpdf({
-            locateFile: () => QPDF_WASM_URL,
+            locateFile: () => wasmBlobUrl,
             noInitialRun: true,
             print: (text: string) => sink.out(text),
             printErr: (text: string) => sink.err(text),
@@ -91,8 +101,9 @@ export async function getQpdf(customLoader?: () => Promise<any>): Promise<any> {
           console.error = originalConsoleError;
         }
         return _qpdfModule;
+      } finally {
+        URL.revokeObjectURL(wasmBlobUrl);
       }
-      throw new Error("QPDF module does not export an initializer function");
     } catch (err: any) {
       _loadPromise = null;
       throw new EngineError(

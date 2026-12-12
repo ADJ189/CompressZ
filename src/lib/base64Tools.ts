@@ -2,6 +2,7 @@
  * base64Tools.ts — Chunk-safe Base64 / Data URI encoder & decoder with MIME sniffing.
  */
 import { isPngSignature, isWebpSignature } from "./bytes";
+import { EngineError } from "./engineError";
 
 export function bytesToBase64(bytes: Uint8Array): string {
   const CHUNK = 0x8000;
@@ -45,7 +46,7 @@ function sniffMimeFromBytes(bytes: Uint8Array): string {
 export function decodeBase64Payload(input: string): { bytes: Uint8Array; mime: string } {
   const trimmed = input.trim();
   if (!trimmed) {
-    throw new Error("Base64 input is empty");
+    throw new EngineError("Base64 input is empty.", "input");
   }
 
   let declaredMime = "";
@@ -58,10 +59,23 @@ export function decodeBase64Payload(input: string): { bytes: Uint8Array; mime: s
 
   // Normalize whitespace & URL-safe Base64 alphabet (- and _)
   const normalized = b64.replace(/\s+/g, "").replace(/-/g, "+").replace(/_/g, "/");
+  if (!normalized || normalized.length % 4 === 1 || !/^[A-Za-z0-9+/]*={0,2}$/.test(normalized)) {
+    throw new EngineError("The text is not valid Base64 data.", "input");
+  }
   const padNeeded = normalized.length % 4 === 0 ? 0 : 4 - (normalized.length % 4);
   const padded = normalized + "=".repeat(padNeeded);
+  if (padded.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(padded)) {
+    throw new EngineError("The text is not valid Base64 data.", "input");
+  }
 
-  const bin = atob(padded);
+  let bin: string;
+  try {
+    bin = atob(padded);
+  } catch (err) {
+    throw new EngineError("The text could not be decoded as Base64.", "input", {
+      log: [err instanceof Error ? err.message : String(err)],
+    });
+  }
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) {
     bytes[i] = bin.charCodeAt(i);

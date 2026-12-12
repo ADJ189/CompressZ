@@ -5,6 +5,8 @@
  * avoids cross-origin pthread worker failures under COOP/COEP and CSP `worker-src`.
  */
 
+import { probePagesProxy, toPagesCdnUrl } from "../cfCdn";
+
 export const JSQUASH_JXL_ENC_URL =
   "https://esm.sh/@jsquash/jxl@1.3.0/codec/enc/jxl_enc.js";
 export const JSQUASH_JXL_DEC_URL =
@@ -45,10 +47,22 @@ let _decPromise: Promise<JxlDecModule> | null = null;
 let _encRetry = 0;
 let _decRetry = 0;
 
+async function importWithPagesFallback(url: string): Promise<Record<string, unknown>> {
+  try {
+    return (await import(/* @vite-ignore */ url)) as Record<string, unknown>;
+  } catch (err) {
+    const proxyUrl = toPagesCdnUrl(url);
+    if (proxyUrl && (await probePagesProxy(url))) {
+      return (await import(/* @vite-ignore */ proxyUrl)) as Record<string, unknown>;
+    }
+    throw err;
+  }
+}
+
 async function getEncModule(): Promise<JxlEncModule> {
   if (!_encPromise) {
     const url = _encRetry === 0 ? JSQUASH_JXL_ENC_URL : `${JSQUASH_JXL_ENC_URL}?retry=${_encRetry}`;
-    _encPromise = import(/* @vite-ignore */ url)
+    _encPromise = importWithPagesFallback(url)
       .then(async (imported: Record<string, unknown>) => {
         const factory = imported?.default ?? imported;
         if (typeof factory === "function") {
@@ -74,7 +88,7 @@ async function getEncModule(): Promise<JxlEncModule> {
 async function getDecModule(): Promise<JxlDecModule> {
   if (!_decPromise) {
     const url = _decRetry === 0 ? JSQUASH_JXL_DEC_URL : `${JSQUASH_JXL_DEC_URL}?retry=${_decRetry}`;
-    _decPromise = import(/* @vite-ignore */ url)
+    _decPromise = importWithPagesFallback(url)
       .then(async (imported: Record<string, unknown>) => {
         const factory = imported?.default ?? imported;
         if (typeof factory === "function") {

@@ -6,9 +6,14 @@
  * Generation uses `zxing-wasm` for 13 symbologies (SVG + PNG output).
  */
 
+import { fetchVerifiedBlobUrl } from "./cdnIntegrity";
+import { isPagesProxyActive, toPagesCdnUrl } from "./cfCdn";
+
 export const ZXING_WASM_VERSION = "2.2.2";
 export const ZXING_WASM_ESM_URL =
   `https://cdn.jsdelivr.net/npm/zxing-wasm@${ZXING_WASM_VERSION}/dist/es/full/index.js`;
+export const ZXING_WASM_FULL_BIN_URL =
+  `https://cdn.jsdelivr.net/npm/zxing-wasm@${ZXING_WASM_VERSION}/dist/full/zxing_full.wasm`;
 
 export type BarcodeFormatName =
   | "QRCode"
@@ -218,22 +223,37 @@ interface ZXingWasmModule {
 }
 
 let _zxingPromise: Promise<ZXingWasmModule> | null = null;
+let _zxingWasmBlobUrl: string | null = null;
 let _zxingRetry = 0;
 
 async function getZXing(): Promise<ZXingWasmModule> {
   if (!_zxingPromise) {
     const url = _zxingRetry === 0 ? ZXING_WASM_ESM_URL : `${ZXING_WASM_ESM_URL}?retry=${_zxingRetry}`;
-    _zxingPromise = (import(/* @vite-ignore */ url) as Promise<ZXingWasmModule>)
-      .then((mod) => {
+    _zxingPromise = Promise.all([
+      import(/* @vite-ignore */ url) as Promise<ZXingWasmModule>,
+      _zxingWasmBlobUrl
+        ? Promise.resolve(_zxingWasmBlobUrl)
+        : fetchVerifiedBlobUrl(ZXING_WASM_FULL_BIN_URL, "application/wasm").then((b) => {
+            _zxingWasmBlobUrl = b;
+            return b;
+          }),
+    ])
+      .then(([mod, verifiedBlobUrl]) => {
         if (typeof mod.prepareZXingModule === "function") {
           mod.prepareZXingModule({
             overrides: {
               locateFile: (path: string, prefix: string) => {
+                if (path.endsWith("zxing_full.wasm")) {
+                  return verifiedBlobUrl;
+                }
                 const fileNameStart = path.lastIndexOf("/") + 1;
                 const underIdx = path.indexOf("_", fileNameStart);
                 if (underIdx >= 0 && path.endsWith(".wasm") && path.length > underIdx + 6) {
                   const flavor = path.slice(underIdx + 1, -5);
-                  return `https://cdn.jsdelivr.net/npm/zxing-wasm@${ZXING_WASM_VERSION}/dist/${flavor}/${path}`;
+                  const cdnFlavorUrl = `https://cdn.jsdelivr.net/npm/zxing-wasm@${ZXING_WASM_VERSION}/dist/${flavor}/${path}`;
+                  return isPagesProxyActive()
+                    ? (toPagesCdnUrl(cdnFlavorUrl) ?? cdnFlavorUrl)
+                    : cdnFlavorUrl;
                 }
                 return prefix + path;
               },

@@ -3,6 +3,7 @@
 
 import { EngineError, cleanLogLines, engineFailure, toErrorMessage } from "./engineError";
 import { resolveExecutionProfile } from "./settings";
+import { fetchViaPagesOrCdn } from "./cfCdn";
 
 const FFMPEG_PKG = "https://esm.sh/@ffmpeg/ffmpeg@0.12.10";
 const FFMPEG_UTIL = "https://esm.sh/@ffmpeg/util@0.12.2";
@@ -22,11 +23,23 @@ const CORE_MT = "https://cdn.jsdelivr.net/npm/@ffmpeg/core-mt@0.12.6/dist/esm";
 const FFMPEG_CLASS_ESM =
   "https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.12.10/dist/esm";
 
+async function fetchBlobUrlViaPagesOrCdn(url: string, mimeType: string): Promise<string> {
+  const res = await fetchViaPagesOrCdn(url);
+  if (!res.ok) {
+    throw new EngineError(
+      `Could not download FFmpeg asset "${url}" (HTTP ${res.status})`,
+      "ffmpeg",
+    );
+  }
+  const bytes = await res.arrayBuffer();
+  return URL.createObjectURL(new Blob([bytes], { type: mimeType }));
+}
+
 async function classWorkerURL(): Promise<string> {
   const [workerRes, constRes, errorsRes] = await Promise.all([
-    fetch(`${FFMPEG_CLASS_ESM}/worker.js`),
-    fetch(`${FFMPEG_CLASS_ESM}/const.js`),
-    fetch(`${FFMPEG_CLASS_ESM}/errors.js`),
+    fetchViaPagesOrCdn(`${FFMPEG_CLASS_ESM}/worker.js`),
+    fetchViaPagesOrCdn(`${FFMPEG_CLASS_ESM}/const.js`),
+    fetchViaPagesOrCdn(`${FFMPEG_CLASS_ESM}/errors.js`),
   ]);
 
   const responses = [
@@ -107,9 +120,8 @@ export async function getFFmpeg(): Promise<unknown> {
 
   _loading = (async () => {
     try {
-      const [{ FFmpeg }, { toBlobURL }] = await Promise.all([
+      const [{ FFmpeg }] = await Promise.all([
         import(/* @vite-ignore */ FFMPEG_PKG),
-        import(/* @vite-ignore */ FFMPEG_UTIL),
       ]);
 
       let ff = new FFmpeg();
@@ -123,10 +135,10 @@ export async function getFFmpeg(): Promise<unknown> {
         try {
           const base = multiThread ? CORE_MT : CORE_ST;
           const fetches = [
-            toBlobURL(`${base}/ffmpeg-core.js`, "text/javascript"),
-            toBlobURL(`${base}/ffmpeg-core.wasm`, "application/wasm"),
+            fetchBlobUrlViaPagesOrCdn(`${base}/ffmpeg-core.js`, "text/javascript"),
+            fetchBlobUrlViaPagesOrCdn(`${base}/ffmpeg-core.wasm`, "application/wasm"),
             ...(multiThread
-              ? [toBlobURL(`${base}/ffmpeg-core.worker.js`, "text/javascript")]
+              ? [fetchBlobUrlViaPagesOrCdn(`${base}/ffmpeg-core.worker.js`, "text/javascript")]
               : []),
           ];
           const urls = await Promise.allSettled(fetches);

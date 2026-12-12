@@ -49,12 +49,21 @@ Deno.test("security: CSP locks down the dangerous directives", async () => {
 
   for (const directive of [
     "default-src 'self'",
+    "img-src 'self' blob: data:",
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'none'",
     "frame-ancestors 'none'",
+    "require-trusted-types-for 'script'",
   ]) {
     assert(csp.includes(directive), `CSP is missing \`${directive}\``);
+  }
+  assert(
+    !/img-src[^;]*https:/.test(csp),
+    "img-src must stay narrowed without wildcard https:",
+  );
+  for (const perm of ["usb=()", "serial=()", "hid=()", "payment=()", "display-capture=()"]) {
+    assert(headers.includes(perm), `Permissions-Policy must deny ${perm}`);
   }
 
   assert(

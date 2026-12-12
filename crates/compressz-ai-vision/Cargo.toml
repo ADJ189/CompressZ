@@ -1,0 +1,20 @@
+[package]
+name = "compressz-ai-vision"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Self-hosted Rust/WASM Vision models (Candle Depth-Anything-V2 & MobileSAM + RTen RMBG-1.4, Swin2SR, DETR) for CompressZ"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+compressz-ffi = { path = "../compressz-ffi" }
+compressz-ai-common = { path = "../compressz-ai-common" }
+candle-core = "0.11.1"
+candle-nn = "0.11.1"
+candle-transformers = "0.11.1"
+rten = "0.28.0"
+rten-tensor = "0.28.0"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"

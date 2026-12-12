@@ -837,15 +837,15 @@
           <div class="cz-settings-group">
             <div class="cz-settings-row">
               <div>
-                <div class="cz-settings-label">AI engine — local</div>
-                <div class="cz-settings-desc">Client-side neural processing with ONNX Runtime Web</div>
+                <div class="cz-settings-label">AI engine — local Rust/WASM</div>
+                <div class="cz-settings-desc">Isolated Rust/WASM neural inference (Candle Safetensors &amp; RTen ONNX)</div>
               </div>
             </div>
 
             <div class="cz-settings-row">
               <div>
                 <div class="cz-settings-label">Model Tier</div>
-                <div class="cz-settings-desc">MobileNet (~14 MB) vs ViT (~85 MB)</div>
+                <div class="cz-settings-desc">MobileNetV2 q8 (~4 MB) vs ViT-Base Safetensors (~330 MB)</div>
               </div>
               <div class="cz-segmented-track" role="group" aria-label="Model tier selection">
                 <button
@@ -872,34 +872,9 @@
             <div class="cz-settings-row">
               <div>
                 <div class="cz-settings-label">Inference Backend</div>
-                <div class="cz-settings-desc">Hardware acceleration preference</div>
+                <div class="cz-settings-desc">Neural classification and Vision Lab models run strictly in isolated CPU Rust/WASM</div>
               </div>
-              <div class="cz-segmented-track" role="group" aria-label="Inference backend selection">
-                <button
-                  type="button"
-                  class="cz-segmented-item {settings.ai.backend === 'auto' ? 'is-active' : ''}"
-                  aria-pressed={settings.ai.backend === "auto" ? "true" : "false"}
-                  onclick={() => saveChanges({ ai: { ...settings.ai, backend: "auto" } })}
-                >
-                  Auto
-                </button>
-                <button
-                  type="button"
-                  class="cz-segmented-item {settings.ai.backend === 'webgpu' ? 'is-active' : ''}"
-                  aria-pressed={settings.ai.backend === "webgpu" ? "true" : "false"}
-                  onclick={() => saveChanges({ ai: { ...settings.ai, backend: "webgpu" } })}
-                >
-                  WebGPU first
-                </button>
-                <button
-                  type="button"
-                  class="cz-segmented-item {settings.ai.backend === 'wasm' ? 'is-active' : ''}"
-                  aria-pressed={settings.ai.backend === "wasm" ? "true" : "false"}
-                  onclick={() => saveChanges({ ai: { ...settings.ai, backend: "wasm" } })}
-                >
-                  CPU (WASM)
-                </button>
-              </div>
+              <span class="cz-badge">Rust/WASM (CPU)</span>
             </div>
 
             <div class="cz-settings-row">

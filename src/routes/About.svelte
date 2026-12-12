@@ -55,7 +55,7 @@
       </div>
       <div class="cz-tech-card">
         <h3>✍️ TrOCR Handwriting</h3>
-        <p>Dedicated on-device English handwriting recognition via Transformers.js.</p>
+        <p>Dedicated on-device English handwriting recognition via self-hosted Rust/WASM (RTen + tokenizers).</p>
       </div>
     </div>
   </section>
@@ -64,7 +64,7 @@
     <h2 class="cz-content-heading">Credits & Attribution</h2>
     <p>
       CompressZ is built upon open-source foundations including PDF.js, pdf-lib, FFmpeg.wasm,
-      Mediabunny, Tesseract.js, PaddleOCR, Transformers.js, and Svelte. Full licenses and
+      Mediabunny, Tesseract.js, PaddleOCR, Hugging Face Candle, RTen, and Svelte. Full licenses and
       attributions are recorded in <a href="https://github.com/ADJ189/compressz/blob/main/CREDITS.md" target="_blank" rel="noopener noreferrer">CREDITS.md</a>.
     </p>
   </section>
