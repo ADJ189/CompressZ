@@ -17,6 +17,7 @@
     runSuperResolution2x,
     runPrivacyObjectDetection,
     runPointSegmentationSam,
+    resampleMaskNearest,
     inspectTransformersCache,
     clearTransformersCache,
     type CacheStats,
@@ -199,15 +200,27 @@
       } else if (kind === "sam") {
         const px = Math.round((samX / 100) * srcW);
         const py = Math.round((samY / 100) * srcH);
-        const res = await runPointSegmentationSam(srcUrl, px, py, (n) => (statusMsg = n));
+        const res = await runPointSegmentationSam(
+          srcUrl,
+          px,
+          py,
+          (n) => (statusMsg = n),
+          { width: srcW, height: srcH },
+        );
+        const mask = resampleMaskNearest(res.mask, srcW, srcH);
         const cut = new Uint8ClampedArray(baseRgba);
         for (let i = 0; i < srcW * srcH; i++) {
-          cut[i * 4 + 3] = res.mask.data[i] ?? 255;
+          cut[i * 4 + 3] = mask.data[i] ?? 255;
         }
         await renderRgbaOut(cut, srcW, srcH);
         statusMsg = `MobileSAM segmented object at (${px}, ${py}).`;
       } else if (kind === "privacy") {
-        const res = await runPrivacyObjectDetection(srcUrl, 0.45, (n) => (statusMsg = n));
+        const res = await runPrivacyObjectDetection(
+          srcUrl,
+          0.45,
+          (n) => (statusMsg = n),
+          { width: srcW, height: srcH },
+        );
         detectedCount = res.boxes.length;
         const out = new Uint8ClampedArray(baseRgba);
         for (const item of res.boxes) {
@@ -242,9 +255,13 @@
   }
 
   async function purgeCache() {
-    await clearTransformersCache();
+    const cleared = await clearTransformersCache();
     cacheInfo = await inspectTransformersCache();
-    toast("Cleared cached ONNX weights from browser storage", "success");
+    if (cleared) {
+      toast("Cleared cached ONNX weights from browser storage", "success");
+    } else {
+      toast("Could not clear cached ONNX weights from browser storage", "error");
+    }
   }
 </script>
 

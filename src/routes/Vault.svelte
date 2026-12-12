@@ -323,7 +323,12 @@
                   anonymizeFilename: snapshotAnon,
                   signal: controller.signal,
                   onProgress: (r, msg) => {
-                    if (!isCurrentOp()) return;
+                    if (!isCurrentOp()) {
+            if (opId === activeRunId && controller.signal.aborted) {
+              errorMsg = "Vault operation cancelled.";
+            }
+            return;
+          }
                     progress = r;
                     if (msg) statusMessage = msg;
                   },
@@ -337,7 +342,12 @@
               }),
             { signal: controller.signal },
           );
-          if (!isCurrentOp()) return;
+          if (!isCurrentOp()) {
+            if (opId === activeRunId && controller.signal.aborted) {
+              errorMsg = "Vault operation cancelled.";
+            }
+            return;
+          }
           resultInfo = {
             filename: outName,
             bytes: bytesWritten,
@@ -365,7 +375,12 @@
                   anonymizeFilename: snapshotAnon,
                   signal: controller.signal,
                   onProgress: (r, msg) => {
-                    if (!isCurrentOp()) return;
+                    if (!isCurrentOp()) {
+            if (opId === activeRunId && controller.signal.aborted) {
+              errorMsg = "Vault operation cancelled.";
+            }
+            return;
+          }
                     progress = r;
                     if (msg) statusMessage = msg;
                   },
@@ -376,6 +391,9 @@
           );
           if (!isCurrentOp()) {
             await staged.cleanup().catch(() => {});
+            if (opId === activeRunId && controller.signal.aborted) {
+              errorMsg = "Vault operation cancelled.";
+            }
             return;
           }
           resultInfo = {
@@ -406,7 +424,12 @@
                 anonymizeFilename: snapshotAnon,
                 signal: controller.signal,
                 onProgress: (r, msg) => {
-                  if (!isCurrentOp()) return;
+                  if (!isCurrentOp()) {
+            if (opId === activeRunId && controller.signal.aborted) {
+              errorMsg = "Vault operation cancelled.";
+            }
+            return;
+          }
                   progress = r;
                   if (msg) statusMessage = msg;
                 },
@@ -414,7 +437,12 @@
             { signal: controller.signal },
           );
           throwIfAborted();
-          if (!isCurrentOp()) return;
+          if (!isCurrentOp()) {
+            if (opId === activeRunId && controller.signal.aborted) {
+              errorMsg = "Vault operation cancelled.";
+            }
+            return;
+          }
 
           let par2Blob: Blob | undefined;
           let par2Filename: string | undefined;
@@ -426,6 +454,7 @@
               throwIfAborted();
               const par2Res = await createPar2Async([{ name: outName, data: encBytes }], {
                 redundancyPct: (snapshotFec > 0 ? snapshotFec : 10) as Par2RedundancyPct,
+                signal: controller.signal,
               });
               throwIfAborted();
               par2Blob = new Blob([par2Res.combinedPar2 as unknown as BlobPart], {
@@ -445,7 +474,12 @@
             par2Warning = `Encrypted ${outName} — .par2 sidecar skipped (output exceeds 64 MiB limit)`;
           }
           throwIfAborted();
-          if (!isCurrentOp()) return;
+          if (!isCurrentOp()) {
+            if (opId === activeRunId && controller.signal.aborted) {
+              errorMsg = "Vault operation cancelled.";
+            }
+            return;
+          }
 
           resultInfo = {
             filename: outName,
@@ -488,7 +522,12 @@
                     metaBox.value = m;
                   },
                   onProgress: (r, msg) => {
-                    if (!isCurrentOp()) return;
+                    if (!isCurrentOp()) {
+            if (opId === activeRunId && controller.signal.aborted) {
+              errorMsg = "Vault operation cancelled.";
+            }
+            return;
+          }
                     progress = r;
                     if (msg) statusMessage = msg;
                     else statusMessage = `Decrypting & authenticating (${Math.round(r * 100)}%)...`;
@@ -500,6 +539,9 @@
           );
           if (!isCurrentOp()) {
             await staged.cleanup().catch(() => {});
+            if (opId === activeRunId && controller.signal.aborted) {
+              errorMsg = "Vault operation cancelled.";
+            }
             return;
           }
           const meta = metaBox.value;
@@ -542,14 +584,24 @@
                   metaBox.value = m;
                 },
                 onProgress: (r, msg) => {
-                  if (!isCurrentOp()) return;
+                  if (!isCurrentOp()) {
+            if (opId === activeRunId && controller.signal.aborted) {
+              errorMsg = "Vault operation cancelled.";
+            }
+            return;
+          }
                   progress = r;
                   if (msg) statusMessage = msg;
                 },
               }),
             { signal: controller.signal },
           );
-          if (!isCurrentOp()) return;
+          if (!isCurrentOp()) {
+            if (opId === activeRunId && controller.signal.aborted) {
+              errorMsg = "Vault operation cancelled.";
+            }
+            return;
+          }
           const meta = metaBox.value;
           const outName = decryptedName(snapshotFile.name, meta?.restoredName);
           const repaired = meta?.fecRepairedBytes ?? 0;
