@@ -15,7 +15,7 @@ use compressz_ai_common::{
     validate_safetensors_bytes, MAX_SAFETENSORS_HEADER_BYTES,
 };
 use compressz_ffi::{finish_status, nonempty_slice, pack_status, run_rgba_status};
-use rten::{Model as RtenModel, Value, ValueOrView};
+use rten::{Dimension, Model as RtenModel, Value, ValueOrView};
 use rten_tensor::{AsView, Layout, Tensor as RtenTensor};
 use serde::{Deserialize, Serialize};
 
@@ -589,9 +589,21 @@ pub unsafe extern "C" fn cz_vision_run_privacy(
                     .find_node("pixel_values")
                     .or_else(|| in_ids.first().copied())
                     .ok_or_else(|| "Missing DETR pixel_values input".to_string())?;
+                let batch_size = tensor.shape().first().copied().unwrap_or(1);
                 let mut inputs = vec![(pv_id, ValueOrView::Value(Value::from(tensor)))];
                 if let Some(pm_id) = model.find_node("pixel_mask") {
-                    let mask_tensor = RtenTensor::<i32>::from_data(&[1, 800, 800], vec![1i32; 800 * 800]);
+                    let (mask_h, mask_w) = match model
+                        .node_info(pm_id)
+                        .and_then(|info| info.shape())
+                        .as_deref()
+                    {
+                        Some([_, Dimension::Fixed(h), Dimension::Fixed(w)]) => (*h, *w),
+                        _ => (64usize, 64usize),
+                    };
+                    let mask_tensor = RtenTensor::<i32>::from_data(
+                        &[batch_size, mask_h, mask_w],
+                        vec![1i32; batch_size * mask_h * mask_w],
+                    );
                     inputs.push((pm_id, ValueOrView::Value(Value::from(mask_tensor))));
                 }
                 let outs = model

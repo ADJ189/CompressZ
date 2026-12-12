@@ -7,7 +7,7 @@ use compressz_ai_common::{
     rgba_to_nchw_f32, OcrBox,
 };
 use compressz_ffi::{finish_status, nonempty_slice, run_rgba_status};
-use rten::{Model as RtenModel, NodeId, Value, ValueOrView};
+use rten::{Dimension, Model as RtenModel, NodeId, Value, ValueOrView};
 use rten_tensor::{AsView, Layout, Tensor as RtenTensor};
 use serde::Serialize;
 use tokenizers::Tokenizer;
@@ -221,7 +221,27 @@ pub unsafe extern "C" fn cz_ocr_init_paddle(
         let dict_str = core::str::from_utf8(dict_bytes)
             .map_err(|_| "Paddle dictionary is not valid UTF-8".to_string())?;
         let mut dict: Vec<String> = dict_str.lines().map(|l| l.trim_end_matches('\r').to_string()).collect();
+        if dict.is_empty() {
+            return Err("Paddle dictionary is empty".to_string());
+        }
         dict.push(" ".to_string()); // PP-OCR trailing space token
+
+        if let Some(Dimension::Fixed(vocab_size)) = rec
+            .output_ids()
+            .first()
+            .and_then(|id| rec.node_info(*id))
+            .and_then(|info| info.shape())
+            .as_deref()
+            .and_then(|shape| shape.last())
+        {
+            let expected_dict_entries = vocab_size.saturating_sub(1);
+            if dict.len() != expected_dict_entries {
+                return Err(format!(
+                    "Paddle dictionary entry count ({}) does not match recognition vocabulary ({vocab_size}; expected {expected_dict_entries})",
+                    dict.len()
+                ));
+            }
+        }
 
         PADDLE_STATE.with(|cell| {
             *cell.borrow_mut() = Some(LoadedPaddle { det, rec, dict });
@@ -327,6 +347,12 @@ pub unsafe extern "C" fn cz_ocr_run_paddle(
                     }
                     let seq_len = shape[1];
                     let vocab_size = shape[2];
+                    if paddle.dict.len() + 1 != vocab_size {
+                        return Err(format!(
+                            "Paddle dictionary size ({}) does not match model vocabulary ({vocab_size})",
+                            paddle.dict.len() + 1
+                        ));
+                    }
                     let (text, conf) = ctc_greedy_decode(&logits.to_vec(), seq_len, vocab_size, &dict_refs);
                     let clean = text.trim().to_string();
                     if !clean.is_empty() {
