@@ -66,23 +66,74 @@ function isLocalDevHost(): boolean {
   return h === "localhost" || h === "127.0.0.1" || h === "[::1]";
 }
 
+const DEFAULT_PROBE_TIMEOUT_MS = 5_000;
+
+export interface ProbePagesProxyOptions {
+  timeoutMs?: number;
+  signal?: AbortSignal;
+  fetchImpl?: typeof fetch;
+}
+
 /**
  * Probes whether `/cf-cdn/` is served by Cloudflare Pages Functions (`X-CZ-CDN-Proxy: 1`).
  */
-export async function probePagesProxy(sampleCdnUrl: string): Promise<boolean> {
+export async function probePagesProxy(
+  sampleCdnUrl: string,
+  opts: ProbePagesProxyOptions = {},
+): Promise<boolean> {
   if (_proxyAvailable !== null) return _proxyAvailable;
-  if (typeof fetch !== "function" || typeof location === "undefined") {
+  const doFetch = opts.fetchImpl ?? (typeof fetch === "function" ? fetch : null);
+  if (!doFetch || (!opts.fetchImpl && typeof location === "undefined")) {
     return false;
   }
   const pagesUrl = toPagesCdnUrl(sampleCdnUrl);
   if (!pagesUrl) return false;
+
+  const timeoutMs = opts.timeoutMs ?? DEFAULT_PROBE_TIMEOUT_MS;
+  const ac = new AbortController();
+  let timedOut = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+
+  const onCallerAbort = () => {
+    ac.abort();
+  };
+  if (opts.signal) {
+    if (opts.signal.aborted) {
+      throw new DOMException("Pages proxy probe aborted", "AbortError");
+    }
+    opts.signal.addEventListener("abort", onCallerAbort, { once: true });
+  }
+
   try {
-    const res = await fetch(pagesUrl, { method: "HEAD", credentials: "same-origin" });
+    const fetchPromise = doFetch(pagesUrl, {
+      method: "HEAD",
+      credentials: "same-origin",
+      signal: ac.signal,
+    });
+    const res =
+      Number.isFinite(timeoutMs) && timeoutMs > 0
+        ? await Promise.race([
+            fetchPromise,
+            new Promise<never>((_, reject) => {
+              timer = setTimeout(() => {
+                timedOut = true;
+                ac.abort();
+                reject(new DOMException("Pages proxy probe timed out", "TimeoutError"));
+              }, timeoutMs);
+            }),
+          ])
+        : await fetchPromise;
     const active = res.headers.get("x-cz-cdn-proxy") === "1";
     _proxyAvailable = active;
     return active;
-  } catch {
+  } catch (err) {
+    if (timedOut || opts.signal?.aborted) {
+      throw err;
+    }
     return false;
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+    opts.signal?.removeEventListener("abort", onCallerAbort);
   }
 }
 
@@ -137,7 +188,22 @@ export async function fetchViaPagesOrCdn(
   }
 
   try {
-    return await doFetch(url, opts.init);
+    const directRes = await doFetch(url, opts.init);
+    if (directRes.ok || !isLocalDevHost() || _proxyAvailable === false) {
+      return directRes;
+    }
+    try {
+      const proxyRes = await doFetch(pagesUrl, sameOriginInit);
+      if (proxyRes.headers.get("x-cz-cdn-proxy") === "1") {
+        _proxyAvailable = true;
+        if (proxyRes.ok) return proxyRes;
+      } else {
+        _proxyAvailable = false;
+      }
+    } catch (proxyErr) {
+      if (isAbort(proxyErr, opts.init?.signal)) throw proxyErr;
+    }
+    return directRes;
   } catch (directErr) {
     if (isAbort(directErr, opts.init?.signal) || _proxyAvailable === false) {
       throw directErr;

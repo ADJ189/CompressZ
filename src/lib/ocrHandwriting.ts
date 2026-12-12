@@ -61,6 +61,7 @@ export async function loadHandwritingPipeline(
 /** Horizontal projection profile for detecting text line strips in a grayscale/RGBA image. */
 export function detectTextLines(
   canvas: HTMLCanvasElement,
+  opts: { threshold?: number; minLineHeight?: number } = {},
 ): Array<{ y: number; h: number }> {
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
   if (!ctx || canvas.width <= 0 || canvas.height <= 0) return [];
@@ -85,7 +86,8 @@ export function detectTextLines(
   }
 
   const lines: Array<{ y: number; h: number }> = [];
-  const threshold = 0.02;
+  const threshold = opts.threshold ?? 0.02;
+  const minLineHeight = opts.minLineHeight ?? 12;
   let inLine = false;
   let startY = 0;
 
@@ -98,7 +100,7 @@ export function detectTextLines(
     } else if (inLine) {
       inLine = false;
       const lineH = y - startY;
-      if (lineH >= 12) {
+      if (lineH >= minLineHeight) {
         const top = Math.max(0, startY - 3);
         lines.push({
           y: top,
@@ -108,7 +110,7 @@ export function detectTextLines(
     }
   }
 
-  if (inLine && height - startY >= 12) {
+  if (inLine && height - startY >= minLineHeight) {
     lines.push({ y: startY, h: height - startY });
   }
 
@@ -156,7 +158,27 @@ export async function runHandwritingOcr(
         executionTimeMs: Math.round(performance.now() - startTime),
       };
     }
-    lineBands = [{ y: 0, h: canvas.height }];
+    // Retry segmentation with relaxed thresholds for short or sparse handwriting lines.
+    lineBands = detectTextLines(canvas, { threshold: 0.003, minLineHeight: 4 });
+    if (
+      lineBands.length === 0 ||
+      (canvas.height > 160 && lineBands.length === 1 && lineBands[0].h >= canvas.height * 0.9)
+    ) {
+      warnings.push(
+        "Handwriting ink was detected, but individual text lines could not be segmented; skipped full-page single-line TrOCR recognition.",
+      );
+      options.onProgress?.(1.0, "Could not segment handwriting lines.");
+      return {
+        text: "",
+        confidence: 0,
+        lines: [],
+        engineId: "trocr",
+        language: "eng",
+        profile: "handwriting",
+        warnings,
+        executionTimeMs: Math.round(performance.now() - startTime),
+      };
+    }
   }
   const lines: OcrLineResult[] = [];
   const fullTextPieces: string[] = [];

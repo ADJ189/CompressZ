@@ -330,14 +330,20 @@ export function loadTesseract(): Promise<any> {
         s.remove();
         const proxyUrl = allowProxyFallback ? toPagesCdnUrl(TESS_UMD) : null;
         if (proxyUrl) {
-          void probePagesProxy(TESS_UMD).then((active) => {
-            if (active) {
-              attachScript(proxyUrl, false);
-              return;
-            }
-            tessLoadPromise = null;
-            reject(new EngineError("Failed to load Tesseract.js runtime from CDN", "tesseract"));
-          });
+          void probePagesProxy(TESS_UMD, { timeoutMs: 5_000 }).then(
+            (active) => {
+              if (active) {
+                attachScript(proxyUrl, false);
+                return;
+              }
+              tessLoadPromise = null;
+              reject(new EngineError("Failed to load Tesseract.js runtime from CDN", "tesseract"));
+            },
+            () => {
+              tessLoadPromise = null;
+              reject(new EngineError("Timed out probing CDN proxy for Tesseract.js runtime", "tesseract"));
+            },
+          );
           return;
         }
         tessLoadPromise = null;

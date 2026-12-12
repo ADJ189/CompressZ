@@ -48,7 +48,9 @@ function loadPinnedUmd<T>(
   const inflight = umdLoadingCache.get(url);
   if (inflight) return inflight as Promise<T>;
   const p = new Promise<T>((resolve, reject) => {
-    const attachScript = (srcUrl: string, allowProxyFallback: boolean) => {
+    const attempted = new Set<string>();
+    const attachScript = (srcUrl: string) => {
+      attempted.add(srcUrl);
       const s = document.createElement("script");
       applyScriptSri(s, url);
       s.src = srcUrl;
@@ -59,15 +61,24 @@ function loadPinnedUmd<T>(
       };
       s.onerror = () => {
         s.remove();
-        const proxyUrl = allowProxyFallback ? toPagesCdnUrl(url) : null;
-        if (proxyUrl) {
-          void probePagesProxy(url).then((active) => {
-            if (active) {
-              attachScript(proxyUrl, false);
-              return;
-            }
-            reject(new Error(`Failed to load ${label}`));
-          });
+        const proxyUrl = toPagesCdnUrl(url);
+        if (srcUrl === proxyUrl && !attempted.has(url)) {
+          attachScript(url);
+          return;
+        }
+        if (srcUrl === url && proxyUrl && !attempted.has(proxyUrl)) {
+          void probePagesProxy(url).then(
+            (active) => {
+              if (active && !attempted.has(proxyUrl)) {
+                attachScript(proxyUrl);
+                return;
+              }
+              reject(new Error(`Failed to load ${label}`));
+            },
+            () => {
+              reject(new Error(`Failed to load ${label}`));
+            },
+          );
           return;
         }
         reject(new Error(`Failed to load ${label}`));
@@ -76,7 +87,7 @@ function loadPinnedUmd<T>(
     };
 
     const initialSrc = isPagesProxyActive() ? (toPagesCdnUrl(url) ?? url) : url;
-    attachScript(initialSrc, initialSrc === url);
+    attachScript(initialSrc);
   }).catch((err) => {
     umdLoadingCache.delete(url);
     throw err;
