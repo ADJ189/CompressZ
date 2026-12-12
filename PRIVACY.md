@@ -24,7 +24,7 @@ GitHub.
 - We do **not** collect names, email addresses, or any personal identifiers.
 - We do **not** use cookies for tracking or advertising.
 - We do **not** run analytics scripts (no Google Analytics, Mixpanel, or similar).
-- We do **not** sell, share, or transfer user files to third parties (anonymous crash diagnostics may be transmitted to Sentry when enabled; see §7).
+- We do **not** sell, share, or transfer user files to third parties (anonymous crash diagnostics may be transmitted to Sentry when enabled; see §4).
 - We do **not** have a backend server that touches your files.
 
 ## 3. How file processing works
@@ -122,9 +122,13 @@ privacy-relevant summary is:
 
 These CDN requests are for static assets (JavaScript, WebAssembly and
 model weights) only. Your file content is never included in these
-requests. Standard CDN access logs (IP address, timestamp, asset
-requested) may be retained by the CDN providers per their own privacy
-policies.
+requests. On Cloudflare Pages deployments, allowlisted asset requests from
+those hosts may be delivered same-origin through `/cf-cdn/<host>/<path>`
+(`functions/cf-cdn/[[path]].ts`) to preserve COOP/COEP isolation and block
+document-capable MIME types; local development servers fetch directly from
+the pinned CDN URLs. Standard CDN/edge access logs (IP address, timestamp,
+asset requested) may be retained by the hosting/CDN providers per their own
+privacy policies.
 
 Google Fonts is used for typography and is loaded from
 `fonts.googleapis.com`. Subresource Integrity (`integrity`) is omitted on the
