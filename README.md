@@ -29,29 +29,31 @@ CompressF is still maintained as its own project.
 
 | Tool             | Formats                                                                                             | Engine                                                                   |
 | ---------------- | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| **Images**       | JPEG · PNG · WebP · AVIF · HEIC · BMP                                                               | Canvas/OffscreenCanvas · optional WebGL2 resize                          |
+| **Images**       | JPEG · PNG · WebP · AVIF · HEIC · BMP · ICO · QOI · TIFF · JXL                                      | Canvas/OffscreenCanvas · WebGL2 resize · Rust/WASM (`compressz_codecs`, `compressz_imaging`) · lazy jSquash/UTIF |
+| **Image Studio & Labs** | Filters · .cube 3D LUT · Tone Curves · GLSL Shaders · 14 Dithers · Warp · Stego · Collages · Color/SVG Tracer · EXIF · Compare · Barcodes · Utilities | WebGL2 `sampler3D`/ping-pong shaders · `compressz_imaging.wasm` · `zxing-wasm` |
+| **AI Vision Lab** | 0-MB Doc Auto-Perspective Scan & Spot-Heal · RMBG-1.4 · Depth Bokeh · Swin2SR 2× · MobileSAM · DETR Privacy Redact | `compressz_ai_vision.wasm` (`Candle` + `RTen`) · WGSL WebGPU post-processing |
 | **PDF Compress** | PDF                                                                                                 | PDF.js + pdf-lib (structural image resampling)                           |
 | **PDF Suite & Studio** | Merge · Split · Organize & Rotate · Crop · Watermark · Studio · Sign · Forms · Redact · Protect · Repair | pdf-lib + QPDF WASM + Canvas Studio                                      |
 | **Two-Way Office** | PDF ⇄ Word (.docx) · PDF ⇄ Excel (.xlsx) · PDF ⇄ PowerPoint (.pptx) · Excel → PDF · HTML → PDF      | Self-hosted Rust/Typst WASM (`compressz-office`) + Vector OOXML (`pdf-lib` + `zip.ts`) |
 | **Video**        | MP4 · WebM · MOV · AVI · MKV                                                                        | WebCodecs + Mediabunny → FFmpeg.wasm → MediaRecorder                    |
 | **Audio**        | MP3 · AAC · OGG · Opus · FLAC · WAV                                                                 | FFmpeg.wasm                                                              |
 | **GIF**          | GIF → GIF or WebM VP9                                                                               | FFmpeg.wasm (two-pass palettegen)                                        |
-| **SVG**          | SVG                                                                                                 | Pure TypeScript, zero dependencies                                       |
-| **PDF OCR**      | Scanned PDF / Image → Searchable PDF + TXT / Handwriting TXT                                       | Tesseract.js 5 + optional PaddleOCR PP-OCRv3 + TrOCR English handwriting  |
+| **SVG**          | SVG                                                                                                 | Pure TypeScript + `compressz_core.wasm`, zero external deps              |
+| **PDF OCR**      | Scanned PDF / Image → Searchable PDF + TXT / Handwriting TXT                                       | Tesseract.js 5 + PaddleOCR PP-OCRv4 & TrOCR (`compressz_ai_ocr.wasm`)    |
 | **PDF → Markdown** | PDF → Standalone Markdown (`.md`, default) or complete figures/manifest ZIP | Column-aware parser, LaTeX formula reconstruction, GFM tables, PDF.js |
 | **Multi-File Archives** | `.zip` (Zip64 stream) · `.7z` (LZMA2 + AES-256) · `.tar.gz` · `.tgz` · `.gz` · `.tar` · `.par2` | Native Web Streams (`CompressionStream`), POSIX UStar tar.ts, zip.ts, lazy CDN `7z-wasm`, cleanroom `par2.ts` |
-| **Vault Encryption** | Client-side zero-download authenticated file encryption (`CZ26` / legacy `CZ25` & `CZ25S`) | Argon2id + HKDF-SHA512 + WebCrypto AES-256-GCM / XChaCha20-Poly1305 + optional Reed-Solomon FEC + OPFS stream |
-| **Convert**      | Video (H.264/AV1/H.265/VP9) · Audio · Image · PDF ⇄ Images · DOCX → PDF/TXT/HTML · PPTX → PDF/TXT · XLSX → PDF/CSV · HTML → PDF | FFmpeg.wasm MT (single-threaded core fallback, `WORKERFS`), Mediabunny, pdf-lib, mammoth.js, html2canvas, zero-dep ZIP |
+| **Vault Encryption** | Client-side zero-download authenticated file encryption (`CZ26` / legacy `CZ25` & `CZ25S`) | Argon2id (`compressz_crypto.wasm` / `@noble/hashes`) + HKDF-SHA512 + WebCrypto AES-256-GCM / XChaCha20-Poly1305 + optional Reed-Solomon FEC + OPFS stream |
+| **Convert**      | Video (H.264/AV1/H.265/VP9) · Audio · Image · PDF ⇄ Images · DOCX → PDF/TXT/HTML · PPTX → PDF/TXT · XLSX → PDF/CSV · HTML → PDF | FFmpeg.wasm MT (single-threaded core fallback, `WORKERFS`), Mediabunny, pdf-lib, `compressz-office`, mammoth.js, html2canvas, zero-dep ZIP |
 | **Images → PDF** | Images → single PDF, one page each                                                                  | pdf-lib, with an optional local AI sort-by-label pass                    |
 
 ---
 
 ## Device-Aware Performance, Workbench &amp; Local AI
 
-Settings is a dialog split into eight sections: **General**, **Appearance**, **Performance**, **AI engine**,
-**Suggestions**, **Compression**, **Privacy &amp; data**, and **Diagnostics**.
+Settings is a dialog split into nine sections: **General**, **Appearance**, **Performance**, **AI engine**,
+**Suggestions**, **Compression**, **Privacy &amp; data**, **Diagnostics**, and **Support**.
 
-- **Appearance** — `Light`, `Dark`, or `System` (follow the operating system) theme mode, alongside three distinct Color Schemes: `Polished` (modern emerald/mint, default), `Origin` (classic blue/indigo), and `Blood Moon` (deep crimson/scarlet) with calibrated high-contrast status messages and WCAG-compliant readability. The header button remains a quick
+- **Appearance** — `Light`, `Dark`, or `System` (follow the operating system) theme mode, alongside four distinct Color Schemes: `Polished` (emerald/mint, default), `Origin` (classic indigo-blue), `Lime` (OKLCH lime), and `Soft Rose` (warm rose-coral; legacy `blood-moon` migrates automatically) with calibrated high-contrast status messages and WCAG-compliant readability. The header button remains a quick
   light/dark flip; picking a side there opts out of `System`. The resolved value is always written to
   `data-theme` and `data-color-scheme`, so the whole stylesheet keeps working seamlessly without flicker.
 - **Universal Upload Hub** — Clicking or dropping any file in the universal upload opens a CloudConvert-style conversion modal showing file metadata, detected device capability hints (WebCodecs, WebGL2 resize, WASM SIMD, worker count), target format matrices, and direct 1-click tools.
@@ -70,18 +72,19 @@ Settings is a dialog split into eight sections: **General**, **Appearance**, **P
   scheduling boundary — **not a memory meter**; Settings and the home queue panel say so explicitly. Video,
   audio, GIF and OCR still run one file at a time end to end because they share a single FFmpeg/OCR engine.
 - **AI engine — local** — an on/off switch for **Smart Analyze** and **sort by predicted label** on the Images
-  and Images → PDF pages. When enabled, a small image-classification model (`Xenova/mobilenet_v2_1.0_224` on
-  `Efficient`, `Xenova/vit-base-patch16-224` on `Powerful`, both via
-  [`@huggingface/transformers`](https://github.com/huggingface/transformers.js)) runs entirely in your browser.
-  WebGPU is attempted only after a real adapter/device probe; unsupported or failed loads fall back to WASM
-  (q8). **Inference backend** lets you choose `Auto`, `WebGPU first`, or `CPU (WASM)`; the CPU choice skips the
-  GPU probe entirely, and `WebGPU first` still falls back to WASM if the adapter cannot be created. The
-  classifier produces an ImageNet-style label, so the sort orders by that predicted label — it does
-  **not** compute embeddings or visual-similarity groups. A second, model-free heuristic looks at edge density
-  and palette size to guess "photo" vs. "graphic/document" and can optionally auto-apply a matching
-  format/quality. No image or file ever leaves your device; model weights are cached by the browser after the
-  first download, the same way PaddleOCR and Tesseract already work. **Clear model cache** releases the in-memory
-  session and deletes matching Cache Storage entries where the browser allows it.
+  and Images → PDF pages, plus **AI Vision Lab** (`/ai/images`). When enabled, image classification
+  (`onnx-community/mobilenet_v2_1.0_224` on `Efficient`, ~4 MB via `RTen`, or `google/vit-base-patch16-224` on
+  `Powerful`, ~330 MB via Hugging Face `Candle`) runs inside our isolated self-hosted Rust/WASM worker
+  (`compressz_ai_classify.wasm.gz`, `backend: "wasm"`). In **AI Vision Lab**, bounded WebGPU WGSL compute
+  shaders (`webgpuKernels.ts`) accelerate image post-processing stages (alpha matting and depth bokeh) when
+  supported, falling back cleanly to CPU Rust/WASM (`compressz_imaging.wasm`). **Inference backend** lets you
+  choose `Auto`, `WebGPU first`, or `CPU (WASM)` (explicit `WebGPU first` warns if no adapter is available and
+  falls back to WASM). The classifier produces an ImageNet-style label, so the sort orders by that predicted
+  label — it does **not** compute embeddings or visual-similarity groups. A second, model-free heuristic looks
+  at edge density and palette size to guess "photo" vs. "graphic/document" and can optionally auto-apply a
+  matching format/quality. No image or file ever leaves your device; commit-pinned weights are SHA-256-verified
+  and cached in `cz-ai-models-v1`. **Clear model cache** releases the worker session and deletes matching
+  Cache Storage entries where the browser allows it.
 - **Suggestions** — compact, dismissible, one-primary-at-a-time hints inside a workflow (natural filename order,
   photo→WebP output, Recommended instead of Extreme PDF, PaddleOCR for CJK). Rules are deterministic and read
   only metadata already on the page; they never reorder files, change quality or start a job on their own.
@@ -117,18 +120,18 @@ time so memory stays near a single page.
 | Limitations | Poor on handwriting, struggles with complex layouts, needs high DPI                                                           |
 | Rating      | Handwriting ●●○○○ · Tables ●●●○○ · Print ●●●●● · Low quality ●●○○○ · Speed ●●●●●                                              |
 
-### PaddleOCR PP-OCRv3 — Optional Experimental Engine
+### PaddleOCR PP-OCRv4 — Optional Experimental Engine
 
 | Attribute   | Detail                                                                                          |
 | ----------- | ----------------------------------------------------------------------------------------------- |
-| Technology  | PP-OCRv3 detection + direction classification + recognition via `@paddle-js-models/ocr` / WebGL |
-| Model size  | ~20–25 MB (cached after first use)                                                              |
-| Best for    | Printed Latin/CJK text where the PP-OCRv3 recognizer fits; a second opinion for CJK scans       |
-| Strengths   | Printed Chinese/Japanese/Korean, separate Latin and CJK recognition models, runs locally        |
-| Limitations | Not a vision-language model; no table/form understanding; weak on handwriting and complex layouts |
+| Technology  | PP-OCRv4 detection + recognition + CTC decode via self-hosted Rust/WASM (`compressz_ai_ocr.wasm`, `RTen` ONNX) |
+| Model size  | ~12–15 MB commit-pinned & SHA-256-verified (cached in `cz-ai-models-v1`)                        |
+| Best for    | Printed Latin/CJK text where the PP-OCRv4 recognizer fits; a second opinion for CJK scans       |
+| Strengths   | Printed English and Chinese recognition (`deepghs/paddleocr` + `monkt/paddleocr-onnx` dicts), runs locally |
+| Limitations | Not a vision-language model; no table/form understanding; falls back to Tesseract if unavailable |
 | Rating      | Handwriting ●●○○○ · Tables ●●○○○ · Print ●●●●○ · Low quality ●●●○○ · Speed ●●●○○                |
 
-> **Naming note:** this is the lightweight PP-OCRv3 pipeline, not
+> **Naming note:** this is the lightweight PP-OCRv4 pipeline, not
 > **PaddleOCR-VL 1.5** (a ~0.9B vision-language document model). The app no
 > longer uses that name because it never loaded those weights. Evaluating the
 > official PaddleOCR.js PP-OCRv5 path is future work, not a shipped feature.
@@ -142,11 +145,11 @@ equations. Always runs on Tesseract regardless of the engine picked above.
 
 | Attribute   | Detail                                                                                          |
 | ----------- | ----------------------------------------------------------------------------------------------- |
-| Technology  | Transformer encoder-decoder via Transformers.js (`Xenova/trocr-small-handwritten`)              |
-| Model size  | ~145 MB estimated download (downloaded on demand, cached after first use)                      |
+| Technology  | Line-oriented TrOCR encoder-decoder (`Xenova/trocr-small-handwritten`) in Rust/WASM (`compressz_ai_ocr.wasm`, `RTen` + `tokenizers`) |
+| Model size  | ~65 MB commit-pinned & SHA-256-verified download (cached in `cz-ai-models-v1` after first use)  |
 | Best for    | English handwritten cursive, personal notes, handwritten forms                                  |
-| Strengths   | Cursive English recognition, line-by-line projection segmentation, WebGPU acceleration fallback |
-| Limitations | English-only; not trained on mathematical notation; requires clean line segmentation            |
+| Strengths   | Cursive English recognition, horizontal-projection line segmentation, zero main-thread blocking |
+| Limitations | English-only; not trained on mathematical notation; requires clean line segmentation; CPU WASM runtime |
 | Guarantee   | **Zero LaTeX Hallucination**: equations are preserved as visual image crops, never fake LaTeX   |
 
 ### Auto Mode
@@ -164,7 +167,7 @@ language on a fresh OCR page; Eco mode starts at a lower render DPI.
 | Handwritten notes (English)| TrOCR Small Handwritten               |
 | Printed books, reports     | Tesseract.js                          |
 | Tables, invoices, forms    | Tesseract.js (or PDF → Markdown tool) |
-| CJK documents              | Try both; PaddleOCR PP-OCRv3 optional |
+| CJK documents              | Try both; PaddleOCR PP-OCRv4 optional |
 | Arabic / Hebrew / RTL      | Tesseract.js (dedicated models)       |
 | Rare languages             | Tesseract.js (100+ lang coverage)     |
 | Low-quality / noisy scans  | Tesseract.js with a higher render DPI |
@@ -184,8 +187,11 @@ these change the _format_, not primarily the size:
 | Image → Image                | JPEG · PNG · WebP · AVIF                        | Canvas, quality 0.95                   |
 | PDF → Images                 | PNG · JPEG (one per page, zipped if multi-page) | pdf.js                                 |
 | Images → PDF                 | Any number of images → one PDF                  | pdf-lib, reorderable before combining  |
-| Word (.docx) → PDF/TXT/HTML  | —                                               | mammoth.js + html2canvas + pdf-lib     |
-| PowerPoint (.pptx) → PDF/TXT | —                                               | Text extracted directly from slide XML |
+| Word (.docx) → PDF/TXT/HTML  | —                                               | `compressz-office` / Vector OOXML (`pdf-lib`), `mammoth.js` |
+| Excel (.xlsx) → PDF/CSV      | —                                               | `compressz-office` / `excelToPdf.ts`   |
+| PowerPoint (.pptx) → PDF/TXT | —                                               | `compressz-office` / Vector OOXML / slide XML text extraction |
+| PDF → DOCX / XLSX / PPTX     | —                                               | `pdfToWord.ts` / `pdfToExcel.ts` / `pdfToPpt.ts` + `zip.ts` |
+| HTML → PDF                   | —                                               | `html2canvas` + `pdf-lib`              |
 
 **Honesty about limits, on purpose:** DOCX→PDF is an image-based PDF (text
 isn't selectable — use the TXT output if you need that), and PPTX
@@ -224,96 +230,46 @@ PDF.js renders each page to OffscreenCanvas with `colorSpace: 'srgb'` and `inten
 ```
 compressz/
 ├── .github/
-│   ├── workflows/        # ci.yml (typecheck/lint/build), e2e.yml, lighthouse.yml
+│   ├── workflows/        # ci.yml (typecheck/lint/test/build, rust-wasm, dependency-audit), e2e.yml, lighthouse.yml, safari.yml
 │   └── dependabot.yml    # Weekly grouped updates, major versions pinned
-├── e2e/
-│   ├── smoke.spec.ts     # Playwright: routes, workbench, settings, responsive, privacy
-│   ├── rules.spec.ts     # Pure Node tests: recommendation rules + Resource Guard estimators
-│   ├── engines.spec.ts   # Pure Node tests: WebCodecs routing, size/bitrate planning, SSIM guard
-│   ├── bench.spec.ts     # Opt-in (BENCH=1) image-pipeline benchmark
-│   └── webcodecs.spec.ts # Opt-in (WEBCODECS_E2E=1) real MP4 encode with audio
-├── tests/                # Offline unit & compliance test suite (38 suites)
-│   ├── assert.ts
-│   ├── hallmark.test.ts  # Anti-slop and CSS floor compliance tests
-│   ├── ocr.test.ts       # Language matrix & handwriting candidate disclosure
-│   ├── pdfToMarkdown.test.ts # Layout parser, reading order & ZIP packaging
-│   ├── qualityGuard.test.ts  # Image scale ceiling tests
-│   ├── recommendations.test.ts # Natural file ordering & suggestions
-│   ├── resourceManager.test.ts # Heavy/medium/light job estimators
-│   ├── settings.test.ts  # Execution profile resolver tests
-│   └── zip.test.ts       # Path traversal security & round-trip tests
+├── crates/               # 10 self-hosted Rust/WASM crates (imaging, core, crypto, codecs, office, ai-*, ffi)
+├── functions/
+│   └── cf-cdn/[[path]].ts # Cloudflare Pages same-origin CDN/WASM proxy (`/cf-cdn/<host>/<path>`)
+├── e2e/                  # 16 Playwright + pure Node specs (smoke, rules, engines, pdf-suite, studios, bench, webcodecs, …)
+├── tests/                # Offline unit, security, chaos & compliance suite (67 suites, 455 tests)
 ├── public/
-│   ├── _headers          # COOP/COEP → SharedArrayBuffer (FFmpeg MT)
+│   ├── _headers          # CSP + Trusted Types + COOP/COEP + WASM cache headers
+│   ├── _redirects
+│   ├── earlyTheme.js
 │   ├── favicon.svg / .png
 │   ├── robots.txt
-│   └── sitemap.xml
-├── scripts/
-│   ├── bench.mjs         # Sets BENCH=1 and runs the benchmark project
-│   ├── webcodecs-e2e.mjs # Sets WEBCODECS_E2E=1 and runs the real-encode test
-│   └── strip-oversized-assets.mjs  # Drops files over Cloudflare Pages' 25 MiB limit
+│   ├── sitemap.xml
+│   └── wasm/             # Self-hosted Rust/WASM binaries (baseline, _simd, .wasm.gz)
+├── scripts/              # test.mjs, build-wasm.mjs, strip-oversized-assets.mjs, verify-ai-manifest.mjs, bench.mjs, safari/*
 ├── src/
-│   ├── App.svelte        # Svelte 5 root coordinator (AppShell + views)
-│   ├── main.ts           # Svelte 5 mount bootstrap
+│   ├── App.svelte        # Svelte 5 root coordinator (AppShell + lazy views)
+│   ├── init.ts           # Trusted Types policy + early theme/scheme + splash watchdog
+│   ├── main.ts           # Svelte 5 mount bootstrap + Sentry telemetry
 │   ├── router.ts         # History API page router
 │   ├── store.ts          # Pure TypeScript reactive store
 │   ├── toast.ts          # Toasts
-│   ├── style.css         # Design tokens + CSS floor rules
+│   ├── style.css         # Design tokens + 4 color schemes + CSS floor rules
 │   ├── styles/workbench.css # `.cz-*` scoped utility classes
-│   ├── app/              # Svelte 5 Application Shell
-│   │   ├── AppShell.svelte
-│   │   ├── Header.svelte
-│   │   ├── Navigation.svelte
-│   │   ├── ToolsDialog.svelte
-│   │   └── SettingsDialog.svelte
-│   ├── routes/           # Svelte 5 Page Routes
-│   │   ├── Home.svelte
-│   │   ├── Images.svelte
-│   │   ├── Pdf.svelte
-│   │   ├── Video.svelte
-│   │   ├── Audio.svelte
-│   │   ├── Gif.svelte
-│   │   ├── Ocr.svelte
-│   │   ├── MergePdf.svelte
-│   │   ├── ImagesToPdf.svelte
-│   │   ├── Convert.svelte
-│   │   ├── PdfMarkdown.svelte
-│   │   ├── Archives.svelte
-│   │   ├── Vault.svelte
-│   │   ├── About.svelte
-│   │   ├── Docs.svelte
-│   │   ├── Privacy.svelte
-│   │   └── Settings.svelte
-│   ├── components/       # Reusable Svelte 5 UI Atoms
-│   │   ├── FileDropzone.svelte
-│   │   ├── FileCard.svelte
-│   │   ├── FileQueue.svelte
-│   │   └── ProgressStatus.svelte
-│   └── lib/              # Pure framework-independent TypeScript engines
-│       ├── types.ts
-│       ├── pdfToMarkdown.ts  # Column-aware PDF to Markdown + ZIP bundle
-│       ├── ocrEngines.ts     # Unified OCR engine interfaces (Tesseract + Paddle)
-│       ├── searchablePdf.ts  # Page raster + invisible OCR text layer → searchable PDF
-│       ├── ocrHandwriting.ts # English handwriting recognition (TrOCR candidate)
-│       ├── motion.ts         # Native Web Animations API (animejs removed)
-│       ├── zip.ts            # Traversal-safe zero-dep ZIP engine
-│       ├── compressImage.ts
-│       ├── compressPdf.ts    # Two-strategy PDF compression
-│       ├── compressVideo.ts  # WebCodecs/Mediabunny → FFmpeg → MediaRecorder
-│       ├── webcodecsVideo.ts # Capability-gated routing + Mediabunny muxing
-│       ├── videoMeta.ts      # Shared video metadata + no-upscale size planner
-│       ├── qualityGuard.ts   # SSIM / scale guard for image output
-│       ├── compressAudio.ts
-│       ├── compressGif.ts
-│       ├── optimizeSvg.ts    # Pure TypeScript SVG optimizer
-│       ├── convertMedia.ts / convertOffice.ts / convertPdf.ts
-│       ├── imagesToPdf.ts / mergePdf.ts
-│       ├── imageDecode.ts / thumb.ts / aiEngine.ts
-│       ├── resourceManager.ts # Adaptive Resource Guard (admission + queue)
-│       ├── recommendations.ts # Deterministic contextual suggestions
-│       ├── recents.ts / workbench.ts # Home pins, recents, live queue panel
-│       ├── theme.ts          # light / dark / system preference
-│       ├── settings.ts       # cz-settings-v2 + resolveExecutionProfile()
-│       └── ffmpeg.ts / pdfLibs.ts / …
+│   ├── app/              # Svelte 5 Application Shell (AppShell, Header, Navigation, ToolsDialog, SettingsDialog)
+│   ├── routes/           # 26 Svelte 5 Page Routes (Compression, PDF Suite, Convert, OCR, Studios, Labs, Vault, Archives, Info)
+│   ├── components/       # 23 Reusable Svelte 5 UI components (FileDropzone, FileCard, ActionPalette, WarningBanner, …)
+│   └── lib/              # Pure framework-independent TypeScript engines (zero Svelte imports)
+│       ├── ai/           # modelManifest.ts, verifiedModelFetch.ts, aiWorker.ts, aiWorkerClient.ts, webgpuKernels.ts
+│       ├── codecs/       # BMP/ICO/QOI, JXL, MozJPEG, OxiPNG, resample, TIFF/APNG, workerBridge
+│       ├── color/        # OKLCH/WCAG/APCA, 42 palette exporters, scopes, fractals
+│       ├── conversions/  # officeWasm, officeWorker, vectorOfficePdf, pdfToWord/Excel/Ppt, excelToPdf
+│       ├── filters/      # 50+ filters, .cube LUTs, Tone Curves, WebGL2 shaders, 14 dithers + ASCII
+│       ├── imageEdit/    # Homography warp, 26 shape masks, grid split, CZSG steganography
+│       ├── layout/       # Collages, Stitch, 61 presets, SVG Code Cards
+│       ├── pdfTools/     # 13 modular PDF Suite engines (split, organize, crop, watermark, forms, redact, security, repair, …)
+│       ├── vector/       # Cleanroom raster → SVG contour tracer
+│       ├── wasm/         # verifiedWasm.ts, wasmChecksums.ts, imagingWasm, coreWasm, cryptoWasm, codecsWasm
+│       └── …             # cfCdn.ts, cdnIntegrity.ts, compress*, fileEncryption.ts, archives.ts, par2.ts, ocr*, telemetry.ts, …
 ├── index.html                # Minimal host with #app mount point
 ├── vite.config.ts            # Vite 8 + Svelte plugin, esnext, COOP/COEP
 ├── playwright.config.ts
@@ -321,6 +277,7 @@ compressz/
 ├── lighthouserc.json         # Lighthouse CI config
 ├── tsconfig.json
 ├── package.json              # Canonical npm scripts (CI + Cloudflare Pages)
+├── AGENT_ROADMAP.md          # Fast-lookup codebase index & architecture graph for agents
 ├── AGENTS.md                 # Engine invariants + agent/contributor checklist
 ├── CHANGELOG.md
 ├── CONTRIBUTING.md           # Dev setup, conventions, PR checklist
@@ -378,15 +335,11 @@ See [AGENTS.md](AGENTS.md) for the engine invariants and verification checklist.
 | FFmpeg MT (SharedArrayBuffer) | 91+    | 91+     | 15.4+  | 91+  |
 | WebCodecs (video fast path)   | 94+    | 130+    | 16.4+  | 94+  |
 | WebGL2 resize                 | 56+    | 51+     | 15+    | 79+  |
-| WebGPU local AI (optional)    | Feature-tested | Feature-tested | Feature-tested | Feature-tested |
-| PaddleOCR PP-OCRv3 (WebGL)    | 91+    | 91+     | 15.2+  | 91+  |
+| WebGPU Vision Lab (post-processing) | Feature-tested | Feature-tested | Feature-tested | Feature-tested |
+| PaddleOCR PP-OCRv4 (Rust/WASM) | 91+   | 91+     | 15.2+  | 91+  |
 | Tesseract.js (WASM)           | 91+    | 91+     | 15.2+  | 91+  |
 
-WebGPU AI is optional: the app probes for a real adapter/device on first use and silently uses the WASM
-classifier when the API is missing, blocked, or the model fails to load. WebCodecs is only used when the exact
-output codec configuration (`canEncodeVideo` / `canEncodeAudio`) is supported; otherwise video falls back to
-FFmpeg.wasm and then MediaRecorder. WebKit automation is not real Safari — verify
-Safari/iOS behavior on real hardware (see [LIMITATIONS.md](LIMITATIONS.md)) before release.
+WebGPU is used opportunistically for bounded WGSL post-processing kernels in AI Vision Lab (`webgpuKernels.ts`) and falls back cleanly to CPU Rust/WASM (`compressz_imaging.wasm`); neural classification, OCR, and Vision inference run inside isolated Rust/WASM workers (`compressz_ai_*.wasm.gz`). WebCodecs is only used when the exact output codec configuration (`canEncodeVideo` / `canEncodeAudio`) is supported; otherwise video falls back to FFmpeg.wasm and then MediaRecorder. WebKit automation is not real Safari — verify Safari/iOS behavior on real hardware (see [LIMITATIONS.md](LIMITATIONS.md)) before release.
 
 ---
 
@@ -401,8 +354,10 @@ CompressZ runs 100% client-side. See [LIMITATIONS.md](LIMITATIONS.md) for detail
 CompressZ has no backend. Files never leave your browser. See [PRIVACY.md](PRIVACY.md) (also live at [/privacy](https://compressz.pages.dev/privacy)) for full details.
 
 ### Architecture & Policy Documentation
-- [docs/ENGINE_POLICY.md](docs/ENGINE_POLICY.md) — Comprehensive media, PDF, office, and archive engine specifications.
-- [docs/AI_ENGINE_POLICY.md](docs/AI_ENGINE_POLICY.md) — On-device AI/ML runtime, zero-cloud inference, and weight caching policy.
+- [AGENT_ROADMAP.md](AGENT_ROADMAP.md) — Fast-lookup codebase index, architecture graph, and route/crate map for contributors and AI agents.
+- [docs/TECHNICAL_REFERENCE.md](docs/TECHNICAL_REFERENCE.md) — Consolidated policies, invariants, and security audit summary.
+- [docs/ENGINE_POLICY.md](docs/ENGINE_POLICY.md) — Media, PDF, Office, and Archive engine specifications.
+- [docs/AI_ENGINE_POLICY.md](docs/AI_ENGINE_POLICY.md) — On-device AI/ML runtime, Rust/WASM workers, and weight verification policy.
 - [docs/TELEMETRY_POLICY.md](docs/TELEMETRY_POLICY.md) — Error reporting, payload scrubbing pipeline, and opt-out controls.
 - [LIMITATIONS.md](LIMITATIONS.md) — Operational thresholds, WebAssembly memory ceilings, and 4 GiB ZIP boundaries.
 - [SECURITY.md](SECURITY.md) — Security model, local-first isolation, and vulnerability disclosure policy.
@@ -420,11 +375,12 @@ or deploying to Cloudflare Pages, verify the pre-upload checklist in
 
 ## Credits & Acknowledgments
 
-CompressZ is built on PDF.js, pdf-lib, FFmpeg.wasm, Mediabunny, Tesseract.js,
-PaddleOCR/Paddle.js, mammoth.js, html2canvas, Hugging Face `transformers.js`,
-native Web Animations API (WAAPI), Vite, and TypeScript — see [CREDITS.md](CREDITS.md) for the full
-list with licenses and links. None of those projects are affiliated with
-or endorse CompressZ.
+CompressZ is built on PDF.js, pdf-lib, QPDF WASM, FFmpeg.wasm, Mediabunny,
+Tesseract.js, PaddleOCR, Hugging Face `Candle`, `RTen`, `office2pdf`/Typst,
+`@noble/hashes`, `@noble/ciphers`, `7z-wasm`, `zxing-wasm`, `mammoth.js`,
+`html2canvas`, native Web Animations API (WAAPI), Svelte 5, Vite, and TypeScript
+— see [CREDITS.md](CREDITS.md) for the full list with licenses and links. None
+of those projects are affiliated with or endorse CompressZ.
 
 CompressZ is a fork of [CompressF](https://github.com/ADJ189/CompressF) —
 also maintained, and worth a look if you want a leaner, format-focused

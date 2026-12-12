@@ -57,7 +57,8 @@ In scope:
 - Any path that transmits file bytes or file-derived content to a server.
 - Leaks of localStorage settings beyond the documented keys in [PRIVACY.md](PRIVACY.md#5-local-storage)
   (`theme`, `cz-color-scheme`, `cz-settings-v2`, `cz-settings-v1`, `cz-recommendations-v1`, `cz-recent-tools`,
-  `cz-favourite-tools`, `cz-convert-profile`, `cz-pdfsuite-profile`, and `cz-telemetry-opt-out`).
+  `cz-favourite-tools`, `cz-convert-profile`, `cz-pdfsuite-profile`, `cz-tool-prefs-v1`, `cz-workflow-memory-v1`,
+  and `cz-telemetry-opt-out`).
 - Supply-chain issues in dependencies that actually ship in the browser
   bundle or are loaded from the documented CDNs.
 - Denial-of-service bugs in the app's own parsers/engines that are reachable

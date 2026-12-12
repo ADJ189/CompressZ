@@ -52,11 +52,11 @@ GitHub re-review and Cloudflare Pages deployment specification, see
 
 ### Verification checklist (run all before calling work done)
 
-1. `npm test` (or `deno test --allow-read --allow-env` locally) — runs all suites offline (66+ test files, 440+ tests — run `npm test` to see the exact current count).
+1. `npm test` (or `deno test --allow-read --allow-env` locally) — runs all suites offline (67 test files, 455 tests — run `npm test` to see the exact current count).
 2. `npm run typecheck` — must be clean. This runs `tsc --noEmit` **and**
    `svelte-check`; `tsc` alone never inspects `.svelte` files, so a clean
    `tsc` is not evidence that the UI type-checks.
-3. `npm run lint` — must be **0 errors**. The repo currently has ~185
+3. `npm run lint` — must be **0 errors**. The repo currently has ~180
    pre-existing `@typescript-eslint/no-explicit-any` warnings; do not add new
    ones, but do not treat the existing count as failure.
 4. `npm run build` — must succeed; `dist/assets` and `dist/wasm` must contain
@@ -96,7 +96,9 @@ preview; `PW_REUSE_SERVER=1` is only for npm-less environments that started
 
 ```
 index.html                 minimal HTML host with mount element (#app)
+functions/cf-cdn/[[path]].ts  Cloudflare Pages same-origin CDN/WASM proxy (`/cf-cdn/<host>/<path>`)
 src/main.ts                Svelte 5 bootstrap (mounts App to #app)
+src/init.ts                Trusted Types policy (`default` + `compressz-html-inspect`), early theme/scheme, watchdog
 src/App.svelte             root coordinator: AppShell + routed views
 src/app/                   application shell components (Svelte 5)
   AppShell.svelte          two-pane desktop / drawer mobile layout
@@ -157,6 +159,8 @@ src/lib/                   pure framework-independent TypeScript engines
   fileEncryption.ts        CZ26 (Argon2id + HKDF-SHA512 + AES-256-GCM / XChaCha20-Poly1305 + RS FEC) & legacy CZ25/CZ25S decrypt
   passphraseStrength.ts    client-side passphrase entropy & strength evaluator
   qpdfWasm.ts / qpdfWorker.ts      isolated QPDF WebAssembly execution bridge & worker
+  cfCdn.ts                 same-origin Cloudflare Pages `/cf-cdn/` proxy helper with direct CDN fallback
+  cdnIntegrity.ts          SRI / SHA-256 asset pins (`CDN_ASSET_PINS`, `applyScriptSri`, `fetchVerifiedCdnBytes`)
   engineError.ts           typed EngineError diagnostic reports & bounded logging
   warnings.ts              EngineWarning deduplication & merge helpers
   pdfToMarkdown.ts         column-aware PDF to Markdown + ZIP bundle
@@ -183,8 +187,8 @@ src/lib/                   pure framework-independent TypeScript engines
   color/colorStudio.ts     Color space conversions, WCAG/APCA, 42 palette exporters, scopes & fractals
   vector/tracer.ts         Cleanroom color-quantized Raster → SVG contour tracer
   duplicateFinder.ts       64-bit perceptual dHash & SHA-256 duplicate clustering
-  wasm/                    Self-hosted Rust/WASM (`public/wasm/*[_simd].wasm`) bridges (imagingWasm, coreWasm, cryptoWasm, codecsWasm) + TS fallbacks
-crates/                    Rust/WASM workspace: compressz-imaging (pixel/vector), compressz-core (RS FEC/PAR2/CRC32/MD5/PDF), compressz-crypto (Argon2id), compressz-codecs (PNG/APNG/TIFF), compressz-office (office2pdf/Typst Office→PDF)
+  wasm/                    Self-hosted Rust/WASM (`public/wasm/*[_simd].wasm*`) bridges (`verifiedWasm`, `wasmChecksums`, `imagingWasm`, `coreWasm`, `cryptoWasm`, `codecsWasm`) + TS fallbacks
+crates/                    Rust/WASM workspace: compressz-ffi, compressz-imaging, compressz-core, compressz-crypto, compressz-codecs, compressz-office, compressz-ai-{common,classify,ocr,vision}
   imageDecode.ts           native decode + lazy heic2any fallback
   batch.ts                 concurrency-limited batch runner
   thumb.ts                 cached preview thumbnails
@@ -220,6 +224,7 @@ tests/                     test suite (verified 100% passing)
   searchablePdf.test.ts    raster-to-point coordinate math and coverage
   engineError.test.ts      engine error classification, logs, and diagnostics
   privacy-parity.test.ts   storage-key / CDN-host parity with PRIVACY.md
+  cfCdn.test.ts            Cloudflare Pages `/cf-cdn/` proxy & cache-header parity tests
   toolLanding.test.ts      tool-first landing grids & CSS floor compliance
   phase2Studio.test.ts     filters, .cube LUT, curves, dithers, homography, masks & steganography tests
   phase3Labs.test.ts       collage, stitch, code cards, 42 palette formats, scopes, SVG tracer & dHash tests
@@ -467,15 +472,16 @@ match. Several were previously wrong; don't regress them.
   they are explicit user choices. `GPU_CAPABLE` is images/pdf/ocr/video.
 - Settings is a sectioned dialog (`src/app/SettingsDialog.svelte`): General,
   Appearance, Performance, AI engine, Suggestions, Compression, Privacy &
-  data, Diagnostics. Tests must click `#settings-nav` before asserting
+  data, Diagnostics, Support. Tests must click `#settings-nav` before asserting
   section content.
 - Theme preference is three-way (`light`/`dark`/`system`) in `lib/theme.ts`
   under the existing `theme` key. `data-theme` always receives the *resolved*
   value (`light`/`dark`), so `[data-theme="dark"]` rules stay valid.
-- Color scheme preference is three-way (`polished`/`origin`/`blood-moon`) in
-  `lib/theme.ts` under key `cz-color-scheme`. It controls `data-color-scheme`
-  on `document.documentElement` (`polished` = mint/emerald modern palette,
-  `origin` = classic royal blue/indigo palette, `blood-moon` = deep crimson/scarlet).
+- Color scheme preference is four-way (`polished`/`origin`/`lime`/`soft-rose`) in
+  `lib/theme.ts` under key `cz-color-scheme` (legacy `blood-moon` migrates
+  automatically to `soft-rose`). It controls `data-color-scheme` on
+  `document.documentElement` (`polished` = emerald/mint, `origin` = classic
+  indigo-blue, `lime` = OKLCH lime, `soft-rose` = warm rose-coral).
   High-contrast toast notifications enforce APCA/WCAG contrast across all modes.
 - Universal Upload Hub (`ActionPalette.svelte` & `fileRouter.ts`):
   Selecting or dropping any file in universal upload opens a CloudConvert-style
@@ -543,12 +549,15 @@ match. Several were previously wrong; don't regress them.
   (FFmpeg.wasm, Mediabunny, heic2any, jSquash), `tessdata.projectnaptha.com`
   (Tesseract language data), `fonts.googleapis.com` / `fonts.gstatic.com`
   (typography), `sentry.io` (opt-out crash diagnostics), and `huggingface.co` +
-  HF LFS CDNs (commit-pinned, SHA-256-verified AI/OCR model weights).
+  HF LFS CDNs (commit-pinned, SHA-256-verified AI/OCR model weights). When
+  running on Cloudflare Pages, `functions/cf-cdn/[[path]].ts` + `src/lib/cfCdn.ts`
+  proxy allowlisted CDN/HF fetches same-origin via `/cf-cdn/<host>/<path>`.
 - Only static assets/model weights and scrubbed crash events leave the device;
   never file content.
-- localStorage keys: `theme` (`light`/`dark`/`system`), `cz-settings-v2`,
-  `cz-recommendations-v1`, `cz-recent-tools`, `cz-favourite-tools`,
-  `cz-convert-profile`, `cz-pdfsuite-profile`, `cz-telemetry-opt-out`, and
+- localStorage keys: `theme` (`light`/`dark`/`system`), `cz-color-scheme`,
+  `cz-settings-v2`, `cz-recommendations-v1`, `cz-recent-tools`,
+  `cz-favourite-tools`, `cz-convert-profile`, `cz-pdfsuite-profile`,
+  `cz-tool-prefs-v1`, `cz-workflow-memory-v1`, `cz-telemetry-opt-out`, and
   legacy `cz-settings-v1`.
   Recent/pinned lists and the per-tool profiles store route names and option
   values only — never file names or contents.

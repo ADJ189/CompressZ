@@ -52,6 +52,7 @@ npm run typecheck  # tsc --noEmit + svelte-check
 npm run lint       # ESLint
 npm test           # unit & compliance test suite (node scripts/test.mjs)
 deno test --allow-read --allow-env # optional local offline Deno runner
+npm run test:rust  # Rust/WASM workspace tests + clippy -D warnings (when crates/* change)
 npm run test:e2e   # Playwright matrix (Chromium + WebKit + Firefox)
 npm run test:webcodecs # opt-in real MP4 encode (esm.sh + WebCodecs)
 npm run bench      # opt-in benchmark → bench-results/ (not CI)
@@ -79,46 +80,56 @@ dev server only exercises the parts you have already cached.
 
 ```
 src/
+  init.ts            # Trusted Types policy, early theme/scheme, splash watchdog
   main.ts            # Svelte 5 app bootstrap (mounts App to #app)
-  App.svelte         # root coordinator: AppShell + routed views
+  App.svelte         # root coordinator: AppShell + lazy-loaded views
   app/               # application shell components (Svelte 5)
     AppShell.svelte, Header.svelte, Navigation.svelte,
     ToolsDialog.svelte, SettingsDialog.svelte
-  routes/            # route components (Svelte 5)
-    Home.svelte, Images.svelte, Pdf.svelte, Video.svelte, Audio.svelte,
-    Gif.svelte, Ocr.svelte, MergePdf.svelte, ImagesToPdf.svelte,
-    Convert.svelte, PdfMarkdown.svelte, About.svelte, Docs.svelte,
-    Privacy.svelte, Settings.svelte
-  components/        # UI atoms: FileDropzone, FileCard, FileQueue, ProgressStatus
+  routes/            # 26 route components (Svelte 5)
+    Home.svelte, Images.svelte, Pdf.svelte, PdfSuite.svelte, Video.svelte,
+    Audio.svelte, Gif.svelte, Ocr.svelte, MergePdf.svelte, ImagesToPdf.svelte,
+    Convert.svelte, PdfMarkdown.svelte, Archives.svelte, Vault.svelte,
+    ExifEditor.svelte, Compare.svelte, Barcodes.svelte, Utilities.svelte,
+    ImageStudio.svelte, LayoutLab.svelte, ColorVectorLab.svelte,
+    AiVisionLab.svelte, About.svelte, Docs.svelte, Privacy.svelte, Settings.svelte
+  components/        # UI components (FileDropzone, FileCard, ActionPalette, WarningBanner, …)
   router.ts          # History API page router
   store.ts           # reactive pure TypeScript store (Svelte 5 subscribe contract)
   toast.ts           # toast notifications
-  style.css          # tokens + CSS floor rules
+  style.css          # tokens + 4 color schemes + CSS floor rules
   styles/workbench.css # scoped utility styles (`.cz-*`)
-  lib/               # pure framework-independent TypeScript engines
+  lib/               # pure framework-independent TypeScript engines (zero Svelte imports)
     compressImage.ts, compressPdf.ts, compressVideo.ts, compressAudio.ts,
-    webcodecsVideo.ts, videoMeta.ts, qualityGuard.ts,
+    webcodecsVideo.ts, videoMeta.ts, qualityGuard.ts, canvasEncode.ts,
     compressGif.ts, optimizeSvg.ts, convertMedia.ts, convertOffice.ts,
     convertPdf.ts, pdfToMarkdown.ts, ocrEngines.ts, ocrHandwriting.ts,
-    motion.ts (native Web Animations API), ffmpeg.ts, zip.ts, types.ts,
-    settings.ts, resourceManager.ts, recommendations.ts,
-    recents.ts, workbench.ts, theme.ts, platform.ts, aiEngine.ts,
-    gpu.ts, webgl.ts, batch.ts, imageDecode.ts, thumb.ts, pdfLibs.ts
-tests/               # Deno / Node offline test suite (38 suites)
+    searchablePdf.ts, fileEncryption.ts, archives.ts, par2.ts, cfCdn.ts,
+    cdnIntegrity.ts, motion.ts, ffmpeg.ts, zip.ts, tar.ts, types.ts,
+    options.ts, settings.ts, resourceManager.ts, recommendations.ts,
+    recents.ts, workbench.ts, theme.ts, platform.ts, browserProfile.ts,
+    aiEngine.ts, aiVision.ts, gpu.ts, webgl.ts, batch.ts, imageDecode.ts,
+    thumb.ts, pdfLibs.ts, qpdfWasm.ts, pdfTools/*, conversions/*, codecs/*,
+    filters/*, imageEdit/*, layout/*, color/*, vector/*, ai/*, wasm/*
+crates/              # 10 self-hosted Rust/WASM crates -> public/wasm/
+functions/           # Cloudflare Pages Functions (cf-cdn/[[path]].ts same-origin proxy)
+tests/               # Node / Deno offline test suite (67 suites, 455 tests)
   assert.ts, hallmark.test.ts, ocr.test.ts, pdfToMarkdown.test.ts,
   qualityGuard.test.ts, recommendations.test.ts, resourceManager.test.ts,
-  settings.test.ts, zip.test.ts, ...
-e2e/                 # Playwright tests + pure rule/estimator tests
+  settings.test.ts, zip.test.ts, cfCdn.test.ts, …
+e2e/                 # Playwright tests + pure rule/estimator tests (16 specs)
 ```
 
 Heavy engines (FFmpeg.wasm, Mediabunny, PDF.js, pdf-lib, Tesseract.js,
-PaddleOCR, mammoth.js, html2canvas, heic2any) are **not** npm dependencies —
-they're loaded lazily from jsDelivr/esm.sh at the point of use, inside the
+mammoth.js, html2canvas, heic2any, jSquash, QPDF, 7z-wasm, zxing-wasm) are **not** npm dependencies —
+they're loaded lazily from jsDelivr/esm.sh (or via Cloudflare Pages' `/cf-cdn/` proxy) at the point of use, inside the
 relevant `lib/*.ts` file. This keeps the initial bundle small and means a user who only
 ever compresses images never downloads the OCR or video stack. Keep this
 pattern for any new heavy library rather than adding it to `package.json`.
-Real npm dependencies are intentionally minimal: `@huggingface/transformers`
-and `svelte`. React and `animejs` have been completely removed.
+Real npm runtime dependencies are intentionally minimal: `@noble/hashes`,
+`@noble/ciphers`, and `@sentry/svelte` (plus `svelte` in devDependencies).
+`@huggingface/transformers`, `onnxruntime-web`, React, and `animejs` have been
+completely removed.
 
 ---
 
@@ -173,12 +184,8 @@ and `svelte`. React and `animejs` have been completely removed.
   action that re-renders the visible UI. Don't add a modal, a toast on every
   visit, or an AI-dependent rule without gating it on
   `settings.recommendations.allowAi`.
-- **Report the backend you actually got.** WebGPU is opportunistic: probe
-  `navigator.gpu.requestAdapter()` *and* `requestDevice()`, attempt WebGPU,
-  then fall back to WASM, and surface the successful backend via
-  `getAiRuntimeInfo()`. Never label a WASM run as GPU-accelerated.
-- **Engine names are promises.** The optional OCR engine is **PaddleOCR
-  PP-OCRv3**, not PaddleOCR-VL (the app never loads those weights).
+- **Report the backend you actually got.** Neural inference runs in isolated Rust/WASM (`compressz_ai_*.wasm.gz`) and reports `"wasm"`. In AI Vision Lab, bounded WebGPU WGSL shaders (`webgpuKernels.ts`) accelerate post-processing only after probing `navigator.gpu.requestAdapter()` *and* `requestDevice()`, falling back to CPU Rust/WASM (`compressz_imaging.wasm`). Never label a WASM run as GPU-accelerated.
+- **Engine names are promises.** The optional OCR engine is **PaddleOCR PP-OCRv4** (via `compressz_ai_ocr.wasm` + `RTen` ONNX), not PaddleOCR-VL (the app never loads those weights).
   Smart Analyze produces ImageNet-style labels and sorts by *predicted
   label* — it does not compute embeddings or visual-similarity groups.
   Keep UI copy, README, and Settings diagnostics consistent with that.
@@ -192,9 +199,8 @@ and `svelte`. React and `animejs` have been completely removed.
 
 1. `npm run typecheck` passes (0 errors).
 2. `npm run lint` passes (0 errors; warnings tolerated).
-3. `npm test` passes all unit and floor compliance tests (all 38 suites).
-4. `npm run build` succeeds with no errors, and the build log shows
-   the oversized onnxruntime WASM asset being stripped.
+3. `npm test` passes all unit and floor compliance tests (67 suites, 455 tests).
+4. `npm run build` succeeds with no errors, and `dist/assets` + `dist/wasm` contain zero files `>= 24 MiB`.
 5. `npm run test:e2e` passes for all five projects (`chromium-desktop`,
    `chromium-mobile`, `webkit-desktop`, `webkit-mobile`, `firefox-desktop`).
 6. If you touched `src/lib/webcodecsVideo.ts`, run `npm run test:webcodecs`

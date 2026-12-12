@@ -12,9 +12,10 @@ Unified operational reference synthesized from `docs/` policies, implemented `do
   - `src/lib/` contains pure, framework-independent TypeScript engines with **zero Svelte imports** (testable headlessly via `node scripts/test.mjs` / Deno).
   - `src/app/`, `src/components/`, and `src/routes/` use Svelte 5 runes (`$state`, `$derived`, `$props`). React and `animejs` are forbidden; motion uses native Web Animations API (`src/lib/motion.ts`).
 - **Isolation & Deployment Constraints**:
-  - **COOP/COEP**: `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: credentialless` in `public/_headers` and `vite.config.ts` enable `SharedArrayBuffer` for multithreaded WASM while permitting CORS `*` CDN assets.
-  - **CSP**: `public/_headers` and `vite.config.ts` stay identical (`tests/securityCsp.test.ts`), disallow `'unsafe-inline'` in `script-src`, restrict `worker-src 'self' blob: https://cdn.jsdelivr.net`, and use synchronous theme bootstrapping via `public/earlyTheme.js`.
-  - **Cloudflare Pages 25 MiB Cap**: `scripts/strip-oversized-assets.mjs` (invoked by `npm run build`) strips build assets `>= 24 MiB` (e.g., oversized ONNX asyncify WASM).
+  - **COOP/COEP**: `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: credentialless` in `public/_headers` and `vite.config.ts` enable `SharedArrayBuffer` for multithreaded WASM on Chromium/Firefox while permitting CORS `*` CDN assets (Safari ignores `credentialless` and falls back to single-threaded WASM).
+  - **CSP & Trusted Types**: `public/_headers` and `vite.config.ts` stay identical (`tests/securityCsp.test.ts`), disallow `'unsafe-inline'` in `script-src`, enforce `require-trusted-types-for 'script'` (backed by `src/init.ts` `default` + `compressz-html-inspect` policies), restrict `worker-src 'self' blob: https://cdn.jsdelivr.net`, and use synchronous theme bootstrapping via `public/earlyTheme.js`.
+  - **Cloudflare Pages `/cf-cdn/` Proxy**: `functions/cf-cdn/[[path]].ts` + `src/lib/cfCdn.ts` deliver allowlisted CDN/Hugging Face assets same-origin on Cloudflare Pages while falling back transparently to direct CDN URLs on `localhost`/`127.0.0.1`.
+  - **Cloudflare Pages 25 MiB Cap**: `scripts/strip-oversized-assets.mjs` (invoked by `npm run build`) fails on any required bundle/WASM `>= 24 MiB` and prunes only disposable `ort-wasm*` files.
 
 ---
 
@@ -29,7 +30,7 @@ Unified operational reference synthesized from `docs/` policies, implemented `do
 | **Audio** | Transcoding, sample-rate conversion, passthrough remux | FFmpeg.wasm (`compressAudio.ts`) | Dedicated `blob:` Worker | 256 MiB / task |
 | **PDF Suite** | Compress, split, merge, watermark, crop, forms, redact, protect, repair | QPDF WASM, `pdf-lib`, PDF.js (`blob:` worker) | Same-origin `blob:` Worker / Virtual FS | 1.0 GiB / task |
 | **Office** | Bidirectional PDF <-> DOCX/XLSX/PPTX | Self-hosted Rust/Typst WASM (`compressz-office`), Vector OOXML (`pdf-lib` + `zip.ts`) | Same-origin `'self'` module Worker (`officeWorker.ts`) when available; main-thread fallback in `officeWasm.ts` (worker isolation not guaranteed for every conversion) | 1.0 GiB / task |
-| **OCR** | Printed text, math/Greek, English handwriting | Tesseract.js 5, Transformers.js (TrOCR) | Worker / WebGPU | 1.0 GiB / task |
+| **OCR** | Printed text, math/Greek, English handwriting | Tesseract.js 5, self-hosted Rust/WASM (`compressz_ai_ocr.wasm`: PaddleOCR PP-OCRv4 + TrOCR) | Same-origin `'self'` module Worker (`aiWorker.ts`) / Tesseract worker | 1.0 GiB / task |
 | **Archive** | Multi-file `.zip` (Zip64), `.7z` (AES-256), `.tar`, `.tar.gz`, `.gz`, `CHECKSUMS.sha256`, `.par2` recovery | `CompressionStream` / `DecompressionStream`, `zip.ts` (Zip64), `tar.ts`, lazy CDN `7z-wasm`, `par2.ts` | Same-origin Workers (`sevenZipWorker.ts`, `recoveryWorker.ts`) / OPFS stream | Zip64 >4 GiB (`streamZip`); `.7z` 128–256 MB capped |
 | **Vault** | Zero-knowledge file encryption/decryption (`CZ26` / legacy `CZ25` & `CZ25S`) | Argon2id + HKDF-SHA512 + WebCrypto AES-256-GCM / XChaCha20-Poly1305 + optional `GF(2^8)` RS FEC | Async WebCrypto / Argon2id | 4 MiB chunks via `showSaveFilePicker` / OPFS |
 
@@ -100,14 +101,18 @@ Unified operational reference synthesized from `docs/` policies, implemented `do
 
 ---
 
-## 4. AI & Neural OCR Policy (`src/lib/aiEngine.ts`, `ocrEngines.ts`, `ocrHandwriting.ts`)
+## 4. AI & Neural OCR Policy (`src/lib/aiEngine.ts`, `src/lib/aiVision.ts`, `ocrEngines.ts`, `ocrHandwriting.ts`)
 
 - **Supported Runtimes**:
-  - `@huggingface/transformers`: Image classification (`Xenova/mobilenet_v2_1.0_224` / `Xenova/vit-base-patch16-224`) and English handwriting (`Xenova/trocr-small-handwritten`, line-segmented via `detectTextLines`, never full-page unsegmented scans, zero LaTeX math hallucination). Probes `navigator.gpu.requestAdapter()` + `requestDevice()` for WebGPU before falling back to WASM SIMD (`cpu`).
-  - **Tesseract.js 5**: Default printed text OCR engine (`auto` resolves to Tesseract; math/Greek mode uses `<lang>+equ`; selecting `paddle` resolves to Tesseract with an explicit `paddle-fallback-tesseract` warning).
+  - **Self-Hosted Rust/WASM Workers (`aiWorker.ts`, `crates/compressz-ai-*`)**:
+    - `compressz_ai_classify.wasm.gz`: Image classification (`onnx-community/mobilenet_v2_1.0_224` via `RTen`, ~4 MB; `google/vit-base-patch16-224` via Hugging Face `Candle`, ~330 MB).
+    - `compressz_ai_ocr.wasm.gz`: PaddleOCR PP-OCRv4 (`deepghs/paddleocr` + `monkt/paddleocr-onnx` dicts) and English handwriting (`Xenova/trocr-small-handwritten`, ~65 MB, line-segmented via `detectTextLines`, zero LaTeX math hallucination).
+    - `compressz_ai_vision.wasm.gz`: Vision Lab models (`briaai/RMBG-1.4`, `depth-anything/Depth-Anything-V2-Small-hf`, `Xenova/swin2SR-classical-sr-x2-64`, `lmz/candle-sam`, `Xenova/detr-resnet-50`).
+    - Neural inference always reports `"wasm"` (`backend: "wasm"`). Bounded WGSL compute shaders (`src/lib/ai/webgpuKernels.ts`) accelerate Vision Lab image post-processing (alpha matting, depth bokeh) when enabled and supported, falling back to CPU Rust/WASM (`compressz_imaging.wasm`).
+  - **Tesseract.js 5**: Default printed text OCR engine (`auto` resolves to Tesseract; math/Greek mode uses `<lang>+equ`; selecting `paddle` falls back to Tesseract with `paddle-fallback-tesseract` when unavailable or unsupported).
 - **Model Weights & Privacy**:
-  - Weights are never bundled in the initial app shell; fetched on demand via HTTPS from verified public CDNs (Hugging Face, jsDelivr) and cached in `CacheStorage`/`IndexedDB` (shell + ONNX WASM still require network until an offline pack exists).
-  - Zero remote LLM APIs; input textures are freed after inference; production ONNX/Transformers debug logs are suppressed.
+  - Weights are never bundled in the initial app shell; fetched on demand from commit-pinned 40-char SHA Hugging Face URLs (`src/lib/ai/modelManifest.ts`), excluding `.bin` pickle files, SHA-256 verified on download and on `cz-ai-models-v1` cache reads (`src/lib/ai/verifiedModelFetch.ts`).
+  - Zero remote LLM APIs; WASM linear memory buffers are freed via `cz_free` after inference.
 - **Lifecycle & Concurrency**:
   - Heavy AI runs are capped at 1 concurrent execution through `resourceManager.ts`; sessions expose `.dispose()`/`.release()` on tool switches/queue clear.
 - **AI Smart Sort Queue Safety (`src/routes/ImagesToPdf.svelte`)**:
@@ -127,7 +132,7 @@ Unified operational reference synthesized from `docs/` policies, implemented `do
 - **Settings Support Tab (`src/app/SettingsDialog.svelte`)**:
   - Sections: `general`, `appearance`, `performance`, `ai`, `suggestions`, `compression`, `privacy`, `diagnostics`, `support`.
   - `Support & Issues` provides a GitHub Issues link (`https://github.com/ADJ189/CompressZ/issues/new`), runtime capability diagnostics (version, UA, resolution/DPR, `hardwareConcurrency`, COOP/COEP, WebCodecs, WebGPU, SIMD, resource profile), and one-click **"Copy Diagnostic Info"** (zero document/filename data).
-- **Privacy Parity Contract (`tests/privacy-parity.test.ts`)**: Every `localStorage` key (`theme`, `cz-color-scheme`, `cz-settings-v2`, `cz-settings-v1`, `cz-recommendations-v1`, `cz-recent-tools`, `cz-favourite-tools`, `cz-convert-profile`, `cz-pdfsuite-profile`, `cz-telemetry-opt-out`), CDN host, and lazily loaded CDN package in `src/` must be documented in `PRIVACY.md` (and kept consistent with `src/routes/Privacy.svelte`).
+- **Privacy Parity Contract (`tests/privacy-parity.test.ts`)**: Every `localStorage` key (`theme`, `cz-color-scheme`, `cz-settings-v2`, `cz-settings-v1`, `cz-recommendations-v1`, `cz-recent-tools`, `cz-favourite-tools`, `cz-convert-profile`, `cz-pdfsuite-profile`, `cz-tool-prefs-v1`, `cz-workflow-memory-v1`, `cz-telemetry-opt-out`), CDN host, and lazily loaded CDN package in `src/` must be documented in `PRIVACY.md` (and kept consistent with `src/routes/Privacy.svelte`).
 
 ---
 
@@ -146,7 +151,7 @@ Unified operational reference synthesized from `docs/` policies, implemented `do
 
 - **Themes & Color Schemes (`src/lib/theme.ts`, `public/earlyTheme.js`, `src/style.css`)**:
   - Theme preference (`theme` key): `light` / `dark` / `system`, resolved onto `<html data-theme="light|dark">`.
-  - Color scheme (`cz-color-scheme` key): `polished` (default emerald `#059669` / `#10b981`), `origin` (classic blue `#3b5bdb` / `#4c6ef5`), `blood-moon` (ruby/scarlet `#be123c` / `#f43f5e`), applied synchronously via `data-color-scheme` in `public/earlyTheme.js` to avoid FOUC.
+  - Color scheme (`cz-color-scheme` key): `polished` (emerald `#059669` / `#10b981`, default), `origin` (classic indigo-blue `#5b5fc7` / `#6366f1`), `lime` (OKLCH lime `#3f6212` / `#84cc16`), and `soft-rose` (rose-coral `#d63864` / `#fb7185`; legacy `blood-moon` migrates automatically), applied synchronously via `data-color-scheme` in `public/earlyTheme.js` to avoid FOUC.
   - Status/toast tokens (`--toast-success-bg`, `--toast-success-text`, `--toast-success-border`) and `.cz-warn-banner` / `.cz-card-warn-box` / `.cz-status-pill.is-warn` enforce WCAG AA/AAA contrast across light and dark modes.
 - **macOS Tools Palette (`src/app/ToolsDialog.svelte`) & Universal Upload Pill (`src/components/UniversalUpload.svelte`)**:
   - Sheet-style window with close/esc controls, `UniversalUpload` pill (`variant="pill"`, `Cmd/Ctrl+U` shortcut), Spotlight search, segmented category filter across 5 ranked groups (`PDF Suite & Studio`, `Media Compression`, `Format Conversions`, `AI & Neural OCR`, `Resources & System`), and `MacIcon.svelte` squircles.

@@ -8,6 +8,20 @@ close to ready) with a trailing counter, e.g. `1.12.0-b1`, `1.12.0-b2`.
 The suffix is dropped on the release that ships it (`1.12.0`).
 
 
+## [Unreleased]
+
+### Self-Hosted Rust/WASM AI Engines, Cloudflare Pages `/cf-cdn/` Proxy & Security Hardening
+
+- **Cloudflare Pages Same-Origin CDN/WASM Proxy (`functions/cf-cdn/[[path]].ts`, `src/lib/cfCdn.ts`, `tests/cfCdn.test.ts`)**:
+  - Added `/cf-cdn/<host>/<path>` same-origin delivery on Cloudflare Pages for allowlisted CDN/Hugging Face hosts (`cdn.jsdelivr.net`, `esm.sh`, `tessdata.projectnaptha.com`, `huggingface.co`, `cdn-lfs*.huggingface.co`, `*.cdn.hf.co`, `cas-bridge.xethub.hf.co`) with transparent direct-CDN fallback on `localhost`/`127.0.0.1`, document MIME/extension rejection (`415`), redirect host validation, and unpinned `esm.sh` import rewriting while keeping digest-pinned scripts byte-for-byte intact.
+- **Self-Hosted Rust/WASM AI & OCR Crates (`crates/compressz-ai-{common,classify,ocr,vision}`, `crates/compressz-ffi`, `src/lib/ai/*`)**:
+  - Replaced `@huggingface/transformers` and `onnxruntime-web` with self-hosted Rust/WASM workers (`compressz_ai_classify.wasm.gz`, `compressz_ai_ocr.wasm.gz`, `compressz_ai_vision.wasm.gz`) powered by Hugging Face `Candle` and pure-Rust `RTen` + `tokenizers`.
+  - Pinned every Hugging Face asset to immutable 40-char commit SHAs in `src/lib/ai/modelManifest.ts` (verified via `scripts/verify-ai-manifest.mjs` and `src/lib/ai/verifiedModelFetch.ts` against `cz-ai-models-v1`) and added bounded WGSL WebGPU post-processing kernels (`src/lib/ai/webgpuKernels.ts`) for Vision Lab.
+- **CSP Trusted Types & CDN Integrity (`src/init.ts`, `public/_headers`, `vite.config.ts`, `src/lib/cdnIntegrity.ts`)**:
+  - Enabled `require-trusted-types-for 'script'` in `public/_headers` and `vite.config.ts` backed by `src/init.ts` Trusted Types policies, re-wired `cdnIntegrity.ts` SRI/SHA-256 verification (`mammoth@1.11.0`, Tesseract.js, QPDF, 7-Zip, PDF.js worker, ZXing, html2canvas), and added `npm audit` + `cargo audit` CI gating (`.github/workflows/ci.yml`).
+- **Documentation Sync**:
+  - Updated `AGENT_ROADMAP.md`, `AGENTS.md`, `README.md`, `CONTRIBUTING.md`, `CREDITS.md`, `LIMITATIONS.md`, `PRIVACY.md`, `SECURITY.md`, `STANDARDS.md`, and `docs/*.md` to reflect the current codebase (`67` unit suites / `455` tests).
+
 ## [1.16.0] - 2026-12-06
 
 ### Office → Vector PDF Engine, ABI Hardening & Security Fixes
