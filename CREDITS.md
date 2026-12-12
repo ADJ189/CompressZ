@@ -98,14 +98,10 @@ FFmpeg's own are triggered by using it as a dynamically-loaded library.
 
 - **Google Fonts** — typography, loaded from `fonts.googleapis.com`. See
   [PRIVACY.md](PRIVACY.md) for what that means for your IP address.
-- **Cloudflare Pages** — static hosting.
-- **jsDelivr** — CDN used to serve pdf.js, pdf-lib, Tesseract.js, PaddleOCR
-  model weights, mammoth.js, html2canvas and onnxruntime-web at runtime.
-- **esm.sh** — CDN used to serve FFmpeg.wasm's core and utility packages,
-  Mediabunny for the WebCodecs video path, plus heic2any when a HEIC/HEIF file
-  needs fallback decoding.
-- **Hugging Face** — hosts the Xenova ONNX model weights downloaded on first
-  use by the local AI engine.
+- **Cloudflare Pages** — static hosting and same-origin `/cf-cdn/<host>/<path>` edge delivery (`functions/cf-cdn/[[path]].ts`).
+- **jsDelivr** — CDN used to serve PDF.js, pdf-lib, Tesseract.js, QPDF WASM, 7z-wasm, zxing-wasm, mammoth.js, html2canvas, and FFmpeg.wasm core assets at runtime.
+- **esm.sh** — CDN used to serve FFmpeg.wasm's package wrappers, Mediabunny for the WebCodecs video path, plus heic2any and `@jsquash/*` fallback image codecs.
+- **Hugging Face** — hosts the commit-pinned, SHA-256-verified Safetensors and ONNX model weights (`onnx-community/mobilenet_v2_1.0_224`, `google/vit-base-patch16-224`, `Xenova/trocr-small-handwritten`, `deepghs/paddleocr`, `monkt/paddleocr-onnx`, `briaai/RMBG-1.4`, `depth-anything/Depth-Anything-V2-Small-hf`, `Xenova/swin2SR-classical-sr-x2-64`, `lmz/candle-sam`, `Xenova/detr-resnet-50`) downloaded on first use by the local AI/OCR Rust/WASM workers.
 
 ---
 
