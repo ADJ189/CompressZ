@@ -9,7 +9,7 @@
  * Pass `--candidates` to run candidate repository discovery instead.
  */
 import { createHash } from "node:crypto";
-import { AI_MODEL_MANIFEST, buildPinnedHfUrl } from "../src/lib/ai/modelManifest.ts";
+import { AI_MODEL_MANIFEST, buildPinnedHfUrl, isPinnedHfAssetUrl } from "../src/lib/ai/modelManifest.ts";
 
 const CANDIDATE_REPOS = [
   { key: "classify-efficient-timm", repo: "timm/mobilenetv4_conv_small.e2400_r224_in1k", patterns: ["model.safetensors", "config.json"] },
@@ -45,6 +45,18 @@ async function verifyCheckedInManifest() {
 
   for (const [modelKey, spec] of Object.entries(AI_MODEL_MANIFEST)) {
     for (const file of spec.files) {
+      let pinnedUrl;
+      try {
+        pinnedUrl = buildPinnedHfUrl(file);
+        if (!isPinnedHfAssetUrl(pinnedUrl)) {
+          throw new Error(`Invalid pinned Hugging Face URL: ${pinnedUrl}`);
+        }
+      } catch (err) {
+        console.error(`[FAIL] ${modelKey} ${file.path}: ${err instanceof Error ? err.message : String(err)}`);
+        failures++;
+        continue;
+      }
+
       const cacheKey = `${file.repo}@${file.revision}`;
       let siblings = repoCache.get(cacheKey);
       if (!siblings) {
@@ -83,7 +95,7 @@ async function verifyCheckedInManifest() {
       let upstreamSha = match.lfs?.sha256 ?? null;
       if (!upstreamSha) {
         try {
-          const h = await sha256Url(buildPinnedHfUrl(file));
+          const h = await sha256Url(pinnedUrl);
           if (h.bytes !== file.bytes) {
             console.error(`[FAIL] ${modelKey} ${file.path}: fetched bytes mismatch (pinned=${file.bytes}, fetched=${h.bytes})`);
             failures++;
