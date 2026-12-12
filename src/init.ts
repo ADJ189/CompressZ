@@ -24,11 +24,12 @@ function isUnsafeHtmlString(html: string): boolean {
     const checkRoot = (root: ParentNode): boolean => {
       const elements = root.querySelectorAll("*");
       for (const el of elements) {
-        if (el.tagName === "SCRIPT") return true;
+        const local = el.localName.toLowerCase();
+        if (local === "script") return true;
         for (const attr of el.attributes) {
           if (attr.name.toLowerCase().startsWith("on")) return true;
         }
-        if (el.tagName === "TEMPLATE" && "content" in el) {
+        if (local === "template" && "content" in el) {
           if (checkRoot((el as HTMLTemplateElement).content)) return true;
         }
       }
