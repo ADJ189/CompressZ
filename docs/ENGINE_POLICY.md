@@ -13,7 +13,7 @@ This document specifies the technical architecture, operational boundaries, and 
 | **Audio Engine** | Transcoding (MP3, WAV, OGG, Opus, AAC, FLAC), sample rate conversion, passthrough remux | FFmpeg WASM (`compressAudio.ts`) | Dedicated `blob:` Web Worker | 256 MiB per task |
 | **PDF Suite & Studio** | Splitting, merging, watermarking, redaction, AcroForms, repair | QPDF WASM, pdf-lib, PDF.js (same-origin `blob:` worker) | Same-origin `blob:` Worker / Virtual FS | 1.0 GiB per task |
 | **Office Conversion** | Two-way conversions (PDF ↔ Word, Excel, PPTX) | Self-hosted Rust/Typst WASM (`compressz-office`), Vector OOXML (`pdf-lib` + `zip.ts`) | Same-origin `'self'` module Worker (`officeWorker.ts`) when available; main-thread fallback in `officeWasm.ts` (worker isolation not guaranteed for every conversion) | 1.0 GiB per task |
-| **OCR Engine** | Printed text extraction, CJK character recognition, handwriting | Tesseract.js, PaddleOCR ONNX, Transformers.js | Web Worker / WebGPU | 1.0 GiB per task |
+| **OCR Engine** | Printed text extraction, CJK character recognition, handwriting | Tesseract.js 5, self-hosted Rust/WASM (`compressz_ai_ocr.wasm`: PaddleOCR PP-OCRv4 + TrOCR) | Same-origin `'self'` module Worker (`aiWorker.ts`) / Tesseract worker | 1.0 GiB per task |
 | **Archive Engine** | Multi-file packaging, ZIP (Zip64), `.7z` (AES-256 + `-mhe=on`), TAR & GZIP, `CHECKSUMS.sha256`, PAR2 verify/repair | Native `CompressionStream`/`DecompressionStream`, `zip.ts` (Zip64), `tar.ts`, lazy CDN `7z-wasm`, `par2.ts` | Worker (`sevenZipWorker.ts` / `recoveryWorker.ts`) / OPFS stream | Zip64 >4 GiB (`streamZip`); `.7z` 128–256 MB capped |
 | **Vault Engine** | Zero-knowledge file encryption/decryption (`CZ26` / legacy `CZ25` & `CZ25S`) | Argon2id + HKDF-SHA512 + WebCrypto AES-256-GCM / XChaCha20-Poly1305 + optional `GF(2^8)` RS FEC | Main thread async WebCrypto / Argon2id | 4 MiB chunks via `showSaveFilePicker` / OPFS |
 
@@ -53,6 +53,6 @@ This document specifies the technical architecture, operational boundaries, and 
 
 ## 3. Sandboxing & Memory Lifecycle
 
-1. **Cross-Origin Isolation**: Enabled via `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` headers, allowing secure multi-threading with `SharedArrayBuffer`.
+1. **Cross-Origin Isolation**: Enabled via `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: credentialless` headers, allowing secure multi-threading with `SharedArrayBuffer` on Chromium/Firefox (Safari ignores `credentialless` and cleanly falls back to single-threaded WASM). Same-origin CDN delivery on Cloudflare Pages (`/cf-cdn/<host>/<path>` via `functions/cf-cdn/[[path]].ts` + `src/lib/cfCdn.ts`) avoids cross-origin COEP/CORS and redirect issues.
 2. **Memory Leak Prevention**: Blob URLs created for previewing or downloading are tracked and explicitly revoked via `URL.revokeObjectURL()` within 4 seconds of generation.
 3. **Adaptive Resource Guard**: Monitors active memory usage and CPU core count (`navigator.hardwareConcurrency`). Automatically queues heavy tasks and prevents launching concurrent jobs that would exhaust system RAM.

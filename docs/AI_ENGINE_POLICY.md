@@ -24,14 +24,14 @@ CompressZ runs all AI inference inside memory-safe Rust/WebAssembly engines isol
 
 ### 2.1 Honest Backend Reporting Policy
 - **Isolated Rust/WASM Neural Inference**: Neural network forward passes execute strictly in self-hosted Rust/WASM (`compressz_ai_classify.wasm`, `compressz_ai_ocr.wasm`, `compressz_ai_vision.wasm`) compiled without `unsafe` FFI leaks or arbitrary Python pickle loaders, and are honestly reported as `"wasm"`.
-- **CPU Post-Processing**: Vision Lab post-processing stages (alpha mask compositing, Spot-Heal inpainting, and depth bokeh) run on CPU via Rust/WASM (`compressz_imaging.wasm`) and TypeScript RGBA routines.
+- **Vision Lab Post-Processing (`webgpuKernels.ts` + `compressz_imaging.wasm`)**: Bounded WGSL WebGPU compute shaders accelerate Vision Lab post-processing stages (alpha matting and depth bokeh) when enabled and supported by hardware, falling back cleanly to CPU Rust/WASM (`compressz_imaging.wasm`) and TypeScript RGBA routines.
 
 ---
 
 ## 3. Model Weight Acquisition & Caching Policy
 
 1. **On-Demand Fetching**: Model weights are never bundled in initial static assets; they are fetched only when invoked by a user action.
-2. **Commit-Pinned & SHA-256 Verified Sources**: Every weight file is pinned to an immutable 40-character Git commit SHA on Hugging Face (`huggingface.co` + LFS CDNs), strictly excludes `pytorch_model.bin` / pickle formats, enforces byte size limits, and checks WebCrypto SHA-256 checksums before loading into Rust/WASM.
+2. **Commit-Pinned & SHA-256 Verified Sources**: Every weight file is pinned to an immutable 40-character Git commit SHA on Hugging Face (`huggingface.co` + LFS CDNs, delivered same-origin via Cloudflare Pages `/cf-cdn/` when active), strictly excludes `pytorch_model.bin` / pickle formats, enforces byte size limits, and checks WebCrypto SHA-256 checksums before loading into Rust/WASM.
 3. **Local CacheStorage (`cz-ai-models-v1`)**: Downloaded weights are cached locally under `cz-ai-models-v1` and re-verified against their pinned SHA-256 digest on every cache read before execution.
 4. **Cloudflare Pages 25 MiB Limit**: Self-hosted WASM modules are gzipped and checked against Cloudflare Pages' 25 MiB per-file ceiling (`scripts/strip-oversized-assets.mjs`).
 
