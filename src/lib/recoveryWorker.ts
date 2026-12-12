@@ -212,14 +212,54 @@ export async function createPar2Async(
   files: Par2InputFile[],
   opts: Par2CreateOptions = {},
 ): Promise<Par2CreateResult> {
+  if (opts.signal?.aborted) {
+    throw new DOMException("PAR2 operation aborted", "AbortError");
+  }
   if (typeof Worker === "undefined") {
-    return await createPar2(files, opts);
+    const out = await createPar2(files, opts);
+    if (opts.signal?.aborted) {
+      throw new DOMException("PAR2 operation aborted", "AbortError");
+    }
+    return out;
   }
   const worker = getWorker();
   const id = _jobId++;
   const cloned = files.map((f) => ({ name: f.name, data: copyToBuffer(f.data) }));
   const res = await new Promise<RecoveryWorkerResponse>((resolve, reject) => {
-    _pending.set(id, { onProgress: opts.onProgress, resolve, reject });
+    const signal = opts.signal;
+    let settled = false;
+    const cleanupAbort = () => {
+      if (signal) signal.removeEventListener("abort", onAbort);
+    };
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      _pending.delete(id);
+      cleanupAbort();
+      reject(new DOMException("PAR2 operation aborted", "AbortError"));
+    };
+    if (signal) {
+      signal.addEventListener("abort", onAbort, { once: true });
+    }
+    _pending.set(id, {
+      onProgress: opts.onProgress,
+      resolve: (value) => {
+        if (settled) return;
+        settled = true;
+        cleanupAbort();
+        resolve(value);
+      },
+      reject: (err) => {
+        if (settled) return;
+        settled = true;
+        cleanupAbort();
+        reject(err);
+      },
+    });
+    if (signal?.aborted) {
+      onAbort();
+      return;
+    }
     worker.postMessage(
       {
         id,
