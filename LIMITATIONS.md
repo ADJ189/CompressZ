@@ -19,7 +19,7 @@ Because computation takes place entirely on client hardware within the browser s
 | **Office → PDF (Typst WASM)**| Pure-Rust Typst layout & embedded fonts | ~16.7 MB gzipped WASM (`compressz_office.wasm.gz`), offline | `compressz-office` (`office2pdf` + Typst) |
 | **PDF to Markdown & OCR**| Working RAM during figure crop extraction | 100 pages per document (multilingual) | Tesseract.js WASM + layout analyzer |
 | **Archives & 7-Zip**     | 32-bit WASM heap for `.7z`; classic ZIP 4 GiB cap | Zip64 + `streamZip`/`streamTar` >4 GiB; `.7z` 128–256 MB total input/extracted limit (16–32 MB LZMA2 dictionary cap) | `zip.ts` (Zip64) + `CompressionStream` + lazy CDN `7z-wasm` |
-| **Encrypted Vault**      | Browser RAM if whole buffer encrypted at once | Unlimited size via 4 MiB chunked `CZ25S` with `showSaveFilePicker` or OPFS; browser RAM limits file size when neither disk-backed path is available | WebCrypto AES-256-GCM + PBKDF2-SHA256 |
+| **Encrypted Vault**      | Browser RAM if whole buffer encrypted at once | Unlimited size via 4 MiB chunked `CZ26` (and legacy `CZ25S`) with `showSaveFilePicker` or OPFS; browser RAM limits file size when neither disk-backed path is available | Argon2id (`compressz_crypto.wasm` / `@noble/hashes`) + HKDF-SHA512 + WebCrypto AES-256-GCM / XChaCha20-Poly1305 + optional RS FEC |
 | **Multi-threading** | Requires COOP/COEP headers for SharedArrayBuffer | 4 to 8 Web Worker threads (`@ffmpeg/core-mt` + `WORKERFS`) | Web Workers + SharedArrayBuffer |
 | **Mobile & Battery** | OS suspends or throttles background tabs | Keep tab in foreground (Screen Wake Lock `navigator.wakeLock` requested while visible during active jobs) | Efficient Mode concurrency governor |
 | **File Storage Sandbox**| Direct disk writes blocked unless user chooses save target | OPFS scratch files + `showSaveFilePicker` / Blob fallback | Streamed Blobs + Zip64 / picker streaming |
@@ -40,8 +40,8 @@ Because computation takes place entirely on client hardware within the browser s
 
 - **Software Encoding Speed**: When using `ffmpeg.wasm` software encoders (`libx264`, `libvpx`, `libwebp`), encoding speed is bounded by CPU core performance and lack of AVX-512 instructions in standard WASM runtimes.
 - **Threading & Cross-Origin Isolation**:
-  - Full multi-threaded encoding requires `SharedArrayBuffer`, which mandates `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` HTTP headers.
-  - On platforms where cross-origin isolation is unavailable (or when opened from file URLs), `ffmpeg.wasm` operates in single-threaded mode, reducing throughput.
+  - Full multi-threaded encoding requires `SharedArrayBuffer`, which mandates `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: credentialless` (or `require-corp`) HTTP headers.
+  - Safari does not implement `COEP: credentialless` and platforms without cross-origin isolation (or file URLs) operate cleanly in single-threaded WASM mode.
 - **FastStart & Streaming**: MP4 containers created client-side require moving the `moov` atom to the beginning of the file (`-movflags +faststart`) to allow immediate playback before the entire file finishes downloading. CompressZ enables this automatically when targeting web playback.
 
 ---
