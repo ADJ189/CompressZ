@@ -259,6 +259,8 @@
     cacheInfo = await inspectTransformersCache();
     if (cleared) {
       toast("Cleared cached ONNX weights from browser storage", "success");
+    } else if (cacheInfo.supported && cacheInfo.entryCount === 0) {
+      toast("Cached ONNX weights are already empty", "info");
     } else {
       toast("Could not clear cached ONNX weights from browser storage", "error");
     }
