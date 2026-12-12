@@ -6,6 +6,7 @@ import { assert, assertEquals } from "./assert.ts";
 import {
   fetchViaPagesOrCdn,
   isPagesProxyActive,
+  probePagesProxy,
   resetPagesProxyStateForTesting,
   toPagesCdnUrl,
 } from "../src/lib/cfCdn.ts";
@@ -118,6 +119,153 @@ Deno.test("cf-cdn Pages Function: enforces allowlist, methods, redirects, and CO
     okRes.headers.get("cache-control"),
     "public, max-age=31536000, immutable",
   );
+});
+
+Deno.test("cf-cdn Pages Function: rejects document-capable HTML/SVG content and rewrites unpinned AVIF/JXL ESM imports", async () => {
+  const htmlBlocked = await handleCfCdnRequest(
+    new Request("https://compressz.pages.dev/cf-cdn/cdn.jsdelivr.net/npm/pkg@1.0.0/index.html"),
+    undefined,
+    (async () =>
+      new Response("<html><script>alert(1)</script></html>", {
+        status: 200,
+        headers: { "Content-Type": "text/html; charset=utf-8" },
+      })) as unknown as typeof fetch,
+  );
+  assertEquals(htmlBlocked.status, 415);
+
+  const svgBlocked = await handleCfCdnRequest(
+    new Request("https://compressz.pages.dev/cf-cdn/cdn.jsdelivr.net/npm/pkg@1.0.0/icon.svg"),
+    undefined,
+    (async () =>
+      new Response("<svg xmlns='http://www.w3.org/2000/svg'></svg>", {
+        status: 200,
+        headers: { "Content-Type": "image/svg+xml" },
+      })) as unknown as typeof fetch,
+  );
+  assertEquals(svgBlocked.status, 415);
+
+  const spoofedMimeBlocked = await handleCfCdnRequest(
+    new Request("https://compressz.pages.dev/cf-cdn/cdn.jsdelivr.net/npm/pkg@1.0.0/asset"),
+    undefined,
+    (async () =>
+      new Response("<svg/>", {
+        status: 200,
+        headers: { "Content-Type": "image/svg+xml; charset=utf-8" },
+      })) as unknown as typeof fetch,
+  );
+  assertEquals(spoofedMimeBlocked.status, 415);
+
+  // Unpinned esm.sh AVIF/JXL wrapper + dependency + WASM URL rewriting
+  const wrapperJs = [
+    'export * from "/@jsquash/avif@1.3.0/es2022/codec/enc/avif_enc.mjs";',
+    'import { helper } from "/v135/helper.mjs";',
+    'const w1 = new URL("/@jsquash/avif@1.3.0/codec/enc/avif_enc.wasm", import.meta.url);',
+    'const w2 = "https://esm.sh/@jsquash/jxl@1.3.0/codec/enc/jxl_enc.wasm";',
+  ].join("\n");
+  const rewrittenRes = await handleCfCdnRequest(
+    new Request("https://compressz.pages.dev/cf-cdn/esm.sh/@jsquash/avif@1.3.0/codec/enc/avif_enc.js"),
+    undefined,
+    (async () =>
+      new Response(wrapperJs, {
+        status: 200,
+        headers: { "Content-Type": "application/javascript; charset=utf-8" },
+      })) as unknown as typeof fetch,
+  );
+  assertEquals(rewrittenRes.status, 200);
+  const rewrittenBody = await rewrittenRes.text();
+  assert(rewrittenBody.includes('"/cf-cdn/esm.sh/@jsquash/avif@1.3.0/es2022/codec/enc/avif_enc.mjs"'));
+  assert(rewrittenBody.includes('"/cf-cdn/esm.sh/v135/helper.mjs"'));
+  assert(rewrittenBody.includes('"/cf-cdn/esm.sh/@jsquash/avif@1.3.0/codec/enc/avif_enc.wasm"'));
+  assert(rewrittenBody.includes('"/cf-cdn/esm.sh/@jsquash/jxl@1.3.0/codec/enc/jxl_enc.wasm"'));
+
+  // Digest-pinned JS asset body must remain byte-for-byte unchanged
+  const pinnedBody = '/* pinned */ export const x = "/@jsquash/should-stay-untouched.js";';
+  const pinnedRes = await handleCfCdnRequest(
+    new Request("https://compressz.pages.dev/cf-cdn/cdn.jsdelivr.net/npm/mammoth@1.11.0/mammoth.browser.min.js"),
+    undefined,
+    (async () =>
+      new Response(pinnedBody, {
+        status: 200,
+        headers: { "Content-Type": "application/javascript; charset=utf-8" },
+      })) as unknown as typeof fetch,
+  );
+  assertEquals(pinnedRes.status, 200);
+  assertEquals(await pinnedRes.text(), pinnedBody);
+});
+
+Deno.test("cfCdn: probePagesProxy aborts HEAD request on deadline and localhost retries proxy on non-OK", async () => {
+  resetPagesProxyStateForTesting();
+  let observedSignal: AbortSignal | undefined;
+  let rejectedOnTimeout = false;
+  try {
+    await probePagesProxy("https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js", {
+      timeoutMs: 15,
+      fetchImpl: ((_input: RequestInfo | URL, init?: RequestInit) => {
+        observedSignal = init?.signal ?? undefined;
+        return new Promise<Response>(() => {
+          // Never resolves
+        });
+      }) as typeof fetch,
+    });
+  } catch {
+    rejectedOnTimeout = true;
+  }
+  assertEquals(rejectedOnTimeout, true);
+  assertEquals(observedSignal?.aborted, true);
+
+  resetPagesProxyStateForTesting();
+  const origFetch = globalThis.fetch;
+  const origLocDesc = Object.getOwnPropertyDescriptor(globalThis, "location");
+  Object.defineProperty(globalThis, "location", {
+    value: { hostname: "localhost" },
+    configurable: true,
+  });
+  try {
+    // 1. Direct non-OK falls back to /cf-cdn/ proxy when proxy succeeds
+    const seenUrls: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const u = String(input);
+      seenUrls.push(u);
+      if (u.startsWith("https://")) {
+        return new Response("not found", { status: 404 });
+      }
+      return new Response("ok-from-proxy", {
+        status: 200,
+        headers: { "x-cz-cdn-proxy": "1" },
+      });
+    }) as typeof fetch;
+
+    const okViaProxy = await fetchViaPagesOrCdn(
+      "https://cdn.jsdelivr.net/npm/qpdf-wasm@0.3.0/dist/qpdf.wasm",
+    );
+    assertEquals(okViaProxy.status, 200);
+    assertEquals(await okViaProxy.text(), "ok-from-proxy");
+    assertEquals(seenUrls.length, 2);
+
+    // 2. When proxy also fails on localhost, original non-OK response is returned
+    resetPagesProxyStateForTesting();
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const u = String(input);
+      if (u.startsWith("https://")) {
+        return new Response("upstream-503", { status: 503 });
+      }
+      throw new Error("proxy down");
+    }) as typeof fetch;
+
+    const origFallback = await fetchViaPagesOrCdn(
+      "https://cdn.jsdelivr.net/npm/qpdf-wasm@0.3.0/dist/qpdf.wasm",
+    );
+    assertEquals(origFallback.status, 503);
+    assertEquals(await origFallback.text(), "upstream-503");
+  } finally {
+    resetPagesProxyStateForTesting();
+    globalThis.fetch = origFetch;
+    if (origLocDesc) {
+      Object.defineProperty(globalThis, "location", origLocDesc);
+    } else {
+      delete (globalThis as Record<string, unknown>).location;
+    }
+  }
 });
 
 Deno.test("public/_headers: covers /wasm/*.wasm, immutable .wasm.gz, and HTML revalidation", async () => {

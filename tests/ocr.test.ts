@@ -10,6 +10,7 @@ import {
 import {
   TROCR_MODEL_ID,
   TROCR_ESTIMATED_DOWNLOAD_MB,
+  runHandwritingOcr,
 } from "../src/lib/ocrHandwriting.ts";
 
 Deno.test("ocrEngines: validates language support correctly per engine", () => {
@@ -149,5 +150,32 @@ Deno.test("Ocr.svelte: language select includes every supported Tesseract langua
   assert(
     !ocrSvelte.includes("dpiForTier") && !ocrSvelte.includes("profile.mode"),
     "Ocr.svelte must keep default renderDpi independent of resource profile.mode",
+  );
+});
+
+Deno.test("ocrHandwriting: nonblank unsegmentable canvas warns and skips full-page trocr-line", async () => {
+  const width = 400;
+  const height = 200;
+  // White canvas with a single scattered dark pixel (dark ink present, cannot form >=4px line band)
+  const rgba = new Uint8ClampedArray(width * height * 4).fill(255);
+  rgba[0] = 0;
+  rgba[1] = 0;
+  rgba[2] = 0;
+  rgba[3] = 255;
+
+  const fakeCanvas = {
+    width,
+    height,
+    getContext: () => ({
+      getImageData: () => ({ data: rgba, width, height }),
+    }),
+  } as unknown as HTMLCanvasElement;
+
+  const res = await runHandwritingOcr(fakeCanvas);
+  assertEquals(res.text, "");
+  assertEquals(res.lines.length, 0);
+  assert(
+    (res.warnings ?? []).some((w) => /could not be segmented/i.test(w)),
+    `Expected segmentation warning, got: ${JSON.stringify(res.warnings)}`,
   );
 });

@@ -932,8 +932,8 @@ Deno.test("fileEncryption: cleared FEC bit in slot 0 does not bypass triple-slot
     argon2Params: { t: 1, mKiB: 1024, p: 1 },
   });
   const bytes = new Uint8Array(await enc.arrayBuffer());
-  // Clear FEC flag bit in slot 0 while breaking all 3 CRC32/RS blocks (slot 1 still has FEC bit)
-  bytes[7] &= ~0x01;
+  // Clear FEC flag bit (0x02) in slot 0 while breaking all 3 CRC32/RS blocks (slot 1 still has FEC bit)
+  bytes[7] &= ~0x02;
   bytes[24] ^= 0xff;
   bytes[25] ^= 0xff;
   bytes[88 + 24] ^= 0xaa;
@@ -956,31 +956,40 @@ Deno.test("fileEncryption: cleared FEC bit in slot 0 does not bypass triple-slot
 
 Deno.test("fileEncryption: aborts triggered during final onProgress reject instead of returning success", async () => {
   const acEnc = new AbortController();
+  let encCompletionReached = false;
   let encErrName = "";
   try {
     await encryptVaultV2(new Blob(["abort-final-progress"]), "pw-abort", {
       argon2Params: { t: 1, mKiB: 1024, p: 1 },
       signal: acEnc.signal,
-      onProgress: (ratio) => {
-        if (ratio === 1) acEnc.abort();
+      onProgress: (_ratio, status) => {
+        if (status === "Vault encrypted.") {
+          encCompletionReached = true;
+          acEnc.abort();
+        }
       },
     });
   } catch (err) {
     encErrName = (err as { name?: string }).name ?? "";
   }
+  assertEquals(encCompletionReached, true);
   assertEquals(encErrName, "AbortError");
 
   const validEnc = await encryptVaultV2(new Blob(["abort-dec-progress"]), "pw-abort", {
     argon2Params: { t: 1, mKiB: 1024, p: 1 },
   });
   const acDec = new AbortController();
+  let decCompletionReached = false;
   let metadataPublished = false;
   let decErrName = "";
   try {
     await decryptVault(validEnc, "pw-abort", {
       signal: acDec.signal,
-      onProgress: (ratio) => {
-        if (ratio === 1) acDec.abort();
+      onProgress: (_ratio, status) => {
+        if (status === "Decryption verified.") {
+          decCompletionReached = true;
+          acDec.abort();
+        }
       },
       onMetadataResolved: () => {
         metadataPublished = true;
@@ -989,6 +998,7 @@ Deno.test("fileEncryption: aborts triggered during final onProgress reject inste
   } catch (err) {
     decErrName = (err as { name?: string }).name ?? "";
   }
+  assertEquals(decCompletionReached, true);
   assertEquals(decErrName, "AbortError");
   assertEquals(metadataPublished, false);
 });

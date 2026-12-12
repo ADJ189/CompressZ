@@ -247,8 +247,10 @@ Deno.test("verifiedModelFetch aborts stalled stream reads immediately and clearA
     });
   }) as typeof fetch;
 
+  let deleteCalls = 0;
   Object.defineProperty(globalThis, "caches", {
     value: {
+      has: async () => true,
       open: async () => ({
         match: async () => undefined,
         put: async () => {},
@@ -256,6 +258,7 @@ Deno.test("verifiedModelFetch aborts stalled stream reads immediately and clearA
         keys: async () => [],
       }),
       delete: async () => {
+        deleteCalls += 1;
         throw new Error("Quota/storage locked");
       },
     },
@@ -272,6 +275,7 @@ Deno.test("verifiedModelFetch aborts stalled stream reads immediately and clearA
     }
     assertEquals(abortErrName, "AbortError");
     const cleared = await clearAiModelCache();
+    assert(deleteCalls > 0, "clearAiModelCache must invoke caches.delete when caches.has returns true");
     assertEquals(cleared, false, "Storage delete failure must report false");
   } finally {
     globalThis.fetch = origFetch;
