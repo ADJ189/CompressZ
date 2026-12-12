@@ -354,10 +354,11 @@ async function fetchSpecFiles(
   reqId: string,
   files: readonly VerifiedModelFileSpec[],
   label: string,
+  progressState?: { completedBytes: number; totalBytes: number },
 ): Promise<Uint8Array<ArrayBuffer>[]> {
   const out: Uint8Array<ArrayBuffer>[] = [];
-  const totalBytes = files.reduce((s, f) => s + f.bytes, 0) || 1;
-  let completedBytes = 0;
+  const totalBytes = progressState?.totalBytes ?? (files.reduce((s, f) => s + f.bytes, 0) || 1);
+  let completedBytes = progressState?.completedBytes ?? 0;
 
   for (const file of files) {
     const bytes = await fetchVerifiedModelFile(file, {
@@ -367,6 +368,7 @@ async function fetchSpecFiles(
       },
     });
     completedBytes += file.bytes;
+    if (progressState) progressState.completedBytes = completedBytes;
     out.push(bytes);
   }
   return out;
@@ -477,6 +479,7 @@ async function handleRequest(req: AiWorkerRequest): Promise<{ result: unknown; t
     case "paddle-ocr": {
       const mod = await getOcrMod();
       if (paddleInitByMod.get(mod) !== req.language) {
+        const detSpec = AI_MODEL_MANIFEST["ocr-paddle-det"].files;
         const recSpec =
           req.language === "chi"
             ? AI_MODEL_MANIFEST["ocr-paddle-rec-ch"].files
@@ -485,14 +488,30 @@ async function handleRequest(req: AiWorkerRequest): Promise<{ result: unknown; t
           req.language === "chi"
             ? AI_MODEL_MANIFEST["ocr-paddle-dict-ch"].files
             : AI_MODEL_MANIFEST["ocr-paddle-dict-en"].files;
+        const progressState = {
+          completedBytes: 0,
+          totalBytes:
+            [...detSpec, ...recSpec, ...dictSpec].reduce((s, f) => s + f.bytes, 0) || 1,
+        };
 
         const [detBytes] = await fetchSpecFiles(
           req.id,
-          AI_MODEL_MANIFEST["ocr-paddle-det"].files,
+          detSpec,
           "PaddleOCR PP-OCRv4 Det",
+          progressState,
         );
-        const [recBytes] = await fetchSpecFiles(req.id, recSpec, "PaddleOCR PP-OCRv4 Rec");
-        const [dictBytes] = await fetchSpecFiles(req.id, dictSpec, "PaddleOCR Dict");
+        const [recBytes] = await fetchSpecFiles(
+          req.id,
+          recSpec,
+          "PaddleOCR PP-OCRv4 Rec",
+          progressState,
+        );
+        const [dictBytes] = await fetchSpecFiles(
+          req.id,
+          dictSpec,
+          "PaddleOCR Dict",
+          progressState,
+        );
 
         await withWasmBuffers(mod, [detBytes, recBytes, dictBytes], ([[pDet, lDet], [pRec, lRec], [pDict, lDict]]) =>
           withOutLen(mod, (outLen) =>

@@ -101,10 +101,26 @@ async function readStreamWithLimit(
   const reader = res.body.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
+  let onAbort: (() => void) | null = null;
+  const abortPromise = signal
+    ? new Promise<never>((_, reject) => {
+        onAbort = () => {
+          void reader.cancel().catch(() => {});
+          reject(new DOMException("The operation was aborted.", "AbortError"));
+        };
+        if (signal.aborted) {
+          onAbort();
+        } else {
+          signal.addEventListener("abort", onAbort, { once: true });
+        }
+      })
+    : null;
   try {
     while (true) {
       throwIfAborted(signal);
-      const { done, value } = await reader.read();
+      const { done, value } = abortPromise
+        ? await Promise.race([reader.read(), abortPromise])
+        : await reader.read();
       if (done) break;
       if (value) {
         total += value.byteLength;
@@ -123,6 +139,9 @@ async function readStreamWithLimit(
     await reader.cancel().catch(() => {});
     throw err;
   } finally {
+    if (signal && onAbort) {
+      signal.removeEventListener("abort", onAbort);
+    }
     reader.releaseLock();
   }
 
@@ -169,6 +188,7 @@ export async function fetchVerifiedModelFile(
           throwIfAborted(opts.signal);
           if (digest === expectedDigest) {
             opts.onProgress?.(bytes.byteLength, file.bytes, file.path);
+            throwIfAborted(opts.signal);
             return bytes;
           }
         } catch (err) {
@@ -219,6 +239,7 @@ export async function fetchVerifiedModelFile(
     opts.signal,
   );
   const actualDigest = await computeSha256Hex(bytes.buffer);
+  throwIfAborted(opts.signal);
   if (actualDigest !== expectedDigest) {
     if (cache) {
       await cache.delete(url).catch(() => {});
@@ -229,6 +250,7 @@ export async function fetchVerifiedModelFile(
     );
   }
 
+  throwIfAborted(opts.signal);
   if (cache) {
     await cache
       .put(
@@ -246,6 +268,7 @@ export async function fetchVerifiedModelFile(
       .catch(() => {});
   }
 
+  throwIfAborted(opts.signal);
   return bytes;
 }
 
@@ -287,13 +310,17 @@ export async function inspectAiModelCache(): Promise<{
 export async function clearAiModelCache(): Promise<boolean> {
   if (typeof caches === "undefined") return false;
   let removed = false;
+  let hadError = false;
   for (const name of [AI_MODEL_CACHE_NAME, LEGACY_TRANSFORMERS_CACHE_NAME]) {
     try {
+      const has = await caches.has(name);
+      if (!has) continue;
       const ok = await caches.delete(name);
       if (ok) removed = true;
+      else hadError = true;
     } catch {
-      /* ignore */
+      hadError = true;
     }
   }
-  return removed;
+  return !hadError && removed;
 }
