@@ -82,7 +82,7 @@ privacy-relevant summary is:
   compiled directly into `'self'` `/wasm/*` using Hugging Face `Candle` (Safetensors), `RTen` (pure-Rust ONNX),
   and `tokenizers`, running inside an isolated same-origin Web Worker. Commit-pinned model weights
   (`onnx-community/mobilenet_v2_1.0_224`, `google/vit-base-patch16-224`, `Xenova/trocr-small-handwritten`,
-  and `deepghs/paddleocr` PP-OCRv4 + `monkt/paddleocr-onnx` dictionaries) are fetched directly from
+  and `deepghs/paddleocr` PP-OCRv4 models and dictionaries) are fetched directly from
   `huggingface.co` (following Hugging Face LFS CDN redirects on `cdn-lfs*.huggingface.co`, `*.cdn.hf.co`,
   and `cas-bridge.xethub.hf.co`) only on demand and verified against hardcoded SHA-256 checksums before loading.
   Zero pickle weights are ever fetched, and nothing is uploaded.
