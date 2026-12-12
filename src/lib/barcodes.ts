@@ -7,6 +7,7 @@
  */
 
 import { fetchVerifiedBlobUrl } from "./cdnIntegrity";
+import { isPagesProxyActive, toPagesCdnUrl } from "./cfCdn";
 
 export const ZXING_WASM_VERSION = "2.2.2";
 export const ZXING_WASM_ESM_URL =
@@ -249,7 +250,10 @@ async function getZXing(): Promise<ZXingWasmModule> {
                 const underIdx = path.indexOf("_", fileNameStart);
                 if (underIdx >= 0 && path.endsWith(".wasm") && path.length > underIdx + 6) {
                   const flavor = path.slice(underIdx + 1, -5);
-                  return `https://cdn.jsdelivr.net/npm/zxing-wasm@${ZXING_WASM_VERSION}/dist/${flavor}/${path}`;
+                  const cdnFlavorUrl = `https://cdn.jsdelivr.net/npm/zxing-wasm@${ZXING_WASM_VERSION}/dist/${flavor}/${path}`;
+                  return isPagesProxyActive()
+                    ? (toPagesCdnUrl(cdnFlavorUrl) ?? cdnFlavorUrl)
+                    : cdnFlavorUrl;
                 }
                 return prefix + path;
               },

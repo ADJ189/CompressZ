@@ -35,6 +35,7 @@
  */
 
 import { EngineError } from "./engineError";
+import { fetchViaPagesOrCdn } from "./cfCdn";
 
 export interface CdnAssetPin {
   /** Base64 SHA-256 of the exact bytes served at this URL. */
@@ -257,7 +258,14 @@ export async function fetchVerifiedCdnBytes(
     );
   }
 
-  const doFetch = opts.fetchImpl ?? (typeof fetch === "function" ? fetch : null);
+  const doFetch: typeof fetch | null = opts.fetchImpl
+    ? opts.fetchImpl
+    : typeof fetch === "function"
+      ? (input, init) =>
+          typeof input === "string"
+            ? fetchViaPagesOrCdn(input, { init })
+            : fetch(input, init)
+      : null;
   if (!doFetch) {
     throw new EngineError(
       `Cannot download ${pin.label}: network access (fetch) is unavailable in this context.`,

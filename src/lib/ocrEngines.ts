@@ -15,6 +15,7 @@
 
 import { EngineError, toErrorMessage } from "./engineError";
 import { applyScriptSri, fetchVerifiedBlobUrl } from "./cdnIntegrity";
+import { isPagesProxyActive, probePagesProxy, toPagesCdnUrl } from "./cfCdn";
 import { supportsWasmSimd } from "./browserProfile";
 import { extractBoundedRgba, runAiWorkerRequest } from "./ai/aiWorkerClient";
 import type { EngineWarning } from "./types";
@@ -229,11 +230,14 @@ async function getTesseractWorkerInternal(
     }
     let worker: any;
     try {
+      const langPath = isPagesProxyActive()
+        ? (toPagesCdnUrl(TESS_LANGS) ?? TESS_LANGS)
+        : TESS_LANGS;
       worker = await Tesseract.createWorker(targetLang, 1, {
         workerPath,
         corePath,
         workerBlobURL: false,
-        langPath: TESS_LANGS,
+        langPath,
         logger: (m: any) => {
           if (m.status === "recognizing text" && typeof m.progress === "number") {
             activeTessProgress?.(m.progress, "Recognising printed text...");
@@ -302,30 +306,50 @@ export function loadTesseract(): Promise<any> {
   if (tessLoadPromise) return tessLoadPromise;
 
   tessLoadPromise = new Promise((resolve, reject) => {
-    const s = document.createElement("script");
-    applyScriptSri(s, TESS_UMD);
-    s.src = TESS_UMD;
-    const timer = setTimeout(() => {
-      tessLoadPromise = null;
-      s.remove();
-      reject(new EngineError("Timed out loading Tesseract.js runtime from CDN", "tesseract"));
-    }, 30_000);
-    s.onload = () => {
-      clearTimeout(timer);
-      const lib = (window as any).Tesseract;
-      if (!lib) {
+    const attachScript = (srcUrl: string, allowProxyFallback: boolean) => {
+      const s = document.createElement("script");
+      applyScriptSri(s, TESS_UMD);
+      s.src = srcUrl;
+      const timer = setTimeout(() => {
         tessLoadPromise = null;
-        reject(new EngineError("Tesseract.js global unavailable after script load", "tesseract"));
-        return;
-      }
-      resolve(lib);
+        s.remove();
+        reject(new EngineError("Timed out loading Tesseract.js runtime from CDN", "tesseract"));
+      }, 30_000);
+      s.onload = () => {
+        clearTimeout(timer);
+        const lib = (window as any).Tesseract;
+        if (!lib) {
+          tessLoadPromise = null;
+          reject(new EngineError("Tesseract.js global unavailable after script load", "tesseract"));
+          return;
+        }
+        resolve(lib);
+      };
+      s.onerror = () => {
+        clearTimeout(timer);
+        s.remove();
+        const proxyUrl = allowProxyFallback ? toPagesCdnUrl(TESS_UMD) : null;
+        if (proxyUrl) {
+          void probePagesProxy(TESS_UMD).then((active) => {
+            if (active) {
+              attachScript(proxyUrl, false);
+              return;
+            }
+            tessLoadPromise = null;
+            reject(new EngineError("Failed to load Tesseract.js runtime from CDN", "tesseract"));
+          });
+          return;
+        }
+        tessLoadPromise = null;
+        reject(new EngineError("Failed to load Tesseract.js runtime from CDN", "tesseract"));
+      };
+      document.head.appendChild(s);
     };
-    s.onerror = () => {
-      clearTimeout(timer);
-      tessLoadPromise = null;
-      reject(new EngineError("Failed to load Tesseract.js runtime from CDN", "tesseract"));
-    };
-    document.head.appendChild(s);
+
+    const initialSrc = isPagesProxyActive()
+      ? (toPagesCdnUrl(TESS_UMD) ?? TESS_UMD)
+      : TESS_UMD;
+    attachScript(initialSrc, initialSrc === TESS_UMD);
   });
   return tessLoadPromise;
 }

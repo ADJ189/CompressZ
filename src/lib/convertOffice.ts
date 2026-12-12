@@ -20,6 +20,7 @@
  */
 import { readZip, zipSupported } from "./zip";
 import { applyScriptSri } from "./cdnIntegrity";
+import { isPagesProxyActive, probePagesProxy, toPagesCdnUrl } from "./cfCdn";
 import { PDFLIB_ESM } from "./pdfLibs";
 import type { Html2CanvasRenderer, MammothLibrary } from "./types";
 import {
@@ -47,16 +48,35 @@ function loadPinnedUmd<T>(
   const inflight = umdLoadingCache.get(url);
   if (inflight) return inflight as Promise<T>;
   const p = new Promise<T>((resolve, reject) => {
-    const s = document.createElement("script");
-    applyScriptSri(s, url);
-    s.src = url;
-    s.onload = () => {
-      const lib = win[globalKey];
-      if (isValid(lib)) resolve(lib);
-      else reject(new Error(`${globalKey} not found on window after load`));
+    const attachScript = (srcUrl: string, allowProxyFallback: boolean) => {
+      const s = document.createElement("script");
+      applyScriptSri(s, url);
+      s.src = srcUrl;
+      s.onload = () => {
+        const lib = win[globalKey];
+        if (isValid(lib)) resolve(lib);
+        else reject(new Error(`${globalKey} not found on window after load`));
+      };
+      s.onerror = () => {
+        s.remove();
+        const proxyUrl = allowProxyFallback ? toPagesCdnUrl(url) : null;
+        if (proxyUrl) {
+          void probePagesProxy(url).then((active) => {
+            if (active) {
+              attachScript(proxyUrl, false);
+              return;
+            }
+            reject(new Error(`Failed to load ${label}`));
+          });
+          return;
+        }
+        reject(new Error(`Failed to load ${label}`));
+      };
+      document.head.appendChild(s);
     };
-    s.onerror = () => reject(new Error(`Failed to load ${label}`));
-    document.head.appendChild(s);
+
+    const initialSrc = isPagesProxyActive() ? (toPagesCdnUrl(url) ?? url) : url;
+    attachScript(initialSrc, initialSrc === url);
   }).catch((err) => {
     umdLoadingCache.delete(url);
     throw err;
