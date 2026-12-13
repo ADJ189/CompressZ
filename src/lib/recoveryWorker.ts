@@ -83,6 +83,112 @@ function toTransferableBuffer(bytes: Uint8Array, transferred: Set<ArrayBuffer>):
   return copy;
 }
 
+type RecoveryCreateRequest = Extract<RecoveryWorkerRequest, { op: "create" }>;
+type RecoveryVerifyRequest = Extract<RecoveryWorkerRequest, { op: "verify" }>;
+type RecoveryRepairRequest = Extract<RecoveryWorkerRequest, { op: "repair" }>;
+
+function parseInputFiles(
+  raw: unknown,
+  label: string,
+): Par2InputFile[] {
+  if (!Array.isArray(raw)) {
+    throw new Error(`Invalid PAR2 ${label} file list.`);
+  }
+  return raw.map((item) => {
+    if (
+      !item ||
+      typeof item !== "object" ||
+      typeof (item as { name?: unknown }).name !== "string" ||
+      !((item as { data?: unknown }).data instanceof ArrayBuffer)
+    ) {
+      throw new Error(`Invalid PAR2 ${label} file entry.`);
+    }
+    return {
+      name: (item as { name: string }).name,
+      data: new Uint8Array((item as { data: ArrayBuffer }).data),
+    };
+  });
+}
+
+function parseBufferList(raw: unknown): Uint8Array[] {
+  if (!Array.isArray(raw)) {
+    throw new Error("Invalid PAR2 buffer list.");
+  }
+  return raw.map((buf) => {
+    if (!(buf instanceof ArrayBuffer)) {
+      throw new Error("Invalid PAR2 buffer entry.");
+    }
+    return new Uint8Array(buf);
+  });
+}
+
+async function handleCreateRequest(req: RecoveryCreateRequest): Promise<void> {
+  const files = parseInputFiles(req.files, "input");
+  const res = await createPar2(files, {
+    redundancyPct: req.redundancyPct,
+    blockSize: req.blockSize,
+    onProgress: (ratio, message) => {
+      self.postMessage({ id: req.id, ok: true, kind: "progress", ratio, message });
+    },
+  });
+  const transferred = new Set<ArrayBuffer>();
+  const indexPar2 = toTransferableBuffer(res.indexPar2, transferred);
+  const volumePar2 = toTransferableBuffer(res.volumePar2, transferred);
+  const combinedPar2 = toTransferableBuffer(res.combinedPar2, transferred);
+  self.postMessage(
+    {
+      id: req.id,
+      ok: true,
+      kind: "create",
+      result: {
+        indexPar2,
+        volumePar2,
+        combinedPar2,
+        sliceSize: res.sliceSize,
+        dataSliceCount: res.dataSliceCount,
+        recoverySliceCount: res.recoverySliceCount,
+        setIdHex: res.setIdHex,
+      },
+    },
+    { transfer: [indexPar2, volumePar2, combinedPar2] },
+  );
+}
+
+async function handleVerifyRequest(req: RecoveryVerifyRequest): Promise<void> {
+  const par2Buffers = parseBufferList(req.par2Buffers);
+  const targetFiles = parseInputFiles(req.targetFiles, "target");
+  const report = await verifyPar2(par2Buffers, targetFiles);
+  self.postMessage({ id: req.id, ok: true, kind: "verify", report });
+}
+
+async function handleRepairRequest(req: RecoveryRepairRequest): Promise<void> {
+  const par2Buffers = parseBufferList(req.par2Buffers);
+  const targetFiles = parseInputFiles(req.targetFiles, "target");
+  const repaired = await repairWithPar2(par2Buffers, targetFiles, {
+    onProgress: (ratio, message) => {
+      self.postMessage({ id: req.id, ok: true, kind: "progress", ratio, message });
+    },
+  });
+  const transferred = new Set<ArrayBuffer>();
+  const files = repaired.map((f) => ({
+    name: f.name,
+    data: toTransferableBuffer(f.data, transferred),
+    repairedSlices: f.repairedSlices,
+  }));
+  self.postMessage(
+    { id: req.id, ok: true, kind: "repair", files },
+    { transfer: files.map((f) => f.data) },
+  );
+}
+
+type RecoveryOpHandler = (req: RecoveryWorkerRequest) => Promise<void>;
+
+const RECOVERY_OP_HANDLERS = new Map<RecoveryWorkerRequest["op"], RecoveryOpHandler>([
+  ["create", (req) => handleCreateRequest(req as RecoveryCreateRequest)],
+  ["verify", (req) => handleVerifyRequest(req as RecoveryVerifyRequest)],
+  ["repair", (req) => handleRepairRequest(req as RecoveryRepairRequest)],
+]);
+
 if (
   typeof self !== "undefined" &&
   typeof (self as unknown as { document?: unknown }).document === "undefined"
@@ -93,71 +199,19 @@ if (
       if (ev.origin !== self.location?.origin) return;
     }
     const req = ev.data;
-    if (!req || typeof req !== "object") return;
+    if (
+      !req ||
+      typeof req !== "object" ||
+      typeof req.id !== "number" ||
+      !Number.isFinite(req.id) ||
+      typeof req.op !== "string"
+    ) {
+      return;
+    }
+    const handler = RECOVERY_OP_HANDLERS.get(req.op);
+    if (!handler) return;
     try {
-      if (req.op === "create") {
-        const files: Par2InputFile[] = req.files.map((f) => ({
-          name: f.name,
-          data: new Uint8Array(f.data),
-        }));
-        const res = await createPar2(files, {
-          redundancyPct: req.redundancyPct,
-          blockSize: req.blockSize,
-          onProgress: (ratio, message) => {
-            self.postMessage({ id: req.id, ok: true, kind: "progress", ratio, message });
-          },
-        });
-        const transferred = new Set<ArrayBuffer>();
-        const indexPar2 = toTransferableBuffer(res.indexPar2, transferred);
-        const volumePar2 = toTransferableBuffer(res.volumePar2, transferred);
-        const combinedPar2 = toTransferableBuffer(res.combinedPar2, transferred);
-        self.postMessage(
-          {
-            id: req.id,
-            ok: true,
-            kind: "create",
-            result: {
-              indexPar2,
-              volumePar2,
-              combinedPar2,
-              sliceSize: res.sliceSize,
-              dataSliceCount: res.dataSliceCount,
-              recoverySliceCount: res.recoverySliceCount,
-              setIdHex: res.setIdHex,
-            },
-          },
-          { transfer: [indexPar2, volumePar2, combinedPar2] },
-        );
-      } else if (req.op === "verify") {
-        const par2Buffers = req.par2Buffers.map((b) => new Uint8Array(b));
-        const targetFiles = req.targetFiles.map((f) => ({
-          name: f.name,
-          data: new Uint8Array(f.data),
-        }));
-        const report = await verifyPar2(par2Buffers, targetFiles);
-        self.postMessage({ id: req.id, ok: true, kind: "verify", report });
-      } else if (req.op === "repair") {
-        const par2Buffers = req.par2Buffers.map((b) => new Uint8Array(b));
-        const targetFiles = req.targetFiles.map((f) => ({
-          name: f.name,
-          data: new Uint8Array(f.data),
-        }));
-        const repaired = await repairWithPar2(par2Buffers, targetFiles, {
-          onProgress: (ratio, message) => {
-            self.postMessage({ id: req.id, ok: true, kind: "progress", ratio, message });
-          },
-        });
-        const transferred = new Set<ArrayBuffer>();
-        const files = repaired.map((f) => ({
-          name: f.name,
-          data: toTransferableBuffer(f.data, transferred),
-          repairedSlices: f.repairedSlices,
-        }));
-        self.postMessage(
-          { id: req.id, ok: true, kind: "repair", files },
-          { transfer: files.map((f) => f.data) },
-        );
-      }
+      await handler(req);
     } catch (err) {
       self.postMessage({
         id: req.id,
