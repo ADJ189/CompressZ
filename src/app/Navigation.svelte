@@ -371,7 +371,7 @@
       scroll-snap-type: x proximity;
       padding: 0 0.65rem;
       gap: 0.3rem;
-      touch-action: pan-x;
+      touch-action: manipulation;
       overscroll-behavior-x: contain;
       -webkit-overflow-scrolling: touch;
     }

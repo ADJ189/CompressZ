@@ -28,11 +28,13 @@
   import { ffHasMT, resetFFmpegWorkerIfIdle } from "../lib/ffmpeg";
   import {
     getThemePreference,
+    resolveThemePreference,
     setThemePreference,
     THEME_EVENT,
     getColorScheme,
     setColorScheme,
     type ColorScheme,
+    type ResolvedTheme,
     COLOR_SCHEME_EVENT,
   } from "../lib/theme";
   import {
@@ -40,7 +42,7 @@
     dismissedRecommendationCount,
   } from "../lib/recommendations";
   import { toast } from "../toast";
-  import { onMount, tick } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import MacIcon from "../components/MacIcon.svelte";
   import AppearancePreview from "../components/AppearancePreview.svelte";
   import {
@@ -66,6 +68,8 @@
 
   let settings = $state<Settings>(getSettings());
   let themePref = $state<"light" | "dark" | "system">(getThemePreference());
+  let resolvedTheme = $state<ResolvedTheme>(resolveThemePreference());
+  let systemTheme = $state<ResolvedTheme>(resolveThemePreference("system"));
   let colorScheme = $state<ColorScheme>(getColorScheme());
   type SectionId =
     | "general"
@@ -182,9 +186,22 @@
   let resourceSnap = $state<ResourceSnapshot>(getResourceSnapshot());
   let dialogEl: HTMLElement | undefined = $state();
 
+  function syncTheme(e?: Event) {
+    const detail = (
+      e as CustomEvent<{ preference?: "light" | "dark" | "system"; resolved?: ResolvedTheme }> | undefined
+    )?.detail;
+    const nextPref = detail?.preference ?? getThemePreference();
+    themePref = nextPref;
+    resolvedTheme = detail?.resolved ?? resolveThemePreference(nextPref);
+    systemTheme =
+      nextPref === "system" && detail?.resolved
+        ? detail.resolved
+        : resolveThemePreference("system");
+  }
+
   function reloadSettings() {
     settings = getSettings();
-    themePref = getThemePreference();
+    syncTheme();
     colorScheme = getColorScheme();
     dismissedCount = dismissedRecommendationCount();
     telemetryEnabled = !isTelemetryOptedOut();
@@ -264,18 +281,18 @@
     const unsubRes = subscribeResource(() => {
       resourceSnap = getResourceSnapshot();
     });
-    document.addEventListener(THEME_EVENT, reloadSettings);
+    document.addEventListener(THEME_EVENT, syncTheme);
     document.addEventListener(COLOR_SCHEME_EVENT, reloadSettings);
     return () => {
       unsubRes();
-      document.removeEventListener(THEME_EVENT, reloadSettings);
+      document.removeEventListener(THEME_EVENT, syncTheme);
       document.removeEventListener(COLOR_SCHEME_EVENT, reloadSettings);
     };
   });
 
   $effect(() => {
     if (open) {
-      reloadSettings();
+      untrack(() => reloadSettings());
       mobileView = "nav";
       resetArmed = false;
       clearArmed = false;
@@ -405,6 +422,7 @@
   function handleThemeChange(val: "light" | "dark" | "system") {
     setThemePreference(val);
     themePref = val;
+    resolvedTheme = resolveThemePreference(val);
     toast(`Theme set to ${val}`, "success");
   }
 
@@ -484,19 +502,10 @@
     })
   );
 
-  const resolvedThemeLabel = $derived.by(() => {
-    if (typeof window === "undefined") return "Dark";
-    return window.matchMedia?.("(prefers-color-scheme: dark)").matches
-      ? "Dark"
-      : "Light";
-  });
+  const resolvedThemeLabel = $derived(systemTheme === "dark" ? "Dark" : "Light");
 
-  const resolvedPreviewTheme = $derived<"light" | "dark">(
-    themePref === "system"
-      ? resolvedThemeLabel === "Dark"
-        ? "dark"
-        : "light"
-      : themePref,
+  const resolvedPreviewTheme = $derived<ResolvedTheme>(
+    themePref === "system" ? resolvedTheme : themePref,
   );
 
   const imagePathLabel = $derived.by(() => {
