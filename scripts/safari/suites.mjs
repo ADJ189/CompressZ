@@ -684,10 +684,12 @@ async function runSmokeSuite(ctx) {
     checks++;
   }
 
-  // Mobile / Tablet specific navigation dock + hub chip scrollability
+  // Mobile / Tablet specific header navigation + quick grid layout
   if (target === "mobile") {
     await wd.goto(`${baseUrl}/`);
-    await waitForSelector(wd, ".cz-mobile-dock");
+    await waitForCount(wd, ".cz-mobile-dock", 0);
+    await waitForSelector(wd, "#tools-btn");
+    await waitForSelector(wd, "#settings-btn");
     await waitForSelector(wd, "#tabbar");
     await waitForSelector(wd, "#page-view .cz-wb-quick");
     const cols = await wd.execute(
