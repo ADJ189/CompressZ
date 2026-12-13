@@ -3,7 +3,7 @@
  * Pure Safari E2E & capability test runner for macOS (safaridriver) and
  * iOS / iPadOS Simulators (Appium XCUITest).
  *
- * Uses Node 24's built-in http server and fetch() W3C WebDriver client with
+ * Uses Node 26's built-in http server and fetch() W3C WebDriver client with
  * zero third-party npm dependencies.
  *
  * Usage:
