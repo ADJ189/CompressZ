@@ -67,6 +67,9 @@ export interface BrowserProfile {
     hoverMode: "fine-pointer" | "touch-first";
     eagerThumbnailCount: number;
     thumbnailScale: number;
+    animateLayoutWidth: boolean;
+    scrollbarStyle: "native" | "thin" | "overlay";
+    motionScale: number;
   };
 }
 
@@ -124,6 +127,9 @@ export const BROWSER_PROFILES: Record<BrowserProfileId, BrowserProfile> = {
       hoverMode: "fine-pointer",
       eagerThumbnailCount: 24,
       thumbnailScale: 0.25,
+      animateLayoutWidth: true,
+      scrollbarStyle: "overlay",
+      motionScale: 1,
     },
   },
   "chromium-mobile": {
@@ -169,6 +175,9 @@ export const BROWSER_PROFILES: Record<BrowserProfileId, BrowserProfile> = {
       hoverMode: "touch-first",
       eagerThumbnailCount: 10,
       thumbnailScale: 0.2,
+      animateLayoutWidth: false,
+      scrollbarStyle: "native",
+      motionScale: 0.8,
     },
   },
   "webkit-desktop": {
@@ -214,6 +223,9 @@ export const BROWSER_PROFILES: Record<BrowserProfileId, BrowserProfile> = {
       hoverMode: "fine-pointer",
       eagerThumbnailCount: 24,
       thumbnailScale: 0.25,
+      animateLayoutWidth: false,
+      scrollbarStyle: "native",
+      motionScale: 1,
     },
   },
   "webkit-mobile": {
@@ -255,6 +267,9 @@ export const BROWSER_PROFILES: Record<BrowserProfileId, BrowserProfile> = {
       hoverMode: "touch-first",
       eagerThumbnailCount: 8,
       thumbnailScale: 0.18,
+      animateLayoutWidth: false,
+      scrollbarStyle: "native",
+      motionScale: 0.8,
     },
   },
   "gecko-desktop": {
@@ -300,6 +315,9 @@ export const BROWSER_PROFILES: Record<BrowserProfileId, BrowserProfile> = {
       hoverMode: "fine-pointer",
       eagerThumbnailCount: 24,
       thumbnailScale: 0.25,
+      animateLayoutWidth: true,
+      scrollbarStyle: "thin",
+      motionScale: 1,
     },
   },
   "gecko-mobile": {
@@ -345,6 +363,9 @@ export const BROWSER_PROFILES: Record<BrowserProfileId, BrowserProfile> = {
       hoverMode: "touch-first",
       eagerThumbnailCount: 8,
       thumbnailScale: 0.18,
+      animateLayoutWidth: false,
+      scrollbarStyle: "native",
+      motionScale: 0.8,
     },
   },
 };
@@ -418,6 +439,8 @@ export function tuneProfileForDeviceClass(
       backdropBlurPx: 16,
       eagerThumbnailCount: 16,
       thumbnailScale: 0.22,
+      animateLayoutWidth: false,
+      motionScale: 0.9,
     },
   };
 }
@@ -551,6 +574,22 @@ export function resetWasm64SupportForTesting(): void {
 }
 
 /**
+ * Compute CSS custom properties derived from a resolved BrowserProfile so UI
+ * transitions, backdrop blur, and motion scale stay consistent across engines.
+ */
+export function getBrowserProfileCssVars(
+  profile: Pick<BrowserProfile, "ui">,
+): Record<string, string> {
+  return {
+    "--chrome-blur": `${profile.ui.backdropBlurPx}px`,
+    "--cz-settings-width-transition": profile.ui.animateLayoutWidth
+      ? "220ms cubic-bezier(0.22, 1, 0.36, 1)"
+      : "0ms",
+    "--cz-motion-scale": String(profile.ui.motionScale),
+  };
+}
+
+/**
  * Apply the resolved browser profile attributes and CSS custom properties to
  * `document.documentElement` so layout, blur, and interaction CSS can adapt
  * cleanly per browser engine and form factor.
@@ -565,5 +604,9 @@ export function applyBrowserProfileDom(
   root.dataset.browserEngine = profile.engine.toLowerCase();
   root.dataset.deviceForm = profile.formFactor;
   root.dataset.deviceClass = deviceClass ?? profile.deviceClass ?? profile.formFactor;
-  root.style.setProperty("--chrome-blur", `${profile.ui.backdropBlurPx}px`);
+  root.dataset.animateWidth = profile.ui.animateLayoutWidth ? "true" : "false";
+  root.dataset.scrollbarStyle = profile.ui.scrollbarStyle;
+  for (const [prop, val] of Object.entries(getBrowserProfileCssVars(profile))) {
+    root.style.setProperty(prop, val);
+  }
 }

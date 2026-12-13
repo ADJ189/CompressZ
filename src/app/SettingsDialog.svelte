@@ -28,11 +28,13 @@
   import { ffHasMT, resetFFmpegWorkerIfIdle } from "../lib/ffmpeg";
   import {
     getThemePreference,
+    resolveThemePreference,
     setThemePreference,
     THEME_EVENT,
     getColorScheme,
     setColorScheme,
     type ColorScheme,
+    type ResolvedTheme,
     COLOR_SCHEME_EVENT,
   } from "../lib/theme";
   import {
@@ -40,8 +42,9 @@
     dismissedRecommendationCount,
   } from "../lib/recommendations";
   import { toast } from "../toast";
-  import { onMount, tick } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import MacIcon from "../components/MacIcon.svelte";
+  import AppearancePreview from "../components/AppearancePreview.svelte";
   import {
     getResourceSnapshot,
     subscribeResource,
@@ -65,8 +68,10 @@
 
   let settings = $state<Settings>(getSettings());
   let themePref = $state<"light" | "dark" | "system">(getThemePreference());
+  let resolvedTheme = $state<ResolvedTheme>(resolveThemePreference());
+  let systemTheme = $state<ResolvedTheme>(resolveThemePreference("system"));
   let colorScheme = $state<ColorScheme>(getColorScheme());
-  let activeSection = $state<
+  type SectionId =
     | "general"
     | "appearance"
     | "performance"
@@ -75,8 +80,103 @@
     | "compression"
     | "privacy"
     | "diagnostics"
-    | "support"
-  >("general");
+    | "support";
+
+  interface SectionMeta {
+    id: SectionId;
+    label: string;
+    hint: string;
+    icon: string;
+    group: "Workspace" | "Engines & Tuning" | "Data & System";
+    widthTier: "compact" | "medium" | "wide";
+  }
+
+  const SECTIONS: SectionMeta[] = [
+    {
+      id: "general",
+      label: "General",
+      hint: "App info, version, and reset controls",
+      icon: "settings",
+      group: "Workspace",
+      widthTier: "compact",
+    },
+    {
+      id: "appearance",
+      label: "Appearance",
+      hint: "Theme mode, color scheme, density & live preview",
+      icon: "studio",
+      group: "Workspace",
+      widthTier: "wide",
+    },
+    {
+      id: "performance",
+      label: "Performance",
+      hint: "Resource guard, concurrency, GPU & browser profile",
+      icon: "zap",
+      group: "Engines & Tuning",
+      widthTier: "medium",
+    },
+    {
+      id: "ai",
+      label: "AI engine",
+      hint: "Local Rust/WASM inference tier & workflow memory",
+      icon: "cpu",
+      group: "Engines & Tuning",
+      widthTier: "compact",
+    },
+    {
+      id: "suggestions",
+      label: "Suggestions",
+      hint: "Contextual workflow hints and dismissals",
+      icon: "docs",
+      group: "Engines & Tuning",
+      widthTier: "compact",
+    },
+    {
+      id: "compression",
+      label: "Compression",
+      hint: "Default codecs, resampling kernels, DPI & bitrates",
+      icon: "sliders",
+      group: "Engines & Tuning",
+      widthTier: "medium",
+    },
+    {
+      id: "privacy",
+      label: "Privacy & data",
+      hint: "Zero-upload guarantee, diagnostics opt-out & JSON backup",
+      icon: "shield",
+      group: "Data & System",
+      widthTier: "compact",
+    },
+    {
+      id: "diagnostics",
+      label: "Diagnostics",
+      hint: "Hardware capabilities, browser limits & UI profile",
+      icon: "monitor",
+      group: "Data & System",
+      widthTier: "medium",
+    },
+    {
+      id: "support",
+      label: "Support & Issues",
+      hint: "Bug reporting, context export & troubleshooting",
+      icon: "arrow-up-right",
+      group: "Data & System",
+      widthTier: "compact",
+    },
+  ];
+
+  const SECTION_GROUPS: Array<SectionMeta["group"]> = [
+    "Workspace",
+    "Engines & Tuning",
+    "Data & System",
+  ];
+
+  let activeSection = $state<SectionId>("general");
+  let mobileView = $state<"nav" | "detail">("nav");
+  const currentSectionMeta = $derived(
+    SECTIONS.find((s) => s.id === activeSection) ?? SECTIONS[0],
+  );
 
   let resetArmed = $state(false);
   let clearArmed = $state(false);
@@ -86,9 +186,22 @@
   let resourceSnap = $state<ResourceSnapshot>(getResourceSnapshot());
   let dialogEl: HTMLElement | undefined = $state();
 
+  function syncTheme(e?: Event) {
+    const detail = (
+      e as CustomEvent<{ preference?: "light" | "dark" | "system"; resolved?: ResolvedTheme }> | undefined
+    )?.detail;
+    const nextPref = detail?.preference ?? getThemePreference();
+    themePref = nextPref;
+    resolvedTheme = detail?.resolved ?? resolveThemePreference(nextPref);
+    systemTheme =
+      nextPref === "system" && detail?.resolved
+        ? detail.resolved
+        : resolveThemePreference("system");
+  }
+
   function reloadSettings() {
     settings = getSettings();
-    themePref = getThemePreference();
+    syncTheme();
     colorScheme = getColorScheme();
     dismissedCount = dismissedRecommendationCount();
     telemetryEnabled = !isTelemetryOptedOut();
@@ -168,18 +281,19 @@
     const unsubRes = subscribeResource(() => {
       resourceSnap = getResourceSnapshot();
     });
-    document.addEventListener(THEME_EVENT, reloadSettings);
+    document.addEventListener(THEME_EVENT, syncTheme);
     document.addEventListener(COLOR_SCHEME_EVENT, reloadSettings);
     return () => {
       unsubRes();
-      document.removeEventListener(THEME_EVENT, reloadSettings);
+      document.removeEventListener(THEME_EVENT, syncTheme);
       document.removeEventListener(COLOR_SCHEME_EVENT, reloadSettings);
     };
   });
 
   $effect(() => {
     if (open) {
-      reloadSettings();
+      untrack(() => reloadSettings());
+      mobileView = "nav";
       resetArmed = false;
       clearArmed = false;
       void tick().then(() => {
@@ -190,6 +304,25 @@
       });
     }
   });
+
+  function selectSection(id: SectionId) {
+    activeSection = id;
+    mobileView = "detail";
+    if (typeof window !== "undefined" && window.matchMedia?.("(max-width: 680px)")?.matches) {
+      void tick().then(() => {
+        dialogEl?.querySelector<HTMLElement>("#settings-back-btn")?.focus();
+      });
+    }
+  }
+
+  function handleMobileBack() {
+    mobileView = "nav";
+    void tick().then(() => {
+      dialogEl
+        ?.querySelector<HTMLElement>(`#settings-nav button[data-section-id="${activeSection}"]`)
+        ?.focus();
+    });
+  }
 
   function saveChanges(patch: Partial<Settings>, engineSyncScope?: EngineSyncScope | false) {
     const prevThreads = settings.resourceLimits.ffmpegThreads;
@@ -289,6 +422,7 @@
   function handleThemeChange(val: "light" | "dark" | "system") {
     setThemePreference(val);
     themePref = val;
+    resolvedTheme = resolveThemePreference(val);
     toast(`Theme set to ${val}`, "success");
   }
 
@@ -319,6 +453,15 @@
   function handleKeydown(e: KeyboardEvent) {
     if (!open) return;
     if (e.key === "Escape") {
+      if (
+        mobileView === "detail" &&
+        typeof window !== "undefined" &&
+        window.matchMedia?.("(max-width: 680px)")?.matches
+      ) {
+        e.preventDefault();
+        handleMobileBack();
+        return;
+      }
       handleClose();
       return;
     }
@@ -327,7 +470,7 @@
         dialogEl.querySelectorAll<HTMLElement>(
           "button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])",
         ),
-      );
+      ).filter((el) => el.offsetParent !== null);
       if (focusables.length === 0) return;
       const first = focusables[0];
       const last = focusables[focusables.length - 1];
@@ -359,12 +502,11 @@
     })
   );
 
-  const resolvedThemeLabel = $derived.by(() => {
-    if (typeof window === "undefined") return "Dark";
-    return window.matchMedia?.("(prefers-color-scheme: dark)").matches
-      ? "Dark"
-      : "Light";
-  });
+  const resolvedThemeLabel = $derived(systemTheme === "dark" ? "Dark" : "Light");
+
+  const resolvedPreviewTheme = $derived<ResolvedTheme>(
+    themePref === "system" ? resolvedTheme : themePref,
+  );
 
   const imagePathLabel = $derived.by(() => {
     const hasOffscreen = typeof OffscreenCanvas !== "undefined";
@@ -380,19 +522,20 @@
 <svelte:window onkeydown={handleKeydown} />
 
 {#if open}
-  <div class="cz-dialog-backdrop" onclick={handleClose} role="presentation"></div>
-  <div
-    bind:this={dialogEl}
-    id="settings-dialog"
-    class="cz-dialog cz-settings-dialog"
-    role="dialog"
-    aria-modal="true"
-    aria-labelledby="settings-dialog-title"
-  >
+  <div class="cz-dialog-stage">
+    <div class="cz-dialog-backdrop" onclick={handleClose} role="presentation"></div>
+    <div
+      bind:this={dialogEl}
+      id="settings-dialog"
+      class="cz-dialog cz-settings-dialog is-width-{currentSectionMeta.widthTier}"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="settings-dialog-title"
+    >
     <div class="cz-dialog-header">
       <div class="cz-dialog-title-group">
         <h2 id="settings-dialog-title" class="cz-dialog-title">System Settings</h2>
-        <span class="cz-dialog-sub">Apple-style fast configuration</span>
+        <span class="cz-dialog-sub">Adaptive workspace &amp; engine configuration</span>
       </div>
       <button
         type="button"
@@ -404,85 +547,61 @@
       </button>
     </div>
 
-    <div class="cz-settings-body">
-      <!-- Left Category Navigation -->
+    <div class="cz-settings-body" data-mobile-view={mobileView}>
+      <!-- Left Category Navigation (Desktop rail / Mobile Metrolist-style grouped home list) -->
       <nav id="settings-nav" class="cz-settings-nav" aria-label="Settings categories">
-        <button
-          type="button"
-          class="cz-settings-nav-btn cz-settings__nav-btn {activeSection === 'general' ? 'is-active' : ''}"
-          aria-current={activeSection === "general" ? "true" : undefined}
-          onclick={() => (activeSection = "general")}
-        >
-          General
-        </button>
-        <button
-          type="button"
-          class="cz-settings-nav-btn cz-settings__nav-btn {activeSection === 'appearance' ? 'is-active' : ''}"
-          aria-current={activeSection === "appearance" ? "true" : undefined}
-          onclick={() => (activeSection = "appearance")}
-        >
-          Appearance
-        </button>
-        <button
-          type="button"
-          class="cz-settings-nav-btn cz-settings__nav-btn {activeSection === 'performance' ? 'is-active' : ''}"
-          aria-current={activeSection === "performance" ? "true" : undefined}
-          onclick={() => (activeSection = "performance")}
-        >
-          Performance
-        </button>
-        <button
-          type="button"
-          class="cz-settings-nav-btn cz-settings__nav-btn {activeSection === 'ai' ? 'is-active' : ''}"
-          aria-current={activeSection === "ai" ? "true" : undefined}
-          onclick={() => (activeSection = "ai")}
-        >
-          AI engine
-        </button>
-        <button
-          type="button"
-          class="cz-settings-nav-btn cz-settings__nav-btn {activeSection === 'suggestions' ? 'is-active' : ''}"
-          aria-current={activeSection === "suggestions" ? "true" : undefined}
-          onclick={() => (activeSection = "suggestions")}
-        >
-          Suggestions
-        </button>
-        <button
-          type="button"
-          class="cz-settings-nav-btn cz-settings__nav-btn {activeSection === 'compression' ? 'is-active' : ''}"
-          aria-current={activeSection === "compression" ? "true" : undefined}
-          onclick={() => (activeSection = "compression")}
-        >
-          Compression
-        </button>
-        <button
-          type="button"
-          class="cz-settings-nav-btn cz-settings__nav-btn {activeSection === 'privacy' ? 'is-active' : ''}"
-          aria-current={activeSection === "privacy" ? "true" : undefined}
-          onclick={() => (activeSection = "privacy")}
-        >
-          Privacy & data
-        </button>
-        <button
-          type="button"
-          class="cz-settings-nav-btn cz-settings__nav-btn {activeSection === 'diagnostics' ? 'is-active' : ''}"
-          aria-current={activeSection === "diagnostics" ? "true" : undefined}
-          onclick={() => (activeSection = "diagnostics")}
-        >
-          Diagnostics
-        </button>
-        <button
-          type="button"
-          class="cz-settings-nav-btn cz-settings__nav-btn {activeSection === 'support' ? 'is-active' : ''}"
-          aria-current={activeSection === "support" ? "true" : undefined}
-          onclick={() => (activeSection = "support")}
-        >
-          Support & Issues
-        </button>
+        {#each SECTION_GROUPS as groupName}
+          <div class="cz-settings-nav-group">
+            <div class="cz-settings-nav-group-label">{groupName}</div>
+            <div class="cz-settings-nav-group-items">
+              {#each SECTIONS.filter((s) => s.group === groupName) as sec (sec.id)}
+                <button
+                  type="button"
+                  data-section-id={sec.id}
+                  class="cz-settings-nav-btn cz-settings__nav-btn {activeSection === sec.id ? 'is-active' : ''}"
+                  aria-label={sec.label}
+                  aria-current={activeSection === sec.id ? "true" : undefined}
+                  onclick={() => selectSection(sec.id)}
+                >
+                  <span class="cz-nav-btn-icon" aria-hidden="true">
+                    <MacIcon name={sec.icon} size={16} />
+                  </span>
+                  <span class="cz-nav-btn-copy">
+                    <span class="cz-nav-btn-title">{sec.label}</span>
+                    <span class="cz-nav-btn-desc">{sec.hint}</span>
+                  </span>
+                  <span class="cz-nav-btn-chevron" aria-hidden="true">
+                    <MacIcon name="chevron-right" size={14} />
+                  </span>
+                </button>
+              {/each}
+            </div>
+          </div>
+        {/each}
       </nav>
 
       <!-- Right Inset Content -->
       <div id="settings-panel" class="cz-settings-content">
+        <div class="cz-settings-pane-header">
+          <button
+            id="settings-back-btn"
+            type="button"
+            class="cz-settings-back-btn"
+            aria-label="Back to settings categories"
+            onclick={handleMobileBack}
+          >
+            <span aria-hidden="true">←</span>
+            <span>Settings</span>
+          </button>
+          <div class="cz-settings-pane-heading">
+            <h3 class="cz-settings-pane-title">{currentSectionMeta.label}</h3>
+            <p class="cz-settings-pane-hint">{currentSectionMeta.hint}</p>
+          </div>
+          <span class="cz-tier-tag cz-settings-pane-profile">{profile.browserProfile.shortLabel}</span>
+        </div>
+
+        {#key activeSection}
+          <div class="cz-settings-pane-body">
         {#if activeSection === "general"}
           <div class="cz-settings-group">
             <div class="cz-settings-row">
@@ -578,6 +697,8 @@
           </div>
 
         {:else if activeSection === "appearance"}
+          <div class="cz-appearance-split">
+          <div class="cz-appearance-controls">
           <div class="cz-settings-group">
             <div class="cz-settings-row">
               <div>
@@ -713,6 +834,21 @@
                 {settings.appearance.highContrastAccents ? "Enabled" : "Off"}
               </button>
             </div>
+          </div>
+          </div>
+          <aside class="cz-appearance-aside" aria-label="Live appearance preview">
+            <div class="cz-appearance-aside-label">Live preview</div>
+            <AppearancePreview
+              theme={resolvedPreviewTheme}
+              {colorScheme}
+              density={settings.appearance.density}
+              reduceTransparency={settings.appearance.reduceTransparency}
+              highContrastAccents={settings.appearance.highContrastAccents}
+            />
+            <p class="cz-appearance-aside-hint">
+              Updates immediately for theme mode, palette, density, transparency, and high-contrast borders.
+            </p>
+          </aside>
           </div>
 
         {:else if activeSection === "performance"}
@@ -1344,6 +1480,15 @@
               </div>
               <span class="cz-tier-tag device-info-val">Active (never silently rescales)</span>
             </div>
+            <div class="cz-settings-row device-info-row">
+              <div>
+                <div class="cz-settings-label">UI &amp; motion profile</div>
+                <div class="cz-settings-desc">Chrome blur, adaptive width animation &amp; pointer mode</div>
+              </div>
+              <span class="cz-tier-tag device-info-val">
+                {profile.browserProfile.ui.chromeStyle} · blur {profile.browserProfile.ui.backdropBlurPx}px · width {profile.browserProfile.ui.animateLayoutWidth ? "animated" : "instant"} · {profile.browserProfile.ui.hoverMode}
+              </span>
+            </div>
           </div>
 
         {:else if activeSection === "support"}
@@ -1428,27 +1573,40 @@
             </div>
           </div>
         {/if}
+          </div>
+        {/key}
       </div>
+    </div>
     </div>
   </div>
 {/if}
 
 <style>
+  .cz-dialog-stage {
+    position: fixed;
+    inset: 0;
+    z-index: 999;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1rem;
+    pointer-events: none;
+  }
   .cz-dialog-backdrop {
     position: fixed;
     inset: 0;
     background: rgba(0, 0, 0, 0.45);
     backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
     z-index: 999;
+    pointer-events: auto;
   }
   .cz-settings-dialog {
-    position: fixed;
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, -50%);
-    width: 90vw;
+    position: relative;
+    width: 100%;
     max-width: 740px;
-    max-height: 85vh;
+    height: min(620px, 84vh);
+    max-height: 88vh;
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: var(--r-xl);
@@ -1457,14 +1615,26 @@
     flex-direction: column;
     box-shadow: var(--shadow-xl);
     overflow: hidden;
+    pointer-events: auto;
+    transition: max-width var(--cz-settings-width-transition, 0ms);
+  }
+  .cz-settings-dialog.is-width-compact {
+    max-width: min(740px, calc(100vw - 2rem));
+  }
+  .cz-settings-dialog.is-width-medium {
+    max-width: min(840px, calc(100vw - 2rem));
+  }
+  .cz-settings-dialog.is-width-wide {
+    max-width: min(980px, calc(100vw - 2rem));
   }
   .cz-dialog-header {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    padding: 1rem 1.4rem;
+    padding: 0.95rem 1.4rem;
     border-bottom: 1px solid var(--border);
     background: var(--surface2);
+    flex-shrink: 0;
   }
   .cz-dialog-title {
     font-family: var(--display);
@@ -1492,24 +1662,39 @@
   .cz-settings-body {
     display: flex;
     flex: 1;
-    min-height: 380px;
-    max-height: 70vh;
+    min-height: 0;
     overflow: hidden;
   }
   .cz-settings-nav {
-    width: 170px;
+    width: 178px;
     border-right: 1px solid var(--border);
     display: flex;
     flex-direction: column;
-    padding: 0.6rem 0.5rem;
+    padding: 0.65rem 0.5rem;
     gap: 0.2rem;
     background: var(--surface2);
     overflow-y: auto;
     flex-shrink: 0;
   }
+  .cz-settings-nav-group {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+  }
+  .cz-settings-nav-group-label {
+    display: none;
+  }
+  .cz-settings-nav-group-items {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+  }
   .cz-settings-nav-btn {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
     text-align: left;
-    padding: 0.45rem 0.75rem;
+    padding: 0.45rem 0.7rem;
     border-radius: var(--r-sm);
     border: none;
     background: transparent;
@@ -1518,6 +1703,28 @@
     font-weight: 500;
     cursor: pointer;
     transition: background var(--t), color var(--t);
+  }
+  .cz-nav-btn-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-3);
+    flex-shrink: 0;
+  }
+  .cz-nav-btn-copy {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    flex: 1;
+  }
+  .cz-nav-btn-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .cz-nav-btn-desc,
+  .cz-nav-btn-chevron {
+    display: none;
   }
   .cz-settings-nav-btn:hover {
     background: var(--bg2);
@@ -1529,11 +1736,110 @@
     font-weight: 600;
     box-shadow: var(--shadow-xs);
   }
+  .cz-settings-nav-btn.is-active .cz-nav-btn-icon {
+    color: var(--accent);
+  }
   .cz-settings-content {
     flex: 1;
-    padding: 1.25rem;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
     overflow-y: auto;
+    overflow-x: hidden;
     background: var(--bg);
+  }
+  .cz-settings-pane-header {
+    position: sticky;
+    top: 0;
+    z-index: 4;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.85rem 1.25rem;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface);
+    flex-shrink: 0;
+  }
+  .cz-settings-back-btn {
+    display: none;
+  }
+  .cz-settings-pane-heading {
+    min-width: 0;
+    flex: 1;
+  }
+  .cz-settings-pane-title {
+    margin: 0;
+    font-size: 0.94rem;
+    font-weight: 700;
+    color: var(--text);
+    line-height: 1.25;
+  }
+  .cz-settings-pane-hint {
+    margin: 0.12rem 0 0;
+    font-size: 0.76rem;
+    color: var(--text-3);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .cz-settings-pane-body {
+    padding: 1.15rem 1.25rem 1.25rem;
+    animation: czPanelEnter calc(150ms * var(--cz-motion-scale, 1)) var(--ease) both;
+  }
+  @keyframes czPanelEnter {
+    from {
+      opacity: 0;
+      transform: translateY(4px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+  .cz-appearance-split {
+    display: flex;
+    align-items: flex-start;
+    gap: 1.15rem;
+  }
+  .cz-appearance-controls {
+    flex: 1;
+    min-width: 0;
+  }
+  .cz-appearance-aside {
+    width: 280px;
+    flex-shrink: 0;
+    position: sticky;
+    top: 4.5rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+    padding: 0.85rem;
+    border-radius: var(--r);
+    background: var(--surface);
+    border: 1px solid var(--border);
+  }
+  .cz-appearance-aside-label {
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--text-3);
+  }
+  .cz-appearance-aside-hint {
+    font-size: 0.75rem;
+    line-height: 1.4;
+    color: var(--text-3);
+    margin: 0;
+  }
+  @media (max-width: 860px) {
+    .cz-appearance-split {
+      flex-direction: column-reverse;
+    }
+    .cz-appearance-aside {
+      width: 100%;
+      position: static;
+    }
   }
   .cz-settings-group {
     display: flex;
@@ -1753,12 +2059,13 @@
   }
 
   @media (max-width: 680px) {
-    .cz-settings-dialog {
-      top: 0;
-      left: 0;
-      right: 0;
-      bottom: 0;
-      transform: none;
+    .cz-dialog-stage {
+      padding: 0;
+    }
+    .cz-settings-dialog,
+    .cz-settings-dialog.is-width-compact,
+    .cz-settings-dialog.is-width-medium,
+    .cz-settings-dialog.is-width-wide {
       width: 100%;
       max-width: 100%;
       height: 100vh;
@@ -1766,6 +2073,7 @@
       max-height: 100dvh;
       border-radius: 0;
       border: none;
+      transition: none;
     }
     .cz-dialog-header {
       padding: calc(0.8rem + env(safe-area-inset-top, 0px)) max(1rem, env(safe-area-inset-right, 0px)) 0.8rem max(1rem, env(safe-area-inset-left, 0px));
@@ -1788,37 +2096,123 @@
       max-height: none;
       flex: 1;
     }
+    .cz-settings-body[data-mobile-view="nav"] #settings-panel {
+      display: none;
+    }
+    .cz-settings-body[data-mobile-view="detail"] #settings-nav {
+      display: none;
+    }
     .cz-settings-nav {
       width: 100%;
-      flex-direction: row;
-      flex-wrap: wrap;
-      overflow-x: visible;
+      flex: 1;
+      flex-direction: column;
+      flex-wrap: nowrap;
       overflow-y: auto;
-      max-height: 132px;
+      overflow-x: hidden;
       border-right: none;
-      border-bottom: 1px solid var(--border);
-      padding: 0.55rem 0.75rem;
-      gap: 0.35rem;
+      background: var(--bg);
+      padding: 0.9rem 0.9rem calc(1.5rem + env(safe-area-inset-bottom, 0px));
+      gap: 1.05rem;
       scrollbar-width: none;
     }
     .cz-settings-nav::-webkit-scrollbar {
       display: none;
     }
+    .cz-settings-nav-group {
+      gap: 0.35rem;
+    }
+    .cz-settings-nav-group-label {
+      display: block;
+      padding: 0 0.35rem;
+      font-size: 0.7rem;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--accent-ink, var(--accent));
+    }
+    .cz-settings-nav-group-items {
+      gap: 3px;
+    }
     .cz-settings-nav-btn {
-      white-space: nowrap;
-      padding: 0.36rem 0.72rem;
-      min-height: 34px;
-      border-radius: 100px;
+      width: 100%;
+      min-height: 54px;
+      padding: 0.7rem 0.9rem;
+      border-radius: 6px;
       border: 1px solid var(--border);
       background: var(--surface);
-      font-size: 0.78rem;
+      gap: 0.75rem;
+      font-size: 0.88rem;
+      touch-action: manipulation;
+    }
+    .cz-settings-nav-btn:first-child {
+      border-top-left-radius: var(--r-lg, 18px);
+      border-top-right-radius: var(--r-lg, 18px);
+    }
+    .cz-settings-nav-btn:last-child {
+      border-bottom-left-radius: var(--r-lg, 18px);
+      border-bottom-right-radius: var(--r-lg, 18px);
+    }
+    .cz-nav-btn-icon {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      color: var(--accent-ink, var(--accent));
+    }
+    .cz-nav-btn-title {
+      font-weight: 600;
+      color: var(--text);
+    }
+    .cz-nav-btn-desc {
+      display: block;
+      font-size: 0.74rem;
+      font-weight: 400;
+      color: var(--text-3);
+      line-height: 1.3;
+      margin-top: 0.1rem;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .cz-nav-btn-chevron {
+      display: inline-flex;
+      align-items: center;
+      color: var(--text-3);
+      flex-shrink: 0;
     }
     .cz-settings-nav-btn.is-active {
-      border-color: var(--accent);
-      background: var(--accent-soft);
+      border-color: var(--accent-glow);
+      background: var(--surface);
+      box-shadow: none;
+    }
+    .cz-settings-pane-header {
+      padding: 0.7rem 0.85rem;
+      gap: 0.6rem;
+    }
+    .cz-settings-back-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.3rem;
+      min-height: 38px;
+      padding: 0.35rem 0.7rem;
+      border-radius: 9999px;
+      border: 1px solid var(--border);
+      background: var(--surface2);
+      color: var(--text);
+      font-size: 0.8rem;
+      font-weight: 600;
+      flex-shrink: 0;
+      touch-action: manipulation;
+    }
+    .cz-settings-pane-profile {
+      display: none;
+    }
+    .cz-settings-pane-body {
+      padding: 0.85rem 0.85rem calc(1.5rem + env(safe-area-inset-bottom, 0px));
     }
     .cz-settings-content {
-      padding: 0.85rem 0.85rem calc(1.5rem + env(safe-area-inset-bottom, 0px));
+      padding: 0;
       scrollbar-width: none;
     }
     .cz-settings-content::-webkit-scrollbar {
@@ -1886,11 +2280,8 @@
 
   @media (max-height: 580px) and (min-width: 681px) {
     .cz-settings-dialog {
+      height: min(620px, 94dvh);
       max-height: 94dvh;
-    }
-    .cz-settings-body {
-      min-height: 0;
-      max-height: calc(94dvh - 72px);
     }
   }
 </style>

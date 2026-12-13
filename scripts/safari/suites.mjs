@@ -590,6 +590,20 @@ async function runSafariPlatformAudit(ctx) {
   return { checks: 1, caps, canvasReadbackBroken: false, jpegEncodeBroken: false };
 }
 
+async function selectSettingsSection(wd, label) {
+  const backVisible = await wd.execute(() => {
+    const btn = document.querySelector("#settings-back-btn");
+    if (!btn) return false;
+    const st = getComputedStyle(btn);
+    return st.display !== "none" && st.visibility !== "hidden";
+  });
+  if (backVisible) {
+    await clickSelector(wd, "#settings-back-btn");
+    await waitForSelector(wd, "#settings-nav");
+  }
+  await clickButton(wd, label, { exact: true, rootSelector: "#settings-nav" });
+}
+
 async function runSmokeSuite(ctx) {
   const { wd, baseUrl, target, suite, screenshotDir } = ctx;
   let checks = 0;
@@ -664,9 +678,9 @@ async function runSmokeSuite(ctx) {
   // Settings sections + Diagnostics + Destructive reset
   await clickSelector(wd, "#settings-btn");
   await waitForSelector(wd, "#settings-dialog");
-  await clickButton(wd, "Diagnostics", { exact: true, rootSelector: "#settings-nav" });
+  await selectSettingsSection(wd, "Diagnostics");
   await waitForText(wd, "#settings-panel", "Image path");
-  await clickButton(wd, "General", { exact: true, rootSelector: "#settings-nav" });
+  await selectSettingsSection(wd, "General");
   await clickButton(wd, "Reset all settings", { exact: true, rootSelector: "#settings-panel" });
   await clickButton(wd, "Confirm reset — click again", { exact: true, rootSelector: "#settings-panel" });
   await waitForText(wd, "#toast", "All settings reset to defaults");
@@ -684,10 +698,12 @@ async function runSmokeSuite(ctx) {
     checks++;
   }
 
-  // Mobile / Tablet specific navigation dock + hub chip scrollability
+  // Mobile / Tablet specific header navigation + quick grid layout
   if (target === "mobile") {
     await wd.goto(`${baseUrl}/`);
-    await waitForSelector(wd, ".cz-mobile-dock");
+    await waitForCount(wd, ".cz-mobile-dock", 0);
+    await waitForSelector(wd, "#tools-btn");
+    await waitForSelector(wd, "#settings-btn");
     await waitForSelector(wd, "#tabbar");
     await waitForSelector(wd, "#page-view .cz-wb-quick");
     const cols = await wd.execute(

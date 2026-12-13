@@ -571,12 +571,29 @@ h1, h2, h3, h4, .home-title, .tool-title, .page-title {
   min-width: 0;
 }
 @media (prefers-reduced-motion: reduce) {
+  :root {
+    --cz-settings-width-transition: 0ms;
+    --cz-motion-scale: 0;
+  }
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+}
+[data-browser-engine="gecko"] * {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+[data-browser-engine="webkit"] {
+  -webkit-font-smoothing: antialiased;
+}
+[data-device-form="mobile"] button,
+[data-device-form="mobile"] a,
+[data-device-form="mobile"] [role="button"],
+[data-device-form="mobile"] select {
+  touch-action: manipulation;
 }
 a { color: inherit; text-decoration: none; }
 button { cursor: pointer; font-family: var(--sans); border: none; outline: none; background: none; }
