@@ -229,7 +229,12 @@ Deno.test("stagedQueue: queues multiple selections in FIFO order per route", () 
 
 Deno.test("safari-e2e simulator capabilities: preinstalled WDA, headless flag, and safe timeout margin", () => {
   return import(pathToFileURL(resolve(process.cwd(), "scripts/safari-e2e.mjs")).href).then(
-    ({ buildSimulatorCapabilities, computeSimulatorSessionTimeoutMs }) => {
+    async ({
+      WebDriverClient,
+      buildSimulatorCapabilities,
+      computeSimulatorSessionTimeoutMs,
+      formatDiagnosticError,
+    }) => {
       const preinstalled = buildSimulatorCapabilities({
         target: "mobile",
         udid: "SIM-1",
@@ -239,7 +244,7 @@ Deno.test("safari-e2e simulator capabilities: preinstalled WDA, headless flag, a
         prebuiltWdaPath: "/tmp/WebDriverAgentRunner-Runner.app",
         headless: true,
         usePreinstalledWda: true,
-        wdaLaunchTimeout: 120_000,
+        wdaLaunchTimeout: 180_000,
         wdaStartupRetries: 1,
       });
       assertEquals(preinstalled["appium:isHeadless"], true);
@@ -262,11 +267,64 @@ Deno.test("safari-e2e simulator capabilities: preinstalled WDA, headless flag, a
       assertEquals(prebuilt["appium:usePreinstalledWDA"], undefined);
       assertEquals(prebuilt["appium:prebuiltWDAPath"], undefined);
 
-      // Client POST /session timeout must strictly exceed Appium's WDA retry budget
-      const fastTimeout = computeSimulatorSessionTimeoutMs(120_000, 1, 5_000);
-      assert(fastTimeout > 120_000, "Fast timeout must exceed wdaLaunchTimeout");
+      // Client POST /session timeout must strictly exceed Appium's WDA retry budget + startup overhead
+      const fastTimeout = computeSimulatorSessionTimeoutMs(180_000, 1, 5_000);
+      assert(fastTimeout >= 300_000, "Preinstalled WDA timeout must allow cold simulator startup overhead");
       const fallbackTimeout = computeSimulatorSessionTimeoutMs(180_000, 2, 5_000);
-      assert(fallbackTimeout > 180_000 * 2 + 5_000, "Fallback timeout must exceed WDA retry window");
+      assert(fallbackTimeout > 180_000 * 2 + 5_000 + 120_000, "Fallback timeout must exceed WDA retry window + overhead");
+
+      // formatDiagnosticError preserves nested cause chain
+      const rootCause = Object.assign(new Error("Headers Timeout Error"), { code: "UND_ERR_HEADERS_TIMEOUT" });
+      const topErr = new TypeError("fetch failed", { cause: rootCause });
+      const formatted = formatDiagnosticError(topErr);
+      assert(formatted.includes("fetch failed"), "Includes outer error message");
+      assert(formatted.includes("Headers Timeout Error"), "Includes nested cause message");
+      assert(formatted.includes("UND_ERR_HEADERS_TIMEOUT"), "Includes nested cause code");
+
+      // WebDriverClient uses node:http so timeouts produce explicit TimeoutError messages and clean orphan sessions
+      const deletedIds: string[] = [];
+      const mockWd = createServer((req, res) => {
+        if (req.method === "GET" && req.url === "/sessions") {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(
+            JSON.stringify({
+              value: [
+                { id: "orphan-1", capabilities: { "appium:udid": "SIM-1" } },
+                { id: "other-2", capabilities: { "appium:udid": "SIM-OTHER" } },
+              ],
+            }),
+          );
+          return;
+        }
+        if (req.method === "DELETE" && req.url?.startsWith("/session/")) {
+          deletedIds.push(req.url.slice("/session/".length));
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ value: null }));
+          return;
+        }
+        if (req.url === "/hang") {
+          return;
+        }
+        res.writeHead(404);
+        res.end("Not found");
+      });
+      await new Promise<void>((r) => mockWd.listen(0, "127.0.0.1", () => r()));
+      const port = (mockWd.address() as { port: number }).port;
+      try {
+        const client = new WebDriverClient(`http://127.0.0.1:${port}`, "mobile");
+        await client.cleanupOrphanedSessions("SIM-1");
+        assertEquals(deletedIds, ["orphan-1"]);
+
+        let timeoutMsg = "";
+        try {
+          await client.req("GET", "/hang", undefined, 80);
+        } catch (err) {
+          timeoutMsg = err instanceof Error ? err.message : String(err);
+        }
+        assert(timeoutMsg.includes("timed out after 80ms"), `Unexpected timeout message: ${timeoutMsg}`);
+      } finally {
+        await new Promise<void>((r) => mockWd.close(() => r()));
+      }
     },
   );
 });
