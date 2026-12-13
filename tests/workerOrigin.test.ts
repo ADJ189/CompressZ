@@ -111,5 +111,15 @@ Deno.test("recoveryWorker: processes empty DedicatedWorker origin ('') and same-
     });
     assertEquals(posted.length, 2, "Same-origin message must be accepted");
     assertEquals((posted[1] as { id: number }).id, 4);
+
+    // Unknown/prototype ops and invalid shapes must be ignored; invalid payloads return clean error
+    await handler({ origin: "", data: { id: 5, op: "toString" } });
+    await handler({ origin: "", data: { id: "bad", op: "verify" } });
+    assertEquals(posted.length, 2, "Unknown or prototype ops must be ignored");
+
+    await handler({ origin: "", data: { id: 6, op: "verify", par2Buffers: "invalid", targetFiles: [] } });
+    assertEquals(posted.length, 3, "Invalid payload must post structured error response");
+    assertEquals((posted[2] as { id: number; ok: boolean }).id, 6);
+    assertEquals((posted[2] as { ok: boolean }).ok, false);
   });
 });
