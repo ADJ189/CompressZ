@@ -371,6 +371,9 @@
       scroll-snap-type: x proximity;
       padding: 0 0.65rem;
       gap: 0.3rem;
+      touch-action: pan-x;
+      overscroll-behavior-x: contain;
+      -webkit-overflow-scrolling: touch;
     }
     .cz-tab {
       min-height: 36px;

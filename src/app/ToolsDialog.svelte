@@ -870,6 +870,8 @@
     .cz-dialog-body {
       padding: 0.85rem 0.85rem calc(1.25rem + env(safe-area-inset-bottom, 0px));
       overflow-x: hidden;
+      overscroll-behavior: contain;
+      -webkit-overflow-scrolling: touch;
       gap: 1.15rem;
     }
     .cz-tools-grid {

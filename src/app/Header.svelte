@@ -189,6 +189,10 @@
     .cz-hdr-btn {
       width: 42px;
       height: 42px;
+      background: var(--surface2);
+      border-color: var(--border);
+      border-radius: var(--r-sm);
+      touch-action: manipulation;
       -webkit-tap-highlight-color: transparent;
     }
     .cz-hdr-github {
