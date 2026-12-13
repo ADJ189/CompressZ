@@ -2,7 +2,7 @@
   "name": "compressz-appium-ci",
   "private": true,
   "dependencies": {
-    "appium": "4.0.2"
+    "appium": "4.1.0"
   },
   "overrides": {
     "minimatch": "^11.0.10"
