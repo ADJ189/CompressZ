@@ -12,7 +12,8 @@
  *   node scripts/safari-e2e.mjs --target=tablet --webdriver=http://127.0.0.1:4723 --udid=<UDID> --dist=dist
  */
 
-import { createServer } from "node:http";
+import { createServer, request as httpRequest } from "node:http";
+import { request as httpsRequest } from "node:https";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { extname, join, resolve } from "node:path";
@@ -477,7 +478,26 @@ export function computeSimulatorSessionTimeoutMs(
   wdaStartupRetries,
   wdaStartupRetryInterval = 5_000,
 ) {
-  return Math.max(180_000, wdaLaunchTimeout * wdaStartupRetries + wdaStartupRetryInterval + 60_000);
+  return Math.max(240_000, wdaLaunchTimeout * wdaStartupRetries + wdaStartupRetryInterval + 150_000);
+}
+
+export function formatDiagnosticError(err) {
+  const parts = [];
+  const seen = new Set();
+  let cur = err;
+  let depth = 0;
+  while (cur != null && depth < 5) {
+    if (typeof cur === "object") {
+      if (seen.has(cur)) break;
+      seen.add(cur);
+    }
+    const text = cur instanceof Error ? cur.stack || `${cur.name}: ${cur.message}` : String(cur);
+    const code = typeof cur === "object" && cur !== null && "code" in cur && cur.code ? ` [code=${cur.code}]` : "";
+    parts.push(depth === 0 ? `${text}${code}` : `Caused by: ${text}${code}`);
+    cur = typeof cur === "object" && cur !== null && "cause" in cur ? cur.cause : null;
+    depth++;
+  }
+  return parts.join("\n");
 }
 
 export function buildSimulatorCapabilities({
@@ -527,7 +547,12 @@ export function buildSimulatorCapabilities({
   return caps;
 }
 
-/** Minimal W3C WebDriver HTTP JSON client compatible with safaridriver & Appium. */
+/**
+ * Minimal W3C WebDriver HTTP JSON client compatible with safaridriver & Appium.
+ * Uses node:http / node:https instead of global fetch() so requests exceeding
+ * undici's 300s default headersTimeout (such as cold simulator WDA builds)
+ * are not aborted prematurely with `TypeError: fetch failed`.
+ */
 export class WebDriverClient {
   constructor(baseUrl, target) {
     this.baseUrl = stripTrailingSlashes(baseUrl);
@@ -537,22 +562,65 @@ export class WebDriverClient {
     this.hasLoadedPage = false;
   }
 
-  async req(method, path, body, timeoutMs = 150_000) {
-    const res = await fetch(`${this.baseUrl}${path}`, {
-      method,
-      headers: { "Content-Type": "application/json" },
-      body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(timeoutMs),
+  _httpRequest(method, path, body, timeoutMs = 150_000) {
+    const url = new URL(`${this.baseUrl}${path}`);
+    const requester = url.protocol === "https:" ? httpsRequest : httpRequest;
+    const payload = body === undefined ? null : JSON.stringify(body);
+    const headers = { "Content-Type": "application/json" };
+    if (payload !== null) {
+      headers["Content-Length"] = String(Buffer.byteLength(payload, "utf8"));
+    }
+
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const done = (fn, val) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        fn(val);
+      };
+
+      const req = requester(
+        url,
+        { method, headers, agent: false },
+        (res) => {
+          const chunks = [];
+          res.on("data", (chunk) => chunks.push(chunk));
+          res.on("error", (err) => done(reject, err));
+          res.on("end", () => {
+            done(resolve, {
+              status: res.statusCode ?? 0,
+              text: Buffer.concat(chunks).toString("utf8"),
+            });
+          });
+        },
+      );
+
+      const timer = setTimeout(() => {
+        const timeoutErr = new Error(`WebDriver ${method} ${path} timed out after ${timeoutMs}ms`);
+        timeoutErr.name = "TimeoutError";
+        req.destroy(timeoutErr);
+        done(reject, timeoutErr);
+      }, timeoutMs);
+      timer.unref?.();
+
+      req.on("error", (err) => done(reject, err));
+      if (payload !== null) req.write(payload);
+      req.end();
     });
-    const text = await res.text();
+  }
+
+  async req(method, path, body, timeoutMs = 150_000) {
+    const { status, text } = await this._httpRequest(method, path, body, timeoutMs);
     let json = null;
     try {
       json = text ? JSON.parse(text) : null;
     } catch {
-      throw new Error(`WebDriver non-JSON response (${res.status}) for ${method} ${path}: ${text.slice(0, 200)}`);
+      throw new Error(`WebDriver non-JSON response (${status}) for ${method} ${path}: ${text.slice(0, 200)}`);
     }
-    if (!res.ok || (json && json.value && json.value.error)) {
-      const err = json?.value?.error || `HTTP_${res.status}`;
+    const ok = status >= 200 && status < 300;
+    if (!ok || (json && json.value && json.value.error)) {
+      const err = json?.value?.error || `HTTP_${status}`;
       const msg = json?.value?.message || text.slice(0, 300);
       throw new Error(`WebDriver ${method} ${path} failed [${err}]: ${msg}`);
     }
@@ -565,10 +633,8 @@ export class WebDriverClient {
       const remaining = deadline - Date.now();
       if (remaining <= 0) break;
       try {
-        const res = await fetch(`${this.baseUrl}/status`, {
-          signal: AbortSignal.timeout(Math.max(1, Math.min(2_500, remaining))),
-        });
-        if (res.ok) return;
+        const { status } = await this._httpRequest("GET", "/status", undefined, Math.max(1, Math.min(2_500, remaining)));
+        if (status >= 200 && status < 300) return;
       } catch {
         // Retry until daemon is listening
       }
@@ -576,6 +642,28 @@ export class WebDriverClient {
       if (sleepMs > 0) await new Promise((r) => setTimeout(r, sleepMs));
     }
     throw new Error(`WebDriver endpoint ${this.baseUrl} not ready within ${timeoutMs}ms`);
+  }
+
+  async cleanupOrphanedSessions(udid = "") {
+    try {
+      const sessions = await this.req("GET", "/sessions", undefined, 5_000);
+      if (!Array.isArray(sessions) || sessions.length === 0) return;
+      let deletedAny = false;
+      for (const s of sessions) {
+        const sid = s?.id || s?.sessionId;
+        if (!sid) continue;
+        const capUdid = s?.capabilities?.udid || s?.capabilities?.["appium:udid"] || "";
+        if (!udid || !capUdid || capUdid === udid) {
+          await this.req("DELETE", `/session/${sid}`, undefined, 10_000).catch(() => {});
+          deletedAny = true;
+        }
+      }
+      if (deletedAny) {
+        await new Promise((r) => setTimeout(r, 1_500));
+      }
+    } catch {
+      // Best-effort cleanup before retrying simulator session startup
+    }
   }
 
   async createSession({ udid, deviceName, platformVersion, initialUrl, prebuiltWdaPath = "", headless = false } = {}) {
@@ -621,7 +709,7 @@ export class WebDriverClient {
           usePrebuiltWda: false,
           derivedDataPath,
           cleanDerivedData: false,
-          wdaLaunchTimeout: 120_000,
+          wdaLaunchTimeout: 180_000,
           wdaStartupRetries: 1,
           wdaStartupRetryInterval: 5_000,
         });
@@ -652,6 +740,9 @@ export class WebDriverClient {
       let lastErr = null;
       for (let i = 0; i < attempts.length; i++) {
         const a = attempts[i];
+        if (i > 0) {
+          await this.cleanupOrphanedSessions(udid);
+        }
         if (a.cleanDerivedData) {
           rmSync(a.derivedDataPath, { recursive: true, force: true });
           mkdirSync(a.derivedDataPath, { recursive: true, mode: 0o700 });
@@ -676,6 +767,10 @@ export class WebDriverClient {
           a.wdaStartupRetries,
           a.wdaStartupRetryInterval,
         );
+        const attemptStart = Date.now();
+        console.log(
+          `[safari:${this.target}] Starting session attempt ${i + 1}/${attempts.length} (${a.label}, timeout ${Math.round(sessionTimeoutMs / 1000)}s)...`,
+        );
         try {
           val = await this.req(
             "POST",
@@ -683,13 +778,18 @@ export class WebDriverClient {
             { capabilities: { alwaysMatch } },
             sessionTimeoutMs,
           );
+          console.log(
+            `[safari:${this.target}] Session attempt ${i + 1} (${a.label}) ready in ${((Date.now() - attemptStart) / 1000).toFixed(1)}s`,
+          );
           lastErr = null;
           break;
         } catch (err) {
           lastErr = err;
           if (i + 1 < attempts.length) {
             const msg = err instanceof Error ? err.message : String(err);
-            console.warn(`[safari:${this.target}] Session start (${a.label}) failed: ${msg}; retrying fallback...`);
+            console.warn(
+              `[safari:${this.target}] Session start (${a.label}) failed after ${((Date.now() - attemptStart) / 1000).toFixed(1)}s: ${msg}; retrying fallback...`,
+            );
           }
         }
       }
@@ -1305,7 +1405,7 @@ async function main() {
       `[safari-e2e] PASS (${summary.passed} checks in ${((Date.now() - startedAt) / 1000).toFixed(1)}s) -> ${reportPath}`,
     );
   } catch (err) {
-    const detail = err instanceof Error ? err.stack || err.message : String(err);
+    const detail = formatDiagnosticError(err);
     writeFileSync(failureLogPath, `${sanitizeDiagnosticText(detail, 16384, true)}\n`, "utf8");
     if (wd.sessionId) {
       await wd.screenshot(failureShotPath).catch(() => {});
