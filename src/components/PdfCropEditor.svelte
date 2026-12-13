@@ -13,6 +13,7 @@
     specs: Record<number, PageCropSpec>;
     hardTrimMediaBox?: boolean;
     outputScope?: "reattach-all" | "cropped-only";
+    isLoading?: boolean;
     isProcessing?: boolean;
     onNeedThumbnail?: (idx: number) => void;
     onSpecsChange: (next: Record<number, PageCropSpec>) => void;
@@ -30,6 +31,7 @@
     specs,
     hardTrimMediaBox = $bindable(false),
     outputScope = $bindable<"reattach-all" | "cropped-only">("reattach-all"),
+    isLoading = false,
     isProcessing = false,
     onNeedThumbnail,
     onSpecsChange,
@@ -339,7 +341,7 @@
       <button
         type="button"
         class="cz-btn cz-btn-secondary cz-btn-sm"
-        disabled={!canAutoCrop || isProcessing}
+        disabled={!canAutoCrop || isProcessing || isLoading}
         onclick={autoCropWhitespace}
         title="Tightly snap to page ink bounds using Rust WASM"
       >
@@ -535,7 +537,7 @@
       <button
         type="button"
         class="cz-btn cz-btn-primary"
-        disabled={isProcessing || croppedCount === 0}
+        disabled={isProcessing || isLoading || croppedCount === 0}
         onclick={onExecute}
       >
         {#if isProcessing}

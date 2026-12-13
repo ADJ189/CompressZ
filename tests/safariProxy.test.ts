@@ -229,7 +229,12 @@ Deno.test("stagedQueue: queues multiple selections in FIFO order per route", () 
 
 Deno.test("safari-e2e simulator capabilities: preinstalled WDA, headless flag, and safe timeout margin", () => {
   return import(pathToFileURL(resolve(process.cwd(), "scripts/safari-e2e.mjs")).href).then(
-    ({ buildSimulatorCapabilities, computeSimulatorSessionTimeoutMs }) => {
+    async ({
+      WebDriverClient,
+      buildSimulatorCapabilities,
+      computeSimulatorSessionTimeoutMs,
+      formatDiagnosticError,
+    }) => {
       const preinstalled = buildSimulatorCapabilities({
         target: "mobile",
         udid: "SIM-1",
@@ -239,7 +244,7 @@ Deno.test("safari-e2e simulator capabilities: preinstalled WDA, headless flag, a
         prebuiltWdaPath: "/tmp/WebDriverAgentRunner-Runner.app",
         headless: true,
         usePreinstalledWda: true,
-        wdaLaunchTimeout: 120_000,
+        wdaLaunchTimeout: 180_000,
         wdaStartupRetries: 1,
       });
       assertEquals(preinstalled["appium:isHeadless"], true);
@@ -262,11 +267,128 @@ Deno.test("safari-e2e simulator capabilities: preinstalled WDA, headless flag, a
       assertEquals(prebuilt["appium:usePreinstalledWDA"], undefined);
       assertEquals(prebuilt["appium:prebuiltWDAPath"], undefined);
 
-      // Client POST /session timeout must strictly exceed Appium's WDA retry budget
-      const fastTimeout = computeSimulatorSessionTimeoutMs(120_000, 1, 5_000);
-      assert(fastTimeout > 120_000, "Fast timeout must exceed wdaLaunchTimeout");
+      // Client POST /session timeout must strictly exceed Appium's WDA retry budget + startup overhead
+      const fastTimeout = computeSimulatorSessionTimeoutMs(180_000, 1, 5_000);
+      assert(fastTimeout >= 300_000, "Preinstalled WDA timeout must allow cold simulator startup overhead");
       const fallbackTimeout = computeSimulatorSessionTimeoutMs(180_000, 2, 5_000);
-      assert(fallbackTimeout > 180_000 * 2 + 5_000, "Fallback timeout must exceed WDA retry window");
+      assert(fallbackTimeout > 180_000 * 2 + 5_000 + 120_000, "Fallback timeout must exceed WDA retry window + overhead");
+
+      // formatDiagnosticError preserves nested cause chain
+      const rootCause = Object.assign(new Error("Headers Timeout Error"), { code: "UND_ERR_HEADERS_TIMEOUT" });
+      const topErr = new TypeError("fetch failed", { cause: rootCause });
+      const formatted = formatDiagnosticError(topErr);
+      assert(formatted.includes("fetch failed"), "Includes outer error message");
+      assert(formatted.includes("Headers Timeout Error"), "Includes nested cause message");
+      assert(formatted.includes("UND_ERR_HEADERS_TIMEOUT"), "Includes nested cause code");
+
+      // WebDriverClient uses node:http so timeouts produce explicit TimeoutError messages and clean orphan sessions
+      const deletedIds: string[] = [];
+      const mockWd = createServer((req, res) => {
+        if (req.method === "GET" && req.url === "/sessions") {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(
+            JSON.stringify({
+              value: [
+                { id: "orphan-1", capabilities: { "appium:udid": "SIM-1" } },
+                { id: "other-2", capabilities: { "appium:udid": "SIM-OTHER" } },
+              ],
+            }),
+          );
+          return;
+        }
+        if (req.method === "DELETE" && req.url?.startsWith("/session/")) {
+          deletedIds.push(req.url.slice("/session/".length));
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ value: null }));
+          return;
+        }
+        if (req.url === "/hang") {
+          return;
+        }
+        res.writeHead(404);
+        res.end("Not found");
+      });
+      await new Promise<void>((r) => mockWd.listen(0, "127.0.0.1", () => r()));
+      const port = (mockWd.address() as { port: number }).port;
+      try {
+        const client = new WebDriverClient(`http://127.0.0.1:${port}`, "mobile");
+        await client.cleanupOrphanedSessions("SIM-1");
+        assertEquals(deletedIds, ["orphan-1"]);
+
+        let timeoutMsg = "";
+        try {
+          await client.req("GET", "/hang", undefined, 80);
+        } catch (err) {
+          timeoutMsg = err instanceof Error ? err.message : String(err);
+        }
+        assert(timeoutMsg.includes("timed out after 80ms"), `Unexpected timeout message: ${timeoutMsg}`);
+      } finally {
+        await new Promise<void>((r) => mockWd.close(() => r()));
+      }
     },
   );
+});
+
+Deno.test("safari sanitize helpers: validates PNG screenshots, strips control chars, and bounds capabilities", async () => {
+  const { decodeValidatedPngBase64, sanitizeCapabilities, sanitizeDiagnosticText } = await import(
+    pathToFileURL(resolve(process.cwd(), "scripts/safari/sanitize.mjs")).href
+  );
+
+  // Valid 1x1 PNG (with whitespace wrapping as WebDriver can return)
+  const pngB64 =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB\nCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+  const decoded = decodeValidatedPngBase64(pngB64);
+  assertEquals(decoded[0], 0x89);
+  assertEquals(decoded[1], 0x50);
+  assertEquals(decoded[2], 0x4e);
+  assertEquals(decoded[3], 0x47);
+
+  // Reject non-PNG base64 and malformed inputs
+  let threw = false;
+  try {
+    decodeValidatedPngBase64(Buffer.from("not-a-png-payload").toString("base64"));
+  } catch {
+    threw = true;
+  }
+  assert(threw, "Non-PNG base64 payload must be rejected");
+
+  threw = false;
+  try {
+    decodeValidatedPngBase64("not$valid!base64==");
+  } catch {
+    threw = true;
+  }
+  assert(threw, "Malformed base64 characters must be rejected");
+
+  // Diagnostic text sanitization strips ANSI / control chars
+  const cleanSingleLine = sanitizeDiagnosticText("ok\x1b[31mred\nline\x00", 64, false);
+  assertEquals(cleanSingleLine, "ok?[31mred?line?");
+  const cleanMultiLine = sanitizeDiagnosticText("err\n\ttrace\x1b", 64, true);
+  assertEquals(cleanMultiLine, "err\n\ttrace?");
+
+  // Capability schema sanitization clamps numbers, allowlists enums, and coerces booleans
+  const caps = sanitizeCapabilities({
+    userAgent: "Safari/605.1.15\x1b[2J",
+    platform: "MacIntel",
+    maxTouchPoints: 0,
+    cores: Number.POSITIVE_INFINITY,
+    innerWidth: 1280,
+    innerHeight: 820,
+    devicePixelRatio: 2,
+    browserProfile: "webkit-desktop",
+    browserEngine: "evil-engine",
+    deviceForm: "desktop",
+    canvas2d: 1,
+    getImageDataOk: true,
+    getImageDataError: null,
+    toBlobError: "Encoding\x07failed",
+  });
+  assertEquals(caps.userAgent, "Safari/605.1.15?[2J");
+  assertEquals(caps.cores, 0);
+  assertEquals(caps.browserProfile, "webkit-desktop");
+  assertEquals(caps.browserEngine, "unknown");
+  assertEquals(caps.canvas2d, false);
+  assertEquals(caps.getImageDataOk, true);
+  assertEquals(caps.getImageDataError, null);
+  assertEquals(caps.toBlobError, "Encoding?failed");
 });

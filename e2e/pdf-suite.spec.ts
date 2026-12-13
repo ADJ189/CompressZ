@@ -321,14 +321,18 @@ test.describe("PDF Suite workstation", () => {
     await page.goto("/pdf/crop");
     await upload(page, fixtures.twoPagePdf);
     await expect(page.locator(".cz-suite-file-bar")).toBeVisible({ timeout: CDN_TIMEOUT });
+    await expect(page.locator(".cz-file-pages")).toContainText("2 pages", { timeout: CDN_TIMEOUT });
     await expect(page.locator(".cz-crop-wb")).toBeVisible({ timeout: CDN_TIMEOUT });
 
     // Enable crop frame on page 1, leave page 2 untouched
     const enableBtn = page.getByRole("button", { name: "Enable Crop Frame" });
-    if (await enableBtn.isVisible()) {
-      await enableBtn.click();
-    }
+    await expect(enableBtn).toBeVisible({ timeout: CDN_TIMEOUT });
+    await enableBtn.scrollIntoViewIfNeeded();
+    await enableBtn.click();
+    await expect(page.locator(".cz-crop-overlay-frame")).toBeVisible({ timeout: 10_000 });
+
     const execBtn = page.getByRole("button", { name: /Crop 1 Page & Reattach All/i });
+    await expect(execBtn).toBeVisible({ timeout: CDN_TIMEOUT });
     await expect(execBtn).toBeEnabled({ timeout: CDN_TIMEOUT });
     const { download, bytes } = await triggerDownload(page, () => execBtn.click());
     expect(bytes.subarray(0, 4).toString("latin1")).toBe("%PDF");

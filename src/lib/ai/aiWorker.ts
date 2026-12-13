@@ -591,6 +591,10 @@ if (
   typeof (self as unknown as { document?: unknown }).document === "undefined"
 ) {
   self.onmessage = async (ev: MessageEvent<AiWorkerRequest>) => {
+    if (ev.origin === "null") return;
+    if (ev.origin !== "") {
+      if (ev.origin !== self.location?.origin) return;
+    }
     const req = ev.data;
     try {
       const { result, transfer } = await handleRequest(req);
