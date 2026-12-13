@@ -5,7 +5,9 @@ import {
   type BrowserProfileId,
   clampCanvasDimensions,
   detectBrowserProfileId,
+  getBrowserProfileCssVars,
   resolveBrowserProfile,
+  tuneProfileForDeviceClass,
 } from "../src/lib/browserProfile.ts";
 import { detectPlatform, type PlatformInfo } from "../src/lib/platform.ts";
 import { defaultSettings, mergeSettings, resolveExecutionProfile } from "../src/lib/settings.ts";
@@ -163,4 +165,37 @@ Deno.test("browserProfile: resolveExecutionProfile integrates browser limits and
   assertEquals(androidTabletProfile.browserProfile.canvas.maxCanvasDim, 8192);
   assertEquals(androidTabletProfile.maxConcurrentImages, 2);
   assertEquals(androidTabletProfile.aiBackendPreference, "wasm");
+});
+
+Deno.test("browserProfile: UI motion, width-animation gating, and scrollbar profiles match engine constraints", () => {
+  const blinkDesktop = BROWSER_PROFILES["chromium-desktop"];
+  const geckoDesktop = BROWSER_PROFILES["gecko-desktop"];
+  const webkitDesktop = BROWSER_PROFILES["webkit-desktop"];
+  const webkitMobile = BROWSER_PROFILES["webkit-mobile"];
+
+  assertEquals(blinkDesktop.ui.animateLayoutWidth, true);
+  assertEquals(blinkDesktop.ui.scrollbarStyle, "overlay");
+  assertEquals(blinkDesktop.ui.motionScale, 1);
+
+  assertEquals(geckoDesktop.ui.animateLayoutWidth, true);
+  assertEquals(geckoDesktop.ui.scrollbarStyle, "thin");
+  assertEquals(geckoDesktop.ui.motionScale, 1);
+
+  // WebKit desktop and all mobile profiles avoid animated width relayouts
+  assertEquals(webkitDesktop.ui.animateLayoutWidth, false);
+  assertEquals(webkitDesktop.ui.scrollbarStyle, "native");
+  assertEquals(webkitMobile.ui.animateLayoutWidth, false);
+  assertEquals(webkitMobile.ui.motionScale, 0.8);
+
+  const tabletBlink = tuneProfileForDeviceClass(BROWSER_PROFILES["chromium-mobile"], "tablet");
+  assertEquals(tabletBlink.ui.motionScale, 0.9);
+  assertEquals(tabletBlink.ui.animateLayoutWidth, false);
+
+  const blinkVars = getBrowserProfileCssVars(blinkDesktop);
+  assertEquals(blinkVars["--chrome-blur"], "20px");
+  assertEquals(blinkVars["--cz-settings-width-transition"], "220ms cubic-bezier(0.22, 1, 0.36, 1)");
+  assertEquals(blinkVars["--cz-motion-scale"], "1");
+
+  const webkitVars = getBrowserProfileCssVars(webkitDesktop);
+  assertEquals(webkitVars["--cz-settings-width-transition"], "0ms");
 });
