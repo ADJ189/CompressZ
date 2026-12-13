@@ -88,7 +88,12 @@ if (
   typeof (self as unknown as { document?: unknown }).document === "undefined"
 ) {
   self.onmessage = async (ev: MessageEvent<RecoveryWorkerRequest>) => {
+    if (ev.origin === "null") return;
+    if (ev.origin !== "") {
+      if (ev.origin !== self.location?.origin) return;
+    }
     const req = ev.data;
+    if (!req || typeof req !== "object") return;
     try {
       if (req.op === "create") {
         const files: Par2InputFile[] = req.files.map((f) => ({

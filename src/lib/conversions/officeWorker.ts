@@ -210,6 +210,10 @@ if (isDedicatedWorker) {
     postMessage: (message: WorkerReply, transfer?: Transferable[]) => void;
   };
   workerScope.onmessage = (event: MessageEvent<OfficeWorkerRequest>) => {
+    if (event.origin === "null") return;
+    if (event.origin !== "") {
+      if (event.origin !== self.location?.origin) return;
+    }
     void (async () => {
       const { id, buffer, formatCode } = event.data;
       try {

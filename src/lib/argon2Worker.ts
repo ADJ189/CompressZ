@@ -29,6 +29,10 @@ if (
   typeof (self as unknown as { document?: unknown }).document === "undefined"
 ) {
   self.onmessage = async (ev: MessageEvent<Argon2WorkerRequest>) => {
+    if (ev.origin === "null") return;
+    if (ev.origin !== "") {
+      if (ev.origin !== self.location?.origin) return;
+    }
     const { id, pwdBytes, salt, params } = ev.data;
     const pwdView = new Uint8Array(pwdBytes);
     const saltView = new Uint8Array(salt);

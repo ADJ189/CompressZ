@@ -113,6 +113,10 @@ if (
   typeof (self as unknown as { document?: unknown }).document === "undefined"
 ) {
   self.onmessage = async (event: MessageEvent<WorkerEncodeRequest>) => {
+    if (event.origin === "null") return;
+    if (event.origin !== "") {
+      if (event.origin !== self.location?.origin) return;
+    }
     const { id, data, width, height, cqLevel, speed } = event.data;
     try {
       const buffer = await encodeAvifBuffer(new Uint8ClampedArray(data), width, height, {

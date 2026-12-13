@@ -87,6 +87,10 @@ if (
       inputFiles: Array<{ name: string; data: ArrayBuffer }>;
     }>,
   ) => {
+    if (ev.origin === "null") return;
+    if (ev.origin !== "") {
+      if (ev.origin !== self.location?.origin) return;
+    }
     const { id, args, inputFiles } = ev.data;
     try {
       const qpdf = await getWorkerQpdf();

@@ -152,6 +152,10 @@ if (
   typeof (self as unknown as { document?: unknown }).document === "undefined"
 ) {
   self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
+    if (event.origin === "null") return;
+    if (event.origin !== "") {
+      if (event.origin !== self.location?.origin) return;
+    }
     const req = event.data;
     try {
       if (req.op === "encode") {

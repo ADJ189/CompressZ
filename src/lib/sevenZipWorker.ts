@@ -487,6 +487,10 @@ if (
   self.onmessage = async (
     event: MessageEvent<{ id: number; payload: SevenZipPackRequest | SevenZipExtractRequest }>,
   ) => {
+    if (event.origin === "null") return;
+    if (event.origin !== "") {
+      if (event.origin !== self.location?.origin) return;
+    }
     const { id, payload } = event.data;
     try {
       const mod = await getSevenZipModule();
