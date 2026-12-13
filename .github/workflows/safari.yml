@@ -303,6 +303,8 @@ jobs:
       - name: Checkout
         if: steps.trigger.outputs.should_run == 'true'
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Resolve macOS runner
         id: runner
@@ -365,6 +367,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Setup Node
         uses: actions/setup-node@v7
