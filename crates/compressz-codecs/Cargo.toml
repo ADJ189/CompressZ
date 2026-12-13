@@ -12,4 +12,4 @@ crate-type = ["cdylib", "rlib"]
 compressz-ffi = { path = "../compressz-ffi" }
 exoquant = "0.2.0"
 png = "0.18.1"
-tiff = { git = "https://github.com/image-rs/image-tiff", rev = "e27f6fe00d3480a3f9e073ef712a3d77d2d19bea" }
+tiff = { git = "https://github.com/image-rs/image-tiff", rev = "3302936b08e2260d4c66f40f51170efbb1fded4c" }
