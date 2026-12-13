@@ -2455,6 +2455,7 @@
                   specs={pageCropSpecs}
                   bind:hardTrimMediaBox={cropHardTrimMediaBox}
                   bind:outputScope={cropOutputScope}
+                  isLoading={isFileLoading}
                   {isProcessing}
                   onNeedThumbnail={(idx) => requestPageThumbnail(idx)}
                   onSpecsChange={(next) => (pageCropSpecs = next)}
