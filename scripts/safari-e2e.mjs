@@ -19,6 +19,7 @@ import { extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { crc32 as zlibCrc32, deflateSync } from "node:zlib";
 import { runAllSafariSuites } from "./safari/suites.mjs";
+import { decodeValidatedPngBase64, sanitizeDiagnosticText } from "./safari/sanitize.mjs";
 
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8",
@@ -864,7 +865,7 @@ export class WebDriverClient {
 
   async screenshot(outPath) {
     const b64 = await this.req("GET", `/session/${this.sessionId}/screenshot`);
-    writeFileSync(outPath, Buffer.from(b64, "base64"));
+    writeFileSync(outPath, decodeValidatedPngBase64(b64));
   }
 }
 
@@ -1305,7 +1306,7 @@ async function main() {
     );
   } catch (err) {
     const detail = err instanceof Error ? err.stack || err.message : String(err);
-    writeFileSync(failureLogPath, `${detail}\n`, "utf8");
+    writeFileSync(failureLogPath, `${sanitizeDiagnosticText(detail, 16384, true)}\n`, "utf8");
     if (wd.sessionId) {
       await wd.screenshot(failureShotPath).catch(() => {});
     }

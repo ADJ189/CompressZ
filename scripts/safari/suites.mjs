@@ -7,6 +7,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { extractPdfPageTexts, extractPdfStreamText } from "./pdf-inspect.mjs";
+import { sanitizeCapabilities } from "./sanitize.mjs";
 
 const CDN_TIMEOUT = 120_000;
 const FFMPEG_TIMEOUT = 180_000;
@@ -526,7 +527,8 @@ async function runSafariPlatformAudit(ctx) {
     };
   });
 
-  writeFileSync(join(screenshotDir, `capabilities-${target}.json`), JSON.stringify(caps, null, 2));
+  const safeCaps = sanitizeCapabilities(caps);
+  writeFileSync(join(screenshotDir, `capabilities-${target}.json`), JSON.stringify(safeCaps, null, 2));
   console.log(
     `[safari:${target}] profile=${caps.browserProfile} engine=${caps.browserEngine} form=${caps.deviceForm} viewport=${caps.innerWidth}x${caps.innerHeight} canvas2d=${caps.canvas2d} imgData=${caps.getImageDataOk} png=${caps.pngDataUrlOk} jpegBlob=${caps.jpegToBlobOk} offscreenJpeg=${caps.offscreenJpegBlobOk} willRead=${caps.willReadFrequentlyOk} attached=${caps.attachedDomOk} webp=${caps.webpCanvasEncode} webgl2=${caps.webgl2}(read=${caps.webgl2ReadPixelsOk}) gpu=${caps.gpuRenderer} webcodecs=${caps.webCodecs} simd=${caps.wasmSimd}`,
   );
