@@ -270,3 +270,67 @@ Deno.test("safari-e2e simulator capabilities: preinstalled WDA, headless flag, a
     },
   );
 });
+
+Deno.test("safari sanitize helpers: validates PNG screenshots, strips control chars, and bounds capabilities", async () => {
+  const { decodeValidatedPngBase64, sanitizeCapabilities, sanitizeDiagnosticText } = await import(
+    pathToFileURL(resolve(process.cwd(), "scripts/safari/sanitize.mjs")).href
+  );
+
+  // Valid 1x1 PNG (with whitespace wrapping as WebDriver can return)
+  const pngB64 =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB\nCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+  const decoded = decodeValidatedPngBase64(pngB64);
+  assertEquals(decoded[0], 0x89);
+  assertEquals(decoded[1], 0x50);
+  assertEquals(decoded[2], 0x4e);
+  assertEquals(decoded[3], 0x47);
+
+  // Reject non-PNG base64 and malformed inputs
+  let threw = false;
+  try {
+    decodeValidatedPngBase64(Buffer.from("not-a-png-payload").toString("base64"));
+  } catch {
+    threw = true;
+  }
+  assert(threw, "Non-PNG base64 payload must be rejected");
+
+  threw = false;
+  try {
+    decodeValidatedPngBase64("not$valid!base64==");
+  } catch {
+    threw = true;
+  }
+  assert(threw, "Malformed base64 characters must be rejected");
+
+  // Diagnostic text sanitization strips ANSI / control chars
+  const cleanSingleLine = sanitizeDiagnosticText("ok\x1b[31mred\nline\x00", 64, false);
+  assertEquals(cleanSingleLine, "ok?[31mred?line?");
+  const cleanMultiLine = sanitizeDiagnosticText("err\n\ttrace\x1b", 64, true);
+  assertEquals(cleanMultiLine, "err\n\ttrace?");
+
+  // Capability schema sanitization clamps numbers, allowlists enums, and coerces booleans
+  const caps = sanitizeCapabilities({
+    userAgent: "Safari/605.1.15\x1b[2J",
+    platform: "MacIntel",
+    maxTouchPoints: 0,
+    cores: Number.POSITIVE_INFINITY,
+    innerWidth: 1280,
+    innerHeight: 820,
+    devicePixelRatio: 2,
+    browserProfile: "webkit-desktop",
+    browserEngine: "evil-engine",
+    deviceForm: "desktop",
+    canvas2d: 1,
+    getImageDataOk: true,
+    getImageDataError: null,
+    toBlobError: "Encoding\x07failed",
+  });
+  assertEquals(caps.userAgent, "Safari/605.1.15?[2J");
+  assertEquals(caps.cores, 0);
+  assertEquals(caps.browserProfile, "webkit-desktop");
+  assertEquals(caps.browserEngine, "unknown");
+  assertEquals(caps.canvas2d, false);
+  assertEquals(caps.getImageDataOk, true);
+  assertEquals(caps.getImageDataError, null);
+  assertEquals(caps.toBlobError, "Encoding?failed");
+});
