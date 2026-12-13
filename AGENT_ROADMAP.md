@@ -21,7 +21,7 @@
    - Production deps: `@noble/ciphers`, `@noble/hashes`, `@sentry/svelte` (plus `svelte` in devDependencies).
    - **Forbidden packages**: `react`, `react-dom`, `@types/react`, `animejs`, `@huggingface/transformers`, `onnxruntime-web`. Heavy JS/WASM CDNs (FFmpeg.wasm, Mediabunny, PDF.js, pdf-lib, Tesseract.js, mammoth.js, html2canvas, heic2any, jSquash, QPDF, 7z-wasm, zxing-wasm) are lazy-loaded at point of use.
 4. **Canonical `npm` Toolchain & Cloudflare Pages 25 MiB Cap**:
-   - Node `>=24.0.0` (`.node-version`, `.nvmrc`). Zero `deno` references allowed inside `package.json` (`tests/hallmark.test.ts`).
+   - Node `>=26.0.0` (`.node-version`, `.nvmrc`). Zero `deno` references allowed inside `package.json` (`tests/hallmark.test.ts`).
    - Every asset in `dist/assets/` and `dist/wasm/` must be `< 24 MiB` (`scripts/strip-oversized-assets.mjs` fails the build on oversized required assets and prunes only disposable `ort-wasm*`).
 5. **UI / Engine Layer Separation & Anti-Slop Floor**:
    - `src/lib/` is **pure TypeScript with zero Svelte imports** (testable headlessly via `npm test`).
@@ -87,11 +87,11 @@ Use this index before searching directories. All paths are relative to repo root
 
 | Area | Files & Responsibility |
 | :--- | :--- |
-| **Root Config** | `package.json` (`1.16.0`, npm scripts & security overrides), `package-lock.json`, `vite.config.ts` (CSP/COOP/COEP dev & preview, no prod sourcemaps), `tsconfig.json` (covers `src`, `e2e`, `tests`, `functions`), `svelte.config.js`, `eslint.config.js`, `playwright.config.ts`, `lighthouserc.json`, `wrangler.toml`, `.node-version` / `.nvmrc` (`24`), `.cargo/audit.toml`, `index.html`. |
+| **Root Config** | `package.json` (`1.16.0`, npm scripts & security overrides), `package-lock.json`, `vite.config.ts` (CSP/COOP/COEP dev & preview, no prod sourcemaps), `tsconfig.json` (covers `src`, `e2e`, `tests`, `functions`), `svelte.config.js`, `eslint.config.js`, `playwright.config.ts`, `lighthouserc.json`, `wrangler.toml`, `.node-version` / `.nvmrc` (`26`), `.cargo/audit.toml`, `index.html`. |
 | **Pages Functions** | `functions/cf-cdn/[[path]].ts`: Cloudflare Pages edge proxy `/cf-cdn/<host>/<path>` for allowlisted hosts (`cdn.jsdelivr.net`, `esm.sh`, `tessdata.projectnaptha.com`, `huggingface.co`, `cdn-lfs*.huggingface.co`, `*.cdn.hf.co`, `cas-bridge.xethub.hf.co`), blocks document-capable MIME/extensions (`415`), validates redirect hops, rewrites unpinned `esm.sh` JS imports while preserving digest-pinned scripts byte-for-byte. |
 | **Public Assets** | `public/_headers` (enforcing CSP + `require-trusted-types-for 'script'` + COOP/COEP + `/wasm/*.wasm` & `/wasm/*.wasm.gz` cache rules), `public/_redirects`, `public/earlyTheme.js` (pre-paint theme/color-scheme script), `public/favicon.{svg,png}`, `public/robots.txt`, `public/sitemap.xml`, `public/wasm/*` (15 compiled Rust/WASM artifacts: baseline + `_simd` + `.wasm.gz`). |
 | **Scripts** | `scripts/test.mjs` (Node/Deno unified runner for `tests/*.test.ts`), `scripts/build-wasm.mjs` (builds `crates/*` -> `public/wasm/*` and generates `src/lib/wasm/wasmChecksums.ts`; `--test` runs `cargo test` + `cargo clippy`), `scripts/strip-oversized-assets.mjs` (24 MiB Cloudflare Pages guard), `scripts/verify-ai-manifest.mjs` (verifies `modelManifest.ts` SHAs/sizes against HF API), `scripts/bench.mjs`, `scripts/webcodecs-e2e.mjs`, `scripts/audit-mobile.mjs`, `scripts/safari-e2e.mjs`, `scripts/ci-safari.sh`, `scripts/safari/{pdf-inspect.mjs,pdf-inspect.d.mts,suites.mjs}`. |
-| **GitHub CI** | `.github/workflows/ci.yml` (`lint-and-typecheck`, `rust-wasm`, `dependency-audit` with `npm audit` + `cargo audit`), `.github/workflows/e2e.yml` (`build` + 3-browser Playwright matrix), `.github/workflows/lighthouse.yml`, `.github/workflows/safari.yml`, `.github/dependabot.yml`. |
+| **GitHub CI** | `.github/workflows/ci.yml` (`lint-and-typecheck`, `rust-wasm`, `dependency-audit` with `npm audit` + `cargo audit`), `.github/workflows/codeql.yml` (CodeQL `javascript-typescript` + `rust`), `.github/workflows/e2e.yml` (`build` + 3-browser Playwright matrix), `.github/workflows/lighthouse.yml`, `.github/workflows/safari.yml`, `.github/dependabot.yml`. |
 
 ### 3.2 Entry, App Shell, Components & Styles (`src/`)
 

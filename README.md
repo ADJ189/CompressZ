@@ -290,7 +290,7 @@ compressz/
 
 ## Local Development & Testing
 
-Requires **Node.js `>=24.0.0` (latest Node 24 or better)** or **Deno** for running automated checks.
+Requires **Node.js `>=26.0.0` (Node 26 LTS or better)** or **Deno** for running automated checks.
 
 ```bash
 npm ci             # reproducible install from package-lock.json
