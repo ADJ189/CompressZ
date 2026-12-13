@@ -24,7 +24,7 @@ The suffix is dropped on the release that ships it (`1.12.0`).
 - **Toolchain, Dependency, CI & CodeQL Updates**:
   - Updated Node.js baseline to **Node 26 LTS** (`>=26.0.0` in `package.json`, `.node-version`, `.nvmrc`, `.github/workflows/*.yml`, and documentation).
   - Updated optimal npm & Cargo dependencies (`@noble/ciphers@2.5.0`, `@noble/hashes@2.5.0`, `@sentry/svelte@11.27.0`, `@playwright/test@1.66.0`, `@lhci/cli@0.17.0`, `svelte@5.61.0`, `svelte-check@4.8.0`, `eslint@10.17.0`, `typescript-eslint@8.75.0`, `appium@4.1.0`, `serde@1.0.230`, `image-rs/image-tiff@3302936`), aligned `js-yaml` override to `^5.6.0`, updated `minimatch` override to `^11.0.13`, removed unused overrides (`tmp`, `adm-zip`, `sharp`, `uuid`), and updated `tests/globIgnore.test.ts` for `glob`-free `package-lock.json`.
-  - Added `.github/workflows/codeql.yml` (CodeQL `v4` with `build-mode: none` and `security-extended` queries for `javascript-typescript` and `rust`) and hardened/optimized all GitHub Actions workflows (`persist-credentials: false`, updated SHA pins for `dtolnay/rust-toolchain` and `taiki-e/install-action@v2.91.1`, `.github/appium` audit gating, and redundant cache removal in `dependency-audit`).
+  - Added `.github/workflows/codeql.yml` (CodeQL `v4` with `build-mode: none` and `security-extended` queries for `javascript-typescript` and `rust`) and hardened/optimized all GitHub Actions workflows (`persist-credentials: false`, updated SHA pins for `dtolnay/rust-toolchain` and `taiki-e/install-action@v2.91.1`, and `.github/appium` audit gating; `dependency-audit` continues to use `cache: npm`).
 
 ## [1.16.0] - 2026-12-06
 
