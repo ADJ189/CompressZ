@@ -56,6 +56,11 @@ async function openSettingsSection(page: Page, label: string) {
     await page.locator("#settings-btn").click();
   }
   await expect(page.locator("#settings-dialog")).toBeVisible();
+  const backBtn = page.locator("#settings-back-btn");
+  if (await backBtn.isVisible()) {
+    await backBtn.click();
+    await expect(page.locator("#settings-nav")).toBeVisible();
+  }
   await page
     .locator("#settings-nav")
     .getByRole("button", { name: label, exact: true })
@@ -547,15 +552,48 @@ test("every Settings section opens with its own content", async ({ page }) => {
     sections.length,
   );
 
+  const widths: Record<string, number> = {};
+  const isDesktop = (page.viewportSize()?.width ?? 0) >= 1024;
+
   for (const [label, text] of sections) {
+    const backBtn = page.locator("#settings-back-btn");
+    if (await backBtn.isVisible()) {
+      await backBtn.click();
+      await expect(page.locator("#settings-nav")).toBeVisible();
+    }
     await page
       .locator("#settings-nav")
       .getByRole("button", { name: label, exact: true })
       .click();
-    await expect(
-      page.locator("#settings-nav").getByRole("button", { name: label, exact: true }),
-    ).toHaveAttribute("aria-current", "true");
     await expect(page.locator("#settings-panel")).toContainText(text);
+    if (!(await backBtn.isVisible())) {
+      await expect(
+        page.locator("#settings-nav").getByRole("button", { name: label, exact: true }),
+      ).toHaveAttribute("aria-current", "true");
+    }
+    if (isDesktop) {
+      await expect
+        .poll(async () => {
+          const box = await dialog.boundingBox();
+          return box?.width ?? 0;
+        })
+        .toBeGreaterThan(700);
+      const box = await dialog.boundingBox();
+      widths[label] = Math.round(box?.width ?? 0);
+    }
+    if (label === "Appearance") {
+      const preview = page.locator('[data-testid="appearance-preview"]');
+      await expect(preview).toBeVisible();
+      await dialog.getByRole("button", { name: /Origin/ }).click();
+      await expect(preview).toHaveAttribute("data-color-scheme", "origin");
+      await dialog.getByRole("button", { name: /Polished/ }).click();
+      await expect(preview).toHaveAttribute("data-color-scheme", "polished");
+    }
+  }
+
+  if (isDesktop) {
+    expect(widths["Appearance"]).toBeGreaterThan(widths["General"] + 120);
+    expect(widths["Compression"]).toBeGreaterThan(widths["General"] + 40);
   }
 });
 
@@ -869,20 +907,25 @@ test("Universal file staging updates ImagesToPdf and MergePdf even when already 
 });
 
 test.describe("mobile UI layout, Tools menus, and Settings across phone viewports", () => {
-  test("mobile dock appears only on mobile and opens Tools and Settings", async ({ page }) => {
+  test("mobile removes bottom dock and opens Tools and Settings via header", async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto("/");
-    await expect(page.locator(".cz-mobile-dock")).toBeHidden();
+    await expect(page.locator(".cz-mobile-dock")).toHaveCount(0);
 
     await page.setViewportSize({ width: 390, height: 844 });
-    await expect(page.locator(".cz-mobile-dock")).toBeVisible();
+    await expect(page.locator(".cz-mobile-dock")).toHaveCount(0);
 
-    await page.locator('.cz-mobile-dock button[aria-label="All tools"]').click();
+    await page.locator("#tools-btn").click();
     await expect(page.locator("#tools-dialog-title")).toBeVisible();
     await page.keyboard.press("Escape");
 
-    await page.locator('.cz-mobile-dock button[aria-label="Settings"]').click();
+    await page.locator("#settings-btn").click();
     await expect(page.locator("#settings-dialog")).toBeVisible();
+    await expect(page.locator("#settings-nav")).toBeVisible();
+    await page.locator("#settings-nav").getByRole("button", { name: "Appearance", exact: true }).click();
+    await expect(page.locator("#settings-back-btn")).toBeVisible();
+    await page.locator("#settings-back-btn").click();
+    await expect(page.locator("#settings-nav")).toBeVisible();
     await page.keyboard.press("Escape");
   });
 
@@ -930,7 +973,13 @@ test.describe("mobile UI layout, Tools menus, and Settings across phone viewport
         "Support & Issues",
       ];
       for (const label of sections) {
+        const backBtn = page.locator("#settings-back-btn");
+        if (await backBtn.isVisible()) {
+          await backBtn.click();
+          await expect(page.locator("#settings-nav")).toBeVisible();
+        }
         await page.locator("#settings-nav").getByRole("button", { name: label, exact: true }).click();
+        await expect(page.locator("#settings-panel")).toBeVisible();
         const overflow = await page.locator("#settings-panel").evaluate((el) => {
           const panelOverflow = el.scrollWidth - el.clientWidth;
           const trackOverflow = Array.from(el.querySelectorAll<HTMLElement>(".cz-segmented-track"))
@@ -940,6 +989,7 @@ test.describe("mobile UI layout, Tools menus, and Settings across phone viewport
         expect(overflow.panelOverflow).toBeLessThanOrEqual(1);
         expect(overflow.maxTrackOverflow).toBeLessThanOrEqual(1);
       }
+      await page.locator("#settings-back-btn").click();
       await page.keyboard.press("Escape");
     });
 
