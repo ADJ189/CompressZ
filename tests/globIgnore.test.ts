@@ -37,60 +37,62 @@ Deno.test("security (GHSA-c6wh-w8c3-cv3g): package-lock.json contains no vulnera
   }
 });
 
-Deno.test("security (GHSA-c6wh-w8c3-cv3g): absolute ignore excludes files when root/cwd contains braces", async () => {
-  const globEntryPath = resolve(process.cwd(), "node_modules/glob/dist/esm/index.js");
-  if (!existsSync(globEntryPath)) {
-    return;
-  }
-  const globMod = (await import(
-    pathToFileURL(globEntryPath).href
-  )) as {
-    globSync: (
-      pattern: string | string[],
-      options?: {
-        cwd?: string;
-        root?: string;
-        nodir?: boolean;
-        ignore?: string[];
-      },
-    ) => string[];
-  };
+const globEntryPath = resolve(process.cwd(), "node_modules/glob/dist/esm/index.js");
 
-  const braceRoot = await mkdtemp(join(tmpdir(), "cz-glob-{a,b}-"));
-  try {
-    await writeFile(join(braceRoot, "keep.txt"), "keep", "utf8");
-    await writeFile(join(braceRoot, "other.txt"), "other", "utf8");
-    await writeFile(join(braceRoot, "secret.txt"), "secret", "utf8");
-    await mkdir(join(braceRoot, "nested"), { recursive: true });
-    await writeFile(join(braceRoot, "nested", "public.txt"), "public", "utf8");
-    await mkdir(join(braceRoot, "ignored"), { recursive: true });
-    await writeFile(join(braceRoot, "ignored", "token.txt"), "token", "utf8");
+Deno.test({
+  name: "security (GHSA-c6wh-w8c3-cv3g): absolute ignore excludes files when root/cwd contains braces",
+  ignore: !existsSync(globEntryPath),
+  fn: async () => {
+    const globMod = (await import(
+      pathToFileURL(globEntryPath).href
+    )) as {
+      globSync: (
+        pattern: string | string[],
+        options?: {
+          cwd?: string;
+          root?: string;
+          nodir?: boolean;
+          ignore?: string[];
+        },
+      ) => string[];
+    };
 
-    const results = globMod
-      .globSync("**/*", {
-        cwd: braceRoot,
-        root: braceRoot,
-        nodir: true,
-        ignore: ["/secret.txt", "/ignored/**"],
-      })
-      .map((p) => p.replace(/\\/g, "/"))
-      .sort((a, b) => a.localeCompare(b));
+    const braceRoot = await mkdtemp(join(tmpdir(), "cz-glob-{a,b}-"));
+    try {
+      await writeFile(join(braceRoot, "keep.txt"), "keep", "utf8");
+      await writeFile(join(braceRoot, "other.txt"), "other", "utf8");
+      await writeFile(join(braceRoot, "secret.txt"), "secret", "utf8");
+      await mkdir(join(braceRoot, "nested"), { recursive: true });
+      await writeFile(join(braceRoot, "nested", "public.txt"), "public", "utf8");
+      await mkdir(join(braceRoot, "ignored"), { recursive: true });
+      await writeFile(join(braceRoot, "ignored", "token.txt"), "token", "utf8");
 
-    assertEquals(results, ["keep.txt", "nested/public.txt", "other.txt"]);
+      const results = globMod
+        .globSync("**/*", {
+          cwd: braceRoot,
+          root: braceRoot,
+          nodir: true,
+          ignore: ["/secret.txt", "/ignored/**"],
+        })
+        .map((p) => p.replace(/\\/g, "/"))
+        .sort((a, b) => a.localeCompare(b));
 
-    // Verify normal brace pattern matching remains intact alongside absolute ignore.
-    const bracePatternResults = globMod
-      .globSync("{keep,secret}.txt", {
-        cwd: braceRoot,
-        root: braceRoot,
-        nodir: true,
-        ignore: ["/secret.txt"],
-      })
-      .map((p) => p.replace(/\\/g, "/"))
-      .sort((a, b) => a.localeCompare(b));
+      assertEquals(results, ["keep.txt", "nested/public.txt", "other.txt"]);
 
-    assertEquals(bracePatternResults, ["keep.txt"]);
-  } finally {
-    await rm(braceRoot, { recursive: true, force: true });
-  }
+      // Verify normal brace pattern matching remains intact alongside absolute ignore.
+      const bracePatternResults = globMod
+        .globSync("{keep,secret}.txt", {
+          cwd: braceRoot,
+          root: braceRoot,
+          nodir: true,
+          ignore: ["/secret.txt"],
+        })
+        .map((p) => p.replace(/\\/g, "/"))
+        .sort((a, b) => a.localeCompare(b));
+
+      assertEquals(bracePatternResults, ["keep.txt"]);
+    } finally {
+      await rm(braceRoot, { recursive: true, force: true });
+    }
+  },
 });
