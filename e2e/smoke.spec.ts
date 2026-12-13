@@ -213,11 +213,14 @@ test("system theme follows the OS and can be pinned to light/dark", async ({
   );
 
   if (emulationWorks) {
+    const preview = dialog.locator('[data-testid="appearance-preview"]');
     await expect(html).toHaveAttribute("data-theme", "dark");
+    await expect(preview).toHaveAttribute("data-theme", "dark");
 
     // A live OS switch must re-resolve without a reload.
     await page.emulateMedia({ colorScheme: "light" });
     await expect(html).toHaveAttribute("data-theme", "light");
+    await expect(preview).toHaveAttribute("data-theme", "light");
   } else {
     const resolved = await page.evaluate(() =>
       matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light",
@@ -572,12 +575,18 @@ test("every Settings section opens with its own content", async ({ page }) => {
       ).toHaveAttribute("aria-current", "true");
     }
     if (isDesktop) {
+      const expectedWidth =
+        label === "Appearance"
+          ? 980
+          : label === "Performance" || label === "Compression" || label === "Diagnostics"
+            ? 840
+            : 740;
       await expect
         .poll(async () => {
           const box = await dialog.boundingBox();
-          return box?.width ?? 0;
+          return Math.abs(Math.round(box?.width ?? 0) - expectedWidth);
         })
-        .toBeGreaterThan(700);
+        .toBeLessThanOrEqual(4);
       const box = await dialog.boundingBox();
       widths[label] = Math.round(box?.width ?? 0);
     }
