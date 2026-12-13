@@ -63,9 +63,18 @@ Deno.test("workers: all dedicated worker onmessage handlers reject cross-origin 
   for (const workerPath of WORKER_PATHS) {
     await withMockedWorkerSelf(workerPath, async (mockSelf, posted) => {
       const handler = mockSelf.onmessage!;
-      // Malformed null data would throw/post if it passed the origin gate.
-      await handler({ origin: "https://attacker.example", data: null });
-      await handler({ origin: "null", data: null });
+      const payload =
+        workerPath === "../src/lib/recoveryWorker.ts"
+          ? { id: 0, op: "verify", par2Buffers: [], targetFiles: [] }
+          : null;
+      await handler({ origin: "https://attacker.example", data: payload });
+
+      // Set location.origin to "null" so the test proves the explicit "null" guard,
+      // not merely origin !== "https://compressz.pages.dev".
+      mockSelf.location.origin = "null";
+      await handler({ origin: "null", data: payload });
+      mockSelf.location.origin = "https://compressz.pages.dev";
+
       assertEquals(posted.length, 0, `${workerPath} must ignore untrusted origins`);
     });
   }
@@ -79,10 +88,12 @@ Deno.test("recoveryWorker: processes empty DedicatedWorker origin ('') and same-
       origin: "https://attacker.example",
       data: { id: 1, op: "verify", par2Buffers: [], targetFiles: [] },
     });
+    mockSelf.location.origin = "null";
     await handler({
       origin: "null",
       data: { id: 2, op: "verify", par2Buffers: [], targetFiles: [] },
     });
+    mockSelf.location.origin = "https://compressz.pages.dev";
     assertEquals(posted.length, 0, "Untrusted origins must not reach recoveryWorker handler");
 
     // DedicatedWorker parent messages have event.origin === ""
