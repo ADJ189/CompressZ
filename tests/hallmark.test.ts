@@ -95,7 +95,7 @@ Deno.test("ci standards: GitHub Actions workflows are resource-efficient and non
   assert(lhYml.includes("cancel-in-progress: true"), "lighthouse.yml must cancel in-progress runs");
   assert(safariYml.includes("cancel-in-progress: true"), "safari.yml must cancel in-progress runs");
 
-  // Valid Node 24-compatible official action pins (Node 20 @v4 actions are EOL/sunset)
+  // Valid Node 24/26-compatible official action pins (Node 20 @v4 actions are EOL/sunset)
   for (const [name, yml] of [
     ["ci.yml", ciYml],
     ["e2e.yml", e2eYml],
@@ -104,11 +104,20 @@ Deno.test("ci standards: GitHub Actions workflows are resource-efficient and non
   ]) {
     assert(yml.includes("actions/checkout@v7"), `${name} must use actions/checkout@v7`);
     assert(yml.includes("actions/setup-node@v7"), `${name} must use actions/setup-node@v7`);
+    assert(yml.includes("persist-credentials: false"), `${name} must disable checkout credential persistence`);
     assert(!yml.includes("actions/checkout@v4"), `${name} must not use EOL Node 20 actions/checkout@v4`);
     assert(!yml.includes("actions/setup-node@v4"), `${name} must not use EOL Node 20 actions/setup-node@v4`);
     assert(!yml.includes("actions/cache@v4"), `${name} must not use EOL Node 20 actions/cache@v4`);
     assert(!yml.includes("actions/upload-artifact@v4"), `${name} must not use EOL Node 20 actions/upload-artifact@v4`);
   }
+  const codeqlYml = await Deno.readTextFile(new URL("../.github/workflows/codeql.yml", import.meta.url));
+  assert(codeqlYml.includes("actions/checkout@v7"), "codeql.yml must use actions/checkout@v7");
+  assert(codeqlYml.includes("persist-credentials: false"), "codeql.yml must disable checkout credential persistence");
+  assert(codeqlYml.includes("javascript-typescript"), "codeql.yml must scan javascript-typescript");
+  assert(codeqlYml.includes("rust"), "codeql.yml must scan rust");
+  assert(codeqlYml.includes("build-mode: none"), "codeql.yml must configure build-mode: none");
+  assert(codeqlYml.includes("github/codeql-action/init@"), "codeql.yml must initialize CodeQL");
+  assert(codeqlYml.includes("github/codeql-action/analyze@"), "codeql.yml must run CodeQL analysis");
   assert(ciYml.includes("actions/cache@v6"), "ci.yml must use actions/cache@v6");
   assert(e2eYml.includes("actions/cache@v6"), "e2e.yml must use actions/cache@v6");
   assert(e2eYml.includes("actions/upload-artifact@v7"), "e2e.yml must use actions/upload-artifact@v7");
