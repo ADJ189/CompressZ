@@ -33,7 +33,7 @@ set up, the project's conventions, and how to submit changes.
 
 ## Getting set up
 
-CompressZ requires **Node.js `>=24.0.0` (latest Node 24 or better)**. npm is the
+CompressZ requires **Node.js `>=26.0.0` (Node 26 LTS or better)**. npm is the
 canonical runner for GitHub Actions and Cloudflare Pages.
 
 ```bash

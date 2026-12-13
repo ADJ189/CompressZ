@@ -48,6 +48,7 @@ const denoShim = {
   test: (nameOrFn, fn) => {
     let name = "anonymous test";
     let testFn = fn;
+    let ignore = false;
     if (typeof nameOrFn === "string") {
       name = nameOrFn;
     } else if (typeof nameOrFn === "function") {
@@ -56,8 +57,9 @@ const denoShim = {
     } else if (typeof nameOrFn === "object" && nameOrFn !== null) {
       name = nameOrFn.name || "anonymous test";
       testFn = nameOrFn.fn || fn;
+      ignore = Boolean(nameOrFn.ignore);
     }
-    testQueue.push({ name, fn: testFn });
+    testQueue.push({ name, fn: testFn, ignore });
   },
   readTextFile: async (filePath) => {
     let full = filePath instanceof URL ? fileURLToPath(filePath) : resolve(ROOT_DIR, filePath);
@@ -201,6 +203,7 @@ try {
 
   let passed = 0;
   let failed = 0;
+  let skipped = 0;
   const startTime = Date.now();
 
   for (const suite of testSuites) {
@@ -210,6 +213,11 @@ try {
 
     console.log(`Suite: test/${suite.name} (${suiteTests.length} tests)`);
     for (const t of suiteTests) {
+      if (t.ignore) {
+        console.log(`  - ${t.name} (skipped)`);
+        skipped++;
+        continue;
+      }
       try {
         await t.fn();
         console.log(`  ✓ ${t.name}`);
@@ -223,7 +231,8 @@ try {
   }
 
   const duration = Date.now() - startTime;
-  console.log(`\nTest results: ${passed} passed, ${failed} failed (${duration}ms).\n`);
+  const skippedSummary = skipped > 0 ? `, ${skipped} skipped` : "";
+  console.log(`\nTest results: ${passed} passed, ${failed} failed${skippedSummary} (${duration}ms).\n`);
 
   if (failed > 0) {
     process.exit(1);
