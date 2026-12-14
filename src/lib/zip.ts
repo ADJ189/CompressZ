@@ -112,6 +112,20 @@ function dosDateTime(d = new Date()) {
 export interface ZipEntryIn {
   name: string;
   data: Uint8Array;
+  /** Force compression method 0 (STORE, uncompressed), e.g. for ODF/EPUB `mimetype`. */
+  store?: boolean;
+}
+
+async function selectZipEntryPayload(
+  data: Uint8Array,
+  store?: boolean,
+): Promise<{ payload: Uint8Array; method: 0 | 8 }> {
+  if (store) return { payload: data, method: 0 };
+  const compressed = await deflateRaw(data);
+  if (compressed.length >= data.length) {
+    return { payload: data, method: 0 };
+  }
+  return { payload: compressed, method: 8 };
 }
 
 /**
@@ -219,16 +233,13 @@ export async function writeZip(entries: ZipEntryIn[]): Promise<Uint8Array> {
     );
   }
 
-  for (const { name, data } of entries) {
+  for (const { name, data, store } of entries) {
     // Two source names can sanitise to the same path (`a/../b` and `b`), so
     // de-duplicate before writing or the central directory would contain two
     // entries with identical names.
     const nameBytes = encodeUniqueZipName(name, usedNames);
     const crc = crc32(data);
-    const compressed = await deflateRaw(data);
-    const useStore = compressed.length >= data.length;
-    const payload = useStore ? data : compressed;
-    const method = useStore ? 0 : 8;
+    const { payload, method } = await selectZipEntryPayload(data, store);
 
     if (offset + 30 + nameBytes.length + payload.length >= MAX_ZIP_32_BYTES) {
       throw new Error("Archive offset exceeds the 32-bit (4 GiB) ZIP limit.");
@@ -381,13 +392,10 @@ export async function writeZip64(
   let offset = 0;
   let needsZip64Archive = Boolean(opts.forceZip64) || entries.length >= 0xffff;
 
-  for (const { name, data } of entries) {
+  for (const { name, data, store } of entries) {
     const nameBytes = encodeUniqueZipName(name, usedNames);
     const crc = crc32(data);
-    const compressed = await deflateRaw(data);
-    const useStore = compressed.length >= data.length;
-    const payload = useStore ? data : compressed;
-    const method = useStore ? 0 : 8;
+    const { payload, method } = await selectZipEntryPayload(data, store);
 
     const { extra: cdExtra, needSize64, needOffset64 } = buildZip64CdExtra(
       data.length,

@@ -20,6 +20,7 @@ import { encodeMozjpegWasm } from "./codecs/mozjpegCodec";
 import { optimizePngWasm } from "./codecs/oxipngCodec";
 import { MAX_RESAMPLE_PIXELS, resampleRgbaAsync } from "./codecs/resample";
 import { encodeQuantizedPng, encodeTiffBytes } from "./codecs/tiffApngCodec";
+import { encodeWebpLosslessRustWasm } from "./wasm/codecsWasm";
 import { canvasToImageData, encodeCanvasBlob, type CanvasEncodeResult } from "./canvasEncode";
 import {
   computeSsim,
@@ -1007,7 +1008,24 @@ async function encodeWithFallback(
       avifErrorDetail,
     };
   }
-  if (fmt === "image/webp" && !supportsWebpCanvasEncode()) {
+  if (fmt === "image/webp" && (!supportsWebpCanvasEncode() || false)) {
+    if (q >= 0.99) {
+      const imgData = canvasToImageData(c);
+      const webpBytes = await encodeWebpLosslessRustWasm(
+        imgData.data,
+        imgData.width,
+        imgData.height,
+      );
+      if (webpBytes && webpBytes.length > 0) {
+        return {
+          blob: new Blob([new Uint8Array(webpBytes)], { type: "image/webp" }),
+          actualFormat: "image/webp",
+          fellBack: false,
+          webpFellBack: false,
+          usedWasmFallback: true,
+        };
+      }
+    }
     const jpegEnc = await encodeJpegWithWhiteBg(c, q);
     return {
       blob: jpegEnc.blob,
@@ -1019,6 +1037,23 @@ async function encodeWithFallback(
   }
   const enc = await encode(c, fmt, q);
   if (fmt === "image/webp" && enc.blob.type !== "image/webp") {
+    if (q >= 0.99) {
+      const imgData = canvasToImageData(c);
+      const webpBytes = await encodeWebpLosslessRustWasm(
+        imgData.data,
+        imgData.width,
+        imgData.height,
+      );
+      if (webpBytes && webpBytes.length > 0) {
+        return {
+          blob: new Blob([new Uint8Array(webpBytes)], { type: "image/webp" }),
+          actualFormat: "image/webp",
+          fellBack: false,
+          webpFellBack: false,
+          usedWasmFallback: true,
+        };
+      }
+    }
     // Older Safari/WebKit silently downgrades unsupported WebP to PNG.
     const jpegEnc = await encodeJpegWithWhiteBg(c, q);
     return {

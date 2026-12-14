@@ -279,6 +279,16 @@ export function extensionForMime(type: string): string | null {
     case "image/x-icon":
     case "image/vnd.microsoft.icon": return "ico";
     case "application/pdf": return "pdf";
+    case "application/vnd.oasis.opendocument.text": return "odt";
+    case "application/vnd.oasis.opendocument.spreadsheet": return "ods";
+    case "application/vnd.oasis.opendocument.presentation": return "odp";
+    case "application/rtf":
+    case "text/rtf": return "rtf";
+    case "application/epub+zip": return "epub";
+    case "application/vnd.openxmlformats-officedocument.wordprocessingml.document": return "docx";
+    case "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": return "xlsx";
+    case "application/vnd.openxmlformats-officedocument.presentationml.presentation": return "pptx";
+    case "text/csv": return "csv";
     case "application/zip":
     case "application/x-zip-compressed": return "zip";
     case "text/plain": return "txt";

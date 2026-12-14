@@ -22,6 +22,11 @@
 import { decodeBmp, decodeQoiAsync, isBmpBytes, isQoiBytes } from "./codecs/bmpIcoQoi";
 import { decodeJxlWasm } from "./codecs/jxlCodec";
 import { decodeTiffBytes } from "./codecs/tiffApngCodec";
+import {
+  decodeGifRustWasm,
+  decodeJpegRustWasm,
+  decodeWebpRustWasm,
+} from "./wasm/codecsWasm";
 
 const HEIC_EXT_RE = /\.(heic|heif)$/i;
 const HEIC_MIME_RE = /^image\/hei[cf]/i;
@@ -29,6 +34,40 @@ const QOI_EXT_RE = /\.qoi$/i;
 const JXL_EXT_RE = /\.jxl$/i;
 const TIFF_EXT_RE = /\.tiff?$/i;
 const BMP_EXT_RE = /\.bmp$/i;
+
+function isBmpHeaderCheck(head: Uint8Array, file: File): boolean {
+  return isBmpBytes(head) || BMP_EXT_RE.test(file.name) || file.type === "image/bmp";
+}
+
+function isWebpHeader(head: Uint8Array): boolean {
+  return (
+    head.length >= 12 &&
+    head[0] === 0x52 &&
+    head[1] === 0x49 &&
+    head[2] === 0x46 &&
+    head[3] === 0x46 &&
+    head[8] === 0x57 &&
+    head[9] === 0x45 &&
+    head[10] === 0x42 &&
+    head[11] === 0x50
+  );
+}
+
+function isJpegHeader(head: Uint8Array): boolean {
+  return head.length >= 3 && head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff;
+}
+
+function isGifHeader(head: Uint8Array): boolean {
+  return (
+    head.length >= 6 &&
+    head[0] === 0x47 &&
+    head[1] === 0x49 &&
+    head[2] === 0x46 &&
+    head[3] === 0x38 &&
+    (head[4] === 0x37 || head[4] === 0x39) &&
+    head[5] === 0x61
+  );
+}
 
 function isTiffHeader(head: Uint8Array): boolean {
   if (head.length < 4) return false;
@@ -156,10 +195,27 @@ export async function decodeImageBitmap(file: File): Promise<ImageBitmap> {
         const dec = await decodeTiffBytes(bytes);
         return await rgbaToBitmap(dec.data, dec.width, dec.height);
       }
-      if (isBmpBytes(head) || BMP_EXT_RE.test(file.name) || file.type === "image/bmp") {
+      if (isBmpHeaderCheck(head, file)) {
         const bytes = new Uint8Array(await file.arrayBuffer());
         const dec = decodeBmp(bytes);
         return await rgbaToBitmap(dec.data, dec.width, dec.height);
+      }
+      if (isWebpHeader(head) || /\.webp$/i.test(file.name) || file.type === "image/webp") {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const dec = await decodeWebpRustWasm(bytes);
+        if (dec) return await rgbaToBitmap(dec.data, dec.width, dec.height);
+      }
+      if (isJpegHeader(head) || /\.jpe?g$/i.test(file.name) || file.type === "image/jpeg") {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const dec = await decodeJpegRustWasm(bytes);
+        if (dec) return await rgbaToBitmap(dec.data, dec.width, dec.height);
+      }
+      if (isGifHeader(head) || /\.gif$/i.test(file.name) || file.type === "image/gif") {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const dec = await decodeGifRustWasm(bytes);
+        if (dec && dec.frames.length > 0) {
+          return await rgbaToBitmap(dec.frames[0], dec.width, dec.height);
+        }
       }
     } catch {
       /* fall through to <img> tag fallback */
