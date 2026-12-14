@@ -66,34 +66,69 @@ function allocAndCopy(exp: CompresszCodecsExports, data: Uint8Array): number {
   return ptr;
 }
 
-export async function optimizePngRustWasm(
-  pngBytes: Uint8Array,
-  level = 3,
-): Promise<Uint8Array | null> {
+async function withWasmBytesInput<T>(
+  input: Uint8Array,
+  minOutLen: number,
+  invoke: (exp: CompresszCodecsExports, inPtr: number, lenPtr: number) => number,
+  parseOut: (exp: CompresszCodecsExports, outPtr: number, outLen: number) => T | null,
+): Promise<T | null> {
   const exp = await getCodecsWasm();
-  if (!exp || pngBytes.length === 0) return null;
+  if (!exp || input.length === 0) return null;
   let inPtr = 0;
   let lenPtr = 0;
   let outPtr = 0;
   let outLen = 0;
   try {
-    inPtr = allocAndCopy(exp, pngBytes);
+    inPtr = allocAndCopy(exp, input);
     lenPtr = exp.cz_alloc(4);
     if (!lenPtr) return null;
-    outPtr = exp.cz_optimize_png(inPtr, pngBytes.length, level, lenPtr);
+    outPtr = invoke(exp, inPtr, lenPtr);
     if (!outPtr) return null;
     outLen = new DataView(exp.memory.buffer, lenPtr, 4).getUint32(0, true);
-    if (outLen === 0) return null;
-    const out = new Uint8Array(outLen);
-    out.set(new Uint8Array(exp.memory.buffer, outPtr, outLen));
-    return out;
+    if (outLen < minOutLen) return null;
+    return parseOut(exp, outPtr, outLen);
   } catch {
     return null;
   } finally {
-    if (inPtr) exp.cz_free(inPtr, pngBytes.length);
+    if (inPtr) exp.cz_free(inPtr, input.length);
     if (lenPtr) exp.cz_free(lenPtr, 4);
     if (outPtr && outLen) exp.cz_free(outPtr, outLen);
   }
+}
+
+function runBytesTransform(
+  input: Uint8Array,
+  invoke: (exp: CompresszCodecsExports, inPtr: number, lenPtr: number) => number,
+): Promise<Uint8Array | null> {
+  return withWasmBytesInput(input, 1, invoke, (exp, outPtr, outLen) => {
+    const out = new Uint8Array(outLen);
+    out.set(new Uint8Array(exp.memory.buffer, outPtr, outLen));
+    return out;
+  });
+}
+
+function copyRgbaFrames(
+  memory: WebAssembly.Memory,
+  baseOffset: number,
+  count: number,
+  frameBytes: number,
+): Uint8ClampedArray[] {
+  const frames: Uint8ClampedArray[] = [];
+  for (let i = 0; i < count; i++) {
+    const f = new Uint8ClampedArray(frameBytes);
+    f.set(new Uint8Array(memory.buffer, baseOffset + i * frameBytes, frameBytes));
+    frames.push(f);
+  }
+  return frames;
+}
+
+export function optimizePngRustWasm(
+  pngBytes: Uint8Array,
+  level = 3,
+): Promise<Uint8Array | null> {
+  return runBytesTransform(pngBytes, (exp, inPtr, lenPtr) =>
+    exp.cz_optimize_png(inPtr, pngBytes.length, level, lenPtr),
+  );
 }
 
 export async function encodePngOrApngRustWasm(
@@ -155,42 +190,23 @@ export async function encodePngOrApngRustWasm(
   }
 }
 
-export async function splitApngFramesRustWasm(
+export function splitApngFramesRustWasm(
   bytes: Uint8Array,
 ): Promise<{ width: number; height: number; frames: Uint8ClampedArray[] } | null> {
-  const exp = await getCodecsWasm();
-  if (!exp || bytes.length === 0) return null;
-  let inPtr = 0;
-  let lenPtr = 0;
-  let outPtr = 0;
-  let outLen = 0;
-  try {
-    inPtr = allocAndCopy(exp, bytes);
-    lenPtr = exp.cz_alloc(4);
-    if (!lenPtr) return null;
-    outPtr = exp.cz_split_apng(inPtr, bytes.length, lenPtr);
-    if (!outPtr) return null;
-    outLen = new DataView(exp.memory.buffer, lenPtr, 4).getUint32(0, true);
-    if (outLen < 12) return null;
-    const dv = new DataView(exp.memory.buffer, outPtr, outLen);
-    const width = dv.getUint32(0, true);
-    const height = dv.getUint32(4, true);
-    const count = dv.getUint32(8, true);
-    const frameBytes = width * height * 4;
-    const frames: Uint8ClampedArray[] = [];
-    for (let i = 0; i < count; i++) {
-      const f = new Uint8ClampedArray(frameBytes);
-      f.set(new Uint8Array(exp.memory.buffer, outPtr + 12 + i * frameBytes, frameBytes));
-      frames.push(f);
-    }
-    return { width, height, frames };
-  } catch {
-    return null;
-  } finally {
-    if (inPtr) exp.cz_free(inPtr, bytes.length);
-    if (lenPtr) exp.cz_free(lenPtr, 4);
-    if (outPtr && outLen) exp.cz_free(outPtr, outLen);
-  }
+  return withWasmBytesInput(
+    bytes,
+    12,
+    (exp, inPtr, lenPtr) => exp.cz_split_apng(inPtr, bytes.length, lenPtr),
+    (exp, outPtr, outLen) => {
+      const dv = new DataView(exp.memory.buffer, outPtr, outLen);
+      const width = dv.getUint32(0, true);
+      const height = dv.getUint32(4, true);
+      const count = dv.getUint32(8, true);
+      const frameBytes = width * height * 4;
+      if (outLen < 12 + count * frameBytes) return null;
+      return { width, height, frames: copyRgbaFrames(exp.memory, outPtr + 12, count, frameBytes) };
+    },
+  );
 }
 
 export async function encodeTiffRustWasm(
@@ -198,103 +214,43 @@ export async function encodeTiffRustWasm(
   width: number,
   height: number,
 ): Promise<Uint8Array | null> {
-  const exp = await getCodecsWasm();
-  if (!exp || width <= 0 || height <= 0) return null;
+  if (width <= 0 || height <= 0) return null;
   const rgbaLen = width * height * 4;
   if (rgba.byteLength < rgbaLen) return null;
-  let inPtr = 0;
-  let lenPtr = 0;
-  let outPtr = 0;
-  let outLen = 0;
-  try {
-    inPtr = allocAndCopy(exp, new Uint8Array(rgba.buffer, rgba.byteOffset, rgbaLen));
-    lenPtr = exp.cz_alloc(4);
-    if (!lenPtr) return null;
-    outPtr = exp.cz_encode_tiff(inPtr, width, height, lenPtr);
-    if (!outPtr) return null;
-    outLen = new DataView(exp.memory.buffer, lenPtr, 4).getUint32(0, true);
-    if (outLen === 0) return null;
-    const out = new Uint8Array(outLen);
-    out.set(new Uint8Array(exp.memory.buffer, outPtr, outLen));
-    return out;
-  } catch {
-    return null;
-  } finally {
-    if (inPtr) exp.cz_free(inPtr, rgbaLen);
-    if (lenPtr) exp.cz_free(lenPtr, 4);
-    if (outPtr && outLen) exp.cz_free(outPtr, outLen);
-  }
+  return runBytesTransform(
+    new Uint8Array(rgba.buffer, rgba.byteOffset, rgbaLen),
+    (exp, inPtr, lenPtr) => exp.cz_encode_tiff(inPtr, width, height, lenPtr),
+  );
 }
 
-export async function decodeTiffRustWasm(
+export function decodeTiffRustWasm(
   bytes: Uint8Array,
 ): Promise<{ data: Uint8ClampedArray; width: number; height: number } | null> {
-  const exp = await getCodecsWasm();
-  if (!exp || bytes.length === 0) return null;
-  let inPtr = 0;
-  let lenPtr = 0;
-  let outPtr = 0;
-  let outLen = 0;
-  try {
-    inPtr = allocAndCopy(exp, bytes);
-    lenPtr = exp.cz_alloc(4);
-    if (!lenPtr) return null;
-    outPtr = exp.cz_decode_tiff(inPtr, bytes.length, lenPtr);
-    if (!outPtr) return null;
-    outLen = new DataView(exp.memory.buffer, lenPtr, 4).getUint32(0, true);
-    if (outLen < 8) return null;
-    const dv = new DataView(exp.memory.buffer, outPtr, outLen);
-    const width = dv.getUint32(0, true);
-    const height = dv.getUint32(4, true);
-    const rgbaLen = width * height * 4;
-    if (outLen < 8 + rgbaLen) return null;
-    const data = new Uint8ClampedArray(rgbaLen);
-    data.set(new Uint8Array(exp.memory.buffer, outPtr + 8, rgbaLen));
-    return { data, width, height };
-  } catch {
-    return null;
-  } finally {
-    if (inPtr) exp.cz_free(inPtr, bytes.length);
-    if (lenPtr) exp.cz_free(lenPtr, 4);
-    if (outPtr && outLen) exp.cz_free(outPtr, outLen);
-  }
+  return decodeImageHeaderedRustWasm(bytes, "cz_decode_tiff");
 }
 
-async function decodeImageHeaderedRustWasm(
+function decodeImageHeaderedRustWasm(
   bytes: Uint8Array,
   fnName: "cz_decode_tiff" | "cz_decode_webp" | "cz_decode_jpeg",
 ): Promise<{ data: Uint8ClampedArray; width: number; height: number } | null> {
-  const exp = await getCodecsWasm();
-  if (!exp || bytes.length === 0) return null;
-  const fn = exp[fnName];
-  if (typeof fn !== "function") return null;
-  let inPtr = 0;
-  let lenPtr = 0;
-  let outPtr = 0;
-  let outLen = 0;
-  try {
-    inPtr = allocAndCopy(exp, bytes);
-    lenPtr = exp.cz_alloc(4);
-    if (!lenPtr) return null;
-    outPtr = fn(inPtr, bytes.length, lenPtr);
-    if (!outPtr) return null;
-    outLen = new DataView(exp.memory.buffer, lenPtr, 4).getUint32(0, true);
-    if (outLen < 8) return null;
-    const dv = new DataView(exp.memory.buffer, outPtr, outLen);
-    const width = dv.getUint32(0, true);
-    const height = dv.getUint32(4, true);
-    const rgbaLen = width * height * 4;
-    if (outLen < 8 + rgbaLen) return null;
-    const data = new Uint8ClampedArray(rgbaLen);
-    data.set(new Uint8Array(exp.memory.buffer, outPtr + 8, rgbaLen));
-    return { data, width, height };
-  } catch {
-    return null;
-  } finally {
-    if (inPtr) exp.cz_free(inPtr, bytes.length);
-    if (lenPtr) exp.cz_free(lenPtr, 4);
-    if (outPtr && outLen) exp.cz_free(outPtr, outLen);
-  }
+  return withWasmBytesInput(
+    bytes,
+    8,
+    (exp, inPtr, lenPtr) => {
+      const fn = exp[fnName];
+      return typeof fn === "function" ? fn(inPtr, bytes.length, lenPtr) : 0;
+    },
+    (exp, outPtr, outLen) => {
+      const dv = new DataView(exp.memory.buffer, outPtr, outLen);
+      const width = dv.getUint32(0, true);
+      const height = dv.getUint32(4, true);
+      const rgbaLen = width * height * 4;
+      if (outLen < 8 + rgbaLen) return null;
+      const data = new Uint8ClampedArray(rgbaLen);
+      data.set(new Uint8Array(exp.memory.buffer, outPtr + 8, rgbaLen));
+      return { data, width, height };
+    },
+  );
 }
 
 /** Pure-Rust lossless WebP (VP8L) encoder via `image-webp` in `compressz_codecs.wasm`. */
@@ -303,34 +259,16 @@ export async function encodeWebpLosslessRustWasm(
   width: number,
   height: number,
 ): Promise<Uint8Array | null> {
-  const exp = await getCodecsWasm();
-  if (!exp || width <= 0 || height <= 0 || typeof exp.cz_encode_webp_lossless !== "function") {
-    return null;
-  }
+  if (width <= 0 || height <= 0) return null;
   const rgbaLen = width * height * 4;
   if (rgba.byteLength < rgbaLen) return null;
-  let inPtr = 0;
-  let lenPtr = 0;
-  let outPtr = 0;
-  let outLen = 0;
-  try {
-    inPtr = allocAndCopy(exp, new Uint8Array(rgba.buffer, rgba.byteOffset, rgbaLen));
-    lenPtr = exp.cz_alloc(4);
-    if (!lenPtr) return null;
-    outPtr = exp.cz_encode_webp_lossless(inPtr, width, height, lenPtr);
-    if (!outPtr) return null;
-    outLen = new DataView(exp.memory.buffer, lenPtr, 4).getUint32(0, true);
-    if (outLen === 0) return null;
-    const out = new Uint8Array(outLen);
-    out.set(new Uint8Array(exp.memory.buffer, outPtr, outLen));
-    return out;
-  } catch {
-    return null;
-  } finally {
-    if (inPtr) exp.cz_free(inPtr, rgbaLen);
-    if (lenPtr) exp.cz_free(lenPtr, 4);
-    if (outPtr && outLen) exp.cz_free(outPtr, outLen);
-  }
+  return runBytesTransform(
+    new Uint8Array(rgba.buffer, rgba.byteOffset, rgbaLen),
+    (exp, inPtr, lenPtr) =>
+      typeof exp.cz_encode_webp_lossless === "function"
+        ? exp.cz_encode_webp_lossless(inPtr, width, height, lenPtr)
+        : 0,
+  );
 }
 
 /** Pure-Rust WebP (VP8/VP8L/VP8X) decoder returning RGBA pixels. */
@@ -348,46 +286,32 @@ export function decodeJpegRustWasm(
 }
 
 /** Pure-Rust animated GIF decoder returning RGBA frames + delays in milliseconds. */
-export async function decodeGifRustWasm(
+export function decodeGifRustWasm(
   bytes: Uint8Array,
 ): Promise<{ width: number; height: number; delaysMs: number[]; frames: Uint8ClampedArray[] } | null> {
-  const exp = await getCodecsWasm();
-  if (!exp || bytes.length === 0 || typeof exp.cz_decode_gif !== "function") return null;
-  let inPtr = 0;
-  let lenPtr = 0;
-  let outPtr = 0;
-  let outLen = 0;
-  try {
-    inPtr = allocAndCopy(exp, bytes);
-    lenPtr = exp.cz_alloc(4);
-    if (!lenPtr) return null;
-    outPtr = exp.cz_decode_gif(inPtr, bytes.length, lenPtr);
-    if (!outPtr) return null;
-    outLen = new DataView(exp.memory.buffer, lenPtr, 4).getUint32(0, true);
-    if (outLen < 12) return null;
-    const dv = new DataView(exp.memory.buffer, outPtr, outLen);
-    const width = dv.getUint32(0, true);
-    const height = dv.getUint32(4, true);
-    const count = dv.getUint32(8, true);
-    const delaysEnd = 12 + count * 4;
-    const frameBytes = width * height * 4;
-    if (outLen < delaysEnd + count * frameBytes) return null;
-    const delaysMs: number[] = [];
-    for (let i = 0; i < count; i++) {
-      delaysMs.push(dv.getUint32(12 + i * 4, true));
-    }
-    const frames: Uint8ClampedArray[] = [];
-    for (let i = 0; i < count; i++) {
-      const f = new Uint8ClampedArray(frameBytes);
-      f.set(new Uint8Array(exp.memory.buffer, outPtr + delaysEnd + i * frameBytes, frameBytes));
-      frames.push(f);
-    }
-    return { width, height, delaysMs, frames };
-  } catch {
-    return null;
-  } finally {
-    if (inPtr) exp.cz_free(inPtr, bytes.length);
-    if (lenPtr) exp.cz_free(lenPtr, 4);
-    if (outPtr && outLen) exp.cz_free(outPtr, outLen);
-  }
+  return withWasmBytesInput(
+    bytes,
+    12,
+    (exp, inPtr, lenPtr) =>
+      typeof exp.cz_decode_gif === "function" ? exp.cz_decode_gif(inPtr, bytes.length, lenPtr) : 0,
+    (exp, outPtr, outLen) => {
+      const dv = new DataView(exp.memory.buffer, outPtr, outLen);
+      const width = dv.getUint32(0, true);
+      const height = dv.getUint32(4, true);
+      const count = dv.getUint32(8, true);
+      const delaysEnd = 12 + count * 4;
+      const frameBytes = width * height * 4;
+      if (outLen < delaysEnd + count * frameBytes) return null;
+      const delaysMs: number[] = [];
+      for (let i = 0; i < count; i++) {
+        delaysMs.push(dv.getUint32(12 + i * 4, true));
+      }
+      return {
+        width,
+        height,
+        delaysMs,
+        frames: copyRgbaFrames(exp.memory, outPtr + delaysEnd, count, frameBytes),
+      };
+    },
+  );
 }
