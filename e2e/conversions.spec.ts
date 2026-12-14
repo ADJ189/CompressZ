@@ -753,28 +753,38 @@ test.describe("conversion matrix", () => {
     await expect(page.locator(".cz-warn-banner")).toHaveCount(0);
   });
 
-  test("Convert: ODT, ODS, ODP, RTF & EPUB → PDF (Typst Office WASM) and cross-formats", async ({ page }) => {
+  test("Convert: ODT → PDF (Typst Office WASM)", async ({ page }) => {
     const odtPdf = await runConvertPipeline(page, "ODT", "PDF Document", fixtures.odt);
     expect(odtPdf.download.suggestedFilename()).toMatch(/\.pdf$/);
     expect(odtPdf.bytes.subarray(0, 5).toString("latin1")).toBe("%PDF-");
     await expect(page.locator("#file-list .cz-card-format-note")).toContainText("Typst WASM");
+  });
 
+  test("Convert: ODS → CSV", async ({ page }) => {
     const odsCsv = await runConvertPipeline(page, "ODS", "CSV (.csv)", fixtures.ods);
     expect(odsCsv.download.suggestedFilename()).toMatch(/\.csv$/);
     expect(odsCsv.bytes.toString("utf8")).toContain("'=SUM(A1:A2)");
+  });
 
+  test("Convert: ODS → PDF (Typst Office WASM)", async ({ page }) => {
     const odsPdf = await runConvertPipeline(page, "ODS", "PDF Document", fixtures.ods);
     expect(odsPdf.download.suggestedFilename()).toMatch(/\.pdf$/);
     expect(odsPdf.bytes.subarray(0, 5).toString("latin1")).toBe("%PDF-");
+  });
 
+  test("Convert: ODP → PDF (Typst Office WASM)", async ({ page }) => {
     const odpPdf = await runConvertPipeline(page, "ODP", "PDF Document", fixtures.odp);
     expect(odpPdf.download.suggestedFilename()).toMatch(/\.pdf$/);
     expect(odpPdf.bytes.subarray(0, 5).toString("latin1")).toBe("%PDF-");
+  });
 
+  test("Convert: RTF → PDF (Typst Office WASM)", async ({ page }) => {
     const rtfPdf = await runConvertPipeline(page, "RTF", "PDF Document", fixtures.rtf);
     expect(rtfPdf.download.suggestedFilename()).toMatch(/\.pdf$/);
     expect(rtfPdf.bytes.subarray(0, 5).toString("latin1")).toBe("%PDF-");
+  });
 
+  test("Convert: EPUB → Markdown", async ({ page }) => {
     const epubMd = await runConvertPipeline(page, "EPUB", "Markdown (.md)", fixtures.epub);
     expect(epubMd.download.suggestedFilename()).toMatch(/\.md$/);
     expect(epubMd.bytes.toString("utf8")).toContain("# Chapter 1");
