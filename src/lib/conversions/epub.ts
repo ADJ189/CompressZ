@@ -73,6 +73,102 @@ export interface ParsedEpubDocument {
   markdown: string;
 }
 
+function findTagEnd(markup: string, startAfterLt: number): number {
+  let quote: '"' | "'" | null = null;
+  for (let i = startAfterLt; i < markup.length; i++) {
+    const ch = markup[i];
+    if (quote) {
+      if (ch === quote) quote = null;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === ">") {
+      return i;
+    }
+  }
+  return -1;
+}
+
+function readTagName(rawTag: string): { isClosing: boolean; name: string; isSelfClosing: boolean } {
+  const trimmed = rawTag.trim();
+  const isClosing = trimmed.startsWith("/");
+  const body = isClosing ? trimmed.slice(1).trimStart() : trimmed;
+  let nameEnd = 0;
+  while (nameEnd < body.length) {
+    const code = body.charCodeAt(nameEnd);
+    const isAsciiLetter = (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+    const isDigitOrDash = (code >= 48 && code <= 57) || code === 45 || code === 58;
+    if (!isAsciiLetter && !(nameEnd > 0 && isDigitOrDash)) break;
+    nameEnd++;
+  }
+  return {
+    isClosing,
+    name: body.slice(0, nameEnd).toLowerCase(),
+    isSelfClosing: !isClosing && trimmed.endsWith("/"),
+  };
+}
+
+function findRawTextCloseEnd(markup: string, searchStart: number, targetTag: string): number {
+  const lower = markup.toLowerCase();
+  let pos = searchStart;
+  while (pos < lower.length) {
+    const closeIdx = lower.indexOf("</", pos);
+    if (closeIdx < 0) return markup.length;
+    let nameStart = closeIdx + 2;
+    while (nameStart < lower.length && /\s/.test(lower[nameStart])) nameStart++;
+    if (lower.startsWith(targetTag, nameStart)) {
+      const afterName = nameStart + targetTag.length;
+      const boundary = lower[afterName];
+      if (boundary === ">" || boundary === "/" || (boundary !== undefined && /\s/.test(boundary))) {
+        const gt = findTagEnd(markup, afterName);
+        return gt >= 0 ? gt + 1 : markup.length;
+      }
+    }
+    pos = closeIdx + 2;
+  }
+  return markup.length;
+}
+
+/**
+ * Quote-aware HTML/XHTML text extractor that drops `<script>` / `<style>`
+ * blocks (including whitespace/attribute variants such as `</script >`) and
+ * markup tags without using regex HTML filters.
+ */
+export function stripMarkupToText(markup: string): string {
+  const parts: string[] = [];
+  let i = 0;
+  while (i < markup.length) {
+    const lt = markup.indexOf("<", i);
+    if (lt < 0) {
+      parts.push(markup.slice(i));
+      break;
+    }
+    if (lt > i) parts.push(markup.slice(i, lt));
+
+    if (markup.startsWith("<!--", lt)) {
+      const commentEnd = markup.indexOf("-->", lt + 4);
+      parts.push(" ");
+      i = commentEnd >= 0 ? commentEnd + 3 : markup.length;
+      continue;
+    }
+
+    const gt = findTagEnd(markup, lt + 1);
+    if (gt < 0) {
+      parts.push(" ");
+      break;
+    }
+
+    const rawTag = markup.slice(lt + 1, gt);
+    const { isClosing, name, isSelfClosing } = readTagName(rawTag);
+    parts.push(" ");
+    if (!isClosing && !isSelfClosing && (name === "script" || name === "style")) {
+      i = findRawTextCloseEnd(markup, gt + 1, name);
+    } else {
+      i = gt + 1;
+    }
+  }
+  return parts.join("").replace(/\s+/g, " ").trim();
+}
+
 function parseXhtmlChapterBlocks(
   rawBytes: Uint8Array,
   chapterDir: string,
@@ -97,12 +193,7 @@ function parseXhtmlChapterBlocks(
   const doc = parseXmlDoc(textEncoder.encode(text));
   const body = firstElementByLocalName(doc, "body");
   if (!body) {
-    const fallback = text
-      .replace(/<style[\s\S]*?<\/style>/gi, " ")
-      .replace(/<script[\s\S]*?<\/script>/gi, " ")
-      .replace(/<[^>]+>/g, " ")
-      .replace(/\s+/g, " ")
-      .trim();
+    const fallback = stripMarkupToText(text);
     if (fallback) {
       allTexts.push(fallback);
       blocks.push({ kind: "paragraph", runs: [{ text: fallback, bold: false, italic: false }] });

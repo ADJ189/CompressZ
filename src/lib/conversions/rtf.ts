@@ -56,6 +56,17 @@ const SKIP_DESTINATIONS = new Set([
   "xmlnstbl",
 ]);
 
+const RTF_CHAR_CONTROLS: Record<string, string> = {
+  tab: "\t",
+  emdash: "—",
+  endash: "–",
+  bullet: "• ",
+  lquote: "‘",
+  rquote: "’",
+  ldblquote: "“",
+  rdblquote: "”",
+};
+
 interface RtfGroupState {
   bold: boolean;
   italic: boolean;
@@ -189,22 +200,8 @@ export function parseRtf(input: Uint8Array | string): ParsedRtfDocument {
         } else if (word === "page") {
           flushParagraph();
           blocks.push({ kind: "page-break" });
-        } else if (word === "tab") {
-          appendText("\t");
-        } else if (word === "emdash") {
-          appendText("—");
-        } else if (word === "endash") {
-          appendText("–");
-        } else if (word === "bullet") {
-          appendText("• ");
-        } else if (word === "lquote") {
-          appendText("‘");
-        } else if (word === "rquote") {
-          appendText("’");
-        } else if (word === "ldblquote") {
-          appendText("“");
-        } else if (word === "rdblquote") {
-          appendText("”");
+        } else if (Object.prototype.hasOwnProperty.call(RTF_CHAR_CONTROLS, word)) {
+          appendText(RTF_CHAR_CONTROLS[word]);
         } else if (word === "b") {
           current().bold = param !== 0;
         } else if (word === "i") {
@@ -306,41 +303,60 @@ async function readInputBytes(input: File | Uint8Array): Promise<Uint8Array> {
   return input instanceof Uint8Array ? input : new Uint8Array(await input.arrayBuffer());
 }
 
+async function parseRtfInput(
+  input: File | Uint8Array,
+  onProgress?: (pct: number) => void,
+  startPct = 25,
+): Promise<ParsedRtfDocument> {
+  onProgress?.(startPct);
+  return parseRtf(await readInputBytes(input));
+}
+
+async function convertParsedRtf(
+  input: File | Uint8Array,
+  mime: string,
+  onProgress: ((pct: number) => void) | undefined,
+  render: (parsed: ParsedRtfDocument) => Promise<BlobPart> | BlobPart,
+): Promise<Blob> {
+  const parsed = await parseRtfInput(input, onProgress);
+  const payload = await render(parsed);
+  onProgress?.(100);
+  return new Blob([payload], { type: mime });
+}
+
+function encodeRtfBlob(pages: DocBlockInput[][], onProgress?: (pct: number) => void): Blob {
+  const rtfBytes = encodeRtfFromPages(pages);
+  onProgress?.(100);
+  return new Blob([new Uint8Array(rtfBytes)], { type: MIME_RTF });
+}
+
 export async function rtfToPdf(input: File | Uint8Array, options: VectorPdfOptions = {}): Promise<Blob> {
-  options.onProgress?.(15);
-  const bytes = await readInputBytes(input);
-  const parsed = parseRtf(bytes);
+  const parsed = await parseRtfInput(input, options.onProgress, 15);
   options.onProgress?.(45);
   return renderFlowDocumentToVectorPdf(parsed.parsed, new Map(), new Map(), options);
 }
 
-export async function rtfToText(input: File | Uint8Array, onProgress?: (pct: number) => void): Promise<Blob> {
-  onProgress?.(25);
-  const parsed = parseRtf(await readInputBytes(input));
-  onProgress?.(100);
-  return new Blob([parsed.plainText], { type: "text/plain;charset=utf-8" });
+export function rtfToText(input: File | Uint8Array, onProgress?: (pct: number) => void): Promise<Blob> {
+  return convertParsedRtf(input, "text/plain;charset=utf-8", onProgress, (p) => p.plainText);
 }
 
-export async function rtfToHtml(input: File | Uint8Array, onProgress?: (pct: number) => void): Promise<Blob> {
-  onProgress?.(25);
-  const parsed = parseRtf(await readInputBytes(input));
-  const htmlBody = docBlocksToHtmlBody(parsed.blocks);
-  onProgress?.(100);
-  return new Blob(
-    [`<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>RTF Document</title></head><body>${htmlBody}</body></html>`],
-    { type: "text/html;charset=utf-8" },
-  );
-}
-
-export async function rtfToDocx(input: File | Uint8Array, onProgress?: (pct: number) => void): Promise<Blob> {
-  onProgress?.(25);
-  const parsed = parseRtf(await readInputBytes(input));
-  onProgress?.(65);
-  const docxBytes = await packageDocx([parsed.blocks]);
-  onProgress?.(100);
-  return new Blob([new Uint8Array(docxBytes)], {
-    type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+export function rtfToHtml(input: File | Uint8Array, onProgress?: (pct: number) => void): Promise<Blob> {
+  return convertParsedRtf(input, "text/html;charset=utf-8", onProgress, (p) => {
+    const htmlBody = docBlocksToHtmlBody(p.blocks);
+    return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>RTF Document</title></head><body>${htmlBody}</body></html>`;
   });
+}
+
+export function rtfToDocx(input: File | Uint8Array, onProgress?: (pct: number) => void): Promise<Blob> {
+  return convertParsedRtf(
+    input,
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    onProgress,
+    async (p) => {
+      onProgress?.(65);
+      return new Uint8Array(await packageDocx([p.blocks]));
+    },
+  );
 }
 
 export async function docxToRtf(input: File | Uint8Array, onProgress?: (pct: number) => void): Promise<Blob> {
@@ -348,32 +364,24 @@ export async function docxToRtf(input: File | Uint8Array, onProgress?: (pct: num
   const entries = await readOfficeZip(input, "docx");
   const parsed = parseDocxToBlocks(entries);
   onProgress?.(70);
-  const bytes = encodeRtfFromPages(vectorFlowBlocksToExtracted(parsed.blocks));
-  onProgress?.(100);
-  return new Blob([new Uint8Array(bytes)], { type: MIME_RTF });
+  return encodeRtfBlob(vectorFlowBlocksToExtracted(parsed.blocks), onProgress);
 }
 
-export async function rtfToOdt(input: File | Uint8Array, onProgress?: (pct: number) => void): Promise<Blob> {
-  onProgress?.(25);
-  const parsed = parseRtf(await readInputBytes(input));
-  onProgress?.(70);
-  const odtBytes = await encodeOdtFromBlocks([parsed.blocks]);
-  onProgress?.(100);
-  return new Blob([new Uint8Array(odtBytes)], { type: MIME_ODT });
+export function rtfToOdt(input: File | Uint8Array, onProgress?: (pct: number) => void): Promise<Blob> {
+  return convertParsedRtf(input, MIME_ODT, onProgress, async (p) => {
+    onProgress?.(70);
+    return new Uint8Array(await encodeOdtFromBlocks([p.blocks]));
+  });
 }
 
 export async function odtToRtf(input: File | Uint8Array, onProgress?: (pct: number) => void): Promise<Blob> {
   onProgress?.(25);
   const parsed = await parseOdt(input);
   onProgress?.(70);
-  const rtfBytes = encodeRtfFromPages([parsed.blocks]);
-  onProgress?.(100);
-  return new Blob([new Uint8Array(rtfBytes)], { type: MIME_RTF });
+  return encodeRtfBlob([parsed.blocks], onProgress);
 }
 
 export async function pdfToRtf(pdfInput: File | Uint8Array, onProgress?: (pct: number) => void): Promise<Blob> {
   const pages = await extractPdfPageBlocks(pdfInput, onProgress);
-  const rtfBytes = encodeRtfFromPages(pages);
-  onProgress?.(100);
-  return new Blob([new Uint8Array(rtfBytes)], { type: MIME_RTF });
+  return encodeRtfBlob(pages, onProgress);
 }
