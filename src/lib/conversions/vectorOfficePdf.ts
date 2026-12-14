@@ -553,7 +553,7 @@ function skipDoctype(xml: string, start: number): number {
   return xml.length;
 }
 
-function parseXmlDoc(bytes: Uint8Array): XmlDocumentNode {
+export function parseXmlDoc(bytes: Uint8Array): XmlDocumentNode {
   let xml = new TextDecoder("utf-8").decode(bytes);
   if (xml.charCodeAt(0) === 0xfeff) xml = xml.slice(1);
 
@@ -697,11 +697,11 @@ function parseRelationships(bytes: Uint8Array | undefined, baseDir: string): Map
   return map;
 }
 
-function localName(el: XmlElementNode): string {
+export function localName(el: XmlElementNode): string {
   return el.localName || el.tagName.split(":").pop() || el.tagName;
 }
 
-function childElements(parent: XmlElementNode, name?: string): XmlElementNode[] {
+export function childElements(parent: XmlElementNode, name?: string): XmlElementNode[] {
   if (!name) return parent.children;
   const out: XmlElementNode[] = [];
   for (let i = 0; i < parent.children.length; i++) {
@@ -711,7 +711,7 @@ function childElements(parent: XmlElementNode, name?: string): XmlElementNode[] 
   return out;
 }
 
-function firstChild(parent: XmlElementNode, name: string): XmlElementNode | null {
+export function firstChild(parent: XmlElementNode, name: string): XmlElementNode | null {
   for (let i = 0; i < parent.children.length; i++) {
     const c = parent.children[i];
     if (localName(c) === name) return c;
@@ -729,14 +729,14 @@ function attrAny(el: XmlElementNode, name: string): string | null {
   );
 }
 
-function elementsByLocalName(
+export function elementsByLocalName(
   root: XmlElementNode | XmlDocumentNode,
   name: string,
 ): XmlElementNode[] {
   return root.getElementsByTagName("*").filter((e) => localName(e) === name);
 }
 
-function firstElementByLocalName(
+export function firstElementByLocalName(
   root: XmlElementNode | XmlDocumentNode,
   name: string,
 ): XmlElementNode | null {
@@ -756,7 +756,7 @@ function normalizeVectorOptions(
   return progressOrOpts ?? {};
 }
 
-async function readOfficeZip(
+export async function readOfficeZip(
   fileOrBytes: File | Uint8Array,
   ext: string,
   onProgress?: (pct: number) => void,
@@ -996,7 +996,7 @@ function drawPaginatedTableRow(opts: {
 // 1. DOCX → Vector PDF
 // ═══════════════════════════════════════════════════════════════════════════════
 
-interface DocxRun {
+export interface VectorRun {
   text: string;
   bold: boolean;
   italic: boolean;
@@ -1005,14 +1005,28 @@ interface DocxRun {
   imageRelId?: string;
 }
 
-interface DocxBlock {
+export interface VectorFlowBlock {
   kind: "paragraph" | "table" | "page-break";
-  runs?: DocxRun[];
+  runs?: VectorRun[];
   headingLevel?: number;
   isBullet?: boolean;
   align?: "left" | "center" | "right";
   rows?: string[][];
 }
+
+export interface ParsedVectorFlowDocument {
+  pageWidthPt: number;
+  pageHeightPt: number;
+  marginTopPt: number;
+  marginRightPt: number;
+  marginBottomPt: number;
+  marginLeftPt: number;
+  blocks: VectorFlowBlock[];
+  allTexts: string[];
+}
+
+type DocxRun = VectorRun;
+type DocxBlock = VectorFlowBlock;
 
 function collectParagraphRuns(parent: XmlElementNode): XmlElementNode[] {
   const runs: XmlElementNode[] = [];
@@ -1224,16 +1238,13 @@ export function parseDocxToBlocks(entries: Map<string, Uint8Array>): {
   };
 }
 
-export async function convertDocxToVectorPdf(
-  fileOrBytes: File | Uint8Array,
+export async function renderFlowDocumentToVectorPdf(
+  parsed: ParsedVectorFlowDocument,
+  entries: Map<string, Uint8Array>,
+  rels: Map<string, string>,
   progressOrOpts?: ((pct: number) => void) | VectorPdfOptions,
 ): Promise<Blob> {
   const opts = normalizeVectorOptions(progressOrOpts);
-  const entries = await readOfficeZip(fileOrBytes, ".docx", opts.onProgress);
-  opts.onProgress?.(25);
-
-  const parsed = parseDocxToBlocks(entries);
-  const rels = parseRelationships(entries.get("word/_rels/document.xml.rels"), "word");
   const { PDFDocument, rgb } = await getPdfLib();
   const pdfDoc = await PDFDocument.create();
   const fonts = await createFontSet(pdfDoc, parsed.allTexts, opts.onWarning);
@@ -1393,11 +1404,23 @@ export async function convertDocxToVectorPdf(
   return savePdfBlob(pdfDoc, opts.onProgress);
 }
 
+export async function convertDocxToVectorPdf(
+  fileOrBytes: File | Uint8Array,
+  progressOrOpts?: ((pct: number) => void) | VectorPdfOptions,
+): Promise<Blob> {
+  const opts = normalizeVectorOptions(progressOrOpts);
+  const entries = await readOfficeZip(fileOrBytes, ".docx", opts.onProgress);
+  opts.onProgress?.(25);
+  const parsed = parseDocxToBlocks(entries);
+  const rels = parseRelationships(entries.get("word/_rels/document.xml.rels"), "word");
+  return renderFlowDocumentToVectorPdf(parsed, entries, rels, opts);
+}
+
 // ═══════════════════════════════════════════════════════════════════════════════
 // 2. PPTX → Vector PDF
 // ═══════════════════════════════════════════════════════════════════════════════
 
-interface PptxShape {
+export interface VectorSlideShape {
   xPt: number;
   yPt: number;
   wPt: number;
@@ -1416,11 +1439,14 @@ interface PptxShape {
   tableRows?: string[][];
 }
 
-interface PptxSlide {
+export interface VectorSlide {
   bg?: { r: number; g: number; b: number } | null;
-  shapes: PptxShape[];
+  shapes: VectorSlideShape[];
   rels: Map<string, string>;
 }
+
+type PptxShape = VectorSlideShape;
+type PptxSlide = VectorSlide;
 
 interface GroupTransform {
   offsetX: number;
@@ -1697,15 +1723,12 @@ export function parsePptxSlides(entries: Map<string, Uint8Array>): {
   return { slideWidthPt, slideHeightPt, slides, allTexts };
 }
 
-export async function convertPptxToVectorPdf(
-  fileOrBytes: File | Uint8Array,
+export async function renderSlidesToVectorPdf(
+  parsed: { slideWidthPt: number; slideHeightPt: number; slides: VectorSlide[]; allTexts: string[] },
+  entries: Map<string, Uint8Array>,
   progressOrOpts?: ((pct: number) => void) | VectorPdfOptions,
 ): Promise<Blob> {
   const opts = normalizeVectorOptions(progressOrOpts);
-  const entries = await readOfficeZip(fileOrBytes, ".pptx", opts.onProgress);
-  opts.onProgress?.(25);
-
-  const parsed = parsePptxSlides(entries);
   const { PDFDocument, rgb } = await getPdfLib();
   const pdfDoc = await PDFDocument.create();
   const fonts = await createFontSet(pdfDoc, parsed.allTexts, opts.onWarning);
@@ -1835,57 +1858,27 @@ export async function convertPptxToVectorPdf(
   return savePdfBlob(pdfDoc, opts.onProgress);
 }
 
+export async function convertPptxToVectorPdf(
+  fileOrBytes: File | Uint8Array,
+  progressOrOpts?: ((pct: number) => void) | VectorPdfOptions,
+): Promise<Blob> {
+  const opts = normalizeVectorOptions(progressOrOpts);
+  const entries = await readOfficeZip(fileOrBytes, ".pptx", opts.onProgress);
+  opts.onProgress?.(25);
+  const parsed = parsePptxSlides(entries);
+  return renderSlidesToVectorPdf(parsed, entries, opts);
+}
+
 // ═══════════════════════════════════════════════════════════════════════════════
 // 3. XLSX → Vector PDF
 // ═══════════════════════════════════════════════════════════════════════════════
 
-export async function convertXlsxToVectorPdf(
-  fileOrBytes: File | Uint8Array,
+export async function renderSheetsToVectorPdf(
+  sheets: { name: string; grid: string[][] }[],
   options: VectorPdfOptions = {},
 ): Promise<Blob> {
-  const entries = await readOfficeZip(fileOrBytes, ".xlsx", options.onProgress);
-  options.onProgress?.(20);
-
-  const sstBytes = entries.get("xl/sharedStrings.xml");
-  const sharedStrings = sstBytes
-    ? parseSharedStringsXml(new TextDecoder().decode(sstBytes))
-    : [];
-
-  const rels = parseRelationships(entries.get("xl/_rels/workbook.xml.rels"), "xl");
-  const sheets: { name: string; grid: string[][] }[] = [];
-
-  const wbBytes = entries.get("xl/workbook.xml");
-  if (wbBytes) {
-    const wbDoc = parseXmlDoc(wbBytes);
-    for (const sEl of elementsByLocalName(wbDoc, "sheet")) {
-      const state = (sEl.getAttribute("state") || "visible").toLowerCase();
-      if (state === "hidden" || state === "veryhidden") continue;
-      const rId = sEl.getAttribute("r:id") ?? attrAny(sEl, "id");
-      const target = rId ? rels.get(rId) : undefined;
-      if (target && entries.has(target)) {
-        const sheetDoc = parseXmlDoc(entries.get(target)!);
-        sheets.push({
-          name: sEl.getAttribute("name") || `Sheet ${sheets.length + 1}`,
-          grid: extractGridFromSheetDoc(sheetDoc, sharedStrings),
-        });
-      }
-    }
-  }
-
   if (sheets.length === 0) {
-    const keys = [...entries.keys()]
-      .filter((k) => /^xl\/worksheets\/sheet\d+\.xml$/i.test(k))
-      .sort((a, b) => a.localeCompare(b));
-    for (let i = 0; i < keys.length; i++) {
-      const sheetDoc = parseXmlDoc(entries.get(keys[i])!);
-      sheets.push({
-        name: `Sheet ${i + 1}`,
-        grid: extractGridFromSheetDoc(sheetDoc, sharedStrings),
-      });
-    }
-  }
-  if (sheets.length === 0) {
-    throw new Error("No worksheet found in Excel file.");
+    throw new Error("No worksheet found in spreadsheet.");
   }
 
   const allTexts = sheets.flatMap((s) => [s.name, ...s.grid.flat()]);
@@ -1988,6 +1981,58 @@ export async function convertXlsxToVectorPdf(
   }
 
   return savePdfBlob(pdfDoc, options.onProgress);
+}
+
+export async function convertXlsxToVectorPdf(
+  fileOrBytes: File | Uint8Array,
+  options: VectorPdfOptions = {},
+): Promise<Blob> {
+  const entries = await readOfficeZip(fileOrBytes, ".xlsx", options.onProgress);
+  options.onProgress?.(20);
+
+  const sstBytes = entries.get("xl/sharedStrings.xml");
+  const sharedStrings = sstBytes
+    ? parseSharedStringsXml(new TextDecoder().decode(sstBytes))
+    : [];
+
+  const rels = parseRelationships(entries.get("xl/_rels/workbook.xml.rels"), "xl");
+  const sheets: { name: string; grid: string[][] }[] = [];
+
+  const wbBytes = entries.get("xl/workbook.xml");
+  if (wbBytes) {
+    const wbDoc = parseXmlDoc(wbBytes);
+    for (const sEl of elementsByLocalName(wbDoc, "sheet")) {
+      const state = (sEl.getAttribute("state") || "visible").toLowerCase();
+      if (state === "hidden" || state === "veryhidden") continue;
+      const rId = sEl.getAttribute("r:id") ?? attrAny(sEl, "id");
+      const target = rId ? rels.get(rId) : undefined;
+      if (target && entries.has(target)) {
+        const sheetDoc = parseXmlDoc(entries.get(target)!);
+        sheets.push({
+          name: sEl.getAttribute("name") || `Sheet ${sheets.length + 1}`,
+          grid: extractGridFromSheetDoc(sheetDoc, sharedStrings),
+        });
+      }
+    }
+  }
+
+  if (sheets.length === 0) {
+    const keys = [...entries.keys()]
+      .filter((k) => /^xl\/worksheets\/sheet\d+\.xml$/i.test(k))
+      .sort((a, b) => a.localeCompare(b));
+    for (let i = 0; i < keys.length; i++) {
+      const sheetDoc = parseXmlDoc(entries.get(keys[i])!);
+      sheets.push({
+        name: `Sheet ${i + 1}`,
+        grid: extractGridFromSheetDoc(sheetDoc, sharedStrings),
+      });
+    }
+  }
+  if (sheets.length === 0) {
+    throw new Error("No worksheet found in Excel file.");
+  }
+
+  return renderSheetsToVectorPdf(sheets, options);
 }
 
 function extractGridFromSheetDoc(doc: XmlDocumentNode, sharedStrings: string[]): string[][] {

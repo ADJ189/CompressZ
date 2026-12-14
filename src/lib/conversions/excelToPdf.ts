@@ -224,13 +224,13 @@ export function gridToHtmlTable(grid: string[][], title?: string): string {
  * Convert Excel workbook (.xlsx) to PDF.
  * Parses all worksheets in the workbook with decompression bounds.
  */
-interface ParsedWorksheet {
+export interface ParsedWorksheet {
   key: string;
   name?: string;
   grid: string[][];
 }
 
-async function extractWorksheetGrids(
+export async function extractWorksheetGrids(
   file: File,
   onProgress?: (pct: number) => void,
 ): Promise<ParsedWorksheet[]> {

@@ -79,6 +79,11 @@ function resolveOfficeFormatCode(
   if (cleanIn === "docx") return 1;
   if (cleanIn === "xlsx") return 2;
   if (cleanIn === "pptx") return 3;
+  if (cleanIn === "odt") return 4;
+  if (cleanIn === "ods") return 5;
+  if (cleanIn === "odp") return 6;
+  if (cleanIn === "rtf") return 7;
+  if (cleanIn === "epub") return 8;
   throw new Error(`Unsupported Office WASM input format: .${cleanIn}`);
 }
 
