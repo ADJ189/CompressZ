@@ -91,6 +91,11 @@
     ".yaml": "text/yaml",
     ".yml": "text/yaml",
     ".txt": "text/plain",
+    ".odt": "application/vnd.oasis.opendocument.text",
+    ".ods": "application/vnd.oasis.opendocument.spreadsheet",
+    ".odp": "application/vnd.oasis.opendocument.presentation",
+    ".rtf": "application/rtf",
+    ".epub": "application/epub+zip",
   };
 
   function isMimeCompatibleWithAccept(mime: string, acceptStr: string): boolean {
