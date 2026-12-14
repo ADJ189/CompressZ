@@ -302,6 +302,11 @@ export type ConvertCategory =
   | "docx"
   | "xlsx"
   | "pptx"
+  | "odt"
+  | "ods"
+  | "odp"
+  | "rtf"
+  | "epub"
   | "html";
 
 export interface ConvertState {
@@ -333,6 +338,11 @@ function loadInitialConvertProfile(): ConvertState {
       "docx",
       "xlsx",
       "pptx",
+      "odt",
+      "ods",
+      "odp",
+      "rtf",
+      "epub",
       "html",
     ]);
     const activeCat = validCats.has(p.activeCat)
