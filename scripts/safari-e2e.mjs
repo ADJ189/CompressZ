@@ -666,22 +666,59 @@ export class WebDriverClient {
     }
   }
 
-  async createSession({ udid, deviceName, platformVersion, initialUrl, prebuiltWdaPath = "", headless = false } = {}) {
+  async createSession({
+    udid,
+    deviceName,
+    platformVersion,
+    initialUrl,
+    prebuiltWdaPath = "",
+    headless = false,
+    desktopRetries = 3,
+    retryDelayMs = 2_000,
+  } = {}) {
     let val = null;
     if (this.target === "desktop") {
-      val = await this.req(
-        "POST",
-        "/session",
-        {
-          capabilities: {
-            alwaysMatch: {
-              browserName: "safari",
-              "safari:automaticInspection": false,
+      const attempts = Math.max(1, Number(desktopRetries) || 1);
+      let lastErr = null;
+      for (let i = 0; i < attempts; i++) {
+        await this.cleanupOrphanedSessions();
+        const attemptStart = Date.now();
+        console.log(
+          `[safari:desktop] Starting Safari session attempt ${i + 1}/${attempts} (timeout 90s)...`,
+        );
+        try {
+          val = await this.req(
+            "POST",
+            "/session",
+            {
+              capabilities: {
+                alwaysMatch: {
+                  browserName: "safari",
+                  "safari:automaticInspection": false,
+                },
+              },
             },
-          },
-        },
-        60_000,
-      );
+            90_000,
+          );
+          console.log(
+            `[safari:desktop] Session attempt ${i + 1} ready in ${((Date.now() - attemptStart) / 1000).toFixed(1)}s`,
+          );
+          lastErr = null;
+          break;
+        } catch (err) {
+          lastErr = err;
+          const msg = err instanceof Error ? err.message : String(err);
+          console.warn(`[safari:desktop] Session attempt ${i + 1} failed: ${msg}`);
+          const retryable = /session not created|RWIApplication|timed out|ECONNREFUSED|ECONNRESET/i.test(msg);
+          if (!retryable || i + 1 >= attempts) {
+            throw err;
+          }
+          if (retryDelayMs > 0) {
+            await new Promise((r) => setTimeout(r, retryDelayMs));
+          }
+        }
+      }
+      if (lastErr) throw lastErr;
     } else {
       const derivedDataPath =
         process.env.WDA_DERIVED_DATA_PATH || join(homedir(), ".cache", "compressz-wda-derived-data");
