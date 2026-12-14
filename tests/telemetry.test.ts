@@ -5,6 +5,8 @@ import {
   scrubDiagnosticText,
   sanitizeSentryEvent,
   clearStoragePreservingTelemetry,
+  isLocalPreviewOrigin,
+  initTelemetry,
   TELEMETRY_STORAGE_KEY,
 } from "../src/lib/telemetry.ts";
 
@@ -204,4 +206,24 @@ Deno.test("telemetry: clearStoragePreservingTelemetry preserves opt-out across c
     assertEquals(store[TELEMETRY_STORAGE_KEY], undefined);
     assertEquals(isTelemetryOptedOut(), false);
   });
+});
+
+Deno.test("telemetry: isLocalPreviewOrigin detects loopback hosts and initTelemetry skips default DSN on localhost", () => {
+  assertEquals(isLocalPreviewOrigin("127.0.0.1"), true);
+  assertEquals(isLocalPreviewOrigin("localhost"), true);
+  assertEquals(isLocalPreviewOrigin("::1"), true);
+  assertEquals(isLocalPreviewOrigin("[::1]"), true);
+  assertEquals(isLocalPreviewOrigin("preview.localhost"), true);
+  assertEquals(isLocalPreviewOrigin("compressz.pages.dev"), false);
+
+  const origWindow = (globalThis as Record<string, unknown>).window;
+  try {
+    (globalThis as Record<string, unknown>).window = {
+      location: { hostname: "127.0.0.1" },
+    };
+    assertEquals(initTelemetry(), false);
+  } finally {
+    if (origWindow === undefined) delete (globalThis as Record<string, unknown>).window;
+    else (globalThis as Record<string, unknown>).window = origWindow;
+  }
 });
