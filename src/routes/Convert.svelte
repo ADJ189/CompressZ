@@ -786,6 +786,19 @@
     saveConvertProfile();
   }
 
+  function selectCategoryAndScroll(cat: Category) {
+    handleCatChange(cat);
+    if (typeof document !== "undefined") {
+      const el = document.getElementById("convert-workspace-target");
+      if (el) {
+        const reduceMotion =
+          typeof window !== "undefined" &&
+          Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+        el.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "nearest" });
+      }
+    }
+  }
+
   function handleFilesAdded(files: File[]) {
     const validFiles: File[] = [];
     for (const file of files) {
@@ -1299,13 +1312,7 @@
               aria-selected={activeCat === catKey}
               tabindex={activeCat === catKey ? 0 : -1}
               disabled={isConverting}
-              onclick={() => {
-                handleCatChange(catKey as Category);
-                if (typeof document !== "undefined") {
-                  const el = document.getElementById("convert-workspace-target");
-                  if (el) el.scrollIntoView({ behavior: "smooth", block: "nearest" });
-                }
-              }}
+              onclick={() => selectCategoryAndScroll(catKey as Category)}
             >
               <MacIcon name={meta.icon} size={15} />
               <span>{meta.label}</span>
@@ -1325,9 +1332,7 @@
               if (tool.route) {
                 navigate(tool.route);
               } else {
-                handleCatChange(id as Category);
-                const el = document.getElementById("convert-workspace-target");
-                if (el) el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+                selectCategoryAndScroll(id as Category);
               }
             }}
           />
@@ -1343,9 +1348,7 @@
               if (tool.route) {
                 navigate(tool.route);
               } else {
-                handleCatChange(id as Category);
-                const el = document.getElementById("convert-workspace-target");
-                if (el) el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+                selectCategoryAndScroll(id as Category);
               }
             }}
           />
@@ -1361,9 +1364,7 @@
               if (tool.route) {
                 navigate(tool.route);
               } else {
-                handleCatChange(id as Category);
-                const el = document.getElementById("convert-workspace-target");
-                if (el) el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+                selectCategoryAndScroll(id as Category);
               }
             }}
           />
@@ -1502,13 +1503,7 @@
               aria-selected={activeCat === catKey}
               tabindex={activeCat === catKey ? 0 : -1}
               disabled={isConverting}
-              onclick={() => {
-                handleCatChange(catKey as Category);
-                if (typeof document !== "undefined") {
-                  const el = document.getElementById("convert-workspace-target");
-                  if (el) el.scrollIntoView({ behavior: "smooth", block: "nearest" });
-                }
-              }}
+              onclick={() => selectCategoryAndScroll(catKey as Category)}
             >
               <MacIcon name={meta.icon} size={15} />
               <span>{meta.label}</span>
