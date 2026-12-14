@@ -5,12 +5,17 @@ use std::io::Cursor;
 use exoquant::ditherer;
 use exoquant::optimizer::{self, Optimizer};
 use exoquant::{Color, Quantizer, Remapper, SimpleColorSpace};
+use image_webp::{ColorType as WebpColorType, WebPDecoder, WebPEncoder};
 use png::{BitDepth, ColorType, Compression, Decoder, Encoder, Filter, Transformations};
 use tiff::decoder::{Decoder as TiffDecoder, DecodingSampleBuffer};
 use tiff::encoder::colortype as tiff_ct;
 use tiff::encoder::TiffEncoder;
+use zune_jpeg::zune_core::colorspace::ColorSpace as JpegColorSpace;
+use zune_jpeg::zune_core::options::DecoderOptions as JpegDecoderOptions;
+use zune_jpeg::JpegDecoder;
 
 type PaletteCandidate = (Vec<u8>, Option<Vec<u8>>, Vec<u8>);
+type DecodedGifFrames = (u32, u32, Vec<u32>, Vec<Vec<u8>>);
 
 compressz_ffi::export_cz_allocator!();
 
@@ -399,6 +404,121 @@ pub fn decode_tiff_bytes_rust(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), Strin
     Ok((w, h, rgba))
 }
 
+pub fn encode_webp_lossless_bytes(rgba: &[u8], w: u32, h: u32) -> Result<Vec<u8>, String> {
+    let needed = (w as usize).saturating_mul(h as usize).saturating_mul(4);
+    if needed == 0 || rgba.len() < needed {
+        return Err("Invalid WebP dimensions or RGBA buffer".to_string());
+    }
+    let mut out = Vec::new();
+    let enc = WebPEncoder::new(&mut out);
+    enc.encode(&rgba[..needed], w, h, WebpColorType::Rgba8)
+        .map_err(|e| format!("{e}"))?;
+    Ok(out)
+}
+
+pub fn decode_webp_bytes(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
+    let mut dec = WebPDecoder::new(Cursor::new(bytes)).map_err(|e| format!("{e}"))?;
+    let (w, h) = dec.dimensions();
+    let out_size = dec
+        .output_buffer_size()
+        .ok_or_else(|| "WebP output buffer overflow".to_string())?;
+    let mut raw = vec![0_u8; out_size];
+    dec.read_image(&mut raw).map_err(|e| format!("{e}"))?;
+    let rgba = if dec.has_alpha() {
+        raw
+    } else {
+        let mut out = Vec::with_capacity((w as usize) * (h as usize) * 4);
+        for px in raw.as_chunks::<3>().0 {
+            out.extend_from_slice(&[px[0], px[1], px[2], 255]);
+        }
+        out
+    };
+    Ok((w, h, rgba))
+}
+
+pub fn decode_jpeg_bytes(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
+    let opts = JpegDecoderOptions::default().jpeg_set_out_colorspace(JpegColorSpace::RGBA);
+    let mut dec = JpegDecoder::new_with_options(Cursor::new(bytes), opts);
+    let rgba = dec.decode().map_err(|e| format!("{e}"))?;
+    let info = dec.info().ok_or_else(|| "Missing JPEG header".to_string())?;
+    Ok((u32::from(info.width), u32::from(info.height), rgba))
+}
+
+pub fn decode_gif_frames_bytes(bytes: &[u8]) -> Result<DecodedGifFrames, String> {
+    let mut opts = gif::DecodeOptions::new();
+    opts.set_color_output(gif::ColorOutput::RGBA);
+    let mut dec = opts.read_info(Cursor::new(bytes)).map_err(|e| format!("{e}"))?;
+    let w = u32::from(dec.width());
+    let h = u32::from(dec.height());
+    let frame_len = (w as usize).saturating_mul(h as usize).saturating_mul(4);
+    if frame_len == 0 {
+        return Err("Empty GIF dimensions".to_string());
+    }
+    let mut canvas = vec![0_u8; frame_len];
+    let mut prev_canvas = canvas.clone();
+    let mut delays_ms = Vec::new();
+    let mut frames = Vec::new();
+
+    while let Some(frame) = dec.read_next_frame().map_err(|e| format!("{e}"))? {
+        let fw = usize::from(frame.width);
+        let fh = usize::from(frame.height);
+        let fx = usize::from(frame.left);
+        let fy = usize::from(frame.top);
+        if frame.dispose == gif::DisposalMethod::Previous {
+            prev_canvas.copy_from_slice(&canvas);
+        }
+
+        for row in 0..fh {
+            let dy = fy + row;
+            if dy >= h as usize {
+                break;
+            }
+            for col in 0..fw {
+                let dx = fx + col;
+                if dx >= w as usize {
+                    break;
+                }
+                let s_off = (row * fw + col) * 4;
+                let d_off = (dy * (w as usize) + dx) * 4;
+                if s_off + 3 < frame.buffer.len() && frame.buffer[s_off + 3] != 0 {
+                    canvas[d_off..d_off + 4].copy_from_slice(&frame.buffer[s_off..s_off + 4]);
+                }
+            }
+        }
+
+        frames.push(canvas.clone());
+        delays_ms.push((u32::from(frame.delay) * 10).max(20));
+
+        match frame.dispose {
+            gif::DisposalMethod::Background => {
+                for row in 0..fh {
+                    let dy = fy + row;
+                    if dy >= h as usize {
+                        break;
+                    }
+                    for col in 0..fw {
+                        let dx = fx + col;
+                        if dx >= w as usize {
+                            break;
+                        }
+                        let d_off = (dy * (w as usize) + dx) * 4;
+                        canvas[d_off..d_off + 4].fill(0);
+                    }
+                }
+            }
+            gif::DisposalMethod::Previous => {
+                canvas.copy_from_slice(&prev_canvas);
+            }
+            _ => {}
+        }
+    }
+
+    if frames.is_empty() {
+        return Err("No GIF frames decoded".to_string());
+    }
+    Ok((w, h, delays_ms, frames))
+}
+
 /// # Safety
 /// `png_ptr` covers `len` bytes; `out_len_ptr` is valid for 1 `usize`.
 #[no_mangle]
@@ -524,6 +644,110 @@ pub unsafe extern "C" fn cz_decode_tiff(
     }
 }
 
+/// # Safety
+/// `rgba_ptr` covers `w * h * 4` bytes; `out_len_ptr` is valid.
+#[no_mangle]
+pub unsafe extern "C" fn cz_encode_webp_lossless(
+    rgba_ptr: *const u8,
+    w: u32,
+    h: u32,
+    out_len_ptr: *mut usize,
+) -> *mut u8 {
+    if rgba_ptr.is_null() || out_len_ptr.is_null() || w == 0 || h == 0 {
+        return core::ptr::null_mut();
+    }
+    let rgba = unsafe { slice::from_raw_parts(rgba_ptr, (w as usize) * (h as usize) * 4) };
+    match encode_webp_lossless_bytes(rgba, w, h) {
+        Ok(out) => return_allocated(out, out_len_ptr),
+        Err(_) => core::ptr::null_mut(),
+    }
+}
+
+/// Returns `[w(u32 LE), h(u32 LE), rgba...]`.
+///
+/// # Safety
+/// `bytes_ptr` covers `len` bytes; `out_len_ptr` is valid.
+#[no_mangle]
+pub unsafe extern "C" fn cz_decode_webp(
+    bytes_ptr: *const u8,
+    len: usize,
+    out_len_ptr: *mut usize,
+) -> *mut u8 {
+    if bytes_ptr.is_null() || out_len_ptr.is_null() || len == 0 {
+        return core::ptr::null_mut();
+    }
+    let bytes = unsafe { slice::from_raw_parts(bytes_ptr, len) };
+    match decode_webp_bytes(bytes) {
+        Ok((w, h, rgba)) => {
+            let mut out = Vec::with_capacity(8 + rgba.len());
+            out.extend_from_slice(&w.to_le_bytes());
+            out.extend_from_slice(&h.to_le_bytes());
+            out.extend_from_slice(&rgba);
+            return_allocated(out, out_len_ptr)
+        }
+        Err(_) => core::ptr::null_mut(),
+    }
+}
+
+/// Returns `[w(u32 LE), h(u32 LE), rgba...]`.
+///
+/// # Safety
+/// `bytes_ptr` covers `len` bytes; `out_len_ptr` is valid.
+#[no_mangle]
+pub unsafe extern "C" fn cz_decode_jpeg(
+    bytes_ptr: *const u8,
+    len: usize,
+    out_len_ptr: *mut usize,
+) -> *mut u8 {
+    if bytes_ptr.is_null() || out_len_ptr.is_null() || len == 0 {
+        return core::ptr::null_mut();
+    }
+    let bytes = unsafe { slice::from_raw_parts(bytes_ptr, len) };
+    match decode_jpeg_bytes(bytes) {
+        Ok((w, h, rgba)) => {
+            let mut out = Vec::with_capacity(8 + rgba.len());
+            out.extend_from_slice(&w.to_le_bytes());
+            out.extend_from_slice(&h.to_le_bytes());
+            out.extend_from_slice(&rgba);
+            return_allocated(out, out_len_ptr)
+        }
+        Err(_) => core::ptr::null_mut(),
+    }
+}
+
+/// Returns `[w(u32 LE), h(u32 LE), frame_count(u32 LE), delays_ms(u32 LE * frame_count), rgba_frames...]`.
+///
+/// # Safety
+/// `bytes_ptr` covers `len` bytes; `out_len_ptr` is valid.
+#[no_mangle]
+pub unsafe extern "C" fn cz_decode_gif(
+    bytes_ptr: *const u8,
+    len: usize,
+    out_len_ptr: *mut usize,
+) -> *mut u8 {
+    if bytes_ptr.is_null() || out_len_ptr.is_null() || len == 0 {
+        return core::ptr::null_mut();
+    }
+    let bytes = unsafe { slice::from_raw_parts(bytes_ptr, len) };
+    match decode_gif_frames_bytes(bytes) {
+        Ok((w, h, delays, frames)) => {
+            let frame_len = (w as usize) * (h as usize) * 4;
+            let mut out = Vec::with_capacity(12 + delays.len() * 4 + frames.len() * frame_len);
+            out.extend_from_slice(&w.to_le_bytes());
+            out.extend_from_slice(&h.to_le_bytes());
+            out.extend_from_slice(&(frames.len() as u32).to_le_bytes());
+            for d in delays {
+                out.extend_from_slice(&d.to_le_bytes());
+            }
+            for f in frames {
+                out.extend_from_slice(&f[..frame_len]);
+            }
+            return_allocated(out, out_len_ptr)
+        }
+        Err(_) => core::ptr::null_mut(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -556,6 +780,11 @@ mod tests {
         let (tw, th, t_rgba) = decode_tiff_bytes_rust(&tif).unwrap();
         assert_eq!((tw, th), (w, h));
         assert_eq!(t_rgba, rgba);
+
+        let webp = encode_webp_lossless_bytes(&rgba, w, h).unwrap();
+        let (ww, wh, w_rgba) = decode_webp_bytes(&webp).unwrap();
+        assert_eq!((ww, wh), (w, h));
+        assert_eq!(w_rgba, rgba);
     }
 
     fn build_tiled_rgb8_extra_sample_tiff_17x2() -> (Vec<u8>, Vec<u8>) {
