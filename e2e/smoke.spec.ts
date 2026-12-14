@@ -927,6 +927,7 @@ test.describe("mobile UI layout, Tools menus, and Settings across phone viewport
     await page.locator("#tools-btn").click();
     await expect(page.locator("#tools-dialog-title")).toBeVisible();
     await page.keyboard.press("Escape");
+    await expect(page.locator("#tools-btn")).toContainText("Tools");
 
     await page.locator("#settings-btn").click();
     await expect(page.locator("#settings-dialog")).toBeVisible();
@@ -944,6 +945,14 @@ test.describe("mobile UI layout, Tools menus, and Settings across phone viewport
     }) => {
       await page.setViewportSize({ width, height: 844 });
       await page.goto("/");
+
+      // Top header with labeled Tools button must stay within viewport
+      const headerBox = await page.locator(".cz-header").boundingBox();
+      expect(headerBox).not.toBeNull();
+      expect(headerBox!.width).toBeLessThanOrEqual(width + 1);
+      const headerOverflow = await page.locator(".cz-header").evaluate((el) => el.scrollWidth - el.clientWidth);
+      expect(headerOverflow).toBeLessThanOrEqual(1);
+      await expect(page.locator("#tools-btn")).toContainText("Tools");
 
       // Tools MegaMenu must stay inside viewport (never shifted -50% offscreen)
       await page.locator(".cz-tab-dropdown").click();
