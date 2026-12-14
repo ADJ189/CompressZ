@@ -547,6 +547,90 @@ export function buildSimulatorCapabilities({
   return caps;
 }
 
+const RETRYABLE_TRANSIENT_CODES = new Set([
+  "ETIMEDOUT",
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "EAI_AGAIN",
+  "ENOTFOUND",
+  "EPIPE",
+  "UND_ERR_CONNECT_TIMEOUT",
+]);
+
+const CONNECT_ONLY_TRANSIENT_CODES = new Set([
+  "ETIMEDOUT",
+  "ECONNREFUSED",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "EAI_AGAIN",
+  "ENOTFOUND",
+  "UND_ERR_CONNECT_TIMEOUT",
+]);
+
+function collectErrorMetadata(err) {
+  const codes = new Set();
+  const names = new Set();
+  const messages = [];
+  const queue = [err];
+  const seen = new Set();
+  while (queue.length > 0 && seen.size < 16) {
+    const cur = queue.shift();
+    if (cur == null) continue;
+    if (typeof cur === "object") {
+      if (seen.has(cur)) continue;
+      seen.add(cur);
+      if (typeof cur.code === "string" && cur.code) {
+        codes.add(cur.code.toUpperCase());
+      }
+      if (typeof cur.name === "string" && cur.name) {
+        names.add(cur.name);
+      }
+      if (typeof cur.message === "string" && cur.message) {
+        messages.push(cur.message);
+      }
+      if ("cause" in cur && cur.cause) queue.push(cur.cause);
+      if (Array.isArray(cur.errors)) {
+        for (const inner of cur.errors) queue.push(inner);
+      }
+    } else {
+      messages.push(String(cur));
+    }
+  }
+  return { codes, names, message: messages.join(" | ") };
+}
+
+export function classifySessionCreateError(err) {
+  const { codes, names, message } = collectErrorMetadata(err);
+  const isClientTimeout =
+    Boolean(err && typeof err === "object" && err.isClientTimeout) || names.has("TimeoutError");
+  if (isClientTimeout) {
+    return { kind: "ambiguous", reason: "client-timeout", message };
+  }
+
+  const requestSent = Boolean(err && typeof err === "object" && err.requestSent);
+  if (requestSent && (codes.has("ECONNRESET") || codes.has("EPIPE"))) {
+    return { kind: "ambiguous", reason: "post-send-reset", message };
+  }
+
+  for (const code of codes) {
+    if (CONNECT_ONLY_TRANSIENT_CODES.has(code) || (!requestSent && RETRYABLE_TRANSIENT_CODES.has(code))) {
+      return { kind: "retryable-transient", reason: code, message };
+    }
+  }
+
+  if (/session not created|RWIApplication/i.test(message)) {
+    return { kind: "retryable-server", reason: "session-not-created", message };
+  }
+
+  if (/\b(ETIMEDOUT|ECONNREFUSED|ECONNRESET|EHOSTUNREACH|ENETUNREACH|EAI_AGAIN|ENOTFOUND)\b/i.test(message)) {
+    return { kind: "retryable-transient", reason: "network-message", message };
+  }
+
+  return { kind: "fatal", reason: "non-retryable", message };
+}
+
 /**
  * Minimal W3C WebDriver HTTP JSON client compatible with safaridriver & Appium.
  * Uses node:http / node:https instead of global fetch() so requests exceeding
@@ -560,9 +644,18 @@ export class WebDriverClient {
     this.sessionId = null;
     this.capturedErrors = [];
     this.hasLoadedPage = false;
+    this.ownedSessionIds = new Set();
+    this.baselineSessionIds = new Set();
+    this.baselineKnown = false;
   }
 
-  _httpRequest(method, path, body, timeoutMs = 150_000) {
+  trackOwnedSession(sessionId) {
+    if (typeof sessionId === "string" && sessionId) {
+      this.ownedSessionIds.add(sessionId);
+    }
+  }
+
+  _httpRequest(method, path, body, timeoutMs = 150_000, { graceMs = 0, onSoftTimeout = null } = {}) {
     const url = new URL(`${this.baseUrl}${path}`);
     const requester = url.protocol === "https:" ? httpsRequest : httpRequest;
     const payload = body === undefined ? null : JSON.stringify(body);
@@ -573,10 +666,14 @@ export class WebDriverClient {
 
     return new Promise((resolve, reject) => {
       let settled = false;
+      let requestSent = false;
+      let softTimer = null;
+      let hardTimer = null;
       const done = (fn, val) => {
         if (settled) return;
         settled = true;
-        clearTimeout(timer);
+        if (softTimer) clearTimeout(softTimer);
+        clearTimeout(hardTimer);
         fn(val);
       };
 
@@ -584,9 +681,17 @@ export class WebDriverClient {
         url,
         { method, headers, agent: false },
         (res) => {
+          requestSent = true;
           const chunks = [];
           res.on("data", (chunk) => chunks.push(chunk));
-          res.on("error", (err) => done(reject, err));
+          res.on("error", (err) => {
+            if (err && typeof err === "object") {
+              try {
+                err.requestSent = requestSent;
+              } catch {}
+            }
+            done(reject, err);
+          });
           res.on("end", () => {
             done(resolve, {
               status: res.statusCode ?? 0,
@@ -596,22 +701,56 @@ export class WebDriverClient {
         },
       );
 
-      const timer = setTimeout(() => {
-        const timeoutErr = new Error(`WebDriver ${method} ${path} timed out after ${timeoutMs}ms`);
+      req.on("socket", (socket) => {
+        if (!socket.connecting) {
+          requestSent = true;
+        } else {
+          socket.once("connect", () => {
+            requestSent = true;
+          });
+        }
+      });
+
+      const hardTimeoutMs = timeoutMs + Math.max(0, graceMs);
+      if (graceMs > 0) {
+        softTimer = setTimeout(() => {
+          if (settled) return;
+          try {
+            onSoftTimeout?.();
+          } catch {}
+        }, timeoutMs);
+        softTimer.unref?.();
+      }
+
+      hardTimer = setTimeout(() => {
+        const timeoutErr = new Error(
+          graceMs > 0
+            ? `WebDriver ${method} ${path} timed out after ${timeoutMs}ms (+${graceMs}ms grace)`
+            : `WebDriver ${method} ${path} timed out after ${timeoutMs}ms`,
+        );
         timeoutErr.name = "TimeoutError";
+        timeoutErr.isClientTimeout = true;
+        timeoutErr.requestSent = requestSent;
         req.destroy(timeoutErr);
         done(reject, timeoutErr);
-      }, timeoutMs);
-      timer.unref?.();
+      }, hardTimeoutMs);
+      hardTimer.unref?.();
 
-      req.on("error", (err) => done(reject, err));
+      req.on("error", (err) => {
+        if (err && typeof err === "object") {
+          try {
+            if (!("requestSent" in err)) err.requestSent = requestSent;
+          } catch {}
+        }
+        done(reject, err);
+      });
       if (payload !== null) req.write(payload);
       req.end();
     });
   }
 
-  async req(method, path, body, timeoutMs = 150_000) {
-    const { status, text } = await this._httpRequest(method, path, body, timeoutMs);
+  async req(method, path, body, timeoutMs = 150_000, httpOptions = undefined) {
+    const { status, text } = await this._httpRequest(method, path, body, timeoutMs, httpOptions);
     let json = null;
     try {
       json = text ? JSON.parse(text) : null;
@@ -644,26 +783,159 @@ export class WebDriverClient {
     throw new Error(`WebDriver endpoint ${this.baseUrl} not ready within ${timeoutMs}ms`);
   }
 
-  async cleanupOrphanedSessions(udid = "") {
+  async _listSessions(timeoutMs = 5_000) {
+    const sessions = await this.req("GET", "/sessions", undefined, timeoutMs);
+    if (!Array.isArray(sessions)) {
+      throw new Error(`WebDriver GET /sessions returned non-array payload: ${JSON.stringify(sessions)}`);
+    }
+    return sessions;
+  }
+
+  async _snapshotBaselineSessions() {
+    this.baselineSessionIds.clear();
+    this.baselineKnown = false;
     try {
-      const sessions = await this.req("GET", "/sessions", undefined, 5_000);
-      if (!Array.isArray(sessions) || sessions.length === 0) return;
-      let deletedAny = false;
+      const sessions = await this._listSessions(5_000);
+      this.baselineKnown = true;
+      for (const s of sessions) {
+        const sid = s?.id || s?.sessionId;
+        if (sid) this.baselineSessionIds.add(sid);
+      }
+    } catch {
+      // Some minimal WebDriver endpoints may not implement GET /sessions.
+      // Leaving baselineKnown=false prevents deleting unowned sessions.
+      this.baselineKnown = false;
+    }
+  }
+
+  _isOwnedOrCreatedCandidate(sessionEntry, udid = "") {
+    const sid = sessionEntry?.id || sessionEntry?.sessionId;
+    if (!sid) return false;
+    if (this.ownedSessionIds.has(sid)) return true;
+    if (!this.baselineKnown || this.baselineSessionIds.has(sid)) return false;
+    const capUdid = sessionEntry?.capabilities?.udid || sessionEntry?.capabilities?.["appium:udid"] || "";
+    return !udid || !capUdid || capUdid === udid;
+  }
+
+  async cleanupOrphanedSessions(udid = "", { throwOnError = false, settleDelayMs = 1_500 } = {}) {
+    if (this.ownedSessionIds.size === 0 && !this.baselineKnown) {
+      return [];
+    }
+    try {
+      const targets = new Set();
+      if (this.baselineKnown) {
+        const sessions = await this._listSessions(5_000);
+        for (const s of sessions) {
+          const sid = s?.id || s?.sessionId;
+          if (!sid) continue;
+          if (this._isOwnedOrCreatedCandidate(s, udid)) {
+            this.ownedSessionIds.add(sid);
+            targets.add(sid);
+          }
+        }
+      }
+      for (const sid of this.ownedSessionIds) {
+        if (!this.baselineSessionIds.has(sid)) {
+          targets.add(sid);
+        }
+      }
+      const deletedIds = [];
+      for (const sid of targets) {
+        try {
+          await this.req("DELETE", `/session/${sid}`, undefined, 10_000);
+          this.ownedSessionIds.delete(sid);
+          deletedIds.push(sid);
+        } catch (err) {
+          if (throwOnError) {
+            throw new Error(
+              `Failed to delete owned WebDriver session "${sid}": ${err instanceof Error ? err.message : String(err)}`,
+              { cause: err },
+            );
+          }
+        }
+      }
+      if (deletedIds.length > 0 && settleDelayMs > 0) {
+        await new Promise((r) => setTimeout(r, settleDelayMs));
+      }
+      return deletedIds;
+    } catch (err) {
+      if (throwOnError) throw err;
+      return [];
+    }
+  }
+
+  async _recoverAmbiguousSessionCreation({
+    udid = "",
+    recoveryPollMs = 0,
+    settleDelayMs = 1_500,
+    originalErr,
+    reason,
+  }) {
+    if (!this.baselineKnown && this.ownedSessionIds.size === 0) {
+      throw new Error(
+        `Session creation failed ambiguously (${originalErr instanceof Error ? originalErr.message : String(originalErr)}) and session baseline is unavailable; refusing to retry without verifying active sessions.`,
+        { cause: originalErr },
+      );
+    }
+
+    const deadline = Date.now() + Math.max(0, recoveryPollMs);
+    const stepMs = Math.max(20, Math.min(200, Math.floor(Math.max(0, recoveryPollMs) / 4) || 20));
+    let candidateIds = [];
+
+    while (true) {
+      let sessions;
+      try {
+        sessions = await this._listSessions(5_000);
+      } catch (listErr) {
+        throw new Error(
+          `Session creation failed ambiguously (${originalErr instanceof Error ? originalErr.message : String(originalErr)}) and GET /sessions failed during recovery (${listErr instanceof Error ? listErr.message : String(listErr)}); refusing to create a duplicate session.`,
+          { cause: listErr },
+        );
+      }
+
+      const found = [];
       for (const s of sessions) {
         const sid = s?.id || s?.sessionId;
         if (!sid) continue;
-        const capUdid = s?.capabilities?.udid || s?.capabilities?.["appium:udid"] || "";
-        if (!udid || !capUdid || capUdid === udid) {
-          await this.req("DELETE", `/session/${sid}`, undefined, 10_000).catch(() => {});
-          deletedAny = true;
+        if (this._isOwnedOrCreatedCandidate(s, udid)) {
+          this.ownedSessionIds.add(sid);
+          found.push(sid);
         }
       }
-      if (deletedAny) {
-        await new Promise((r) => setTimeout(r, 1_500));
+      if (found.length > 0) {
+        candidateIds = found;
+        break;
       }
-    } catch {
-      // Best-effort cleanup before retrying simulator session startup
+      if (Date.now() >= deadline) break;
+      await new Promise((r) => setTimeout(r, Math.min(stepMs, Math.max(1, deadline - Date.now()))));
     }
+
+    if (candidateIds.length > 0) {
+      for (const sid of candidateIds) {
+        try {
+          await this.req("DELETE", `/session/${sid}`, undefined, 10_000);
+          this.ownedSessionIds.delete(sid);
+        } catch (delErr) {
+          throw new Error(
+            `Recovered timed-out session "${sid}" could not be deleted (${delErr instanceof Error ? delErr.message : String(delErr)}); refusing to create a duplicate session.`,
+            { cause: delErr },
+          );
+        }
+      }
+      if (settleDelayMs > 0) {
+        await new Promise((r) => setTimeout(r, settleDelayMs));
+      }
+      return { recoveredAndCleaned: true, cleanedIds: candidateIds };
+    }
+
+    if (reason === "client-timeout") {
+      throw new Error(
+        `${originalErr instanceof Error ? originalErr.message : String(originalErr)}; refusing to retry POST /session while the original request may still be active.`,
+        { cause: originalErr },
+      );
+    }
+
+    return { recoveredAndCleaned: false, cleanedIds: [] };
   }
 
   async createSession({
@@ -675,16 +947,30 @@ export class WebDriverClient {
     headless = false,
     desktopRetries = 3,
     retryDelayMs = 2_000,
+    desktopTimeoutMs = 90_000,
+    timeoutGraceMs,
+    recoveryPollMs,
   } = {}) {
+    await this._snapshotBaselineSessions();
     let val = null;
     if (this.target === "desktop") {
       const attempts = Math.max(1, Number(desktopRetries) || 1);
+      const timeoutMs = Math.max(1, Number(desktopTimeoutMs) || 90_000);
+      const graceMs =
+        timeoutGraceMs !== undefined ? Math.max(0, Number(timeoutGraceMs) || 0) : Math.min(5_000, timeoutMs);
+      const pollMs =
+        recoveryPollMs !== undefined
+          ? Math.max(0, Number(recoveryPollMs) || 0)
+          : Math.min(2_000, Math.max(250, timeoutMs * 4));
+      const settleDelayMs = retryDelayMs > 0 ? Math.min(1_500, retryDelayMs) : 0;
       let lastErr = null;
       for (let i = 0; i < attempts; i++) {
-        await this.cleanupOrphanedSessions();
+        if (i > 0 && this.ownedSessionIds.size > 0) {
+          await this.cleanupOrphanedSessions("", { throwOnError: true, settleDelayMs });
+        }
         const attemptStart = Date.now();
         console.log(
-          `[safari:desktop] Starting Safari session attempt ${i + 1}/${attempts} (timeout 90s)...`,
+          `[safari:desktop] Starting Safari session attempt ${i + 1}/${attempts} (timeout ${Math.round(timeoutMs / 1000)}s)...`,
         );
         try {
           val = await this.req(
@@ -698,8 +984,19 @@ export class WebDriverClient {
                 },
               },
             },
-            90_000,
+            timeoutMs,
+            {
+              graceMs,
+              onSoftTimeout: () => {
+                console.warn(
+                  `[safari:desktop] Session attempt ${i + 1} exceeded ${timeoutMs}ms; waiting up to ${graceMs}ms for in-flight request to settle...`,
+                );
+              },
+            },
           );
+          if (val?.sessionId) {
+            this.trackOwnedSession(val.sessionId);
+          }
           console.log(
             `[safari:desktop] Session attempt ${i + 1} ready in ${((Date.now() - attemptStart) / 1000).toFixed(1)}s`,
           );
@@ -707,10 +1004,19 @@ export class WebDriverClient {
           break;
         } catch (err) {
           lastErr = err;
-          const msg = err instanceof Error ? err.message : String(err);
-          console.warn(`[safari:desktop] Session attempt ${i + 1} failed: ${msg}`);
-          const retryable = /session not created|RWIApplication|timed out|ECONNREFUSED|ECONNRESET/i.test(msg);
-          if (!retryable || i + 1 >= attempts) {
+          const classification = classifySessionCreateError(err);
+          console.warn(`[safari:desktop] Session attempt ${i + 1} failed (${classification.reason}): ${classification.message}`);
+          if (classification.kind === "ambiguous") {
+            await this._recoverAmbiguousSessionCreation({
+              recoveryPollMs: pollMs,
+              settleDelayMs,
+              originalErr: err,
+              reason: classification.reason,
+            });
+            if (i + 1 >= attempts) {
+              throw err;
+            }
+          } else if (classification.kind === "fatal" || i + 1 >= attempts) {
             throw err;
           }
           if (retryDelayMs > 0) {
@@ -774,11 +1080,12 @@ export class WebDriverClient {
         wdaStartupRetryInterval: 5_000,
       });
 
+      const settleDelayMs = retryDelayMs > 0 ? Math.min(1_500, retryDelayMs) : 0;
       let lastErr = null;
       for (let i = 0; i < attempts.length; i++) {
         const a = attempts[i];
-        if (i > 0) {
-          await this.cleanupOrphanedSessions(udid);
+        if (i > 0 && this.ownedSessionIds.size > 0) {
+          await this.cleanupOrphanedSessions(udid, { throwOnError: true, settleDelayMs });
         }
         if (a.cleanDerivedData) {
           rmSync(a.derivedDataPath, { recursive: true, force: true });
@@ -804,6 +1111,12 @@ export class WebDriverClient {
           a.wdaStartupRetries,
           a.wdaStartupRetryInterval,
         );
+        const graceMs =
+          timeoutGraceMs !== undefined ? Math.max(0, Number(timeoutGraceMs) || 0) : Math.min(5_000, sessionTimeoutMs);
+        const pollMs =
+          recoveryPollMs !== undefined
+            ? Math.max(0, Number(recoveryPollMs) || 0)
+            : Math.min(2_000, Math.max(250, sessionTimeoutMs * 4));
         const attemptStart = Date.now();
         console.log(
           `[safari:${this.target}] Starting session attempt ${i + 1}/${attempts.length} (${a.label}, timeout ${Math.round(sessionTimeoutMs / 1000)}s)...`,
@@ -814,7 +1127,18 @@ export class WebDriverClient {
             "/session",
             { capabilities: { alwaysMatch } },
             sessionTimeoutMs,
+            {
+              graceMs,
+              onSoftTimeout: () => {
+                console.warn(
+                  `[safari:${this.target}] Session start (${a.label}) exceeded ${sessionTimeoutMs}ms; waiting up to ${graceMs}ms for in-flight request to settle...`,
+                );
+              },
+            },
           );
+          if (val?.sessionId) {
+            this.trackOwnedSession(val.sessionId);
+          }
           console.log(
             `[safari:${this.target}] Session attempt ${i + 1} (${a.label}) ready in ${((Date.now() - attemptStart) / 1000).toFixed(1)}s`,
           );
@@ -822,6 +1146,16 @@ export class WebDriverClient {
           break;
         } catch (err) {
           lastErr = err;
+          const classification = classifySessionCreateError(err);
+          if (classification.kind === "ambiguous") {
+            await this._recoverAmbiguousSessionCreation({
+              udid,
+              recoveryPollMs: pollMs,
+              settleDelayMs,
+              originalErr: err,
+              reason: classification.reason,
+            });
+          }
           if (i + 1 < attempts.length) {
             const msg = err instanceof Error ? err.message : String(err);
             console.warn(
@@ -837,6 +1171,7 @@ export class WebDriverClient {
     if (!this.sessionId) {
       throw new Error(`WebDriver session creation returned no sessionId: ${JSON.stringify(val)}`);
     }
+    this.trackOwnedSession(this.sessionId);
     await this.req("POST", `/session/${this.sessionId}/timeouts`, {
       script: 120_000,
       pageLoad: 60_000,
@@ -848,10 +1183,16 @@ export class WebDriverClient {
   }
 
   async deleteSession() {
-    if (!this.sessionId) return;
-    const sid = this.sessionId;
+    const toDelete = new Set(this.ownedSessionIds);
+    if (this.sessionId) toDelete.add(this.sessionId);
     this.sessionId = null;
-    await this.req("DELETE", `/session/${sid}`, undefined, 10_000).catch(() => {});
+    for (const sid of toDelete) {
+      await this.req("DELETE", `/session/${sid}`, undefined, 10_000)
+        .then(() => {
+          this.ownedSessionIds.delete(sid);
+        })
+        .catch(() => {});
+    }
   }
 
   async setWindowRect(width, height) {
