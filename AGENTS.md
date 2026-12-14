@@ -52,7 +52,7 @@ GitHub re-review and Cloudflare Pages deployment specification, see
 
 ### Verification checklist (run all before calling work done)
 
-1. `npm test` (or `deno test --allow-read --allow-env` locally) — runs all suites offline (67 test files, 455 tests — run `npm test` to see the exact current count).
+1. `npm test` (or `deno test --allow-read --allow-env` locally) — runs all suites offline (68 test files, 463 tests — run `npm test` to see the exact current count).
 2. `npm run typecheck` — must be clean. This runs `tsc --noEmit` **and**
    `svelte-check`; `tsc` alone never inspects `.svelte` files, so a clean
    `tsc` is not evidence that the UI type-checks.
@@ -226,6 +226,7 @@ tests/                     test suite (verified 100% passing)
   privacy-parity.test.ts   storage-key / CDN-host parity with PRIVACY.md
   cfCdn.test.ts            Cloudflare Pages `/cf-cdn/` proxy & cache-header parity tests
   toolLanding.test.ts      tool-first landing grids & CSS floor compliance
+  safariProxy.test.ts      Safari E2E proxy, PDF inspection, sanitize & WebDriver retry tests
   phase2Studio.test.ts     filters, .cube LUT, curves, dithers, homography, masks & steganography tests
   phase3Labs.test.ts       collage, stitch, code cards, 42 palette formats, scopes, SVG tracer & dHash tests
   aiVision.test.ts         document quad detector, spot-heal inpaint, depth bokeh & mocked ONNX pipeline tests

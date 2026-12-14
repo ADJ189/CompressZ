@@ -927,6 +927,7 @@ test.describe("mobile UI layout, Tools menus, and Settings across phone viewport
     await page.locator("#tools-btn").click();
     await expect(page.locator("#tools-dialog-title")).toBeVisible();
     await page.keyboard.press("Escape");
+    await expect(page.locator("#tools-btn")).toContainText("Tools");
 
     await page.locator("#settings-btn").click();
     await expect(page.locator("#settings-dialog")).toBeVisible();
@@ -938,12 +939,28 @@ test.describe("mobile UI layout, Tools menus, and Settings across phone viewport
     await page.keyboard.press("Escape");
   });
 
-  for (const width of [320, 390]) {
+  for (const width of [320, 360, 375, 390]) {
     test(`Tools mega menu, Tools dialog, and Settings sections fit within ${width}px`, async ({
       page,
     }) => {
       await page.setViewportSize({ width, height: 844 });
       await page.goto("/");
+
+      // Top header with labeled Tools button must stay within viewport without page overflow
+      const headerBox = await page.locator(".cz-header").boundingBox();
+      expect(headerBox).not.toBeNull();
+      expect(headerBox!.width).toBeLessThanOrEqual(width + 1);
+      const headerOverflow = await page.locator(".cz-header").evaluate((el) => el.scrollWidth - el.clientWidth);
+      expect(headerOverflow).toBeLessThanOrEqual(1);
+      const pageOverflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      expect(pageOverflow).toBeLessThanOrEqual(1);
+      await expect(page.locator("#tools-btn")).toContainText("Tools");
+      for (const selector of ["#tools-btn", "#theme-btn", "#settings-btn"]) {
+        const btnBox = await page.locator(selector).boundingBox();
+        expect(btnBox).not.toBeNull();
+        expect(btnBox!.x).toBeGreaterThanOrEqual(-1);
+        expect(btnBox!.x + btnBox!.width).toBeLessThanOrEqual(width + 1);
+      }
 
       // Tools MegaMenu must stay inside viewport (never shifted -50% offscreen)
       await page.locator(".cz-tab-dropdown").click();

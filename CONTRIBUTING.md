@@ -113,7 +113,7 @@ src/
     filters/*, imageEdit/*, layout/*, color/*, vector/*, ai/*, wasm/*
 crates/              # 10 self-hosted Rust/WASM crates -> public/wasm/
 functions/           # Cloudflare Pages Functions (cf-cdn/[[path]].ts same-origin proxy)
-tests/               # Node / Deno offline test suite (67 suites, 455 tests)
+tests/               # Node / Deno offline test suite (68 suites, 463 tests)
   assert.ts, hallmark.test.ts, ocr.test.ts, pdfToMarkdown.test.ts,
   qualityGuard.test.ts, recommendations.test.ts, resourceManager.test.ts,
   settings.test.ts, zip.test.ts, cfCdn.test.ts, …
@@ -199,7 +199,7 @@ completely removed.
 
 1. `npm run typecheck` passes (0 errors).
 2. `npm run lint` passes (0 errors; warnings tolerated).
-3. `npm test` passes all unit and floor compliance tests (67 suites, 455 tests).
+3. `npm test` passes all unit and floor compliance tests (68 suites, 463 tests).
 4. `npm run build` succeeds with no errors, and `dist/assets` + `dist/wasm` contain zero files `>= 24 MiB`.
 5. `npm run test:e2e` passes for all five projects (`chromium-desktop`,
    `chromium-mobile`, `webkit-desktop`, `webkit-mobile`, `firefox-desktop`).
