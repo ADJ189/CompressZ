@@ -131,42 +131,40 @@ async function clickButton(wd, textPattern, { exact = false, rootSelector = null
   } catch (err) {
     let diag = "";
     try {
-      const info = await wd.execute(
-        (pattern, flagStr, ex, rootSel) => {
-          const root = rootSel ? document.querySelector(rootSel) : document;
-          const rx = ex ? null : new RegExp(pattern, flagStr);
-          const matches = [];
-          if (root) {
-            for (const el of root.querySelectorAll('button, [role="button"], [role="tab"]')) {
-              const txt = (el.textContent || "").replace(/\s+/g, " ").trim();
-              const aria = (el.getAttribute("aria-label") || "").trim();
-              if (ex ? txt === pattern || aria === pattern : rx.test(txt) || rx.test(aria)) {
-                const st = getComputedStyle(el);
-                const r = el.getBoundingClientRect();
-                matches.push({
-                  txt,
-                  disabled: Boolean(el.disabled),
-                  display: st.display,
-                  visibility: st.visibility,
-                  w: Math.round(r.width),
-                  h: Math.round(r.height),
-                });
-              }
+      const diagTimeoutMs = 3_000;
+      const diagFn = (pattern, flagStr, ex, rootSel) => {
+        const root = rootSel ? document.querySelector(rootSel) : document;
+        const rx = ex ? null : new RegExp(pattern, flagStr);
+        const matches = [];
+        if (root) {
+          for (const el of root.querySelectorAll('button, [role="button"], [role="tab"]')) {
+            const txt = (el.textContent || "").replace(/\s+/g, " ").trim();
+            const aria = (el.getAttribute("aria-label") || "").trim();
+            if (ex ? txt === pattern || aria === pattern : rx.test(txt) || rx.test(aria)) {
+              const st = getComputedStyle(el);
+              const r = el.getBoundingClientRect();
+              matches.push({
+                txt,
+                disabled: Boolean(el.disabled),
+                display: st.display,
+                visibility: st.visibility,
+                w: Math.round(r.width),
+                h: Math.round(r.height),
+              });
             }
           }
-          const pagesEl = document.querySelector(".cz-file-pages");
-          return {
-            url: location.pathname + location.search,
-            pagesText: pagesEl ? (pagesEl.textContent || "").trim() : null,
-            matches,
-            errors: Array.isArray(window.__czErrors) ? window.__czErrors.slice(-5) : [],
-          };
-        },
-        pat,
-        flags,
-        exact,
-        rootSelector,
-      );
+        }
+        const pagesEl = document.querySelector(".cz-file-pages");
+        return {
+          url: location.pathname + location.search,
+          pagesText: pagesEl ? (pagesEl.textContent || "").trim() : null,
+          matches,
+          errors: Array.isArray(window.__czErrors) ? window.__czErrors.slice(-5) : [],
+        };
+      };
+      const info = await (typeof wd.executeWithTimeout === "function"
+        ? wd.executeWithTimeout(diagTimeoutMs, diagFn, pat, flags, exact, rootSelector)
+        : wd.execute(diagFn, pat, flags, exact, rootSelector));
       diag = ` [diag=${JSON.stringify(info)}]`;
     } catch {
       /* ignore diagnostic probe errors */

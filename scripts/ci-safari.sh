@@ -244,9 +244,9 @@ except subprocess.TimeoutExpired:
         echo "=== Appium session start: $target ($sim_name / $udid) ==="
       } >> appium.log
       if [[ -n "${APPIUM_HOME:-}" ]]; then
-        nohup env APPIUM_HOME="$APPIUM_HOME" "$bin" --port 4723 --log-level info >> appium.log 2>&1 < /dev/null &
+        nohup env APPIUM_HOME="$APPIUM_HOME" "$bin" --port 4723 --log-level info --allow-insecure=*:session_discovery >> appium.log 2>&1 < /dev/null &
       else
-        nohup "$bin" --port 4723 --log-level info >> appium.log 2>&1 < /dev/null &
+        nohup "$bin" --port 4723 --log-level info --allow-insecure=*:session_discovery >> appium.log 2>&1 < /dev/null &
       fi
       TARGET_APPIUM_PID="$!"
       python3 -c "
@@ -315,6 +315,9 @@ sys.exit(1)
       fi
       if [[ "${SAFARI_SIM_HEADLESS:-}" = "1" ]] || [[ "${CI:-}" = "true" && "${SAFARI_SIM_HEADLESS:-}" != "0" ]]; then
         E2E_ARGS+=("--headless")
+      fi
+      if [[ "$MANAGED_THIS_TARGET" = "1" ]]; then
+        E2E_ARGS+=("--exclusive-webdriver")
       fi
 
       STATUS=0

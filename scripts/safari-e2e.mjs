@@ -54,6 +54,7 @@ function parseArgs(argv) {
     platformVersion: process.env.SIM_PLATFORM_VERSION || "",
     screenshotDir: process.env.SAFARI_SCREENSHOT_DIR || "test-results/safari",
     allowVmCanvasSkip: process.env.SAFARI_ALLOW_VM_CANVAS_SKIP === "1",
+    exclusiveWebdriver: process.env.SAFARI_WEBDRIVER_OWNED === "1",
     prebuiltWdaPath: process.env.PREBUILT_WDA_PATH || "",
     headless:
       process.env.SAFARI_SIM_HEADLESS === "1" ||
@@ -65,6 +66,7 @@ function parseArgs(argv) {
     else if (arg === "--media=1" || arg === "--media") opts.includeMedia = true;
     else if (arg === "--media=0") opts.includeMedia = false;
     else if (arg === "--allow-vm-canvas-skip") opts.allowVmCanvasSkip = true;
+    else if (arg === "--exclusive-webdriver") opts.exclusiveWebdriver = true;
     else if (arg === "--headless") opts.headless = true;
     else if (arg === "--no-headless") opts.headless = false;
     else if (arg.startsWith("--prebuilt-wda=")) opts.prebuiltWdaPath = arg.slice(15);
@@ -560,7 +562,6 @@ const RETRYABLE_TRANSIENT_CODES = new Set([
 ]);
 
 const CONNECT_ONLY_TRANSIENT_CODES = new Set([
-  "ETIMEDOUT",
   "ECONNREFUSED",
   "EHOSTUNREACH",
   "ENETUNREACH",
@@ -603,15 +604,24 @@ function collectErrorMetadata(err) {
 
 export function classifySessionCreateError(err) {
   const { codes, names, message } = collectErrorMetadata(err);
+  const hasExplicitRequestSent = Boolean(
+    err && typeof err === "object" && "requestSent" in err && typeof err.requestSent === "boolean",
+  );
   const isClientTimeout =
     Boolean(err && typeof err === "object" && err.isClientTimeout) || names.has("TimeoutError");
   if (isClientTimeout) {
+    if (hasExplicitRequestSent && err.requestSent === false) {
+      return { kind: "retryable-transient", reason: "client-timeout", message };
+    }
     return { kind: "ambiguous", reason: "client-timeout", message };
   }
 
   const requestSent = Boolean(err && typeof err === "object" && err.requestSent);
   if (requestSent && (codes.has("ECONNRESET") || codes.has("EPIPE"))) {
     return { kind: "ambiguous", reason: "post-send-reset", message };
+  }
+  if (requestSent && codes.has("ETIMEDOUT")) {
+    return { kind: "ambiguous", reason: "post-send-timeout", message };
   }
 
   for (const code of codes) {
@@ -622,6 +632,13 @@ export function classifySessionCreateError(err) {
 
   if (/session not created|RWIApplication/i.test(message)) {
     return { kind: "retryable-server", reason: "session-not-created", message };
+  }
+
+  if (requestSent && /\b(ECONNRESET|EPIPE)\b/i.test(message)) {
+    return { kind: "ambiguous", reason: "post-send-reset", message };
+  }
+  if (requestSent && /\bETIMEDOUT\b/i.test(message)) {
+    return { kind: "ambiguous", reason: "post-send-timeout", message };
   }
 
   if (/\b(ETIMEDOUT|ECONNREFUSED|ECONNRESET|EHOSTUNREACH|ENETUNREACH|EAI_AGAIN|ENOTFOUND)\b/i.test(message)) {
@@ -638,15 +655,23 @@ export function classifySessionCreateError(err) {
  * are not aborted prematurely with `TypeError: fetch failed`.
  */
 export class WebDriverClient {
-  constructor(baseUrl, target) {
+  constructor(baseUrl, target, { exclusiveEndpoint = false } = {}) {
     this.baseUrl = stripTrailingSlashes(baseUrl);
     this.target = target;
+    this.exclusiveEndpoint = Boolean(exclusiveEndpoint);
     this.sessionId = null;
     this.capturedErrors = [];
     this.hasLoadedPage = false;
     this.ownedSessionIds = new Set();
     this.baselineSessionIds = new Set();
     this.baselineKnown = false;
+    this.attemptCorrelationIds = new Set();
+  }
+
+  trackAttemptCorrelation(correlationId) {
+    if (typeof correlationId === "string" && correlationId) {
+      this.attemptCorrelationIds.add(correlationId);
+    }
   }
 
   trackOwnedSession(sessionId) {
@@ -783,10 +808,15 @@ export class WebDriverClient {
     throw new Error(`WebDriver endpoint ${this.baseUrl} not ready within ${timeoutMs}ms`);
   }
 
+  _sessionListPath() {
+    return this.target === "desktop" ? "/sessions" : "/appium/sessions";
+  }
+
   async _listSessions(timeoutMs = 5_000) {
-    const sessions = await this.req("GET", "/sessions", undefined, timeoutMs);
+    const path = this._sessionListPath();
+    const sessions = await this.req("GET", path, undefined, timeoutMs);
     if (!Array.isArray(sessions)) {
-      throw new Error(`WebDriver GET /sessions returned non-array payload: ${JSON.stringify(sessions)}`);
+      throw new Error(`WebDriver GET ${path} returned non-array payload: ${JSON.stringify(sessions)}`);
     }
     return sessions;
   }
@@ -814,7 +844,16 @@ export class WebDriverClient {
     if (this.ownedSessionIds.has(sid)) return true;
     if (!this.baselineKnown || this.baselineSessionIds.has(sid)) return false;
     const capUdid = sessionEntry?.capabilities?.udid || sessionEntry?.capabilities?.["appium:udid"] || "";
-    return !udid || !capUdid || capUdid === udid;
+    if (udid && capUdid && capUdid !== udid) return false;
+    const corrId =
+      sessionEntry?.correlationId ||
+      sessionEntry?.capabilities?.["compressz:attemptId"] ||
+      sessionEntry?.capabilities?.["appium:compresszAttemptId"] ||
+      "";
+    if (corrId && this.attemptCorrelationIds.has(corrId)) {
+      return true;
+    }
+    return this.exclusiveEndpoint;
   }
 
   async cleanupOrphanedSessions(udid = "", { throwOnError = false, settleDelayMs = 1_500 } = {}) {
@@ -888,7 +927,7 @@ export class WebDriverClient {
         sessions = await this._listSessions(5_000);
       } catch (listErr) {
         throw new Error(
-          `Session creation failed ambiguously (${originalErr instanceof Error ? originalErr.message : String(originalErr)}) and GET /sessions failed during recovery (${listErr instanceof Error ? listErr.message : String(listErr)}); refusing to create a duplicate session.`,
+          `Session creation failed ambiguously (${originalErr instanceof Error ? originalErr.message : String(originalErr)}) and GET ${this._sessionListPath()} failed during recovery (${listErr instanceof Error ? listErr.message : String(listErr)}); refusing to create a duplicate session.`,
           { cause: listErr },
         );
       }
@@ -928,7 +967,7 @@ export class WebDriverClient {
       return { recoveredAndCleaned: true, cleanedIds: candidateIds };
     }
 
-    if (reason === "client-timeout") {
+    if (reason === "client-timeout" || reason === "post-send-reset" || reason === "post-send-timeout") {
       throw new Error(
         `${originalErr instanceof Error ? originalErr.message : String(originalErr)}; refusing to retry POST /session while the original request may still be active.`,
         { cause: originalErr },
@@ -950,7 +989,11 @@ export class WebDriverClient {
     desktopTimeoutMs = 90_000,
     timeoutGraceMs,
     recoveryPollMs,
+    correlationId = "",
   } = {}) {
+    if (correlationId) {
+      this.trackAttemptCorrelation(correlationId);
+    }
     await this._snapshotBaselineSessions();
     let val = null;
     if (this.target === "desktop") {
@@ -981,6 +1024,7 @@ export class WebDriverClient {
                 alwaysMatch: {
                   browserName: "safari",
                   "safari:automaticInspection": false,
+                  ...(correlationId ? { "compressz:attemptId": correlationId } : {}),
                 },
               },
             },
@@ -1125,7 +1169,14 @@ export class WebDriverClient {
           val = await this.req(
             "POST",
             "/session",
-            { capabilities: { alwaysMatch } },
+            {
+              capabilities: {
+                alwaysMatch: {
+                  ...alwaysMatch,
+                  ...(correlationId ? { "appium:compresszAttemptId": correlationId } : {}),
+                },
+              },
+            },
             sessionTimeoutMs,
             {
               graceMs,
@@ -1264,15 +1315,24 @@ export class WebDriverClient {
     return this.req("GET", `/session/${this.sessionId}/title`);
   }
 
-  async execute(fnOrCode, ...args) {
+  async executeWithTimeout(timeoutMs, fnOrCode, ...args) {
     const script =
       typeof fnOrCode === "function"
         ? `return (${fnOrCode}).apply(null, arguments);`
         : fnOrCode;
-    return this.req("POST", `/session/${this.sessionId}/execute/sync`, {
-      script,
-      args,
-    });
+    return this.req(
+      "POST",
+      `/session/${this.sessionId}/execute/sync`,
+      {
+        script,
+        args,
+      },
+      timeoutMs,
+    );
+  }
+
+  async execute(fnOrCode, ...args) {
+    return this.executeWithTimeout(150_000, fnOrCode, ...args);
   }
 
   async executeAsync(fnOrCode, ...args) {
@@ -1737,7 +1797,9 @@ async function main() {
     console.log(`[safari-e2e] Serving ${opts.dist} at ${baseUrl}`);
   }
 
-  const wd = new WebDriverClient(opts.webdriver, opts.target);
+  const wd = new WebDriverClient(opts.webdriver, opts.target, {
+    exclusiveEndpoint: opts.exclusiveWebdriver,
+  });
   const startedAt = Date.now();
 
   try {
