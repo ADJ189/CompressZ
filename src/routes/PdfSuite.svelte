@@ -654,7 +654,10 @@
       if (!ctx) return;
       await p.render({ canvasContext: ctx, viewport: vp }).promise;
       if (mySeq !== loadSeq) return;
-      pageThumbnails[pageIndex0] = canvas.toDataURL("image/jpeg", 0.7);
+      const thumbUrl = canvas.toDataURL("image/jpeg", 0.7);
+      if (thumbUrl.startsWith("data:image/")) {
+        pageThumbnails[pageIndex0] = thumbUrl;
+      }
     } catch (thumbErr) {
       console.warn(`[PdfSuite] Thumbnail render error on page ${pageIndex0 + 1}:`, thumbErr);
     } finally {
@@ -738,6 +741,36 @@
     };
   }
 
+  async function inspectFormFields(bytes: Uint8Array, mySeq: number) {
+    try {
+      const formInfo = await inspectPdfForm(bytes);
+      if (mySeq !== loadSeq) return;
+      formFields = formInfo.fields;
+      for (const f of formInfo.fields) {
+        formValues[f.name] = f.value;
+      }
+    } catch (fErr) {
+      console.warn("[PdfSuite] Form inspection error:", fErr);
+    }
+  }
+
+  async function inspectMetadataFields(bytes: Uint8Array, mySeq: number) {
+    try {
+      const meta = await readPdfMetadata(bytes);
+      if (mySeq !== loadSeq) return;
+      if (!dirtyMetaFields.has("title")) metaTitle = meta.title || "";
+      if (!dirtyMetaFields.has("author")) metaAuthor = meta.author || "";
+      if (!dirtyMetaFields.has("subject")) metaSubject = meta.subject || "";
+      if (!dirtyMetaFields.has("keywords")) metaKeywords = (meta.keywords || []).join(", ");
+      if (!dirtyMetaFields.has("creator")) metaCreator = meta.creator || "";
+      if (!dirtyMetaFields.has("producer")) metaProducer = meta.producer || "";
+      metaCreationDate = meta.creationDate || "";
+      metaModificationDate = meta.modificationDate || "";
+    } catch (mErr) {
+      console.warn("[PdfSuite] Metadata inspection error:", mErr);
+    }
+  }
+
   async function loadFile(file: File, options?: { reviewOutput?: boolean }) {
     const mySeq = ++loadSeq;
     isReviewingOutput = Boolean(options?.reviewOutput);
@@ -787,9 +820,27 @@
       // Preserve raw bytes immediately so repair & unlock can run even if preview/inspection fails
       pdfBytes = bytes;
 
-      pdfJs = (await openPdfDocument(bytes)) as PdfJsDocHandle;
-      if (mySeq !== loadSeq) return;
-      totalPages = pdfJs.numPages;
+      try {
+        pdfJs = (await openPdfDocument(bytes)) as PdfJsDocHandle;
+        if (mySeq !== loadSeq) return;
+        totalPages = pdfJs.numPages;
+      } catch (pdfJsErr) {
+        if (mySeq !== loadSeq) return;
+        if (activeTool === "repair") {
+          throw pdfJsErr;
+        }
+        try {
+          const { PDFDocument } = await getPdfLib();
+          const pdfDoc = await PDFDocument.load(bytes, { ignoreEncryption: true });
+          if (mySeq !== loadSeq) return;
+          if (pdfDoc.isEncrypted) {
+            throw pdfJsErr;
+          }
+          totalPages = pdfDoc.getPageCount();
+        } catch {
+          throw pdfJsErr;
+        }
+      }
 
       // Initialize page specs for organize tool
       pageSpecs = Array.from({ length: totalPages }, (_, i) => ({
@@ -798,45 +849,28 @@
         rotation: 0,
       }));
 
-      // Generate thumbnails eagerly within the active browser profile's budget; remaining pages render lazily via IntersectionObserver
+      // Inspect forms/metadata synchronously only when their tab is active; otherwise populate in background
+      if (activeTool === "forms") {
+        await inspectFormFields(bytes, mySeq);
+      } else {
+        void inspectFormFields(bytes, mySeq);
+      }
+      if (activeTool === "metadata") {
+        await inspectMetadataFields(bytes, mySeq);
+      } else {
+        void inspectMetadataFields(bytes, mySeq);
+      }
+
+      // Queue eager thumbnails asynchronously without blocking non-thumbnail tool actions
       loadedEagerLimit = resolveExecutionProfile().browserProfile.ui.eagerThumbnailCount;
       const eagerCount = Math.min(totalPages, loadedEagerLimit);
-      for (let i = 0; i < eagerCount; i++) {
-        if (mySeq !== loadSeq) return;
-        requestedThumbPages.add(i);
-        await renderThumbnailForPage(pdfJs, i, mySeq);
-      }
-
-      // Check form fields (may fail on owner-encrypted PDFs; keep preview/unlock usable)
-      try {
-        const formInfo = await inspectPdfForm(bytes);
-        if (mySeq !== loadSeq) return;
-        formFields = formInfo.fields;
-        for (const f of formInfo.fields) {
-          formValues[f.name] = f.value;
+      if (mySeq === loadSeq && pdfJs) {
+        for (let i = 0; i < eagerCount; i++) {
+          if (!requestedThumbPages.has(i)) {
+            requestedThumbPages.add(i);
+            thumbQueue.push(i);
+          }
         }
-      } catch (fErr) {
-        console.warn("[PdfSuite] Form inspection error:", fErr);
-      }
-
-      // Inspect metadata for Metadata tool without overwriting user edits for this file
-      try {
-        const meta = await readPdfMetadata(bytes);
-        if (mySeq === loadSeq) {
-          if (!dirtyMetaFields.has("title")) metaTitle = meta.title || "";
-          if (!dirtyMetaFields.has("author")) metaAuthor = meta.author || "";
-          if (!dirtyMetaFields.has("subject")) metaSubject = meta.subject || "";
-          if (!dirtyMetaFields.has("keywords")) metaKeywords = (meta.keywords || []).join(", ");
-          if (!dirtyMetaFields.has("creator")) metaCreator = meta.creator || "";
-          if (!dirtyMetaFields.has("producer")) metaProducer = meta.producer || "";
-          metaCreationDate = meta.creationDate || "";
-          metaModificationDate = meta.modificationDate || "";
-        }
-      } catch (mErr) {
-        console.warn("[PdfSuite] Metadata inspection error:", mErr);
-      }
-
-      if (mySeq === loadSeq && totalPages > eagerCount && pdfJs) {
         thumbPdfDoc = pdfJs;
         pdfJs = null;
         isFileLoading = false;
