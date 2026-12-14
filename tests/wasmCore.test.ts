@@ -12,8 +12,21 @@ import {
   diffLinesCoreWasm,
 } from "../src/lib/wasm/coreWasm.ts";
 import { initCryptoWasmFromBytes, argon2idWasm } from "../src/lib/wasm/cryptoWasm.ts";
-import { initCodecsWasmFromBytes } from "../src/lib/wasm/codecsWasm.ts";
+import {
+  decodeGifRustWasm,
+  decodeJpegRustWasm,
+  decodeWebpRustWasm,
+  encodeWebpLosslessRustWasm,
+  initCodecsWasmFromBytes,
+} from "../src/lib/wasm/codecsWasm.ts";
+import {
+  convertWithOfficeWasmDetailed,
+  initOfficeWasmFromBytes,
+} from "../src/lib/conversions/officeWasm.ts";
 import { createOfficeWasmImports } from "../src/lib/conversions/officeWorker.ts";
+import { encodeOdtFromBlocks, encodeOdsFromSheets, encodeOdpFromSlides } from "../src/lib/conversions/odf.ts";
+import { encodeRtfFromPages } from "../src/lib/conversions/rtf.ts";
+import { encodeEpubFromPages } from "../src/lib/conversions/epub.ts";
 import { fetchAndInstantiateTrusted, gunzipBytes } from "../src/lib/wasm/verifiedWasm.ts";
 import { WASM_SHA256 } from "../src/lib/wasm/wasmChecksums.ts";
 import { computeCrc32 } from "../src/lib/wasmMath.ts";
@@ -335,5 +348,77 @@ Deno.test("verifiedWasm: versions fetch URLs with digest and retries mismatches 
     assertEquals(failSeen[1], "reload");
   } finally {
     globalThis.fetch = origFetch;
+  }
+});
+
+Deno.test("wasmCore: compressz_codecs (baseline + SIMD) WebP lossless roundtrip & GIF/JPEG ABI", async () => {
+  for (const filename of ["compressz_codecs.wasm", "compressz_codecs_simd.wasm"]) {
+    const wasmBytes = await readFile(join(process.cwd(), "public", "wasm", filename));
+    const exp = await initCodecsWasmFromBytes(wasmBytes);
+    assert(exp !== null, `Expected ${filename} to instantiate`);
+
+    const rgba = new Uint8ClampedArray([
+      255, 0, 0, 255,
+      0, 255, 0, 255,
+      0, 0, 255, 255,
+      255, 255, 0, 255,
+    ]);
+    const webp = await encodeWebpLosslessRustWasm(rgba, 2, 2);
+    assert(webp !== null && webp.length > 12, `${filename} failed WebP lossless encode`);
+    assertEquals(String.fromCharCode(...webp.slice(0, 4)), "RIFF");
+    assertEquals(String.fromCharCode(...webp.slice(8, 12)), "WEBP");
+
+    const decodedWebp = await decodeWebpRustWasm(webp);
+    assert(decodedWebp !== null, `${filename} failed WebP decode`);
+    assertEquals(decodedWebp.width, 2);
+    assertEquals(decodedWebp.height, 2);
+    assertEquals(Array.from(decodedWebp.data), Array.from(rgba));
+
+    // Minimal 1x1 GIF89a (red pixel #ff0000)
+    const gif1x1 = new Uint8Array([
+      0x47, 0x49, 0x46, 0x38, 0x39, 0x61, // GIF89a
+      0x01, 0x00, 0x01, 0x00, // 1x1
+      0x80, 0x00, 0x00, // GCT 2 colors
+      0xff, 0x00, 0x00, // color 0: red
+      0x00, 0x00, 0x00, // color 1: black
+      0x2c, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, // image descriptor
+      0x02, 0x02, 0x44, 0x01, 0x00, // LZW min=2, 1 data sub-block, terminator
+      0x3b, // trailer
+    ]);
+    const decodedGif = await decodeGifRustWasm(gif1x1);
+    assert(decodedGif !== null && decodedGif.frames.length === 1, `${filename} failed GIF decode`);
+    assertEquals(decodedGif.width, 1);
+    assertEquals(decodedGif.height, 1);
+    assertEquals(Array.from(decodedGif.frames[0]), [255, 0, 0, 255]);
+
+    assertEquals(await decodeJpegRustWasm(new Uint8Array([1, 2, 3, 4])), null);
+  }
+});
+
+Deno.test("wasmCore: compressz_office converts ODT, ODS, ODP, RTF, and EPUB to PDF", async () => {
+  const gzBytes = await readFile(join(process.cwd(), "public", "wasm", "compressz_office.wasm.gz"));
+  const exp = await initOfficeWasmFromBytes(new Uint8Array(gzBytes), true);
+  assert(exp !== null, "Expected compressz_office.wasm.gz to instantiate");
+
+  const odt = await encodeOdtFromBlocks([[
+    { type: "heading", level: 1, text: "ODT WASM Test" },
+    { type: "paragraph", text: "Pure-Rust OpenDocument text pipeline." },
+  ]]);
+  const ods = await encodeOdsFromSheets([{ name: "Budget", grid: [["Item", "Cost"], ["Server", "0"]] }]);
+  const odp = await encodeOdpFromSlides([[{ type: "heading", level: 1, text: "Impress Slide" }, { type: "paragraph", text: "Deck body" }]]);
+  const rtf = encodeRtfFromPages([[{ type: "heading", level: 1, text: "RTF WASM Test" }, { type: "paragraph", text: "Hello from RTF." }]]);
+  const epub = await encodeEpubFromPages("WASM Book", [[{ type: "heading", level: 1, text: "Chapter 1" }, { type: "paragraph", text: "EPUB story line." }]]);
+
+  for (const [ext, bytes] of [
+    ["odt", odt],
+    ["ods", ods],
+    ["odp", odp],
+    ["rtf", rtf],
+    ["epub", epub],
+  ] as const) {
+    const file = new File([new Uint8Array(bytes)], `sample.${ext}`);
+    const out = await convertWithOfficeWasmDetailed(file, ext, "pdf");
+    assert(out.pdf.length > 200, `Expected non-empty PDF for .${ext}`);
+    assertEquals(String.fromCharCode(...out.pdf.slice(0, 5)), "%PDF-");
   }
 });
