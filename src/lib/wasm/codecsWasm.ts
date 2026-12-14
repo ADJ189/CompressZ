@@ -21,6 +21,10 @@ export interface CompresszCodecsExports extends WebAssembly.Exports {
   cz_split_apng: (bytesPtr: number, len: number, outLenPtr: number) => number;
   cz_encode_tiff: (rgbaPtr: number, w: number, h: number, outLenPtr: number) => number;
   cz_decode_tiff: (bytesPtr: number, len: number, outLenPtr: number) => number;
+  cz_encode_webp_lossless: (rgbaPtr: number, w: number, h: number, outLenPtr: number) => number;
+  cz_decode_webp: (bytesPtr: number, len: number, outLenPtr: number) => number;
+  cz_decode_jpeg: (bytesPtr: number, len: number, outLenPtr: number) => number;
+  cz_decode_gif: (bytesPtr: number, len: number, outLenPtr: number) => number;
 }
 
 const CODECS_WASM_URL = "/wasm/compressz_codecs.wasm";
@@ -247,6 +251,138 @@ export async function decodeTiffRustWasm(
     const data = new Uint8ClampedArray(rgbaLen);
     data.set(new Uint8Array(exp.memory.buffer, outPtr + 8, rgbaLen));
     return { data, width, height };
+  } catch {
+    return null;
+  } finally {
+    if (inPtr) exp.cz_free(inPtr, bytes.length);
+    if (lenPtr) exp.cz_free(lenPtr, 4);
+    if (outPtr && outLen) exp.cz_free(outPtr, outLen);
+  }
+}
+
+async function decodeImageHeaderedRustWasm(
+  bytes: Uint8Array,
+  fnName: "cz_decode_tiff" | "cz_decode_webp" | "cz_decode_jpeg",
+): Promise<{ data: Uint8ClampedArray; width: number; height: number } | null> {
+  const exp = await getCodecsWasm();
+  if (!exp || bytes.length === 0) return null;
+  const fn = exp[fnName];
+  if (typeof fn !== "function") return null;
+  let inPtr = 0;
+  let lenPtr = 0;
+  let outPtr = 0;
+  let outLen = 0;
+  try {
+    inPtr = allocAndCopy(exp, bytes);
+    lenPtr = exp.cz_alloc(4);
+    if (!lenPtr) return null;
+    outPtr = fn(inPtr, bytes.length, lenPtr);
+    if (!outPtr) return null;
+    outLen = new DataView(exp.memory.buffer, lenPtr, 4).getUint32(0, true);
+    if (outLen < 8) return null;
+    const dv = new DataView(exp.memory.buffer, outPtr, outLen);
+    const width = dv.getUint32(0, true);
+    const height = dv.getUint32(4, true);
+    const rgbaLen = width * height * 4;
+    if (outLen < 8 + rgbaLen) return null;
+    const data = new Uint8ClampedArray(rgbaLen);
+    data.set(new Uint8Array(exp.memory.buffer, outPtr + 8, rgbaLen));
+    return { data, width, height };
+  } catch {
+    return null;
+  } finally {
+    if (inPtr) exp.cz_free(inPtr, bytes.length);
+    if (lenPtr) exp.cz_free(lenPtr, 4);
+    if (outPtr && outLen) exp.cz_free(outPtr, outLen);
+  }
+}
+
+/** Pure-Rust lossless WebP (VP8L) encoder via `image-webp` in `compressz_codecs.wasm`. */
+export async function encodeWebpLosslessRustWasm(
+  rgba: Uint8ClampedArray | Uint8Array,
+  width: number,
+  height: number,
+): Promise<Uint8Array | null> {
+  const exp = await getCodecsWasm();
+  if (!exp || width <= 0 || height <= 0 || typeof exp.cz_encode_webp_lossless !== "function") {
+    return null;
+  }
+  const rgbaLen = width * height * 4;
+  if (rgba.byteLength < rgbaLen) return null;
+  let inPtr = 0;
+  let lenPtr = 0;
+  let outPtr = 0;
+  let outLen = 0;
+  try {
+    inPtr = allocAndCopy(exp, new Uint8Array(rgba.buffer, rgba.byteOffset, rgbaLen));
+    lenPtr = exp.cz_alloc(4);
+    if (!lenPtr) return null;
+    outPtr = exp.cz_encode_webp_lossless(inPtr, width, height, lenPtr);
+    if (!outPtr) return null;
+    outLen = new DataView(exp.memory.buffer, lenPtr, 4).getUint32(0, true);
+    if (outLen === 0) return null;
+    const out = new Uint8Array(outLen);
+    out.set(new Uint8Array(exp.memory.buffer, outPtr, outLen));
+    return out;
+  } catch {
+    return null;
+  } finally {
+    if (inPtr) exp.cz_free(inPtr, rgbaLen);
+    if (lenPtr) exp.cz_free(lenPtr, 4);
+    if (outPtr && outLen) exp.cz_free(outPtr, outLen);
+  }
+}
+
+/** Pure-Rust WebP (VP8/VP8L/VP8X) decoder returning RGBA pixels. */
+export function decodeWebpRustWasm(
+  bytes: Uint8Array,
+): Promise<{ data: Uint8ClampedArray; width: number; height: number } | null> {
+  return decodeImageHeaderedRustWasm(bytes, "cz_decode_webp");
+}
+
+/** Pure-Rust JPEG decoder via `zune-jpeg` returning RGBA pixels. */
+export function decodeJpegRustWasm(
+  bytes: Uint8Array,
+): Promise<{ data: Uint8ClampedArray; width: number; height: number } | null> {
+  return decodeImageHeaderedRustWasm(bytes, "cz_decode_jpeg");
+}
+
+/** Pure-Rust animated GIF decoder returning RGBA frames + delays in milliseconds. */
+export async function decodeGifRustWasm(
+  bytes: Uint8Array,
+): Promise<{ width: number; height: number; delaysMs: number[]; frames: Uint8ClampedArray[] } | null> {
+  const exp = await getCodecsWasm();
+  if (!exp || bytes.length === 0 || typeof exp.cz_decode_gif !== "function") return null;
+  let inPtr = 0;
+  let lenPtr = 0;
+  let outPtr = 0;
+  let outLen = 0;
+  try {
+    inPtr = allocAndCopy(exp, bytes);
+    lenPtr = exp.cz_alloc(4);
+    if (!lenPtr) return null;
+    outPtr = exp.cz_decode_gif(inPtr, bytes.length, lenPtr);
+    if (!outPtr) return null;
+    outLen = new DataView(exp.memory.buffer, lenPtr, 4).getUint32(0, true);
+    if (outLen < 12) return null;
+    const dv = new DataView(exp.memory.buffer, outPtr, outLen);
+    const width = dv.getUint32(0, true);
+    const height = dv.getUint32(4, true);
+    const count = dv.getUint32(8, true);
+    const delaysEnd = 12 + count * 4;
+    const frameBytes = width * height * 4;
+    if (outLen < delaysEnd + count * frameBytes) return null;
+    const delaysMs: number[] = [];
+    for (let i = 0; i < count; i++) {
+      delaysMs.push(dv.getUint32(12 + i * 4, true));
+    }
+    const frames: Uint8ClampedArray[] = [];
+    for (let i = 0; i < count; i++) {
+      const f = new Uint8ClampedArray(frameBytes);
+      f.set(new Uint8Array(exp.memory.buffer, outPtr + delaysEnd + i * frameBytes, frameBytes));
+      frames.push(f);
+    }
+    return { width, height, delaysMs, frames };
   } catch {
     return null;
   } finally {
