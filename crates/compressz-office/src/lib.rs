@@ -4,17 +4,33 @@ use std::cell::RefCell;
 use office2pdf::config::{ConvertOptions, Format, XlsxUiScript};
 use office2pdf::convert_bytes;
 
+mod epub;
+mod odf;
+mod rtf;
+
 compressz_ffi::export_cz_allocator!();
 
 thread_local! {
     static REGISTERED_FONTS: RefCell<Vec<Vec<u8>>> = const { RefCell::new(Vec::new()) };
 }
 
-fn format_from_code(code: u32) -> Option<Format> {
+enum OfficeDocFormat {
+    Ooxml(Format),
+    Odf(odf::OdfFormat),
+    Rtf,
+    Epub,
+}
+
+fn format_from_code(code: u32) -> Option<OfficeDocFormat> {
     match code {
-        1 => Some(Format::Docx),
-        2 => Some(Format::Xlsx),
-        3 => Some(Format::Pptx),
+        1 => Some(OfficeDocFormat::Ooxml(Format::Docx)),
+        2 => Some(OfficeDocFormat::Ooxml(Format::Xlsx)),
+        3 => Some(OfficeDocFormat::Ooxml(Format::Pptx)),
+        4 => Some(OfficeDocFormat::Odf(odf::OdfFormat::Odt)),
+        5 => Some(OfficeDocFormat::Odf(odf::OdfFormat::Ods)),
+        6 => Some(OfficeDocFormat::Odf(odf::OdfFormat::Odp)),
+        7 => Some(OfficeDocFormat::Rtf),
+        8 => Some(OfficeDocFormat::Epub),
         _ => None,
     }
 }
@@ -89,7 +105,7 @@ pub extern "C" fn cz_office_clear_fonts() {
     });
 }
 
-/// Convert an in-memory OOXML document (`1 = docx`, `2 = xlsx`, `3 = pptx`) to PDF.
+/// Convert an in-memory document (`1=docx`, `2=xlsx`, `3=pptx`, `4=odt`, `5=ods`, `6=odp`, `7=rtf`, `8=epub`) to PDF.
 ///
 /// Returns a `cz_alloc`-owned buffer whose first byte is:
 /// - `0`: success; payload is `[u32_le pdf_len][pdf_bytes][u32_le warning_count]([u32_le len][utf8_warning])*`.
@@ -113,17 +129,32 @@ pub unsafe extern "C" fn cz_office_to_pdf(
     }
 
     let input = unsafe { slice::from_raw_parts(in_ptr, in_len) };
-    let font_bytes = REGISTERED_FONTS.with(|fonts| fonts.borrow().clone());
 
-    let options = ConvertOptions {
-        xlsx_ui_script: XlsxUiScript::Latin,
-        font_bytes,
-        ..Default::default()
-    };
-
-    match convert_bytes(input, format, &options) {
-        Ok(res) => pack_success_buffer(&res.pdf, &res.warnings, out_len_ptr),
-        Err(err) => pack_status_buffer(1, err.to_string().as_bytes(), out_len_ptr),
+    match format {
+        OfficeDocFormat::Ooxml(ooxml_fmt) => {
+            let font_bytes = REGISTERED_FONTS.with(|fonts| fonts.borrow().clone());
+            let options = ConvertOptions {
+                xlsx_ui_script: XlsxUiScript::Latin,
+                font_bytes,
+                ..Default::default()
+            };
+            match convert_bytes(input, ooxml_fmt, &options) {
+                Ok(res) => pack_success_buffer(&res.pdf, &res.warnings, out_len_ptr),
+                Err(err) => pack_status_buffer(1, err.to_string().as_bytes(), out_len_ptr),
+            }
+        }
+        OfficeDocFormat::Odf(odf_fmt) => match odf::convert_odf_to_pdf(input, odf_fmt) {
+            Ok((pdf, warnings)) => pack_success_buffer(&pdf, &warnings, out_len_ptr),
+            Err(msg) => pack_status_buffer(1, msg.as_bytes(), out_len_ptr),
+        },
+        OfficeDocFormat::Rtf => match rtf::convert_rtf_to_pdf(input) {
+            Ok((pdf, warnings)) => pack_success_buffer(&pdf, &warnings, out_len_ptr),
+            Err(msg) => pack_status_buffer(1, msg.as_bytes(), out_len_ptr),
+        },
+        OfficeDocFormat::Epub => match epub::convert_epub_to_pdf(input) {
+            Ok((pdf, warnings)) => pack_success_buffer(&pdf, &warnings, out_len_ptr),
+            Err(msg) => pack_status_buffer(1, msg.as_bytes(), out_len_ptr),
+        },
     }
 }
 
@@ -398,5 +429,82 @@ mod tests {
         let slice = unsafe { slice::from_raw_parts(out_ptr, out_len as usize) };
         assert_eq!(slice[0], 1);
         unsafe { cz_free(out_ptr, out_len as usize) };
+    }
+
+    #[test]
+    fn test_odt_ods_odp_rtf_epub_to_pdf_smoke() {
+        let odt_content = br#"<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0">
+  <office:body><office:text>
+    <text:h text:outline-level="1">ODT Heading</text:h>
+    <text:p>Hello LibreOffice Writer</text:p>
+    <text:list><text:list-item><text:p>Bullet One</text:p></text:list-item></text:list>
+  </office:text></office:body>
+</office:document-content>"#;
+        let odt = build_store_zip(&[
+            ("mimetype", b"application/vnd.oasis.opendocument.text"),
+            ("content.xml", odt_content),
+        ]);
+        let mut out_len = 0_u32;
+        let p_odt = unsafe { cz_office_to_pdf(4, odt.as_ptr(), odt.len(), &mut out_len) };
+        let (pdf_odt, _) = unpack_success_frame(unsafe { slice::from_raw_parts(p_odt, out_len as usize) });
+        assert!(pdf_odt.starts_with(b"%PDF-"));
+        unsafe { cz_free(p_odt, out_len as usize) };
+
+        let ods_content = br#"<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">
+  <office:body><office:spreadsheet>
+    <table:table table:name="Budget">
+      <table:table-row><table:table-cell><text:p>Item</text:p></table:table-cell><table:table-cell office:value="42"><text:p>42</text:p></table:table-cell></table:table-row>
+    </table:table>
+  </office:spreadsheet></office:body>
+</office:document-content>"#;
+        let ods = build_store_zip(&[
+            ("mimetype", b"application/vnd.oasis.opendocument.spreadsheet"),
+            ("content.xml", ods_content),
+        ]);
+        let p_ods = unsafe { cz_office_to_pdf(5, ods.as_ptr(), ods.len(), &mut out_len) };
+        let (pdf_ods, _) = unpack_success_frame(unsafe { slice::from_raw_parts(p_ods, out_len as usize) });
+        assert!(pdf_ods.starts_with(b"%PDF-"));
+        unsafe { cz_free(p_ods, out_len as usize) };
+
+        let odp_content = br#"<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">
+  <office:body><office:presentation>
+    <draw:page draw:name="Slide1">
+      <draw:frame svg:x="1cm" svg:y="1cm" svg:width="18cm" svg:height="3cm">
+        <draw:text-box><text:p>ODP Slide Title</text:p></draw:text-box>
+      </draw:frame>
+    </draw:page>
+  </office:presentation></office:body>
+</office:document-content>"#;
+        let odp = build_store_zip(&[
+            ("mimetype", b"application/vnd.oasis.opendocument.presentation"),
+            ("content.xml", odp_content),
+        ]);
+        let p_odp = unsafe { cz_office_to_pdf(6, odp.as_ptr(), odp.len(), &mut out_len) };
+        let (pdf_odp, _) = unpack_success_frame(unsafe { slice::from_raw_parts(p_odp, out_len as usize) });
+        assert!(pdf_odp.starts_with(b"%PDF-"));
+        unsafe { cz_free(p_odp, out_len as usize) };
+
+        let rtf_bytes = br#"{\rtf1\ansi{\colortbl;\red255\green0\blue0;}\b Bold\b0  RTF \cf1 Red\par Second line}"#;
+        let p_rtf = unsafe { cz_office_to_pdf(7, rtf_bytes.as_ptr(), rtf_bytes.len(), &mut out_len) };
+        let (pdf_rtf, _) = unpack_success_frame(unsafe { slice::from_raw_parts(p_rtf, out_len as usize) });
+        assert!(pdf_rtf.starts_with(b"%PDF-"));
+        unsafe { cz_free(p_rtf, out_len as usize) };
+
+        let container_xml = br#"<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#;
+        let opf_xml = br#"<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Book</dc:title></metadata><manifest><item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/></spine></package>"#;
+        let ch1 = br#"<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><body><h1>Chapter 1</h1><p>Hello EPUB</p></body></html>"#;
+        let epub = build_store_zip(&[
+            ("mimetype", b"application/epub+zip"),
+            ("META-INF/container.xml", container_xml),
+            ("OEBPS/content.opf", opf_xml),
+            ("OEBPS/ch1.xhtml", ch1),
+        ]);
+        let p_epub = unsafe { cz_office_to_pdf(8, epub.as_ptr(), epub.len(), &mut out_len) };
+        let (pdf_epub, _) = unpack_success_frame(unsafe { slice::from_raw_parts(p_epub, out_len as usize) });
+        assert!(pdf_epub.starts_with(b"%PDF-"));
+        unsafe { cz_free(p_epub, out_len as usize) };
     }
 }
