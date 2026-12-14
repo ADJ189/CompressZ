@@ -1,22 +1,141 @@
+import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { deflateSync } from "node:zlib";
 import { assert, assertEquals } from "./assert.ts";
 import { createStagedFileQueue, type UniversalStagedItem } from "../src/lib/stagedQueue.ts";
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type ScriptExports = Record<string, any>;
+interface CreateSessionOptions {
+  udid?: string;
+  deviceName?: string;
+  platformVersion?: string;
+  initialUrl?: string;
+  prebuiltWdaPath?: string;
+  headless?: boolean;
+  desktopRetries?: number;
+  retryDelayMs?: number;
+  desktopTimeoutMs?: number;
+  timeoutGraceMs?: number;
+  recoveryPollMs?: number;
+  correlationId?: string;
+}
 
-const scriptModuleCache = new Map<string, Promise<ScriptExports>>();
+interface WebDriverClientInstance {
+  sessionId: string | null;
+  ownedSessionIds: Set<string>;
+  exclusiveEndpoint: boolean;
+  _httpRequest: (
+    method: string,
+    path: string,
+    body?: unknown,
+    timeoutMs?: number,
+    httpOptions?: unknown,
+  ) => Promise<{ status: number; text: string }>;
+  req: (
+    method: string,
+    path: string,
+    body?: unknown,
+    timeoutMs?: number,
+    httpOptions?: unknown,
+  ) => Promise<unknown>;
+  trackOwnedSession: (sessionId: string) => void;
+  trackAttemptCorrelation: (correlationId: string) => void;
+  cleanupOrphanedSessions: (
+    udid?: string,
+    opts?: { throwOnError?: boolean; settleDelayMs?: number },
+  ) => Promise<string[]>;
+  createSession: (opts?: CreateSessionOptions) => Promise<void>;
+  deleteSession: () => Promise<void>;
+  executeWithTimeout: (timeoutMs: number, fnOrCode: unknown, ...args: unknown[]) => Promise<unknown>;
+  execute: (fnOrCode: unknown, ...args: unknown[]) => Promise<unknown>;
+}
 
-function loadScript(relPath: string): Promise<ScriptExports> {
+interface SafariE2EExports {
+  startExternalBootstrapProxy: (
+    upstreamUrlStr: string,
+    port: number,
+  ) => Promise<{ url: string; close: () => Promise<void> }>;
+  buildNodeFixtures: () => {
+    threePagePdf: Buffer;
+    [key: string]: Buffer;
+  };
+  buildSimulatorCapabilities: (opts: {
+    target: string;
+    udid?: string;
+    deviceName?: string;
+    platformVersion?: string;
+    initialUrl?: string;
+    derivedDataPath?: string;
+    prebuiltWdaPath?: string;
+    headless?: boolean;
+    usePreinstalledWda?: boolean;
+    usePrebuiltWda?: boolean;
+    wdaLaunchTimeout?: number;
+    wdaStartupRetries?: number;
+    wdaStartupRetryInterval?: number;
+  }) => Record<string, unknown>;
+  computeSimulatorSessionTimeoutMs: (
+    wdaLaunchTimeout: number,
+    wdaStartupRetries: number,
+    wdaStartupRetryInterval?: number,
+  ) => number;
+  formatDiagnosticError: (err: unknown) => string;
+  classifySessionCreateError: (err: unknown) => {
+    kind: "ambiguous" | "retryable-transient" | "retryable-server" | "fatal";
+    reason: string;
+    message: string;
+  };
+  WebDriverClient: new (
+    baseUrl: string,
+    target: "desktop" | "mobile" | "tablet",
+    opts?: { exclusiveEndpoint?: boolean },
+  ) => WebDriverClientInstance;
+}
+
+interface PdfInspectExports {
+  extractPdfPageTexts: (bytes: Uint8Array) => string[];
+  extractPdfStreamText: (bytes: Uint8Array) => string;
+}
+
+interface SanitizeExports {
+  decodeValidatedPngBase64: (b64: string) => Buffer;
+  sanitizeDiagnosticText: (value: unknown, maxLen?: number, allowNewlines?: boolean) => string;
+  sanitizeCapabilities: (raw: Record<string, unknown>) => {
+    userAgent: string;
+    platform: string;
+    maxTouchPoints: number;
+    cores: number;
+    innerWidth: number;
+    innerHeight: number;
+    devicePixelRatio: number;
+    browserProfile: string;
+    browserEngine: string;
+    deviceForm: string;
+    canvas2d: boolean;
+    getImageDataOk: boolean;
+    getImageDataError: string | null;
+    toBlobError: string | null;
+    [key: string]: unknown;
+  };
+}
+
+interface ScriptExportsMap {
+  "scripts/safari-e2e.mjs": SafariE2EExports;
+  "scripts/safari/pdf-inspect.mjs": PdfInspectExports;
+  "scripts/safari/sanitize.mjs": SanitizeExports;
+}
+
+const scriptModuleCache = new Map<keyof ScriptExportsMap, Promise<ScriptExportsMap[keyof ScriptExportsMap]>>();
+
+function loadScript<K extends keyof ScriptExportsMap>(relPath: K): Promise<ScriptExportsMap[K]> {
   let mod = scriptModuleCache.get(relPath);
   if (!mod) {
-    mod = import(pathToFileURL(resolve(process.cwd(), relPath)).href);
+    mod = import(pathToFileURL(resolve(process.cwd(), relPath)).href) as Promise<ScriptExportsMap[K]>;
     scriptModuleCache.set(relPath, mod);
   }
-  return mod;
+  return mod as Promise<ScriptExportsMap[K]>;
 }
 
 function sendJson(res: ServerResponse, status: number, value: unknown): void {
@@ -51,8 +170,8 @@ async function withHttpServer(
 }
 
 interface MockWdOptions {
-  sessions?: () => Array<{ id: string; capabilities: Record<string, unknown> }>;
-  onGetSessions?: (res: ServerResponse) => void;
+  sessions?: () => Array<{ id: string; capabilities: Record<string, unknown>; correlationId?: string }>;
+  onGetSessions?: (res: ServerResponse, url: string) => void;
   onDeleteSession?: (sid: string, res: ServerResponse) => void;
   onPostSession?: (res: ServerResponse, pending: ServerResponse[]) => void;
   onCustom?: (req: IncomingMessage, res: ServerResponse, pending: ServerResponse[]) => boolean;
@@ -62,8 +181,8 @@ async function withMockWebDriver(opts: MockWdOptions, run: (baseUrl: string) => 
   return withHttpServer((req, res, pending) => {
     if (opts.onCustom?.(req, res, pending)) return;
     const url = req.url || "";
-    if (req.method === "GET" && url === "/sessions") {
-      if (opts.onGetSessions) return opts.onGetSessions(res);
+    if (req.method === "GET" && (url === "/sessions" || url === "/appium/sessions")) {
+      if (opts.onGetSessions) return opts.onGetSessions(res, url);
       return sendJson(res, 200, opts.sessions ? opts.sessions() : []);
     }
     if (req.method === "DELETE" && url.startsWith("/session/")) {
@@ -86,8 +205,8 @@ async function withMockWebDriver(opts: MockWdOptions, run: (baseUrl: string) => 
 }
 
 async function expectCreateSessionThrows(
-  client: { createSession: (opts?: Record<string, unknown>) => Promise<void> },
-  opts: Record<string, unknown>,
+  client: { createSession: (opts?: CreateSessionOptions) => Promise<void> },
+  opts: CreateSessionOptions,
   verify: (message: string, err: unknown) => void,
 ): Promise<void> {
   let caughtErr: unknown = null;
@@ -105,7 +224,9 @@ function installMockHttpPost(
   onPost: () => Promise<{ status: number; text: string }> | { status: number; text: string },
 ): void {
   client._httpRequest = async (method: string, path: string) => {
-    if (method === "GET" && path === "/sessions") return { status: 200, text: JSON.stringify({ value: [] }) };
+    if (method === "GET" && (path === "/sessions" || path === "/appium/sessions")) {
+      return { status: 200, text: JSON.stringify({ value: [] }) };
+    }
     if (method === "POST" && path === "/session") return onPost();
     return { status: 200, text: JSON.stringify({ value: null }) };
   };
@@ -583,7 +704,7 @@ Deno.test("safari-e2e SAFARI-02: slow/hung session creation never issues duplica
         },
       },
       async (baseUrl) => {
-        const client = new WebDriverClient(baseUrl, "desktop");
+        const client = new WebDriverClient(baseUrl, "desktop", { exclusiveEndpoint: true });
         await client.createSession({ desktopRetries: 3, retryDelayMs: 5, desktopTimeoutMs: 120, timeoutGraceMs: 0, recoveryPollMs: 400 });
         assertEquals(client.sessionId, "desktop-ok-2");
         assertEquals(events, ["POST:1", "DELETE:late-orphan-1", "POST:2"]);
@@ -643,7 +764,7 @@ Deno.test("safari-e2e SAFARI-03: cleanup failures during ambiguous timeout recov
         },
       },
       async (baseUrl) => {
-        const client = new WebDriverClient(baseUrl, "desktop");
+        const client = new WebDriverClient(baseUrl, "desktop", { exclusiveEndpoint: true });
         await expectCreateSessionThrows(
           client,
           { desktopRetries: 3, retryDelayMs: 5, desktopTimeoutMs: 30, timeoutGraceMs: 0, recoveryPollMs: 40 },
@@ -718,5 +839,243 @@ Deno.test("safari-e2e SAFARI-04: retries ETIMEDOUT connection errors per desktop
       () => {},
     );
     assertEquals(postAttempts, 1);
+  }
+});
+
+Deno.test("safari-e2e SAFARI-05: requestSent gating, post-dispatch ETIMEDOUT/reset recovery, ownership isolation, Appium discovery & executeWithTimeout", async () => {
+  const { WebDriverClient, classifySessionCreateError } = await loadScript("scripts/safari-e2e.mjs");
+
+  // 1) isClientTimeout distinguishes explicit requestSent=false (retryable) from true/missing (ambiguous)
+  assertEquals(
+    classifySessionCreateError(Object.assign(new Error("timed out"), { name: "TimeoutError", isClientTimeout: true, requestSent: false })).kind,
+    "retryable-transient",
+  );
+  assertEquals(
+    classifySessionCreateError(Object.assign(new Error("timed out"), { name: "TimeoutError", isClientTimeout: true, requestSent: true })).kind,
+    "ambiguous",
+  );
+  assertEquals(
+    classifySessionCreateError(Object.assign(new Error("timed out"), { name: "TimeoutError", isClientTimeout: true })).kind,
+    "ambiguous",
+  );
+
+  // 1b) Client timeout with explicit requestSent=false retries createSession without failing as ambiguous
+  {
+    let postAttempts = 0;
+    const client = new WebDriverClient("http://127.0.0.1:4444", "desktop");
+    installMockHttpPost(client, () => {
+      postAttempts++;
+      if (postAttempts === 1) {
+        throw Object.assign(new Error("connect timeout"), {
+          name: "TimeoutError",
+          isClientTimeout: true,
+          requestSent: false,
+        });
+      }
+      return { status: 200, text: JSON.stringify({ value: { sessionId: "pre-send-timeout-ok" } }) };
+    });
+    await client.createSession({ desktopRetries: 2, retryDelayMs: 5 });
+    assertEquals(postAttempts, 2);
+    assertEquals(client.sessionId, "pre-send-timeout-ok");
+  }
+
+  // 2) ETIMEDOUT after requestSent=true is ambiguous (post-send-timeout), while connect-phase ETIMEDOUT stays retryable
+  assertEquals(
+    classifySessionCreateError(Object.assign(new Error("read ETIMEDOUT"), { code: "ETIMEDOUT", requestSent: true })).kind,
+    "ambiguous",
+  );
+  assertEquals(
+    classifySessionCreateError(Object.assign(new Error("connect ETIMEDOUT"), { code: "ETIMEDOUT", requestSent: false })).kind,
+    "retryable-transient",
+  );
+
+  // 3) Post-dispatch ETIMEDOUT triggers recovery on exclusive endpoint and retries only after deleting discovered session
+  {
+    const activeSessions = new Set<string>();
+    const events: string[] = [];
+    await withMockWebDriver(
+      {
+        sessions: () => Array.from(activeSessions).map((id) => ({ id, capabilities: { browserName: "safari" } })),
+        onDeleteSession: (sid, res) => {
+          events.push(`DELETE:${sid}`);
+          activeSessions.delete(sid);
+          sendJson(res, 200, null);
+        },
+        onPostSession: (res) => {
+          events.push("POST");
+          activeSessions.add("desktop-ok-post-etimedout");
+          sendJson(res, 200, { sessionId: "desktop-ok-post-etimedout", capabilities: { browserName: "safari" } });
+        },
+      },
+      async (baseUrl) => {
+        const client = new WebDriverClient(baseUrl, "desktop", { exclusiveEndpoint: true });
+        const origHttp = client._httpRequest.bind(client);
+        let postCalls = 0;
+        client._httpRequest = async (method, path, body, timeoutMs, httpOptions) => {
+          if (method === "POST" && path === "/session") {
+            postCalls++;
+            if (postCalls === 1) {
+              activeSessions.add("post-etimedout-orphan");
+              throw Object.assign(new Error("socket ETIMEDOUT after send"), { code: "ETIMEDOUT", requestSent: true });
+            }
+          }
+          return origHttp(method, path, body, timeoutMs, httpOptions);
+        };
+        await client.createSession({ desktopRetries: 3, retryDelayMs: 5, recoveryPollMs: 40 });
+        assertEquals(client.sessionId, "desktop-ok-post-etimedout");
+        assertEquals(events, ["DELETE:post-etimedout-orphan", "POST"]);
+      },
+    );
+  }
+
+  // 4) Unresolved post-send-reset and post-send ETIMEDOUT refuse another POST /session
+  for (const makeErr of [
+    () => Object.assign(new Error("socket hang up"), { code: "ECONNRESET", requestSent: true }),
+    () => Object.assign(new Error("read ETIMEDOUT"), { code: "ETIMEDOUT", requestSent: true }),
+  ]) {
+    let postCalls = 0;
+    await withMockWebDriver(
+      {
+        sessions: () => [],
+      },
+      async (baseUrl) => {
+        const client = new WebDriverClient(baseUrl, "desktop", { exclusiveEndpoint: true });
+        const origHttp = client._httpRequest.bind(client);
+        client._httpRequest = async (method, path, body, timeoutMs, httpOptions) => {
+          if (method === "POST" && path === "/session") {
+            postCalls++;
+            throw makeErr();
+          }
+          return origHttp(method, path, body, timeoutMs, httpOptions);
+        };
+        await expectCreateSessionThrows(
+          client,
+          { desktopRetries: 3, retryDelayMs: 5, recoveryPollMs: 10 },
+          (msg) => assert(msg.includes("refusing to retry POST /session"), `Expected refusal to retry, got: ${msg}`),
+        );
+        assertEquals(postCalls, 1);
+      },
+    );
+  }
+
+  // 5) Shared endpoint (!exclusiveEndpoint): matching/absent UDID alone never deletes foreign sessions,
+  //    but direct owned IDs and server-correlated sessions ARE cleaned up; simulator uses /appium/sessions
+  {
+    const listedPaths: string[] = [];
+    const deletedIds: string[] = [];
+    let includeForeign = false;
+    const prevWdaDir = process.env.WDA_DERIVED_DATA_PATH;
+    const tmpWdaRoot = mkdtempSync(join(tmpdir(), "cz-wda-test-"));
+    process.env.WDA_DERIVED_DATA_PATH = join(tmpWdaRoot, "dd");
+    try {
+      await withMockWebDriver(
+        {
+          sessions: () =>
+            includeForeign
+              ? [
+                  { id: "foreign-matching-udid", capabilities: { "appium:udid": "SIM-1" } },
+                  { id: "foreign-no-udid", capabilities: {} },
+                  { id: "correlated-session", capabilities: { "appium:udid": "SIM-1", "appium:compresszAttemptId": "corr-1" } },
+                ]
+              : [],
+          onGetSessions: (res, url) => {
+            listedPaths.push(url);
+            const list = includeForeign
+              ? [
+                  { id: "foreign-matching-udid", capabilities: { "appium:udid": "SIM-1" } },
+                  { id: "foreign-no-udid", capabilities: {} },
+                  { id: "correlated-session", capabilities: { "appium:udid": "SIM-1", "appium:compresszAttemptId": "corr-1" } },
+                ]
+              : [];
+            sendJson(res, 200, list);
+          },
+          onDeleteSession: (sid, res) => {
+            deletedIds.push(sid);
+            sendJson(res, 200, null);
+          },
+          onPostSession: (res) => {
+            sendJson(res, 200, { sessionId: "direct-owned-1", capabilities: { browserName: "Safari" } });
+          },
+        },
+        async (baseUrl) => {
+          const client = new WebDriverClient(baseUrl, "mobile");
+          await client.createSession({ udid: "SIM-1", correlationId: "corr-1" });
+          assert(listedPaths.every((p) => p === "/appium/sessions"), `Expected /appium/sessions, got: ${listedPaths.join(",")}`);
+          includeForeign = true;
+          const cleaned = await client.cleanupOrphanedSessions("SIM-1", { settleDelayMs: 0 });
+          assertEquals(cleaned.sort(), ["correlated-session", "direct-owned-1"]);
+          assertEquals(deletedIds.sort(), ["correlated-session", "direct-owned-1"]);
+        },
+      );
+
+      // Ambiguous timeout on shared endpoint must NOT delete a foreign session that merely has matching/absent UDID
+      const foreignDeleted: string[] = [];
+      await withMockWebDriver(
+        {
+          sessions: () => [{ id: "foreign-sim-session", capabilities: { "appium:udid": "SIM-1" } }],
+          onDeleteSession: (sid, res) => {
+            foreignDeleted.push(sid);
+            sendJson(res, 200, null);
+          },
+          onPostSession: (res, pending) => {
+            pending.push(res);
+          },
+        },
+        async (baseUrl) => {
+          const client = new WebDriverClient(baseUrl, "desktop");
+          await expectCreateSessionThrows(
+            client,
+            { desktopRetries: 2, retryDelayMs: 5, desktopTimeoutMs: 25, timeoutGraceMs: 0, recoveryPollMs: 25 },
+            (msg) => assert(msg.includes("refusing to retry POST /session"), `Expected refusal to retry, got: ${msg}`),
+          );
+          assertEquals(foreignDeleted, []);
+        },
+      );
+    } finally {
+      if (prevWdaDir === undefined) delete process.env.WDA_DERIVED_DATA_PATH;
+      else process.env.WDA_DERIVED_DATA_PATH = prevWdaDir;
+      rmSync(tmpWdaRoot, { recursive: true, force: true });
+    }
+  }
+
+  // 6) executeWithTimeout destroys stalled diagnostic probe at short deadline and returns on fast response
+  {
+    await withMockWebDriver(
+      {
+        onCustom: (req, res, pending) => {
+          if (req.method === "POST" && req.url === "/session/s1/execute/sync") {
+            let body = "";
+            req.on("data", (chunk) => {
+              body += chunk;
+            });
+            req.on("end", () => {
+              if (body.includes("hang")) {
+                pending.push(res);
+              } else {
+                sendJson(res, 200, { ok: true });
+              }
+            });
+            return true;
+          }
+          return false;
+        },
+      },
+      async (baseUrl) => {
+        const client = new WebDriverClient(baseUrl, "desktop");
+        client.sessionId = "s1";
+        const fastRes = await client.executeWithTimeout(500, "return { ok: true }");
+        assertEquals(fastRes, { ok: true });
+
+        let timedOutMsg = "";
+        const t0 = Date.now();
+        try {
+          await client.executeWithTimeout(50, "/* hang */");
+        } catch (err) {
+          timedOutMsg = err instanceof Error ? err.message : String(err);
+        }
+        assert(timedOutMsg.includes("timed out after 50ms"), `Expected short deadline timeout, got: ${timedOutMsg}`);
+        assert(Date.now() - t0 < 2_000, "Diagnostic timeout should abort quickly without waiting 150s");
+      },
+    );
   }
 });
