@@ -45,6 +45,7 @@ import {
   epubToText,
   odtToEpub,
   parseEpub,
+  stripMarkupToText,
 } from "../src/lib/conversions/epub.ts";
 import { packageDocx } from "../src/lib/conversions/pdfToWord.ts";
 import { packageXlsx } from "../src/lib/conversions/pdfToExcel.ts";
@@ -244,4 +245,10 @@ Deno.test("epub: OCF container encodes stored mimetype #1, honors spine order, a
     new File([new Uint8Array(await encodeOdpFromSlides([[{ type: "paragraph", text: "Hi" }]]))], "deck.odp"),
   );
   assertEquals(odpDet.category, "odp");
+
+  // Fallback XHTML/HTML stripping must safely drop <script>/<style> even with spaces in closing tags
+  const stripped = stripMarkupToText(
+    "<div>Hello<script>evil()</script > <style type='text/css'>a{}</style\t\nfoo='>'>World</div>",
+  );
+  assertEquals(stripped, "Hello World");
 });
