@@ -149,7 +149,7 @@ src/style.css              app stylesheet: tokens + floor rules
 src/styles/workbench.css   scoped utility styles (`.cz-*`)
 src/lib/                   pure framework-independent TypeScript engines
   pdfTools/                modular PDF suite utilities (split, organize, crop, watermark, forms, redact, security, repair)
-  conversions/             multi-format conversions (pdfToWord, pdfToExcel, pdfToPpt, excelToPdf, officeWasm, officeWorker, vectorOfficePdf, common)
+  conversions/             multi-format conversions (pdfToWord, pdfToExcel, pdfToPpt, excelToPdf, odf, rtf, epub, officeWasm, officeWorker, vectorOfficePdf, common)
   archives.ts              multi-file archive packing & unpacking (.tar.gz, .tgz, .tar, .zip, .7z, CHECKSUMS.sha256)
   sevenZip.ts / sevenZipWorker.ts  lazy CDN 7z-wasm bridge & worker execution
   reedSolomon.ts / par2.ts / recoveryWorker.ts  GF(2^8)/GF(2^16) Reed-Solomon FEC & PAR2 create/verify/repair
@@ -211,7 +211,7 @@ tests/                     test suite (verified 100% passing)
   hallmark.test.ts         anti-slop and CSS floor compliance tests
   ocr.test.ts              OCR engine & handwriting disclosure tests
   options.test.ts          route → engine option contract tests
-  pdfToMarkdown.test.ts    PDF reading order and Markdown export tests
+  - `odf.test.ts`            ODT/ODS/ODP/RTF/EPUB ZIP mimetype storage, parsing, cross-conversion & XSS/formula tests
   qualityGuard.test.ts     image scaling ceiling tests
   recommendations.test.ts  natural ordering and format recommendation tests
   resourceManager.test.ts  workload estimation and allocation failure tests
