@@ -28,7 +28,7 @@ for your data).
 | **PDF.js** | Renders PDF pages to canvas for compression, OCR, and PDF→image conversion | Apache 2.0 | https://github.com/mozilla/pdf.js |
 | **pdf-lib** | Builds and edits PDFs client-side (structural compression, searchable-PDF output, images→PDF, split, crop, watermark, forms) | MIT | https://github.com/Hopding/pdf-lib |
 | **QPDF WASM** | WebAssembly build of QPDF powering AES-256 encryption, password decryption, and deep xref repair | Apache 2.0 | https://github.com/neslinesli93/qpdf-wasm |
-| **CompressZ Rust Office Core (`crates/compressz-office`)** | Pure-Rust `office2pdf` + Typst WebAssembly engine for DOCX/XLSX/PPTX → vector PDF conversion | Apache 2.0 | https://github.com/developer0hye/office2pdf |
+| **CompressZ Rust Office Core (`crates/compressz-office`)** | Pure-Rust `office2pdf` + Typst + `roxmltree` + `zip` WebAssembly engine for DOCX/XLSX/PPTX/ODT/ODS/ODP/RTF/EPUB → vector PDF conversion | Apache 2.0 / MIT | https://github.com/developer0hye/office2pdf |
 
 ## Video / Audio / GIF
 
@@ -68,7 +68,8 @@ FFmpeg's own are triggered by using it as a dynamically-loaded library.
 | **@jsquash/avif** | Lazy-loaded WebAssembly AVIF encoder fallback for browsers without native Canvas AVIF encoding | Apache 2.0 | https://github.com/jamsinclair/jSquash |
 | **@jsquash/jpeg** and **@jsquash/webp** | Lazy-loaded WebAssembly JPEG/WebP encoders (MozJPEG and libwebp builds) | Apache 2.0 | https://github.com/jamsinclair/jSquash |
 | **@jsquash/jxl** and **@jsquash/oxipng** | Lazy-loaded WebAssembly JPEG XL codec and lossless OxiPNG optimizer | Apache 2.0 / MIT | https://github.com/jamsinclair/jSquash |
-| **UTIF.js** and **UPNG.js** | Lazy-loaded TIFF and quantized/animated PNG codecs | MIT | https://github.com/photopea/UTIF.js |
+| **UTIF.js** and **UPNG.js** | Lazy-loaded TIFF and quantized/animated PNG CDN fallbacks | MIT | https://github.com/photopea/UTIF.js |
+| **CompressZ Rust Codecs (`crates/compressz-codecs`: `image-webp`, `zune-jpeg`, `gif`, `oxipng`, `exoquant`, `image-tiff`)** | Self-hosted pure-Rust WASM codecs for lossless VP8L WebP encoding, WebP/JPEG/GIF/TIFF decoding, and PNG/APNG optimization/quantization | Apache 2.0 / MIT | In-repo (`crates/compressz-codecs/`) |
 | **zxing-wasm** | Lazy-loaded WebAssembly QR & 1D/2D barcode scanner/generator | Apache 2.0 | https://github.com/sec-ant/zxing-wasm |
 
 ## Frontend Framework & UI
