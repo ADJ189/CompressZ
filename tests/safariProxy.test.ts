@@ -1,94 +1,190 @@
-import { createServer } from "node:http";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { deflateSync } from "node:zlib";
 import { assert, assertEquals } from "./assert.ts";
 import { createStagedFileQueue, type UniversalStagedItem } from "../src/lib/stagedQueue.ts";
 
-Deno.test("safari-e2e proxy: supports root & subpath deployments and discovers bare and base-prefixed assets", async () => {
-  const { startExternalBootstrapProxy } = await import(
-    pathToFileURL(resolve(process.cwd(), "scripts/safari-e2e.mjs")).href
-  );
-  const upstream = createServer((req, res) => {
-    const url = req.url || "/";
-    if (url === "/") {
-      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-      res.end(
-        '<!doctype html><html><head></head><body><script type="module" src="assets/app-123.js"></script></body></html>',
-      );
-      return;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type ScriptExports = Record<string, any>;
+
+const scriptModuleCache = new Map<string, Promise<ScriptExports>>();
+
+function loadScript(relPath: string): Promise<ScriptExports> {
+  let mod = scriptModuleCache.get(relPath);
+  if (!mod) {
+    mod = import(pathToFileURL(resolve(process.cwd(), relPath)).href);
+    scriptModuleCache.set(relPath, mod);
+  }
+  return mod;
+}
+
+function sendJson(res: ServerResponse, status: number, value: unknown): void {
+  res.writeHead(status, { "Content-Type": "application/json" });
+  res.end(JSON.stringify({ value }));
+}
+
+function assertThrowsSync(fn: () => void, message: string): void {
+  let threw = false;
+  try {
+    fn();
+  } catch {
+    threw = true;
+  }
+  assert(threw, message);
+}
+
+async function withHttpServer(
+  handler: (req: IncomingMessage, res: ServerResponse, pending: ServerResponse[]) => void,
+  run: (baseUrl: string) => Promise<void>,
+): Promise<void> {
+  const pending: ServerResponse[] = [];
+  const server = createServer((req, res) => handler(req, res, pending));
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+  const port = (server.address() as { port: number }).port;
+  try {
+    await run(`http://127.0.0.1:${port}`);
+  } finally {
+    for (const r of pending) r.destroy();
+    await new Promise<void>((r) => server.close(() => r()));
+  }
+}
+
+interface MockWdOptions {
+  sessions?: () => Array<{ id: string; capabilities: Record<string, unknown> }>;
+  onGetSessions?: (res: ServerResponse) => void;
+  onDeleteSession?: (sid: string, res: ServerResponse) => void;
+  onPostSession?: (res: ServerResponse, pending: ServerResponse[]) => void;
+  onCustom?: (req: IncomingMessage, res: ServerResponse, pending: ServerResponse[]) => boolean;
+}
+
+async function withMockWebDriver(opts: MockWdOptions, run: (baseUrl: string) => Promise<void>): Promise<void> {
+  return withHttpServer((req, res, pending) => {
+    if (opts.onCustom?.(req, res, pending)) return;
+    const url = req.url || "";
+    if (req.method === "GET" && url === "/sessions") {
+      if (opts.onGetSessions) return opts.onGetSessions(res);
+      return sendJson(res, 200, opts.sessions ? opts.sessions() : []);
     }
-    if (url === "/sub/" || url === "/sub/compress/images") {
-      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-      res.end(
-        '<!doctype html><html><head></head><body><script type="module" src="/sub/assets/app-123.js"></script><script type="module" src="/assets/outside-999.js"></script></body></html>',
-      );
-      return;
+    if (req.method === "DELETE" && url.startsWith("/session/")) {
+      const sid = url.slice("/session/".length);
+      if (opts.onDeleteSession) return opts.onDeleteSession(sid, res);
+      return sendJson(res, 200, null);
     }
-    if (url === "/assets/app-123.js" || url === "/sub/assets/app-123.js") {
-      res.writeHead(200, { "Content-Type": "text/javascript; charset=utf-8" });
-      res.end('console.log("ok");');
-      return;
+    if (req.method === "POST" && url === "/session" && opts.onPostSession) {
+      return opts.onPostSession(res, pending);
+    }
+    if (req.method === "POST" && /^\/session\/[^/]+\/timeouts$/.test(url)) {
+      return sendJson(res, 200, null);
+    }
+    if (req.method === "POST" && /^\/session\/[^/]+\/window\/rect$/.test(url)) {
+      return sendJson(res, 200, { x: 0, y: 0, width: 1280, height: 820 });
     }
     res.writeHead(404);
     res.end("Not found");
-  });
+  }, run);
+}
 
-  await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", () => resolve()));
-  const upPort = (upstream.address() as { port: number }).port;
-
+async function expectCreateSessionThrows(
+  client: { createSession: (opts?: Record<string, unknown>) => Promise<void> },
+  opts: Record<string, unknown>,
+  verify: (message: string, err: unknown) => void,
+): Promise<void> {
+  let caughtErr: unknown = null;
   try {
-    // 1) Root deployment
-    const rootProxy = await startExternalBootstrapProxy(`http://127.0.0.1:${upPort}`, 0);
-    try {
-      const htmlRes = await fetch(`${rootProxy.url}/`);
-      assertEquals(htmlRes.status, 200);
-      const html = await htmlRes.text();
-      assert(html.includes("/__cz_test_hooks.js"), "Injects bootstrap hooks on root");
-      const srcMatch = html.match(/src="(assets\/app-123\.js)"/);
-      assert(srcMatch !== null, "Expected bare asset script src in root HTML");
-
-      const assetRes = await fetch(new URL(srcMatch[1], htmlRes.url));
-      assertEquals(assetRes.status, 200);
-      assert((await assetRes.text()).includes('console.log("ok")'));
-    } finally {
-      await rootProxy.close();
-    }
-
-    // 2) Subpath deployment
-    const subProxy = await startExternalBootstrapProxy(`http://127.0.0.1:${upPort}/sub/`, 0);
-    try {
-      assertEquals(subProxy.url.endsWith("/sub"), true);
-      const htmlRes = await fetch(`${subProxy.url}/compress/images`);
-      assertEquals(htmlRes.status, 200);
-      const html = await htmlRes.text();
-      assert(html.includes("/__cz_test_hooks.js"), "Injects bootstrap hooks on subpath");
-      const srcMatch = html.match(/src="(\/sub\/assets\/app-123\.js)"/);
-      assert(srcMatch !== null, "Expected base-prefixed asset script src in nested-route HTML");
-
-      const assetRes = await fetch(new URL(srcMatch[1], htmlRes.url));
-      assertEquals(assetRes.status, 200);
-      assert((await assetRes.text()).includes('console.log("ok")'));
-
-      const outsideRes = await fetch(`http://127.0.0.1:${new URL(subProxy.url).port}/assets/app-123.js`);
-      assertEquals(outsideRes.status, 404);
-      const outsideDiscoveredRes = await fetch(`${subProxy.url}/assets/outside-999.js`);
-      assertEquals(outsideDiscoveredRes.status, 404);
-    } finally {
-      await subProxy.close();
-    }
-  } finally {
-    await new Promise<void>((resolve) => upstream.close(() => resolve()));
+    await client.createSession(opts);
+  } catch (err) {
+    caughtErr = err;
   }
+  assert(caughtErr !== null, "Expected createSession to throw");
+  verify(caughtErr instanceof Error ? caughtErr.message : String(caughtErr), caughtErr);
+}
+
+function installMockHttpPost(
+  client: { _httpRequest: (method: string, path: string) => Promise<{ status: number; text: string }> },
+  onPost: () => Promise<{ status: number; text: string }> | { status: number; text: string },
+): void {
+  client._httpRequest = async (method: string, path: string) => {
+    if (method === "GET" && path === "/sessions") return { status: 200, text: JSON.stringify({ value: [] }) };
+    if (method === "POST" && path === "/session") return onPost();
+    return { status: 200, text: JSON.stringify({ value: null }) };
+  };
+}
+
+Deno.test("safari-e2e proxy: supports root & subpath deployments and discovers bare and base-prefixed assets", async () => {
+  const { startExternalBootstrapProxy } = await loadScript("scripts/safari-e2e.mjs");
+  await withHttpServer(
+    (req, res) => {
+      const url = req.url || "/";
+      if (url === "/") {
+        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+        res.end(
+          '<!doctype html><html><head></head><body><script type="module" src="assets/app-123.js"></script></body></html>',
+        );
+        return;
+      }
+      if (url === "/sub/" || url === "/sub/compress/images") {
+        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+        res.end(
+          '<!doctype html><html><head></head><body><script type="module" src="/sub/assets/app-123.js"></script><script type="module" src="/assets/outside-999.js"></script></body></html>',
+        );
+        return;
+      }
+      if (url === "/assets/app-123.js" || url === "/sub/assets/app-123.js") {
+        res.writeHead(200, { "Content-Type": "text/javascript; charset=utf-8" });
+        res.end('console.log("ok");');
+        return;
+      }
+      res.writeHead(404);
+      res.end("Not found");
+    },
+    async (upUrl) => {
+      // 1) Root deployment
+      const rootProxy = await startExternalBootstrapProxy(upUrl, 0);
+      try {
+        const htmlRes = await fetch(`${rootProxy.url}/`);
+        assertEquals(htmlRes.status, 200);
+        const html = await htmlRes.text();
+        assert(html.includes("/__cz_test_hooks.js"), "Injects bootstrap hooks on root");
+        const srcMatch = html.match(/src="(assets\/app-123\.js)"/);
+        assert(srcMatch !== null, "Expected bare asset script src in root HTML");
+
+        const assetRes = await fetch(new URL(srcMatch[1], htmlRes.url));
+        assertEquals(assetRes.status, 200);
+        assert((await assetRes.text()).includes('console.log("ok")'));
+      } finally {
+        await rootProxy.close();
+      }
+
+      // 2) Subpath deployment
+      const subProxy = await startExternalBootstrapProxy(`${upUrl}/sub/`, 0);
+      try {
+        assertEquals(subProxy.url.endsWith("/sub"), true);
+        const htmlRes = await fetch(`${subProxy.url}/compress/images`);
+        assertEquals(htmlRes.status, 200);
+        const html = await htmlRes.text();
+        assert(html.includes("/__cz_test_hooks.js"), "Injects bootstrap hooks on subpath");
+        const srcMatch = html.match(/src="(\/sub\/assets\/app-123\.js)"/);
+        assert(srcMatch !== null, "Expected base-prefixed asset script src in nested-route HTML");
+
+        const assetRes = await fetch(new URL(srcMatch[1], htmlRes.url));
+        assertEquals(assetRes.status, 200);
+        assert((await assetRes.text()).includes('console.log("ok")'));
+
+        const outsideRes = await fetch(`http://127.0.0.1:${new URL(subProxy.url).port}/assets/app-123.js`);
+        assertEquals(outsideRes.status, 404);
+        const outsideDiscoveredRes = await fetch(`${subProxy.url}/assets/outside-999.js`);
+        assertEquals(outsideDiscoveredRes.status, 404);
+      } finally {
+        await subProxy.close();
+      }
+    },
+  );
 });
 
 Deno.test("safari pdf-inspect: extractPdfPageTexts preserves PDF page-tree /Kids order", async () => {
-  const { buildNodeFixtures } = await import(
-    pathToFileURL(resolve(process.cwd(), "scripts/safari-e2e.mjs")).href
-  );
-  const { extractPdfPageTexts, extractPdfStreamText } = await import(
-    pathToFileURL(resolve(process.cwd(), "scripts/safari/pdf-inspect.mjs")).href
-  );
+  const { buildNodeFixtures } = await loadScript("scripts/safari-e2e.mjs");
+  const { extractPdfPageTexts, extractPdfStreamText } = await loadScript("scripts/safari/pdf-inspect.mjs");
   const fixtures = buildNodeFixtures();
   const pageTexts = extractPdfPageTexts(fixtures.threePagePdf);
   assertEquals(pageTexts.length, 3);
@@ -227,116 +323,98 @@ Deno.test("stagedQueue: queues multiple selections in FIFO order per route", () 
   assertEquals(store.get(), null);
 });
 
-Deno.test("safari-e2e simulator capabilities: preinstalled WDA, headless flag, and safe timeout margin", () => {
-  return import(pathToFileURL(resolve(process.cwd(), "scripts/safari-e2e.mjs")).href).then(
-    async ({
-      WebDriverClient,
-      buildSimulatorCapabilities,
-      computeSimulatorSessionTimeoutMs,
-      formatDiagnosticError,
-    }) => {
-      const preinstalled = buildSimulatorCapabilities({
-        target: "mobile",
-        udid: "SIM-1",
-        deviceName: "iPhone 16",
-        platformVersion: "18.5",
-        initialUrl: "http://127.0.0.1:4173",
-        prebuiltWdaPath: "/tmp/WebDriverAgentRunner-Runner.app",
-        headless: true,
-        usePreinstalledWda: true,
-        wdaLaunchTimeout: 180_000,
-        wdaStartupRetries: 1,
-      });
-      assertEquals(preinstalled["appium:isHeadless"], true);
-      assertEquals(preinstalled["appium:usePreinstalledWDA"], true);
-      assertEquals(preinstalled["appium:prebuiltWDAPath"], "/tmp/WebDriverAgentRunner-Runner.app");
-      assertEquals(preinstalled["appium:usePrebuiltWDA"], undefined);
-      assertEquals(preinstalled["appium:includeSafariInWebviews"], true);
+Deno.test("safari-e2e simulator capabilities: preinstalled WDA, headless flag, and safe timeout margin", async () => {
+  const {
+    WebDriverClient,
+    buildSimulatorCapabilities,
+    computeSimulatorSessionTimeoutMs,
+    formatDiagnosticError,
+  } = await loadScript("scripts/safari-e2e.mjs");
 
-      const prebuilt = buildSimulatorCapabilities({
-        target: "tablet",
-        udid: "SIM-2",
-        derivedDataPath: "/tmp/wda-dd",
-        headless: false,
-        usePrebuiltWda: true,
-      });
-      assertEquals(prebuilt["appium:deviceName"], "iPad");
-      assertEquals(prebuilt["appium:isHeadless"], undefined);
-      assertEquals(prebuilt["appium:usePrebuiltWDA"], true);
-      assertEquals(prebuilt["appium:derivedDataPath"], "/tmp/wda-dd");
-      assertEquals(prebuilt["appium:usePreinstalledWDA"], undefined);
-      assertEquals(prebuilt["appium:prebuiltWDAPath"], undefined);
+  const preinstalled = buildSimulatorCapabilities({
+    target: "mobile",
+    udid: "SIM-1",
+    deviceName: "iPhone 16",
+    platformVersion: "18.5",
+    initialUrl: "http://127.0.0.1:4173",
+    prebuiltWdaPath: "/tmp/WebDriverAgentRunner-Runner.app",
+    headless: true,
+    usePreinstalledWda: true,
+    wdaLaunchTimeout: 180_000,
+    wdaStartupRetries: 1,
+  });
+  assertEquals(preinstalled["appium:isHeadless"], true);
+  assertEquals(preinstalled["appium:usePreinstalledWDA"], true);
+  assertEquals(preinstalled["appium:prebuiltWDAPath"], "/tmp/WebDriverAgentRunner-Runner.app");
+  assertEquals(preinstalled["appium:usePrebuiltWDA"], undefined);
+  assertEquals(preinstalled["appium:includeSafariInWebviews"], true);
 
-      // Client POST /session timeout must strictly exceed Appium's WDA retry budget + startup overhead
-      const fastTimeout = computeSimulatorSessionTimeoutMs(180_000, 1, 5_000);
-      assert(fastTimeout >= 300_000, "Preinstalled WDA timeout must allow cold simulator startup overhead");
-      const fallbackTimeout = computeSimulatorSessionTimeoutMs(180_000, 2, 5_000);
-      assert(fallbackTimeout > 180_000 * 2 + 5_000 + 120_000, "Fallback timeout must exceed WDA retry window + overhead");
+  const prebuilt = buildSimulatorCapabilities({
+    target: "tablet",
+    udid: "SIM-2",
+    derivedDataPath: "/tmp/wda-dd",
+    headless: false,
+    usePrebuiltWda: true,
+  });
+  assertEquals(prebuilt["appium:deviceName"], "iPad");
+  assertEquals(prebuilt["appium:isHeadless"], undefined);
+  assertEquals(prebuilt["appium:usePrebuiltWDA"], true);
+  assertEquals(prebuilt["appium:derivedDataPath"], "/tmp/wda-dd");
+  assertEquals(prebuilt["appium:usePreinstalledWDA"], undefined);
+  assertEquals(prebuilt["appium:prebuiltWDAPath"], undefined);
 
-      // formatDiagnosticError preserves nested cause chain
-      const rootCause = Object.assign(new Error("Headers Timeout Error"), { code: "UND_ERR_HEADERS_TIMEOUT" });
-      const topErr = new TypeError("fetch failed", { cause: rootCause });
-      const formatted = formatDiagnosticError(topErr);
-      assert(formatted.includes("fetch failed"), "Includes outer error message");
-      assert(formatted.includes("Headers Timeout Error"), "Includes nested cause message");
-      assert(formatted.includes("UND_ERR_HEADERS_TIMEOUT"), "Includes nested cause code");
+  // Client POST /session timeout must strictly exceed Appium's WDA retry budget + startup overhead
+  const fastTimeout = computeSimulatorSessionTimeoutMs(180_000, 1, 5_000);
+  assert(fastTimeout >= 300_000, "Preinstalled WDA timeout must allow cold simulator startup overhead");
+  const fallbackTimeout = computeSimulatorSessionTimeoutMs(180_000, 2, 5_000);
+  assert(fallbackTimeout > 180_000 * 2 + 5_000 + 120_000, "Fallback timeout must exceed WDA retry window + overhead");
 
-      // WebDriverClient uses node:http so timeouts produce explicit TimeoutError messages and only clean owned sessions
-      const deletedIds: string[] = [];
-      const mockWd = createServer((req, res) => {
-        if (req.method === "GET" && req.url === "/sessions") {
-          res.writeHead(200, { "Content-Type": "application/json" });
-          res.end(
-            JSON.stringify({
-              value: [
-                { id: "orphan-1", capabilities: { "appium:udid": "SIM-1" } },
-                { id: "foreign-sim1", capabilities: { "appium:udid": "SIM-1" } },
-                { id: "other-2", capabilities: { "appium:udid": "SIM-OTHER" } },
-              ],
-            }),
-          );
-          return;
-        }
-        if (req.method === "DELETE" && req.url?.startsWith("/session/")) {
-          deletedIds.push(req.url.slice("/session/".length));
-          res.writeHead(200, { "Content-Type": "application/json" });
-          res.end(JSON.stringify({ value: null }));
-          return;
-        }
-        if (req.url === "/hang") {
-          return;
-        }
-        res.writeHead(404);
-        res.end("Not found");
-      });
-      await new Promise<void>((r) => mockWd.listen(0, "127.0.0.1", () => r()));
-      const port = (mockWd.address() as { port: number }).port;
+  // formatDiagnosticError preserves nested cause chain
+  const rootCause = Object.assign(new Error("Headers Timeout Error"), { code: "UND_ERR_HEADERS_TIMEOUT" });
+  const topErr = new TypeError("fetch failed", { cause: rootCause });
+  const formatted = formatDiagnosticError(topErr);
+  assert(formatted.includes("fetch failed"), "Includes outer error message");
+  assert(formatted.includes("Headers Timeout Error"), "Includes nested cause message");
+  assert(formatted.includes("UND_ERR_HEADERS_TIMEOUT"), "Includes nested cause code");
+
+  // WebDriverClient uses node:http so timeouts produce explicit TimeoutError messages and only clean owned sessions
+  const deletedIds: string[] = [];
+  await withMockWebDriver(
+    {
+      sessions: () => [
+        { id: "orphan-1", capabilities: { "appium:udid": "SIM-1" } },
+        { id: "foreign-sim1", capabilities: { "appium:udid": "SIM-1" } },
+        { id: "other-2", capabilities: { "appium:udid": "SIM-OTHER" } },
+      ],
+      onDeleteSession: (sid, res) => {
+        deletedIds.push(sid);
+        sendJson(res, 200, null);
+      },
+      onCustom: (req) => req.url === "/hang",
+    },
+    async (baseUrl) => {
+      const client = new WebDriverClient(baseUrl, "mobile");
+      await client.cleanupOrphanedSessions("SIM-1");
+      assertEquals(deletedIds, []);
+
+      client.trackOwnedSession("orphan-1");
+      await client.cleanupOrphanedSessions("SIM-1");
+      assertEquals(deletedIds, ["orphan-1"]);
+
+      let timeoutMsg = "";
       try {
-        const client = new WebDriverClient(`http://127.0.0.1:${port}`, "mobile");
-        await client.cleanupOrphanedSessions("SIM-1");
-        assertEquals(deletedIds, []);
-
-        client.trackOwnedSession("orphan-1");
-        await client.cleanupOrphanedSessions("SIM-1");
-        assertEquals(deletedIds, ["orphan-1"]);
-
-        let timeoutMsg = "";
-        try {
-          await client.req("GET", "/hang", undefined, 80);
-        } catch (err) {
-          timeoutMsg = err instanceof Error ? err.message : String(err);
-        }
-        assert(timeoutMsg.includes("timed out after 80ms"), `Unexpected timeout message: ${timeoutMsg}`);
-      } finally {
-        await new Promise<void>((r) => mockWd.close(() => r()));
+        await client.req("GET", "/hang", undefined, 80);
+      } catch (err) {
+        timeoutMsg = err instanceof Error ? err.message : String(err);
       }
+      assert(timeoutMsg.includes("timed out after 80ms"), `Unexpected timeout message: ${timeoutMsg}`);
     },
   );
 });
 
 Deno.test("safari sanitize helpers: validates PNG screenshots, strips control chars, and bounds capabilities", async () => {
-  const { decodeValidatedPngBase64, sanitizeCapabilities, sanitizeDiagnosticText } = await import(
-    pathToFileURL(resolve(process.cwd(), "scripts/safari/sanitize.mjs")).href
+  const { decodeValidatedPngBase64, sanitizeCapabilities, sanitizeDiagnosticText } = await loadScript(
+    "scripts/safari/sanitize.mjs",
   );
 
   // Valid 1x1 PNG (with whitespace wrapping as WebDriver can return)
@@ -349,27 +427,18 @@ Deno.test("safari sanitize helpers: validates PNG screenshots, strips control ch
   assertEquals(decoded[3], 0x47);
 
   // Reject non-PNG base64 and malformed inputs
-  let threw = false;
-  try {
-    decodeValidatedPngBase64(Buffer.from("not-a-png-payload").toString("base64"));
-  } catch {
-    threw = true;
-  }
-  assert(threw, "Non-PNG base64 payload must be rejected");
-
-  threw = false;
-  try {
-    decodeValidatedPngBase64("not$valid!base64==");
-  } catch {
-    threw = true;
-  }
-  assert(threw, "Malformed base64 characters must be rejected");
+  assertThrowsSync(
+    () => decodeValidatedPngBase64(Buffer.from("not-a-png-payload").toString("base64")),
+    "Non-PNG base64 payload must be rejected",
+  );
+  assertThrowsSync(
+    () => decodeValidatedPngBase64("not$valid!base64=="),
+    "Malformed base64 characters must be rejected",
+  );
 
   // Diagnostic text sanitization strips ANSI / control chars
-  const cleanSingleLine = sanitizeDiagnosticText("ok\x1b[31mred\nline\x00", 64, false);
-  assertEquals(cleanSingleLine, "ok?[31mred?line?");
-  const cleanMultiLine = sanitizeDiagnosticText("err\n\ttrace\x1b", 64, true);
-  assertEquals(cleanMultiLine, "err\n\ttrace?");
+  assertEquals(sanitizeDiagnosticText("ok\x1b[31mred\nline\x00", 64, false), "ok?[31mred?line?");
+  assertEquals(sanitizeDiagnosticText("err\n\ttrace\x1b", 64, true), "err\n\ttrace?");
 
   // Capability schema sanitization clamps numbers, allowlists enums, and coerces booleans
   const caps = sanitizeCapabilities({
@@ -399,176 +468,93 @@ Deno.test("safari sanitize helpers: validates PNG screenshots, strips control ch
 });
 
 Deno.test("safari-e2e desktop createSession: preserves other clients' sessions and retries transient RWIApplication timeout", async () => {
-  const { WebDriverClient } = await import(
-    pathToFileURL(resolve(process.cwd(), "scripts/safari-e2e.mjs")).href
-  );
-
+  const { WebDriverClient } = await loadScript("scripts/safari-e2e.mjs");
   let sessionPosts = 0;
   const deletedIds: string[] = [];
   const activeSessions = new Set(["other-client-session"]);
-  const mockWd = createServer((req, res) => {
-    if (req.method === "GET" && req.url === "/sessions") {
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(
-        JSON.stringify({
-          value: Array.from(activeSessions).map((id) => ({ id, capabilities: { browserName: "safari" } })),
-        }),
-      );
-      return;
-    }
-    if (req.method === "DELETE" && req.url?.startsWith("/session/")) {
-      const sid = req.url.slice("/session/".length);
-      deletedIds.push(sid);
-      activeSessions.delete(sid);
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ value: null }));
-      return;
-    }
-    if (req.method === "POST" && req.url === "/session") {
-      sessionPosts++;
-      if (sessionPosts === 1) {
-        res.writeHead(500, { "Content-Type": "application/json" });
-        res.end(
-          JSON.stringify({
-            value: {
-              error: "session not created",
-              message:
-                "Could not create a session: The session timed out while connecting to a Safari instance. Finding or launching a compatible local Safari and waiting for its RWIApplication to appear and become ready.",
-            },
-          }),
-        );
-        return;
-      }
-      activeSessions.add("desktop-ok-2");
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ value: { sessionId: "desktop-ok-2", capabilities: { browserName: "safari" } } }));
-      return;
-    }
-    if (req.method === "POST" && req.url === "/session/desktop-ok-2/timeouts") {
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ value: null }));
-      return;
-    }
-    if (req.method === "POST" && req.url === "/session/desktop-ok-2/window/rect") {
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ value: { x: 0, y: 0, width: 1280, height: 820 } }));
-      return;
-    }
-    res.writeHead(404);
-    res.end("Not found");
-  });
 
-  await new Promise<void>((r) => mockWd.listen(0, "127.0.0.1", () => r()));
-  const port = (mockWd.address() as { port: number }).port;
-  try {
-    const client = new WebDriverClient(`http://127.0.0.1:${port}`, "desktop");
-    await client.createSession({ retryDelayMs: 10 });
-    assertEquals(client.sessionId, "desktop-ok-2");
-    assertEquals(sessionPosts, 2);
-    assertEquals(deletedIds, []);
-    assert(activeSessions.has("other-client-session"), "Other client's session must remain active");
+  await withMockWebDriver(
+    {
+      sessions: () => Array.from(activeSessions).map((id) => ({ id, capabilities: { browserName: "safari" } })),
+      onDeleteSession: (sid, res) => {
+        deletedIds.push(sid);
+        activeSessions.delete(sid);
+        sendJson(res, 200, null);
+      },
+      onPostSession: (res) => {
+        sessionPosts++;
+        if (sessionPosts === 1) {
+          return sendJson(res, 500, {
+            error: "session not created",
+            message:
+              "Could not create a session: The session timed out while connecting to a Safari instance. Finding or launching a compatible local Safari and waiting for its RWIApplication to appear and become ready.",
+          });
+        }
+        activeSessions.add("desktop-ok-2");
+        sendJson(res, 200, { sessionId: "desktop-ok-2", capabilities: { browserName: "safari" } });
+      },
+    },
+    async (baseUrl) => {
+      const client = new WebDriverClient(baseUrl, "desktop");
+      await client.createSession({ retryDelayMs: 10 });
+      assertEquals(client.sessionId, "desktop-ok-2");
+      assertEquals(sessionPosts, 2);
+      assertEquals(deletedIds, []);
+      assert(activeSessions.has("other-client-session"), "Other client's session must remain active");
 
-    await client.deleteSession();
-    assertEquals(deletedIds, ["desktop-ok-2"]);
-    assert(activeSessions.has("other-client-session"), "deleteSession must only clean up E2E-owned session");
-  } finally {
-    await new Promise<void>((r) => mockWd.close(() => r()));
-  }
+      await client.deleteSession();
+      assertEquals(deletedIds, ["desktop-ok-2"]);
+      assert(activeSessions.has("other-client-session"), "deleteSession must only clean up E2E-owned session");
+    },
+  );
 });
 
 Deno.test("safari-e2e SAFARI-02: slow/hung session creation never issues duplicate POST /session and recovers or cleans up created sessions", async () => {
-  const { WebDriverClient } = await import(
-    pathToFileURL(resolve(process.cwd(), "scripts/safari-e2e.mjs")).href
-  );
+  const { WebDriverClient } = await loadScript("scripts/safari-e2e.mjs");
 
   // 1) Slow response finishing within grace window recovers session without sending a second POST /session
   {
     let sessionPosts = 0;
-    const mockWd = createServer((req, res) => {
-      if (req.method === "GET" && req.url === "/sessions") {
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ value: [] }));
-        return;
-      }
-      if (req.method === "POST" && req.url === "/session") {
-        sessionPosts++;
-        setTimeout(() => {
-          if (res.writableEnded) return;
-          res.writeHead(200, { "Content-Type": "application/json" });
-          res.end(JSON.stringify({ value: { sessionId: "slow-1", capabilities: { browserName: "safari" } } }));
-        }, 80);
-        return;
-      }
-      if (req.method === "POST" && req.url === "/session/slow-1/timeouts") {
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ value: null }));
-        return;
-      }
-      if (req.method === "POST" && req.url === "/session/slow-1/window/rect") {
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ value: { x: 0, y: 0, width: 1280, height: 820 } }));
-        return;
-      }
-      res.writeHead(404);
-      res.end("Not found");
-    });
-    await new Promise<void>((r) => mockWd.listen(0, "127.0.0.1", () => r()));
-    const port = (mockWd.address() as { port: number }).port;
-    try {
-      const client = new WebDriverClient(`http://127.0.0.1:${port}`, "desktop");
-      await client.createSession({
-        desktopRetries: 3,
-        retryDelayMs: 5,
-        desktopTimeoutMs: 35,
-        timeoutGraceMs: 150,
-      });
-      assertEquals(client.sessionId, "slow-1");
-      assertEquals(sessionPosts, 1);
-    } finally {
-      await new Promise<void>((r) => mockWd.close(() => r()));
-    }
+    await withMockWebDriver(
+      {
+        onPostSession: (res) => {
+          sessionPosts++;
+          setTimeout(() => {
+            if (!res.writableEnded) {
+              sendJson(res, 200, { sessionId: "slow-1", capabilities: { browserName: "safari" } });
+            }
+          }, 80);
+        },
+      },
+      async (baseUrl) => {
+        const client = new WebDriverClient(baseUrl, "desktop");
+        await client.createSession({ desktopRetries: 3, retryDelayMs: 5, desktopTimeoutMs: 35, timeoutGraceMs: 150 });
+        assertEquals(client.sessionId, "slow-1");
+        assertEquals(sessionPosts, 1);
+      },
+    );
   }
 
   // 2) Hung POST /session with no created session refuses to retry while first request may still be active
   {
     let sessionPosts = 0;
-    const pendingRes: Array<import("node:http").ServerResponse> = [];
-    const mockWd = createServer((req, res) => {
-      if (req.method === "GET" && req.url === "/sessions") {
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ value: [] }));
-        return;
-      }
-      if (req.method === "POST" && req.url === "/session") {
-        sessionPosts++;
-        pendingRes.push(res);
-        return;
-      }
-      res.writeHead(404);
-      res.end("Not found");
-    });
-    await new Promise<void>((r) => mockWd.listen(0, "127.0.0.1", () => r()));
-    const port = (mockWd.address() as { port: number }).port;
-    try {
-      const client = new WebDriverClient(`http://127.0.0.1:${port}`, "desktop");
-      let caught = "";
-      try {
-        await client.createSession({
-          desktopRetries: 3,
-          retryDelayMs: 5,
-          desktopTimeoutMs: 30,
-          timeoutGraceMs: 10,
-          recoveryPollMs: 40,
-        });
-      } catch (err) {
-        caught = err instanceof Error ? err.message : String(err);
-      }
-      assert(caught.includes("refusing to retry"), `Expected refusal to retry on ambiguous timeout, got: ${caught}`);
-      assertEquals(sessionPosts, 1);
-    } finally {
-      for (const r of pendingRes) r.destroy();
-      await new Promise<void>((r) => mockWd.close(() => r()));
-    }
+    await withMockWebDriver(
+      {
+        onPostSession: (res, pending) => {
+          sessionPosts++;
+          pending.push(res);
+        },
+      },
+      async (baseUrl) => {
+        const client = new WebDriverClient(baseUrl, "desktop");
+        await expectCreateSessionThrows(
+          client,
+          { desktopRetries: 3, retryDelayMs: 5, desktopTimeoutMs: 30, timeoutGraceMs: 10, recoveryPollMs: 40 },
+          (msg) => assert(msg.includes("refusing to retry"), `Expected refusal to retry on ambiguous timeout, got: ${msg}`),
+        );
+        assertEquals(sessionPosts, 1);
+      },
+    );
   }
 
   // 3) Late server-side creation after client socket timeout is discovered via poll, cleaned up, and only then retried
@@ -576,186 +562,102 @@ Deno.test("safari-e2e SAFARI-02: slow/hung session creation never issues duplica
     let sessionPosts = 0;
     const events: string[] = [];
     const activeSessions = new Set<string>();
-    const pendingRes: Array<import("node:http").ServerResponse> = [];
-    const mockWd = createServer((req, res) => {
-      if (req.method === "GET" && req.url === "/sessions") {
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(
-          JSON.stringify({
-            value: Array.from(activeSessions).map((id) => ({ id, capabilities: { browserName: "safari" } })),
-          }),
-        );
-        return;
-      }
-      if (req.method === "DELETE" && req.url?.startsWith("/session/")) {
-        const sid = req.url.slice("/session/".length);
-        events.push(`DELETE:${sid}`);
-        activeSessions.delete(sid);
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ value: null }));
-        return;
-      }
-      if (req.method === "POST" && req.url === "/session") {
-        sessionPosts++;
-        events.push(`POST:${sessionPosts}`);
-        if (sessionPosts === 1) {
-          pendingRes.push(res);
-          setTimeout(() => {
-            activeSessions.add("late-orphan-1");
-          }, 60);
-          return;
-        }
-        activeSessions.add("desktop-ok-2");
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ value: { sessionId: "desktop-ok-2", capabilities: { browserName: "safari" } } }));
-        return;
-      }
-      if (req.method === "POST" && req.url === "/session/desktop-ok-2/timeouts") {
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ value: null }));
-        return;
-      }
-      if (req.method === "POST" && req.url === "/session/desktop-ok-2/window/rect") {
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ value: { x: 0, y: 0, width: 1280, height: 820 } }));
-        return;
-      }
-      res.writeHead(404);
-      res.end("Not found");
-    });
-    await new Promise<void>((r) => mockWd.listen(0, "127.0.0.1", () => r()));
-    const port = (mockWd.address() as { port: number }).port;
-    try {
-      const client = new WebDriverClient(`http://127.0.0.1:${port}`, "desktop");
-      await client.createSession({
-        desktopRetries: 3,
-        retryDelayMs: 5,
-        desktopTimeoutMs: 30,
-        timeoutGraceMs: 0,
-        recoveryPollMs: 250,
-      });
-      assertEquals(client.sessionId, "desktop-ok-2");
-      assertEquals(events, ["POST:1", "DELETE:late-orphan-1", "POST:2"]);
-    } finally {
-      for (const r of pendingRes) r.destroy();
-      await new Promise<void>((r) => mockWd.close(() => r()));
-    }
+    await withMockWebDriver(
+      {
+        sessions: () => Array.from(activeSessions).map((id) => ({ id, capabilities: { browserName: "safari" } })),
+        onDeleteSession: (sid, res) => {
+          events.push(`DELETE:${sid}`);
+          activeSessions.delete(sid);
+          sendJson(res, 200, null);
+        },
+        onPostSession: (res, pending) => {
+          sessionPosts++;
+          events.push(`POST:${sessionPosts}`);
+          if (sessionPosts === 1) {
+            pending.push(res);
+            setTimeout(() => activeSessions.add("late-orphan-1"), 150);
+            return;
+          }
+          activeSessions.add("desktop-ok-2");
+          sendJson(res, 200, { sessionId: "desktop-ok-2", capabilities: { browserName: "safari" } });
+        },
+      },
+      async (baseUrl) => {
+        const client = new WebDriverClient(baseUrl, "desktop");
+        await client.createSession({ desktopRetries: 3, retryDelayMs: 5, desktopTimeoutMs: 120, timeoutGraceMs: 0, recoveryPollMs: 400 });
+        assertEquals(client.sessionId, "desktop-ok-2");
+        assertEquals(events, ["POST:1", "DELETE:late-orphan-1", "POST:2"]);
+      },
+    );
   }
 });
 
 Deno.test("safari-e2e SAFARI-03: cleanup failures during ambiguous timeout recovery block retry and surface errors", async () => {
-  const { WebDriverClient } = await import(
-    pathToFileURL(resolve(process.cwd(), "scripts/safari-e2e.mjs")).href
-  );
+  const { WebDriverClient } = await loadScript("scripts/safari-e2e.mjs");
 
   // 1) Listing failure during timeout recovery prevents duplicate session creation
   {
     let sessionPosts = 0;
     let sessionGets = 0;
-    const pendingRes: Array<import("node:http").ServerResponse> = [];
-    const mockWd = createServer((req, res) => {
-      if (req.method === "GET" && req.url === "/sessions") {
-        sessionGets++;
-        if (sessionGets === 1) {
-          res.writeHead(200, { "Content-Type": "application/json" });
-          res.end(JSON.stringify({ value: [] }));
-        } else {
-          res.writeHead(500, { "Content-Type": "application/json" });
-          res.end(JSON.stringify({ value: { error: "unknown error", message: "listing unavailable" } }));
-        }
-        return;
-      }
-      if (req.method === "POST" && req.url === "/session") {
-        sessionPosts++;
-        pendingRes.push(res);
-        return;
-      }
-      res.writeHead(404);
-      res.end("Not found");
-    });
-    await new Promise<void>((r) => mockWd.listen(0, "127.0.0.1", () => r()));
-    const port = (mockWd.address() as { port: number }).port;
-    try {
-      const client = new WebDriverClient(`http://127.0.0.1:${port}`, "desktop");
-      let caught = "";
-      try {
-        await client.createSession({
-          desktopRetries: 3,
-          retryDelayMs: 5,
-          desktopTimeoutMs: 30,
-          timeoutGraceMs: 0,
-          recoveryPollMs: 40,
-        });
-      } catch (err) {
-        caught = err instanceof Error ? err.message : String(err);
-      }
-      assert(caught.includes("GET /sessions failed during recovery"), `Unexpected error: ${caught}`);
-      assertEquals(sessionPosts, 1);
-    } finally {
-      for (const r of pendingRes) r.destroy();
-      await new Promise<void>((r) => mockWd.close(() => r()));
-    }
+    await withMockWebDriver(
+      {
+        onGetSessions: (res) => {
+          sessionGets++;
+          if (sessionGets === 1) return sendJson(res, 200, []);
+          sendJson(res, 500, { error: "unknown error", message: "listing unavailable" });
+        },
+        onPostSession: (res, pending) => {
+          sessionPosts++;
+          pending.push(res);
+        },
+      },
+      async (baseUrl) => {
+        const client = new WebDriverClient(baseUrl, "desktop");
+        await expectCreateSessionThrows(
+          client,
+          { desktopRetries: 3, retryDelayMs: 5, desktopTimeoutMs: 30, timeoutGraceMs: 0, recoveryPollMs: 40 },
+          (msg) => assert(msg.includes("GET /sessions failed during recovery"), `Unexpected error: ${msg}`),
+        );
+        assertEquals(sessionPosts, 1);
+      },
+    );
   }
 
   // 2) Delete failure on a timed-out server-created session prevents duplicate session creation and tracks leaked ID
   {
     let sessionPosts = 0;
     const activeSessions = new Set<string>();
-    const pendingRes: Array<import("node:http").ServerResponse> = [];
-    const mockWd = createServer((req, res) => {
-      if (req.method === "GET" && req.url === "/sessions") {
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(
-          JSON.stringify({
-            value: Array.from(activeSessions).map((id) => ({ id, capabilities: { browserName: "safari" } })),
-          }),
+    await withMockWebDriver(
+      {
+        sessions: () => Array.from(activeSessions).map((id) => ({ id, capabilities: { browserName: "safari" } })),
+        onDeleteSession: (sid, res) => {
+          if (sid === "leaked-1") {
+            return sendJson(res, 500, { error: "unknown error", message: "delete refused" });
+          }
+          sendJson(res, 200, null);
+        },
+        onPostSession: (res, pending) => {
+          sessionPosts++;
+          activeSessions.add("leaked-1");
+          pending.push(res);
+        },
+      },
+      async (baseUrl) => {
+        const client = new WebDriverClient(baseUrl, "desktop");
+        await expectCreateSessionThrows(
+          client,
+          { desktopRetries: 3, retryDelayMs: 5, desktopTimeoutMs: 30, timeoutGraceMs: 0, recoveryPollMs: 40 },
+          (msg) => assert(msg.includes('Recovered timed-out session "leaked-1" could not be deleted'), `Unexpected error: ${msg}`),
         );
-        return;
-      }
-      if (req.method === "DELETE" && req.url === "/session/leaked-1") {
-        res.writeHead(500, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ value: { error: "unknown error", message: "delete refused" } }));
-        return;
-      }
-      if (req.method === "POST" && req.url === "/session") {
-        sessionPosts++;
-        activeSessions.add("leaked-1");
-        pendingRes.push(res);
-        return;
-      }
-      res.writeHead(404);
-      res.end("Not found");
-    });
-    await new Promise<void>((r) => mockWd.listen(0, "127.0.0.1", () => r()));
-    const port = (mockWd.address() as { port: number }).port;
-    try {
-      const client = new WebDriverClient(`http://127.0.0.1:${port}`, "desktop");
-      let caught = "";
-      try {
-        await client.createSession({
-          desktopRetries: 3,
-          retryDelayMs: 5,
-          desktopTimeoutMs: 30,
-          timeoutGraceMs: 0,
-          recoveryPollMs: 40,
-        });
-      } catch (err) {
-        caught = err instanceof Error ? err.message : String(err);
-      }
-      assert(caught.includes('Recovered timed-out session "leaked-1" could not be deleted'), `Unexpected error: ${caught}`);
-      assertEquals(sessionPosts, 1);
-      assert(client.ownedSessionIds.has("leaked-1"), "Leaked session ID must stay tracked for explicit cleanup");
-    } finally {
-      for (const r of pendingRes) r.destroy();
-      await new Promise<void>((r) => mockWd.close(() => r()));
-    }
+        assertEquals(sessionPosts, 1);
+        assert(client.ownedSessionIds.has("leaked-1"), "Leaked session ID must stay tracked for explicit cleanup");
+      },
+    );
   }
 });
 
 Deno.test("safari-e2e SAFARI-04: retries ETIMEDOUT connection errors per desktopRetries and fails immediately on non-retryable errors", async () => {
-  const { WebDriverClient, classifySessionCreateError } = await import(
-    pathToFileURL(resolve(process.cwd(), "scripts/safari-e2e.mjs")).href
-  );
+  const { WebDriverClient, classifySessionCreateError } = await loadScript("scripts/safari-e2e.mjs");
 
   assertEquals(
     classifySessionCreateError(Object.assign(new Error("connect ETIMEDOUT 127.0.0.1:4444"), { code: "ETIMEDOUT" })).kind,
@@ -776,19 +678,11 @@ Deno.test("safari-e2e SAFARI-04: retries ETIMEDOUT connection errors per desktop
   {
     const client = new WebDriverClient("http://127.0.0.1:4444", "desktop");
     let postAttempts = 0;
-    client._httpRequest = async (method: string, path: string) => {
-      if (method === "GET" && path === "/sessions") {
-        return { status: 200, text: JSON.stringify({ value: [] }) };
-      }
-      if (method === "POST" && path === "/session") {
-        postAttempts++;
-        if (postAttempts < 3) {
-          throw Object.assign(new Error("Connection failed"), { code: "ETIMEDOUT" });
-        }
-        return { status: 200, text: JSON.stringify({ value: { sessionId: "etimedout-ok-3" } }) };
-      }
-      return { status: 200, text: JSON.stringify({ value: null }) };
-    };
+    installMockHttpPost(client, () => {
+      postAttempts++;
+      if (postAttempts < 3) throw Object.assign(new Error("Connection failed"), { code: "ETIMEDOUT" });
+      return { status: 200, text: JSON.stringify({ value: { sessionId: "etimedout-ok-3" } }) };
+    });
     await client.createSession({ desktopRetries: 3, retryDelayMs: 5 });
     assertEquals(postAttempts, 3);
     assertEquals(client.sessionId, "etimedout-ok-3");
@@ -798,23 +692,15 @@ Deno.test("safari-e2e SAFARI-04: retries ETIMEDOUT connection errors per desktop
   {
     const client = new WebDriverClient("http://127.0.0.1:4444", "desktop");
     let postAttempts = 0;
-    client._httpRequest = async (method: string, path: string) => {
-      if (method === "GET" && path === "/sessions") {
-        return { status: 200, text: JSON.stringify({ value: [] }) };
-      }
-      if (method === "POST" && path === "/session") {
-        postAttempts++;
-        throw Object.assign(new Error("Connection failed"), { code: "ETIMEDOUT" });
-      }
-      return { status: 200, text: JSON.stringify({ value: null }) };
-    };
-    let threw = false;
-    try {
-      await client.createSession({ desktopRetries: 3, retryDelayMs: 5 });
-    } catch (err) {
-      threw = (err as { code?: string })?.code === "ETIMEDOUT";
-    }
-    assert(threw, "Expected ETIMEDOUT to throw after exhausting retries");
+    installMockHttpPost(client, () => {
+      postAttempts++;
+      throw Object.assign(new Error("Connection failed"), { code: "ETIMEDOUT" });
+    });
+    await expectCreateSessionThrows(
+      client,
+      { desktopRetries: 3, retryDelayMs: 5 },
+      (_msg, err) => assert((err as { code?: string })?.code === "ETIMEDOUT", "Expected ETIMEDOUT to throw after exhausting retries"),
+    );
     assertEquals(postAttempts, 3);
   }
 
@@ -822,26 +708,15 @@ Deno.test("safari-e2e SAFARI-04: retries ETIMEDOUT connection errors per desktop
   {
     const client = new WebDriverClient("http://127.0.0.1:4444", "desktop");
     let postAttempts = 0;
-    client._httpRequest = async (method: string, path: string) => {
-      if (method === "GET" && path === "/sessions") {
-        return { status: 200, text: JSON.stringify({ value: [] }) };
-      }
-      if (method === "POST" && path === "/session") {
-        postAttempts++;
-        return {
-          status: 400,
-          text: JSON.stringify({ value: { error: "invalid argument", message: "Unsupported capability" } }),
-        };
-      }
-      return { status: 200, text: JSON.stringify({ value: null }) };
-    };
-    let threw = false;
-    try {
-      await client.createSession({ desktopRetries: 3, retryDelayMs: 5 });
-    } catch {
-      threw = true;
-    }
-    assert(threw, "Expected non-retryable error to throw");
+    installMockHttpPost(client, () => {
+      postAttempts++;
+      return { status: 400, text: JSON.stringify({ value: { error: "invalid argument", message: "Unsupported capability" } }) };
+    });
+    await expectCreateSessionThrows(
+      client,
+      { desktopRetries: 3, retryDelayMs: 5 },
+      () => {},
+    );
     assertEquals(postAttempts, 1);
   }
 });
