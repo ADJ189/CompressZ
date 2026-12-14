@@ -109,6 +109,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 0.5rem;
     padding: 0 1.25rem;
     background: var(--material-chrome, var(--surface));
     backdrop-filter: blur(var(--chrome-blur, 20px)) saturate(180%);
@@ -126,17 +127,28 @@
     align-items: center;
     gap: 0.6rem;
     color: var(--text);
+    min-width: 0;
+    flex-shrink: 1;
+  }
+  .cz-logo-icon {
+    display: flex;
+    align-items: center;
+    flex-shrink: 0;
   }
   .cz-logo-text {
     font-family: var(--display);
     font-size: 1.15rem;
     font-weight: 800;
     letter-spacing: -0.02em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .cz-header-actions {
     display: flex;
     align-items: center;
     gap: 0.35rem;
+    flex-shrink: 0;
   }
   .cz-hdr-upload {
     display: flex;
@@ -193,7 +205,7 @@
     .cz-hdr-upload :global(.cz-universal-hint) {
       display: none;
     }
-    .cz-hdr-upload :global(.cz-universal-upload-btn) {
+    .cz-hdr-upload :global(.cz-universal-upload-btn.is-compact) {
       width: 42px;
       height: 42px;
       min-height: 42px;
@@ -219,34 +231,67 @@
       display: none;
     }
   }
+  @media (max-width: 420px) {
+    .cz-header {
+      padding: 0 max(0.5rem, env(safe-area-inset-right, 0px)) 0 max(0.5rem, env(safe-area-inset-left, 0px));
+      gap: 0.35rem;
+    }
+    .cz-logo {
+      gap: 0.4rem;
+    }
+    .cz-logo-text {
+      font-size: 0.96rem;
+    }
+    .cz-header-actions {
+      gap: 0.25rem;
+    }
+    .cz-hdr-btn {
+      width: 38px;
+      height: 38px;
+    }
+    .cz-hdr-upload :global(.cz-universal-upload-btn.is-compact) {
+      width: 38px;
+      height: 38px;
+      min-height: 38px;
+      padding: 0;
+    }
+    .cz-hdr-btn-labeled {
+      width: auto;
+      padding: 0 0.5rem;
+      gap: 0.28rem;
+    }
+    .cz-hdr-btn-label {
+      font-size: 0.75rem;
+    }
+  }
   @media (max-width: 350px) {
     .cz-header {
-      padding: 0 0.35rem;
+      padding: 0 max(0.35rem, env(safe-area-inset-right, 0px)) 0 max(0.35rem, env(safe-area-inset-left, 0px));
       gap: 0.25rem;
     }
     .cz-logo {
-      gap: 0.32rem;
-      min-width: 0;
+      gap: 0.3rem;
     }
     .cz-logo-text {
-      font-size: 0.88rem;
+      font-size: 0.85rem;
     }
     .cz-header-actions {
       gap: 0.18rem;
     }
     .cz-hdr-btn {
-      width: 36px;
-      height: 38px;
+      width: 34px;
+      height: 36px;
     }
-    .cz-hdr-upload :global(.cz-universal-upload-btn) {
-      width: 36px;
-      height: 38px;
-      min-height: 38px;
+    .cz-hdr-upload :global(.cz-universal-upload-btn.is-compact) {
+      width: 34px;
+      height: 36px;
+      min-height: 36px;
+      padding: 0;
     }
     .cz-hdr-btn-labeled {
       width: auto;
-      padding: 0 0.45rem;
-      gap: 0.22rem;
+      padding: 0 0.42rem;
+      gap: 0.2rem;
     }
     .cz-hdr-btn-label {
       font-size: 0.72rem;
