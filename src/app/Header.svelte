@@ -53,13 +53,14 @@
 
     <button
       id="tools-btn"
-      class="cz-hdr-btn"
+      class="cz-hdr-btn cz-hdr-btn-labeled"
       type="button"
       aria-label="Browse all tools"
       title="All tools (⌘K / Ctrl+K)"
       onclick={onOpenTools}
     >
       <MacIcon name="tools" size={16} />
+      <span class="cz-hdr-btn-label">Tools</span>
     </button>
 
     <button
@@ -152,6 +153,20 @@
     border: 1px solid transparent;
     transition: background var(--t), color var(--t), border-color var(--t), transform var(--t);
   }
+  .cz-hdr-btn-labeled {
+    width: auto;
+    padding: 0 0.65rem;
+    gap: 0.38rem;
+    background: var(--surface2);
+    border-color: var(--border);
+    color: var(--text);
+  }
+  .cz-hdr-btn-label {
+    font-size: 0.8rem;
+    font-weight: 600;
+    line-height: 1;
+    white-space: nowrap;
+  }
   @media (hover: hover) and (pointer: fine) {
     .cz-hdr-btn:hover {
       background: var(--bg2);
@@ -195,19 +210,46 @@
       touch-action: manipulation;
       -webkit-tap-highlight-color: transparent;
     }
+    .cz-hdr-btn-labeled {
+      width: auto;
+      padding: 0 0.68rem;
+      gap: 0.35rem;
+    }
     .cz-hdr-github {
       display: none;
     }
   }
   @media (max-width: 350px) {
     .cz-header {
-      padding: 0 0.5rem;
+      padding: 0 0.35rem;
+      gap: 0.25rem;
+    }
+    .cz-logo {
+      gap: 0.32rem;
+      min-width: 0;
     }
     .cz-logo-text {
-      font-size: 0.96rem;
+      font-size: 0.88rem;
     }
     .cz-header-actions {
-      gap: 0.25rem;
+      gap: 0.18rem;
+    }
+    .cz-hdr-btn {
+      width: 36px;
+      height: 38px;
+    }
+    .cz-hdr-upload :global(.cz-universal-upload-btn) {
+      width: 36px;
+      height: 38px;
+      min-height: 38px;
+    }
+    .cz-hdr-btn-labeled {
+      width: auto;
+      padding: 0 0.45rem;
+      gap: 0.22rem;
+    }
+    .cz-hdr-btn-label {
+      font-size: 0.72rem;
     }
   }
 </style>
