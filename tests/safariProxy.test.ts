@@ -392,3 +392,72 @@ Deno.test("safari sanitize helpers: validates PNG screenshots, strips control ch
   assertEquals(caps.getImageDataError, null);
   assertEquals(caps.toBlobError, "Encoding?failed");
 });
+
+Deno.test("safari-e2e desktop createSession: cleans orphaned sessions and retries transient RWIApplication timeout", async () => {
+  const { WebDriverClient } = await import(
+    pathToFileURL(resolve(process.cwd(), "scripts/safari-e2e.mjs")).href
+  );
+
+  let sessionPosts = 0;
+  let orphanDeletes = 0;
+  const mockWd = createServer((req, res) => {
+    if (req.method === "GET" && req.url === "/sessions") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          value: sessionPosts === 0 ? [{ id: "stale-desktop-0", capabilities: { browserName: "safari" } }] : [],
+        }),
+      );
+      return;
+    }
+    if (req.method === "DELETE" && req.url === "/session/stale-desktop-0") {
+      orphanDeletes++;
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ value: null }));
+      return;
+    }
+    if (req.method === "POST" && req.url === "/session") {
+      sessionPosts++;
+      if (sessionPosts === 1) {
+        res.writeHead(500, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            value: {
+              error: "session not created",
+              message:
+                "Could not create a session: The session timed out while connecting to a Safari instance. Finding or launching a compatible local Safari and waiting for its RWIApplication to appear and become ready.",
+            },
+          }),
+        );
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ value: { sessionId: "desktop-ok-2", capabilities: { browserName: "safari" } } }));
+      return;
+    }
+    if (req.method === "POST" && req.url === "/session/desktop-ok-2/timeouts") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ value: null }));
+      return;
+    }
+    if (req.method === "POST" && req.url === "/session/desktop-ok-2/window/rect") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ value: { x: 0, y: 0, width: 1280, height: 820 } }));
+      return;
+    }
+    res.writeHead(404);
+    res.end("Not found");
+  });
+
+  await new Promise<void>((r) => mockWd.listen(0, "127.0.0.1", () => r()));
+  const port = (mockWd.address() as { port: number }).port;
+  try {
+    const client = new WebDriverClient(`http://127.0.0.1:${port}`, "desktop");
+    await client.createSession({ retryDelayMs: 10 });
+    assertEquals(client.sessionId, "desktop-ok-2");
+    assertEquals(orphanDeletes, 1);
+    assertEquals(sessionPosts, 2);
+  } finally {
+    await new Promise<void>((r) => mockWd.close(() => r()));
+  }
+});
