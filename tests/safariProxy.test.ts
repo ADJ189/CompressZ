@@ -281,7 +281,7 @@ Deno.test("safari-e2e simulator capabilities: preinstalled WDA, headless flag, a
       assert(formatted.includes("Headers Timeout Error"), "Includes nested cause message");
       assert(formatted.includes("UND_ERR_HEADERS_TIMEOUT"), "Includes nested cause code");
 
-      // WebDriverClient uses node:http so timeouts produce explicit TimeoutError messages and clean orphan sessions
+      // WebDriverClient uses node:http so timeouts produce explicit TimeoutError messages and only clean owned sessions
       const deletedIds: string[] = [];
       const mockWd = createServer((req, res) => {
         if (req.method === "GET" && req.url === "/sessions") {
@@ -290,6 +290,7 @@ Deno.test("safari-e2e simulator capabilities: preinstalled WDA, headless flag, a
             JSON.stringify({
               value: [
                 { id: "orphan-1", capabilities: { "appium:udid": "SIM-1" } },
+                { id: "foreign-sim1", capabilities: { "appium:udid": "SIM-1" } },
                 { id: "other-2", capabilities: { "appium:udid": "SIM-OTHER" } },
               ],
             }),
@@ -312,6 +313,10 @@ Deno.test("safari-e2e simulator capabilities: preinstalled WDA, headless flag, a
       const port = (mockWd.address() as { port: number }).port;
       try {
         const client = new WebDriverClient(`http://127.0.0.1:${port}`, "mobile");
+        await client.cleanupOrphanedSessions("SIM-1");
+        assertEquals(deletedIds, []);
+
+        client.trackOwnedSession("orphan-1");
         await client.cleanupOrphanedSessions("SIM-1");
         assertEquals(deletedIds, ["orphan-1"]);
 
@@ -393,25 +398,28 @@ Deno.test("safari sanitize helpers: validates PNG screenshots, strips control ch
   assertEquals(caps.toBlobError, "Encoding?failed");
 });
 
-Deno.test("safari-e2e desktop createSession: cleans orphaned sessions and retries transient RWIApplication timeout", async () => {
+Deno.test("safari-e2e desktop createSession: preserves other clients' sessions and retries transient RWIApplication timeout", async () => {
   const { WebDriverClient } = await import(
     pathToFileURL(resolve(process.cwd(), "scripts/safari-e2e.mjs")).href
   );
 
   let sessionPosts = 0;
-  let orphanDeletes = 0;
+  const deletedIds: string[] = [];
+  const activeSessions = new Set(["other-client-session"]);
   const mockWd = createServer((req, res) => {
     if (req.method === "GET" && req.url === "/sessions") {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(
         JSON.stringify({
-          value: sessionPosts === 0 ? [{ id: "stale-desktop-0", capabilities: { browserName: "safari" } }] : [],
+          value: Array.from(activeSessions).map((id) => ({ id, capabilities: { browserName: "safari" } })),
         }),
       );
       return;
     }
-    if (req.method === "DELETE" && req.url === "/session/stale-desktop-0") {
-      orphanDeletes++;
+    if (req.method === "DELETE" && req.url?.startsWith("/session/")) {
+      const sid = req.url.slice("/session/".length);
+      deletedIds.push(sid);
+      activeSessions.delete(sid);
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ value: null }));
       return;
@@ -431,6 +439,7 @@ Deno.test("safari-e2e desktop createSession: cleans orphaned sessions and retrie
         );
         return;
       }
+      activeSessions.add("desktop-ok-2");
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ value: { sessionId: "desktop-ok-2", capabilities: { browserName: "safari" } } }));
       return;
@@ -455,9 +464,384 @@ Deno.test("safari-e2e desktop createSession: cleans orphaned sessions and retrie
     const client = new WebDriverClient(`http://127.0.0.1:${port}`, "desktop");
     await client.createSession({ retryDelayMs: 10 });
     assertEquals(client.sessionId, "desktop-ok-2");
-    assertEquals(orphanDeletes, 1);
     assertEquals(sessionPosts, 2);
+    assertEquals(deletedIds, []);
+    assert(activeSessions.has("other-client-session"), "Other client's session must remain active");
+
+    await client.deleteSession();
+    assertEquals(deletedIds, ["desktop-ok-2"]);
+    assert(activeSessions.has("other-client-session"), "deleteSession must only clean up E2E-owned session");
   } finally {
     await new Promise<void>((r) => mockWd.close(() => r()));
+  }
+});
+
+Deno.test("safari-e2e SAFARI-02: slow/hung session creation never issues duplicate POST /session and recovers or cleans up created sessions", async () => {
+  const { WebDriverClient } = await import(
+    pathToFileURL(resolve(process.cwd(), "scripts/safari-e2e.mjs")).href
+  );
+
+  // 1) Slow response finishing within grace window recovers session without sending a second POST /session
+  {
+    let sessionPosts = 0;
+    const mockWd = createServer((req, res) => {
+      if (req.method === "GET" && req.url === "/sessions") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ value: [] }));
+        return;
+      }
+      if (req.method === "POST" && req.url === "/session") {
+        sessionPosts++;
+        setTimeout(() => {
+          if (res.writableEnded) return;
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ value: { sessionId: "slow-1", capabilities: { browserName: "safari" } } }));
+        }, 80);
+        return;
+      }
+      if (req.method === "POST" && req.url === "/session/slow-1/timeouts") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ value: null }));
+        return;
+      }
+      if (req.method === "POST" && req.url === "/session/slow-1/window/rect") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ value: { x: 0, y: 0, width: 1280, height: 820 } }));
+        return;
+      }
+      res.writeHead(404);
+      res.end("Not found");
+    });
+    await new Promise<void>((r) => mockWd.listen(0, "127.0.0.1", () => r()));
+    const port = (mockWd.address() as { port: number }).port;
+    try {
+      const client = new WebDriverClient(`http://127.0.0.1:${port}`, "desktop");
+      await client.createSession({
+        desktopRetries: 3,
+        retryDelayMs: 5,
+        desktopTimeoutMs: 35,
+        timeoutGraceMs: 150,
+      });
+      assertEquals(client.sessionId, "slow-1");
+      assertEquals(sessionPosts, 1);
+    } finally {
+      await new Promise<void>((r) => mockWd.close(() => r()));
+    }
+  }
+
+  // 2) Hung POST /session with no created session refuses to retry while first request may still be active
+  {
+    let sessionPosts = 0;
+    const pendingRes: Array<import("node:http").ServerResponse> = [];
+    const mockWd = createServer((req, res) => {
+      if (req.method === "GET" && req.url === "/sessions") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ value: [] }));
+        return;
+      }
+      if (req.method === "POST" && req.url === "/session") {
+        sessionPosts++;
+        pendingRes.push(res);
+        return;
+      }
+      res.writeHead(404);
+      res.end("Not found");
+    });
+    await new Promise<void>((r) => mockWd.listen(0, "127.0.0.1", () => r()));
+    const port = (mockWd.address() as { port: number }).port;
+    try {
+      const client = new WebDriverClient(`http://127.0.0.1:${port}`, "desktop");
+      let caught = "";
+      try {
+        await client.createSession({
+          desktopRetries: 3,
+          retryDelayMs: 5,
+          desktopTimeoutMs: 30,
+          timeoutGraceMs: 10,
+          recoveryPollMs: 40,
+        });
+      } catch (err) {
+        caught = err instanceof Error ? err.message : String(err);
+      }
+      assert(caught.includes("refusing to retry"), `Expected refusal to retry on ambiguous timeout, got: ${caught}`);
+      assertEquals(sessionPosts, 1);
+    } finally {
+      for (const r of pendingRes) r.destroy();
+      await new Promise<void>((r) => mockWd.close(() => r()));
+    }
+  }
+
+  // 3) Late server-side creation after client socket timeout is discovered via poll, cleaned up, and only then retried
+  {
+    let sessionPosts = 0;
+    const events: string[] = [];
+    const activeSessions = new Set<string>();
+    const pendingRes: Array<import("node:http").ServerResponse> = [];
+    const mockWd = createServer((req, res) => {
+      if (req.method === "GET" && req.url === "/sessions") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            value: Array.from(activeSessions).map((id) => ({ id, capabilities: { browserName: "safari" } })),
+          }),
+        );
+        return;
+      }
+      if (req.method === "DELETE" && req.url?.startsWith("/session/")) {
+        const sid = req.url.slice("/session/".length);
+        events.push(`DELETE:${sid}`);
+        activeSessions.delete(sid);
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ value: null }));
+        return;
+      }
+      if (req.method === "POST" && req.url === "/session") {
+        sessionPosts++;
+        events.push(`POST:${sessionPosts}`);
+        if (sessionPosts === 1) {
+          pendingRes.push(res);
+          setTimeout(() => {
+            activeSessions.add("late-orphan-1");
+          }, 60);
+          return;
+        }
+        activeSessions.add("desktop-ok-2");
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ value: { sessionId: "desktop-ok-2", capabilities: { browserName: "safari" } } }));
+        return;
+      }
+      if (req.method === "POST" && req.url === "/session/desktop-ok-2/timeouts") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ value: null }));
+        return;
+      }
+      if (req.method === "POST" && req.url === "/session/desktop-ok-2/window/rect") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ value: { x: 0, y: 0, width: 1280, height: 820 } }));
+        return;
+      }
+      res.writeHead(404);
+      res.end("Not found");
+    });
+    await new Promise<void>((r) => mockWd.listen(0, "127.0.0.1", () => r()));
+    const port = (mockWd.address() as { port: number }).port;
+    try {
+      const client = new WebDriverClient(`http://127.0.0.1:${port}`, "desktop");
+      await client.createSession({
+        desktopRetries: 3,
+        retryDelayMs: 5,
+        desktopTimeoutMs: 30,
+        timeoutGraceMs: 0,
+        recoveryPollMs: 250,
+      });
+      assertEquals(client.sessionId, "desktop-ok-2");
+      assertEquals(events, ["POST:1", "DELETE:late-orphan-1", "POST:2"]);
+    } finally {
+      for (const r of pendingRes) r.destroy();
+      await new Promise<void>((r) => mockWd.close(() => r()));
+    }
+  }
+});
+
+Deno.test("safari-e2e SAFARI-03: cleanup failures during ambiguous timeout recovery block retry and surface errors", async () => {
+  const { WebDriverClient } = await import(
+    pathToFileURL(resolve(process.cwd(), "scripts/safari-e2e.mjs")).href
+  );
+
+  // 1) Listing failure during timeout recovery prevents duplicate session creation
+  {
+    let sessionPosts = 0;
+    let sessionGets = 0;
+    const pendingRes: Array<import("node:http").ServerResponse> = [];
+    const mockWd = createServer((req, res) => {
+      if (req.method === "GET" && req.url === "/sessions") {
+        sessionGets++;
+        if (sessionGets === 1) {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ value: [] }));
+        } else {
+          res.writeHead(500, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ value: { error: "unknown error", message: "listing unavailable" } }));
+        }
+        return;
+      }
+      if (req.method === "POST" && req.url === "/session") {
+        sessionPosts++;
+        pendingRes.push(res);
+        return;
+      }
+      res.writeHead(404);
+      res.end("Not found");
+    });
+    await new Promise<void>((r) => mockWd.listen(0, "127.0.0.1", () => r()));
+    const port = (mockWd.address() as { port: number }).port;
+    try {
+      const client = new WebDriverClient(`http://127.0.0.1:${port}`, "desktop");
+      let caught = "";
+      try {
+        await client.createSession({
+          desktopRetries: 3,
+          retryDelayMs: 5,
+          desktopTimeoutMs: 30,
+          timeoutGraceMs: 0,
+          recoveryPollMs: 40,
+        });
+      } catch (err) {
+        caught = err instanceof Error ? err.message : String(err);
+      }
+      assert(caught.includes("GET /sessions failed during recovery"), `Unexpected error: ${caught}`);
+      assertEquals(sessionPosts, 1);
+    } finally {
+      for (const r of pendingRes) r.destroy();
+      await new Promise<void>((r) => mockWd.close(() => r()));
+    }
+  }
+
+  // 2) Delete failure on a timed-out server-created session prevents duplicate session creation and tracks leaked ID
+  {
+    let sessionPosts = 0;
+    const activeSessions = new Set<string>();
+    const pendingRes: Array<import("node:http").ServerResponse> = [];
+    const mockWd = createServer((req, res) => {
+      if (req.method === "GET" && req.url === "/sessions") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            value: Array.from(activeSessions).map((id) => ({ id, capabilities: { browserName: "safari" } })),
+          }),
+        );
+        return;
+      }
+      if (req.method === "DELETE" && req.url === "/session/leaked-1") {
+        res.writeHead(500, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ value: { error: "unknown error", message: "delete refused" } }));
+        return;
+      }
+      if (req.method === "POST" && req.url === "/session") {
+        sessionPosts++;
+        activeSessions.add("leaked-1");
+        pendingRes.push(res);
+        return;
+      }
+      res.writeHead(404);
+      res.end("Not found");
+    });
+    await new Promise<void>((r) => mockWd.listen(0, "127.0.0.1", () => r()));
+    const port = (mockWd.address() as { port: number }).port;
+    try {
+      const client = new WebDriverClient(`http://127.0.0.1:${port}`, "desktop");
+      let caught = "";
+      try {
+        await client.createSession({
+          desktopRetries: 3,
+          retryDelayMs: 5,
+          desktopTimeoutMs: 30,
+          timeoutGraceMs: 0,
+          recoveryPollMs: 40,
+        });
+      } catch (err) {
+        caught = err instanceof Error ? err.message : String(err);
+      }
+      assert(caught.includes('Recovered timed-out session "leaked-1" could not be deleted'), `Unexpected error: ${caught}`);
+      assertEquals(sessionPosts, 1);
+      assert(client.ownedSessionIds.has("leaked-1"), "Leaked session ID must stay tracked for explicit cleanup");
+    } finally {
+      for (const r of pendingRes) r.destroy();
+      await new Promise<void>((r) => mockWd.close(() => r()));
+    }
+  }
+});
+
+Deno.test("safari-e2e SAFARI-04: retries ETIMEDOUT connection errors per desktopRetries and fails immediately on non-retryable errors", async () => {
+  const { WebDriverClient, classifySessionCreateError } = await import(
+    pathToFileURL(resolve(process.cwd(), "scripts/safari-e2e.mjs")).href
+  );
+
+  assertEquals(
+    classifySessionCreateError(Object.assign(new Error("connect ETIMEDOUT 127.0.0.1:4444"), { code: "ETIMEDOUT" })).kind,
+    "retryable-transient",
+  );
+  assertEquals(
+    classifySessionCreateError(
+      new AggregateError([Object.assign(new Error("connect failed"), { code: "ETIMEDOUT" })], "All promises were rejected"),
+    ).kind,
+    "retryable-transient",
+  );
+  assertEquals(
+    classifySessionCreateError(new Error("WebDriver POST /session failed [invalid argument]: bad cap")).kind,
+    "fatal",
+  );
+
+  // Retry succeeds on attempt 3 after two ETIMEDOUT failures
+  {
+    const client = new WebDriverClient("http://127.0.0.1:4444", "desktop");
+    let postAttempts = 0;
+    client._httpRequest = async (method: string, path: string) => {
+      if (method === "GET" && path === "/sessions") {
+        return { status: 200, text: JSON.stringify({ value: [] }) };
+      }
+      if (method === "POST" && path === "/session") {
+        postAttempts++;
+        if (postAttempts < 3) {
+          throw Object.assign(new Error("Connection failed"), { code: "ETIMEDOUT" });
+        }
+        return { status: 200, text: JSON.stringify({ value: { sessionId: "etimedout-ok-3" } }) };
+      }
+      return { status: 200, text: JSON.stringify({ value: null }) };
+    };
+    await client.createSession({ desktopRetries: 3, retryDelayMs: 5 });
+    assertEquals(postAttempts, 3);
+    assertEquals(client.sessionId, "etimedout-ok-3");
+  }
+
+  // Exhausts desktopRetries on persistent ETIMEDOUT
+  {
+    const client = new WebDriverClient("http://127.0.0.1:4444", "desktop");
+    let postAttempts = 0;
+    client._httpRequest = async (method: string, path: string) => {
+      if (method === "GET" && path === "/sessions") {
+        return { status: 200, text: JSON.stringify({ value: [] }) };
+      }
+      if (method === "POST" && path === "/session") {
+        postAttempts++;
+        throw Object.assign(new Error("Connection failed"), { code: "ETIMEDOUT" });
+      }
+      return { status: 200, text: JSON.stringify({ value: null }) };
+    };
+    let threw = false;
+    try {
+      await client.createSession({ desktopRetries: 3, retryDelayMs: 5 });
+    } catch (err) {
+      threw = (err as { code?: string })?.code === "ETIMEDOUT";
+    }
+    assert(threw, "Expected ETIMEDOUT to throw after exhausting retries");
+    assertEquals(postAttempts, 3);
+  }
+
+  // Non-retryable error fails immediately without retries
+  {
+    const client = new WebDriverClient("http://127.0.0.1:4444", "desktop");
+    let postAttempts = 0;
+    client._httpRequest = async (method: string, path: string) => {
+      if (method === "GET" && path === "/sessions") {
+        return { status: 200, text: JSON.stringify({ value: [] }) };
+      }
+      if (method === "POST" && path === "/session") {
+        postAttempts++;
+        return {
+          status: 400,
+          text: JSON.stringify({ value: { error: "invalid argument", message: "Unsupported capability" } }),
+        };
+      }
+      return { status: 200, text: JSON.stringify({ value: null }) };
+    };
+    let threw = false;
+    try {
+      await client.createSession({ desktopRetries: 3, retryDelayMs: 5 });
+    } catch {
+      threw = true;
+    }
+    assert(threw, "Expected non-retryable error to throw");
+    assertEquals(postAttempts, 1);
   }
 });
