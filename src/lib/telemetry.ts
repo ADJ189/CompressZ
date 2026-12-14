@@ -192,6 +192,33 @@ declare const __APP_VERSION__: string | undefined;
 let isInitialized = false;
 
 /**
+ * Detect loopback / local Vite dev & preview origins so local testing (`vite preview`,
+ * Playwright E2E) does not report synthetic errors to the production Sentry project.
+ */
+export function isLocalPreviewOrigin(hostname?: string): boolean {
+  let host = hostname;
+  if (host === undefined) {
+    try {
+      if (typeof window !== "undefined" && window.location?.hostname) {
+        host = window.location.hostname;
+      }
+    } catch {
+      return false;
+    }
+  }
+  if (!host) return false;
+  const normalized = host.trim().toLowerCase();
+  return (
+    normalized === "localhost" ||
+    normalized === "127.0.0.1" ||
+    normalized === "::1" ||
+    normalized === "[::1]" ||
+    normalized === "0.0.0.0" ||
+    normalized.endsWith(".localhost")
+  );
+}
+
+/**
  * Initialize Sentry error reporting if enabled and configured.
  */
 export function initTelemetry(dsnOverride?: string): boolean {
@@ -199,10 +226,12 @@ export function initTelemetry(dsnOverride?: string): boolean {
     return false;
   }
 
-  const dsn =
-    dsnOverride ||
-    (typeof import.meta !== "undefined" && (import.meta as any).env?.VITE_SENTRY_DSN) ||
-    DEFAULT_SENTRY_DSN;
+  const env = typeof import.meta !== "undefined" ? (import.meta as any).env : undefined;
+  if (!dsnOverride && isLocalPreviewOrigin() && env?.VITE_SENTRY_ENABLE_LOCAL !== "true") {
+    return false;
+  }
+
+  const dsn = dsnOverride || env?.VITE_SENTRY_DSN || DEFAULT_SENTRY_DSN;
 
   if (!dsn) {
     return false;
