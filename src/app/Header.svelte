@@ -294,7 +294,7 @@
       gap: 0.2rem;
     }
     .cz-hdr-btn-label {
-      font-size: 0.72rem;
+      font-size: 0.75rem;
     }
   }
 </style>

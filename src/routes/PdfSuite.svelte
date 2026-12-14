@@ -243,6 +243,7 @@
   let metaModificationDate = $state<string>("");
   let metaStripAll = $state<boolean>(false);
   let dirtyMetaFields = new Set<string>();
+  let isMetadataReady = $state<boolean>(false);
 
   // Organize tool state
   let pageSpecs = $state<PageSpec[]>([]);
@@ -768,6 +769,10 @@
       metaModificationDate = meta.modificationDate || "";
     } catch (mErr) {
       console.warn("[PdfSuite] Metadata inspection error:", mErr);
+    } finally {
+      if (mySeq === loadSeq) {
+        isMetadataReady = true;
+      }
     }
   }
 
@@ -804,6 +809,7 @@
     metaModificationDate = "";
     metaStripAll = false;
     dirtyMetaFields.clear();
+    isMetadataReady = false;
 
     let pdfJs: PdfJsDocHandle | null = null;
     try {
@@ -913,6 +919,7 @@
 
   async function handleExecuteTool() {
     if (isProcessing || isFileLoading) return;
+    if (activeTool === "metadata" && !metaStripAll && !isMetadataReady) return;
     const canRunWithoutPages =
       activeTool === "repair" ||
       (activeTool === "security" && securityMode === "unlock");
@@ -1537,6 +1544,7 @@
                 metaModificationDate = "";
                 metaStripAll = false;
                 dirtyMetaFields.clear();
+                isMetadataReady = false;
               }}
             >
               Change File
@@ -2376,7 +2384,7 @@
                 <button
                   type="button"
                   class="cz-btn cz-btn-primary"
-                  disabled={isProcessing || isFileLoading || totalPages === 0}
+                  disabled={isProcessing || isFileLoading || totalPages === 0 || !isMetadataReady}
                   onclick={() => {
                     metaStripAll = false;
                     handleExecuteTool();
