@@ -2,7 +2,7 @@
 
 > **Fast-Lookup Contributor & AI Agent Playbook**  
 > *Designed to orient coding agents in one read and minimize directory scans / token usage*  
-> *Last Updated: December 2026 | Package Version: `1.16.0` | Tests: 67 suites (455 tests)*
+> *Last Updated: December 2026 | Package Version: `1.16.0` | Tests: 68 suites (463 tests)*
 
 ---
 
@@ -179,7 +179,7 @@ Use this index before searching directories. All paths are relative to repo root
 Run these before reporting any task complete:
 
 ```powershell
-npm test            # 67 unit/security/parity/hallmark suites (455 tests)
+npm test            # 68 unit/security/parity/hallmark suites (463 tests)
 npm run typecheck   # tsc --noEmit + svelte-check (covers .svelte & functions/)
 npm run lint        # ESLint (0 errors required; ~180 pre-existing warnings)
 npm run build       # Vite production build + <24 MiB asset check
