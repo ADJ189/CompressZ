@@ -310,15 +310,45 @@ Deno.test("cf-cdn Pages Function: rewrites unscoped esm.sh imports, sets trained
   assertEquals(trainedRes.status, 200);
   assertEquals(trainedRes.headers.get("content-type"), "application/octet-stream");
 
-  let seenCf: Record<string, unknown> | undefined;
+  const bcmapRes = await handleCfCdnRequest(
+    new Request("https://compressz.pages.dev/cf-cdn/cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/cmaps/78-EUC-H.bcmap"),
+    undefined,
+    (async () => new Response(new Uint8Array([0x01, 0x02]), { status: 200 })) as unknown as typeof fetch,
+  );
+  assertEquals(bcmapRes.status, 200);
+  assertEquals(bcmapRes.headers.get("content-type"), "application/octet-stream");
+
+  const seenCalls: Array<{
+    url: string;
+    cf?: { cacheEverything?: boolean; cacheTtlByStatus?: Record<string, number> };
+  }> = [];
   const hfRes = await handleCfCdnRequest(
     new Request("https://compressz.pages.dev/cf-cdn/huggingface.co/org/repo/resolve/0123456789abcdef0123456789abcdef01234567/model.onnx"),
     undefined,
-    (async (_url: RequestInfo | URL, init?: RequestInit & { cf?: Record<string, unknown> }) => {
-      seenCf = init?.cf;
+    (async (
+      url: RequestInfo | URL,
+      init?: RequestInit & { cf?: { cacheEverything?: boolean; cacheTtlByStatus?: Record<string, number> } },
+    ) => {
+      const targetUrl = String(url);
+      seenCalls.push({ url: targetUrl, cf: init?.cf });
+      if (seenCalls.length === 1) {
+        return new Response(null, {
+          status: 302,
+          headers: {
+            Location: "https://cas-bridge.xethub.hf.co/xet-bridge-us/model.onnx?X-Amz-Signature=test",
+          },
+        });
+      }
       return new Response(new Uint8Array([1, 2, 3]), { status: 200 });
     }) as unknown as typeof fetch,
   );
   assertEquals(hfRes.status, 200);
-  assertEquals(seenCf?.cacheEverything, false);
+  assertEquals(seenCalls.length, 2);
+  assertEquals(seenCalls[0]?.cf?.cacheEverything, false);
+  assertEquals(seenCalls[0]?.cf?.cacheTtlByStatus?.["300-399"], 0);
+  assertEquals(seenCalls[0]?.cf?.cacheTtlByStatus?.["400-599"], 0);
+  assert(
+    hfRes.headers.get("x-cz-upstream-url")?.startsWith("https://cas-bridge.xethub.hf.co/"),
+    "x-cz-upstream-url should reflect final allowlisted LFS host",
+  );
 });
