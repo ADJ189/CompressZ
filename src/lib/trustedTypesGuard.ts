@@ -23,8 +23,36 @@ export function scanHtmlTagsForUnsafeContent(html: string): boolean {
     if (lt < 0) break;
 
     if (html.startsWith("<!--", lt)) {
-      const endComment = html.indexOf("-->", lt + 4);
-      i = endComment >= 0 ? endComment + 3 : len;
+      if (html[lt + 4] === ">") {
+        i = lt + 5;
+      } else if (html.startsWith("->", lt + 4)) {
+        i = lt + 6;
+      } else {
+        const endStd = html.indexOf("-->", lt + 4);
+        const endBang = html.indexOf("--!>", lt + 4);
+        if (endStd >= 0 && endBang >= 0) {
+          i = endStd <= endBang ? endStd + 3 : endBang + 4;
+        } else if (endStd >= 0) {
+          i = endStd + 3;
+        } else if (endBang >= 0) {
+          i = endBang + 4;
+        } else {
+          i = len;
+        }
+      }
+      continue;
+    }
+
+    const nextCh = html[lt + 1];
+    if (!nextCh) break;
+    if (nextCh === "!" || nextCh === "?") {
+      const endDecl = html.indexOf(">", lt + 2);
+      i = endDecl >= 0 ? endDecl + 1 : len;
+      continue;
+    }
+    const nameStartCh = nextCh === "/" ? html[lt + 2] : nextCh;
+    if (!nameStartCh || !/[a-zA-Z]/.test(nameStartCh)) {
+      i = lt + 1;
       continue;
     }
 
@@ -44,7 +72,7 @@ export function scanHtmlTagsForUnsafeContent(html: string): boolean {
 
     const rawTag = html.slice(lt + 1, j).trim();
     i = j < len ? j + 1 : len;
-    if (!rawTag || rawTag.startsWith("!") || rawTag.startsWith("?")) continue;
+    if (!rawTag) continue;
 
     // Split tag name from attributes (supports `<svg/onload=...>` and `</script>`).
     let nameEnd = 0;
@@ -57,11 +85,14 @@ export function scanHtmlTagsForUnsafeContent(html: string): boolean {
     // Scan attributes outside quotes for `on*` event handler names.
     let k = nameEnd;
     while (k < rawTag.length) {
+      const iterStart = k;
       while (k < rawTag.length && /[\s/]/.test(rawTag[k])) k++;
       if (k >= rawTag.length) break;
+      if (rawTag[k] === ">") return true;
 
       const attrStart = k;
       while (k < rawTag.length && !/[\s=/>]/.test(rawTag[k])) k++;
+      if (k === attrStart) return true;
       const attrName = rawTag.slice(attrStart, k).toLowerCase();
       if (/^on[a-z]+/.test(attrName)) {
         // Confirm it has an `=` assignment (or is followed by whitespace/`=` in HTML).
@@ -81,8 +112,10 @@ export function scanHtmlTagsForUnsafeContent(html: string): boolean {
           k = closeQ >= 0 ? closeQ + 1 : rawTag.length;
         } else {
           while (k < rawTag.length && !/[\s>]/.test(rawTag[k])) k++;
+          if (rawTag[k] === ">") return true;
         }
       }
+      if (k <= iterStart) return true;
     }
   }
 

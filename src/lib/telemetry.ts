@@ -190,6 +190,11 @@ export function sanitizeSentryEvent(event: Sentry.Event): Sentry.Event | null {
 declare const __APP_VERSION__: string | undefined;
 
 let isInitialized = false;
+let hasInitAttempted = false;
+let telemetrySuppressedLocally = false;
+
+const IPV4_LOOPBACK_RE =
+  /^127\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$/;
 
 /**
  * Detect loopback / local Vite dev & preview origins so local testing (`vite preview`,
@@ -210,7 +215,7 @@ export function isLocalPreviewOrigin(hostname?: string): boolean {
   const normalized = host.trim().toLowerCase();
   return (
     normalized === "localhost" ||
-    normalized === "127.0.0.1" ||
+    IPV4_LOOPBACK_RE.test(normalized) ||
     normalized === "::1" ||
     normalized === "[::1]" ||
     normalized === "0.0.0.0" ||
@@ -219,17 +224,41 @@ export function isLocalPreviewOrigin(hostname?: string): boolean {
 }
 
 /**
+ * Whether telemetry activation was suppressed due to running on a local preview origin.
+ */
+export function isTelemetryLocallySuppressed(): boolean {
+  if (telemetrySuppressedLocally) return true;
+  if (isInitialized) return false;
+  const env = typeof import.meta !== "undefined" ? (import.meta as any).env : undefined;
+  return isLocalPreviewOrigin() && env?.VITE_SENTRY_ENABLE_LOCAL !== "true";
+}
+
+/**
+ * Whether error diagnostics are currently active (not opted out and not locally suppressed).
+ */
+export function isTelemetryActive(): boolean {
+  if (isTelemetryOptedOut() || isTelemetryLocallySuppressed()) return false;
+  return hasInitAttempted ? isInitialized : true;
+}
+
+/**
  * Initialize Sentry error reporting if enabled and configured.
  */
 export function initTelemetry(dsnOverride?: string): boolean {
+  hasInitAttempted = true;
   if (isTelemetryOptedOut()) {
+    telemetrySuppressedLocally = false;
+    isInitialized = false;
     return false;
   }
 
   const env = typeof import.meta !== "undefined" ? (import.meta as any).env : undefined;
   if (!dsnOverride && isLocalPreviewOrigin() && env?.VITE_SENTRY_ENABLE_LOCAL !== "true") {
+    telemetrySuppressedLocally = true;
+    isInitialized = false;
     return false;
   }
+  telemetrySuppressedLocally = false;
 
   const dsn = dsnOverride || env?.VITE_SENTRY_DSN || DEFAULT_SENTRY_DSN;
 
@@ -301,7 +330,7 @@ export async function disableTelemetry(): Promise<void> {
 /**
  * Dynamically re-enable error reporting at runtime: resets opt-out and initializes Sentry.
  */
-export function enableTelemetry(): boolean {
+export function enableTelemetry(dsnOverride?: string): boolean {
   setTelemetryOptOut(false);
-  return initTelemetry();
+  return initTelemetry(dsnOverride);
 }

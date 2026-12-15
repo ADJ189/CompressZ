@@ -143,18 +143,57 @@ export function generateWorksheetXml(grid: string[][]): string {
 }
 
 /**
- * Package spreadsheet XML files into valid .xlsx archive.
+ * Sanitize and deduplicate an Excel worksheet tab name (<= 31 chars, no []:*?/\).
  */
-export async function packageXlsx(grid: string[][]): Promise<Uint8Array> {
+function normalizeXlsxSheetName(raw: string, idx: number, used: Set<string>): string {
+  const cleaned = (raw || `Sheet ${idx + 1}`).replace(/[\\/?*[\]:]/g, "_").trim() || `Sheet ${idx + 1}`;
+  let candidate = cleaned.slice(0, 31);
+  let suffixNum = 2;
+  while (used.has(candidate.toLowerCase())) {
+    const suffix = ` (${suffixNum++})`;
+    candidate = cleaned.slice(0, Math.max(1, 31 - suffix.length)) + suffix;
+  }
+  used.add(candidate.toLowerCase());
+  return candidate;
+}
+
+/**
+ * Package one or more named worksheets into a valid .xlsx archive.
+ */
+export async function packageXlsxSheets(
+  sheets: Array<{ name: string; grid: string[][] }>,
+): Promise<Uint8Array> {
   const enc = new TextEncoder();
-  const worksheetXml = generateWorksheetXml(grid);
+  const safeSheets = sheets.length > 0 ? sheets : [{ name: "Sheet1", grid: [] }];
+  const usedNames = new Set<string>();
+
+  const overrides: string[] = [];
+  const wbRels: string[] = [];
+  const wbSheets: string[] = [];
+  const worksheetEntries: ZipEntryIn[] = [];
+
+  for (let i = 0; i < safeSheets.length; i++) {
+    const num = i + 1;
+    const tabName = normalizeXlsxSheetName(safeSheets[i].name, i, usedNames);
+    const wsPath = `xl/worksheets/sheet${num}.xml`;
+    const worksheetXml = generateWorksheetXml(safeSheets[i].grid);
+
+    overrides.push(
+      `  <Override PartName="/${wsPath}" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`,
+    );
+    wbRels.push(
+      `  <Relationship Id="rId${num}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${num}.xml"/>`,
+    );
+    wbSheets.push(`    <sheet name="${escapeXml(tabName)}" sheetId="${num}" r:id="rId${num}"/>`);
+    worksheetEntries.push({ name: wsPath, data: enc.encode(worksheetXml) });
+  }
 
   const contentTypesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
   <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
   <Default Extension="xml" ContentType="application/xml"/>
   <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
-  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+${overrides.join("\n")}
 </Types>`;
 
   const rootRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -164,13 +203,13 @@ export async function packageXlsx(grid: string[][]): Promise<Uint8Array> {
 
   const wbRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+${wbRels.join("\n")}
 </Relationships>`;
 
   const workbookXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
   <sheets>
-    <sheet name="Sheet1" sheetId="1" r:id="rId1"/>
+${wbSheets.join("\n")}
   </sheets>
 </workbook>`;
 
@@ -179,10 +218,17 @@ export async function packageXlsx(grid: string[][]): Promise<Uint8Array> {
     { name: "_rels/.rels", data: enc.encode(rootRelsXml) },
     { name: "xl/_rels/workbook.xml.rels", data: enc.encode(wbRelsXml) },
     { name: "xl/workbook.xml", data: enc.encode(workbookXml) },
-    { name: "xl/worksheets/sheet1.xml", data: enc.encode(worksheetXml) },
+    ...worksheetEntries,
   ];
 
   return writeZip(entries);
+}
+
+/**
+ * Package spreadsheet XML files into valid .xlsx archive.
+ */
+export async function packageXlsx(grid: string[][]): Promise<Uint8Array> {
+  return packageXlsxSheets([{ name: "Sheet1", grid }]);
 }
 
 /**

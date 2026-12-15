@@ -81,8 +81,82 @@ export interface ParsedRtfDocument {
   plainText: string;
 }
 
+const CODEPAGE_LABELS: Record<number, string> = {
+  65001: "utf-8",
+  1250: "windows-1250",
+  1251: "windows-1251",
+  1252: "windows-1252",
+  1253: "windows-1253",
+  1254: "windows-1254",
+  1255: "windows-1255",
+  1256: "windows-1256",
+  1257: "windows-1257",
+  1258: "windows-1258",
+  874: "windows-874",
+  932: "shift_jis",
+  936: "gbk",
+  949: "euc-kr",
+  950: "big5",
+  10000: "macintosh",
+};
+
+const decoderCache = new Map<string, TextDecoder>();
+
+function decodeRtfCodePageBytes(bytes: Uint8Array, codePage: number): string {
+  const label = CODEPAGE_LABELS[codePage] ?? "windows-1252";
+  let dec = decoderCache.get(label);
+  if (!dec) {
+    try {
+      dec = new TextDecoder(label);
+    } catch {
+      dec = new TextDecoder("windows-1252");
+    }
+    decoderCache.set(label, dec);
+  }
+  return dec.decode(bytes);
+}
+
+function hasRtfSignature(input: Uint8Array | string): boolean {
+  if (typeof input === "string") {
+    return input.replace(/^[ \t\r\n]+/, "").startsWith("{\\rtf");
+  }
+  let idx = 0;
+  while (
+    idx < input.length &&
+    (input[idx] === 0x20 || input[idx] === 0x09 || input[idx] === 0x0d || input[idx] === 0x0a)
+  ) {
+    idx++;
+  }
+  return (
+    idx + 5 <= input.length &&
+    input[idx] === 0x7b && // {
+    input[idx + 1] === 0x5c && // \
+    input[idx + 2] === 0x72 && // r
+    input[idx + 3] === 0x74 && // t
+    input[idx + 4] === 0x66 // f
+  );
+}
+
 export function parseRtf(input: Uint8Array | string): ParsedRtfDocument {
-  const src = typeof input === "string" ? input : new TextDecoder("latin1").decode(input);
+  if (!hasRtfSignature(input)) {
+    throw new Error("Invalid RTF document: missing {\\rtf header.");
+  }
+  const rawBytes = typeof input === "string" ? null : input;
+  const rawStr = typeof input === "string" ? input : null;
+  const totalLen = rawBytes ? rawBytes.length : rawStr!.length;
+  const byteAt = (idx: number): number => (rawBytes ? rawBytes[idx] : rawStr!.charCodeAt(idx));
+  const asciiSlice = (start: number, end: number): string => {
+    if (rawStr) return rawStr.slice(start, end);
+    let s = "";
+    const lim = Math.min(end, rawBytes!.length);
+    for (let k = start; k < lim; k++) {
+      const b = rawBytes![k];
+      if (b >= 0x80) break;
+      s += String.fromCharCode(b);
+    }
+    return s;
+  };
+
   const stack: RtfGroupState[] = [
     { bold: false, italic: false, sizePt: 11, ucSkip: 1, skip: false },
   ];
@@ -91,6 +165,9 @@ export function parseRtf(input: Uint8Array | string): ParsedRtfDocument {
   let currentRuns: VectorRun[] = [];
   const allTexts: string[] = [];
   let pendingSkipChars = 0;
+  let pendingHighSurrogate: number | null = null;
+  let codePage = 1252;
+  let pendingBytes: number[] = [];
 
   const current = () => stack[stack.length - 1];
 
@@ -105,6 +182,7 @@ export function parseRtf(input: Uint8Array | string): ParsedRtfDocument {
       out = out.slice(pendingSkipChars);
       pendingSkipChars = 0;
     }
+    pendingHighSurrogate = null;
     const st = current();
     const prev = currentRuns[currentRuns.length - 1];
     allTexts.push(out);
@@ -115,7 +193,27 @@ export function parseRtf(input: Uint8Array | string): ParsedRtfDocument {
     }
   };
 
+  const flushPendingBytes = () => {
+    if (pendingBytes.length === 0) return;
+    const decoded = decodeRtfCodePageBytes(new Uint8Array(pendingBytes), codePage);
+    pendingBytes = [];
+    if (decoded) {
+      pendingHighSurrogate = null;
+      const st = current();
+      if (!st.skip) {
+        const prev = currentRuns[currentRuns.length - 1];
+        allTexts.push(decoded);
+        if (prev && prev.bold === st.bold && prev.italic === st.italic && prev.sizePt === st.sizePt) {
+          prev.text += decoded;
+        } else {
+          currentRuns.push({ text: decoded, bold: st.bold, italic: st.italic, sizePt: st.sizePt });
+        }
+      }
+    }
+  };
+
   const flushParagraph = () => {
+    flushPendingBytes();
     const joined = currentRuns.map((r) => r.text).join("").trim();
     if (joined.length > 0) {
       const lead = currentRuns[0];
@@ -130,93 +228,163 @@ export function parseRtf(input: Uint8Array | string): ParsedRtfDocument {
     currentRuns = [];
   };
 
-  for (let i = 0; i < src.length; i++) {
-    const ch = src[i];
-    if (ch === "{") {
+  for (let i = 0; i < totalLen; i++) {
+    const code = byteAt(i);
+    if (code === 0x7b /* { */) {
+      flushPendingBytes();
+      pendingHighSurrogate = null;
       stack.push({ ...current() });
       pendingSkipChars = 0;
       continue;
     }
-    if (ch === "}") {
-      if (stack.length > 1) stack.pop();
+    if (code === 0x7d /* } */) {
+      flushPendingBytes();
+      pendingHighSurrogate = null;
+      if (stack.length > 1) {
+        stack.pop();
+      } else {
+        flushParagraph();
+      }
       pendingSkipChars = 0;
       continue;
     }
-    if (ch === "\r" || ch === "\n") continue;
+    if (code === 0x0d || code === 0x0a) continue;
 
-    if (ch === "\\") {
-      const next = src[i + 1];
-      if (!next) break;
-      if (next === "\\" || next === "{" || next === "}") {
-        appendText(next);
+    if (code === 0x5c /* \ */) {
+      if (i + 1 >= totalLen) break;
+      const nextCode = byteAt(i + 1);
+      if (nextCode === 0x5c || nextCode === 0x7b || nextCode === 0x7d) {
+        flushPendingBytes();
+        appendText(String.fromCharCode(nextCode));
         i++;
         continue;
       }
-      if (next === "~") {
+      if (nextCode === 0x7e /* ~ */) {
+        flushPendingBytes();
         appendText(" ");
         i++;
         continue;
       }
-      if (next === "-" || next === "_") {
-        appendText(next === "_" ? "-" : "");
+      if (nextCode === 0x2d /* - */ || nextCode === 0x5f /* _ */) {
+        flushPendingBytes();
+        appendText(nextCode === 0x5f ? "-" : "");
         i++;
         continue;
       }
-      if (next === "\n" || next === "\r") {
+      if (nextCode === 0x0a || nextCode === 0x0d) {
         flushParagraph();
         i++;
         continue;
       }
-      if (next === "*") {
+      if (nextCode === 0x2a /* * */) {
+        flushPendingBytes();
         current().skip = true;
         i++;
         continue;
       }
-      if (next === "'") {
-        const hex = src.slice(i + 2, i + 4);
+      if (nextCode === 0x27 /* ' */) {
+        const hex = asciiSlice(i + 2, i + 4);
         if (/^[0-9a-fA-F]{2}$/.test(hex)) {
           const byteVal = Number.parseInt(hex, 16);
-          appendText(new TextDecoder("windows-1252").decode(new Uint8Array([byteVal])));
           i += 3;
+          if (!current().skip) {
+            if (pendingSkipChars > 0) {
+              pendingSkipChars--;
+            } else {
+              pendingBytes.push(byteVal);
+            }
+          }
           continue;
         }
       }
 
       // Control word: \[a-zA-Z]+(-?\d+)?[ ]?
-      const match = /^\\([a-zA-Z]+)(-?\d+)? ?/.exec(src.slice(i));
+      const match = /^\\([a-zA-Z]+)(-?\d+)? ?/.exec(asciiSlice(i, Math.min(totalLen, i + 64)));
       if (match) {
         const word = match[1];
         const param = match[2] !== undefined ? Number.parseInt(match[2], 10) : undefined;
         i += match[0].length - 1;
 
+        if (word === "bin") {
+          flushPendingBytes();
+          const binLen = param !== undefined && param > 0 ? param : 0;
+          i = Math.min(totalLen - 1, i + binLen);
+          continue;
+        }
+
         if (SKIP_DESTINATIONS.has(word)) {
+          flushPendingBytes();
           current().skip = true;
           continue;
         }
         if (current().skip) continue;
 
-        if (word === "par" || word === "line") {
+        if (word === "ansicpg" && param !== undefined && param > 0) {
+          flushPendingBytes();
+          codePage = param;
+          continue;
+        } else if (word === "cpg" && param !== undefined && param > 0) {
+          flushPendingBytes();
+          codePage = param;
+          continue;
+        } else if (word === "ansi") {
+          flushPendingBytes();
+          codePage = 1252;
+          continue;
+        } else if (word === "mac") {
+          flushPendingBytes();
+          codePage = 10000;
+          continue;
+        } else if (word === "pc") {
+          flushPendingBytes();
+          codePage = 437;
+          continue;
+        } else if (word === "pca") {
+          flushPendingBytes();
+          codePage = 850;
+          continue;
+        }
+
+        if (word === "par") {
           flushParagraph();
+        } else if (word === "line") {
+          flushPendingBytes();
+          appendText("\n");
         } else if (word === "page") {
           flushParagraph();
           blocks.push({ kind: "page-break" });
         } else if (Object.prototype.hasOwnProperty.call(RTF_CHAR_CONTROLS, word)) {
+          flushPendingBytes();
           appendText(RTF_CHAR_CONTROLS[word]);
         } else if (word === "b") {
+          flushPendingBytes();
           current().bold = param !== 0;
         } else if (word === "i") {
+          flushPendingBytes();
           current().italic = param !== 0;
         } else if (word === "fs" && param !== undefined && param >= 10 && param <= 192) {
+          flushPendingBytes();
           current().sizePt = param / 2;
         } else if (word === "uc" && param !== undefined && param >= 0 && param <= 16) {
           current().ucSkip = param;
         } else if (word === "u" && param !== undefined) {
-          const codePoint = param < 0 ? param + 65536 : param;
-          if (codePoint >= 0 && codePoint <= 0x10ffff) {
-            appendText(String.fromCodePoint(codePoint));
+          flushPendingBytes();
+          const codeUnit = param < 0 ? param + 65536 : param;
+          if (codeUnit >= 0xd800 && codeUnit <= 0xdbff) {
+            pendingHighSurrogate = codeUnit;
+          } else if (codeUnit >= 0xdc00 && codeUnit <= 0xdfff && pendingHighSurrogate !== null) {
+            const cp = 0x10000 + ((pendingHighSurrogate - 0xd800) << 10) + (codeUnit - 0xdc00);
+            pendingHighSurrogate = null;
+            appendText(String.fromCodePoint(cp));
+          } else {
+            pendingHighSurrogate = null;
+            if (codeUnit >= 0 && codeUnit <= 0x10ffff) {
+              appendText(String.fromCodePoint(codeUnit));
+            }
           }
           pendingSkipChars = current().ucSkip;
         } else if (word === "plain") {
+          flushPendingBytes();
           current().bold = false;
           current().italic = false;
           current().sizePt = 11;
@@ -226,7 +394,19 @@ export function parseRtf(input: Uint8Array | string): ParsedRtfDocument {
       continue;
     }
 
-    appendText(ch);
+    if (rawBytes && code >= 0x80) {
+      if (!current().skip) {
+        if (pendingSkipChars > 0) {
+          pendingSkipChars--;
+        } else {
+          pendingBytes.push(code);
+        }
+      }
+      continue;
+    }
+
+    flushPendingBytes();
+    appendText(rawStr ? rawStr[i] : String.fromCharCode(code));
   }
 
   flushParagraph();
@@ -250,8 +430,9 @@ export function parseRtf(input: Uint8Array | string): ParsedRtfDocument {
 }
 
 function escapeRtfText(text: string): string {
+  const normalized = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
   let out = "";
-  for (const ch of text) {
+  for (const ch of normalized) {
     const code = ch.codePointAt(0) ?? 32;
     if (ch === "\\" || ch === "{" || ch === "}") {
       out += `\\${ch}`;
@@ -354,7 +535,8 @@ export function rtfToDocx(input: File | Uint8Array, onProgress?: (pct: number) =
     onProgress,
     async (p) => {
       onProgress?.(65);
-      return new Uint8Array(await packageDocx([p.blocks]));
+      const pages = vectorFlowBlocksToExtracted(p.parsed.blocks);
+      return new Uint8Array(await packageDocx(pages.length > 0 ? pages : [[]]));
     },
   );
 }
@@ -370,7 +552,8 @@ export async function docxToRtf(input: File | Uint8Array, onProgress?: (pct: num
 export function rtfToOdt(input: File | Uint8Array, onProgress?: (pct: number) => void): Promise<Blob> {
   return convertParsedRtf(input, MIME_ODT, onProgress, async (p) => {
     onProgress?.(70);
-    return new Uint8Array(await encodeOdtFromBlocks([p.blocks]));
+    const pages = vectorFlowBlocksToExtracted(p.parsed.blocks);
+    return new Uint8Array(await encodeOdtFromBlocks(pages.length > 0 ? pages : [[]]));
   });
 }
 
@@ -378,7 +561,8 @@ export async function odtToRtf(input: File | Uint8Array, onProgress?: (pct: numb
   onProgress?.(25);
   const parsed = await parseOdt(input);
   onProgress?.(70);
-  return encodeRtfBlob([parsed.blocks], onProgress);
+  const pages = vectorFlowBlocksToExtracted(parsed.parsed.blocks);
+  return encodeRtfBlob(pages.length > 0 ? pages : [[]], onProgress);
 }
 
 export async function pdfToRtf(pdfInput: File | Uint8Array, onProgress?: (pct: number) => void): Promise<Blob> {

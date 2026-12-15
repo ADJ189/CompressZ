@@ -22,8 +22,9 @@
 import { decodeBmp, decodeQoiAsync, isBmpBytes, isQoiBytes } from "./codecs/bmpIcoQoi";
 import { decodeJxlWasm } from "./codecs/jxlCodec";
 import { decodeTiffBytes } from "./codecs/tiffApngCodec";
+import type { EngineWarning } from "./types";
 import {
-  decodeGifRustWasm,
+  decodeGifFirstFrameRustWasm,
   decodeJpegRustWasm,
   decodeWebpRustWasm,
 } from "./wasm/codecsWasm";
@@ -154,19 +155,23 @@ function loadViaImgTag(source: File | Blob): Promise<ImageBitmap> {
   });
 }
 
+export interface DecodedImageResult {
+  bitmap: ImageBitmap;
+  fallbackWarning?: EngineWarning;
+}
+
 /**
- * Decode any user-supplied image File into an ImageBitmap. Throws a
- * user-facing error (not a raw browser exception) when the file truly can't
- * be read, including a clear explanation for the HEIC-specific failure mode.
+ * Decode any user-supplied image File into an ImageBitmap, reporting any Rust/WASM
+ * fallback used when native browser decoding failed.
  */
-export async function decodeImageBitmap(file: File): Promise<ImageBitmap> {
+export async function decodeImageBitmapWithInfo(file: File): Promise<DecodedImageResult> {
   try {
-    return await createImageBitmap(file);
+    return { bitmap: await createImageBitmap(file) };
   } catch {
     if (isHeicFile(file)) {
       try {
         const png = await heicToPngBlob(file);
-        return await createImageBitmap(png);
+        return { bitmap: await createImageBitmap(png) };
       } catch (heicErr: any) {
         throw new Error(
           `The selected file is a HEIC/HEIF photo this browser can't decode natively, and the ` +
@@ -183,38 +188,66 @@ export async function decodeImageBitmap(file: File): Promise<ImageBitmap> {
       if (isQoiBytes(head) || QOI_EXT_RE.test(file.name) || file.type === "image/qoi") {
         const bytes = new Uint8Array(await file.arrayBuffer());
         const dec = await decodeQoiAsync(bytes);
-        return await rgbaToBitmap(dec.data, dec.width, dec.height);
+        return { bitmap: await rgbaToBitmap(dec.data, dec.width, dec.height) };
       }
       if (isJxlHeader(head) || JXL_EXT_RE.test(file.name) || file.type === "image/jxl") {
         const bytes = new Uint8Array(await file.arrayBuffer());
         const dec = await decodeJxlWasm(bytes);
-        return await rgbaToBitmap(dec.data, dec.width, dec.height);
+        return { bitmap: await rgbaToBitmap(dec.data, dec.width, dec.height) };
       }
       if (isTiffHeader(head) || TIFF_EXT_RE.test(file.name) || file.type === "image/tiff") {
         const bytes = new Uint8Array(await file.arrayBuffer());
         const dec = await decodeTiffBytes(bytes);
-        return await rgbaToBitmap(dec.data, dec.width, dec.height);
+        return { bitmap: await rgbaToBitmap(dec.data, dec.width, dec.height) };
       }
       if (isBmpHeaderCheck(head, file)) {
         const bytes = new Uint8Array(await file.arrayBuffer());
         const dec = decodeBmp(bytes);
-        return await rgbaToBitmap(dec.data, dec.width, dec.height);
+        return { bitmap: await rgbaToBitmap(dec.data, dec.width, dec.height) };
       }
       if (isWebpHeader(head) || /\.webp$/i.test(file.name) || file.type === "image/webp") {
         const bytes = new Uint8Array(await file.arrayBuffer());
         const dec = await decodeWebpRustWasm(bytes);
-        if (dec) return await rgbaToBitmap(dec.data, dec.width, dec.height);
+        if (dec) {
+          return {
+            bitmap: await rgbaToBitmap(dec.data, dec.width, dec.height),
+            fallbackWarning: {
+              code: "webp-rust-decode-fallback",
+              engine: "image",
+              severity: "warn",
+              message: "Browser failed native WebP decode; decoded via Rust/WASM fallback.",
+            },
+          };
+        }
       }
       if (isJpegHeader(head) || /\.jpe?g$/i.test(file.name) || file.type === "image/jpeg") {
         const bytes = new Uint8Array(await file.arrayBuffer());
         const dec = await decodeJpegRustWasm(bytes);
-        if (dec) return await rgbaToBitmap(dec.data, dec.width, dec.height);
+        if (dec) {
+          return {
+            bitmap: await rgbaToBitmap(dec.data, dec.width, dec.height),
+            fallbackWarning: {
+              code: "jpeg-rust-decode-fallback",
+              engine: "image",
+              severity: "warn",
+              message: "Browser failed native JPEG decode; decoded via Rust/WASM fallback.",
+            },
+          };
+        }
       }
       if (isGifHeader(head) || /\.gif$/i.test(file.name) || file.type === "image/gif") {
         const bytes = new Uint8Array(await file.arrayBuffer());
-        const dec = await decodeGifRustWasm(bytes);
-        if (dec && dec.frames.length > 0) {
-          return await rgbaToBitmap(dec.frames[0], dec.width, dec.height);
+        const dec = await decodeGifFirstFrameRustWasm(bytes);
+        if (dec) {
+          return {
+            bitmap: await rgbaToBitmap(dec.data, dec.width, dec.height),
+            fallbackWarning: {
+              code: "gif-rust-decode-fallback",
+              engine: "image",
+              severity: "warn",
+              message: "Browser failed native GIF decode; decoded first frame via Rust/WASM fallback.",
+            },
+          };
         }
       }
     } catch {
@@ -224,11 +257,21 @@ export async function decodeImageBitmap(file: File): Promise<ImageBitmap> {
     // edge cases createImageBitmap rejects outright but the browser can
     // still paint (a handful of malformed-but-renderable files).
     try {
-      return await loadViaImgTag(file);
+      return { bitmap: await loadViaImgTag(file) };
     } catch {
       throw new Error("The selected file isn't a readable image.");
     }
   }
+}
+
+/**
+ * Decode any user-supplied image File into an ImageBitmap. Throws a
+ * user-facing error (not a raw browser exception) when the file truly can't
+ * be read, including a clear explanation for the HEIC-specific failure mode.
+ */
+export async function decodeImageBitmap(file: File): Promise<ImageBitmap> {
+  const { bitmap } = await decodeImageBitmapWithInfo(file);
+  return bitmap;
 }
 
 /**

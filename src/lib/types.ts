@@ -303,7 +303,7 @@ const MIME_EXT_SPECS: Record<string, string> = {
   mka: "audio/x-matroska",
 };
 
-const MIME_TO_EXTENSION: Record<string, string> = {};
+const MIME_TO_EXTENSION: Record<string, string> = Object.create(null);
 for (const [ext, mimes] of Object.entries(MIME_EXT_SPECS)) {
   for (const mime of mimes.split(" ")) {
     MIME_TO_EXTENSION[mime] = ext;
@@ -312,7 +312,7 @@ for (const [ext, mimes] of Object.entries(MIME_EXT_SPECS)) {
 
 export function extensionForMime(type: string): string | null {
   const mime = type.toLowerCase().split(";")[0].trim();
-  return MIME_TO_EXTENSION[mime] ?? null;
+  return Object.hasOwn(MIME_TO_EXTENSION, mime) ? MIME_TO_EXTENSION[mime] : null;
 }
 
 /**

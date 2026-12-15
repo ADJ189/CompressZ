@@ -95,11 +95,12 @@ export const MAX_WORKSHEET_CELLS = 2_000_000;
  * Safely handles rows and cells whether or not explicit 'r' references are present,
  * including self-closing empty rows and cells.
  */
-export function parseWorksheetXml(
+export function parseWorksheetXmlWithTypes(
   xmlStr: string,
   sharedStrings: string[],
-): string[][] {
+): { grid: string[][]; cellTypes: ("string" | "float")[][] } {
   const grid: string[][] = [];
+  const cellTypes: ("string" | "float")[][] = [];
   const rowRegex = /<row\b([^>]*?)(?:\/>|>(.*?)<\/row>)/gs;
   let rowMatch: RegExpExecArray | null;
   let fallbackRowIdx = 0;
@@ -118,7 +119,7 @@ export function parseWorksheetXml(
 
     const cellRegex = /<c\b([^>]*?)(?:\/>|>(.*?)<\/c>)/gs;
     let cMatch: RegExpExecArray | null;
-    const rowCells: { col: number; val: string }[] = [];
+    const rowCells: { col: number; val: string; cellType: "string" | "float" }[] = [];
     let fallbackColIdx = 0;
 
     while ((cMatch = cellRegex.exec(rowContent)) !== null) {
@@ -144,6 +145,7 @@ export function parseWorksheetXml(
       const type = typeMatch ? typeMatch[1] : "";
 
       let val = "";
+      let cellType: "string" | "float" = "string";
       if (type === "s") {
         // Shared string index
         const vMatch = /<v>(.*?)<\/v>/.exec(cellBody);
@@ -162,9 +164,12 @@ export function parseWorksheetXml(
       } else {
         const vMatch = /<v>(.*?)<\/v>/.exec(cellBody);
         val = vMatch ? decodeXmlEntities(vMatch[1]) : "";
+        if ((type === "" || type === "n") && val.trim() !== "" && Number.isFinite(Number(val.trim()))) {
+          cellType = "float";
+        }
       }
 
-      rowCells.push({ col: colIdx, val });
+      rowCells.push({ col: colIdx, val, cellType });
     }
 
     if (rowCells.length > 0) {
@@ -174,17 +179,28 @@ export function parseWorksheetXml(
         throw new Error(`Worksheet total materialized cells exceed safety limit (${MAX_WORKSHEET_CELLS}).`);
       }
       const cells: string[] = Array(maxCol + 1).fill("");
+      const types: ("string" | "float")[] = Array(maxCol + 1).fill("string");
       for (const c of rowCells) {
         cells[c.col] = c.val;
+        types[c.col] = c.cellType;
       }
       while (grid.length <= rowIdx) {
         grid.push([]);
+        cellTypes.push([]);
       }
       grid[rowIdx] = cells;
+      cellTypes[rowIdx] = types;
     }
   }
 
-  return grid;
+  return { grid, cellTypes };
+}
+
+export function parseWorksheetXml(
+  xmlStr: string,
+  sharedStrings: string[],
+): string[][] {
+  return parseWorksheetXmlWithTypes(xmlStr, sharedStrings).grid;
 }
 
 /**
@@ -228,6 +244,7 @@ export interface ParsedWorksheet {
   key: string;
   name?: string;
   grid: string[][];
+  cellTypes?: ("string" | "float")[][];
 }
 
 export async function extractWorksheetGrids(
@@ -331,8 +348,8 @@ export async function extractWorksheetGrids(
     const bytes = entries.get(target.key);
     if (!bytes) continue;
     const sheetXml = new TextDecoder().decode(bytes);
-    const grid = parseWorksheetXml(sheetXml, sharedStrings);
-    worksheets.push({ key: target.key, name: target.name, grid });
+    const { grid, cellTypes } = parseWorksheetXmlWithTypes(sheetXml, sharedStrings);
+    worksheets.push({ key: target.key, name: target.name, grid, cellTypes });
   }
 
   return worksheets;
@@ -363,10 +380,12 @@ export function gridToCsv(grid: string[][]): string {
           // including values with leading whitespace or control characters
           // eslint-disable-next-line no-control-regex
           const trimmed = val.replace(/^[\s\x00-\x1f]+/, "");
+          const isStrictNegativeNumber =
+            /^-\d+(?:\.\d+)?$/.test(trimmed) && val.charCodeAt(0) >= 0x20;
           if (
             trimmed.startsWith("=") ||
             trimmed.startsWith("+") ||
-            trimmed.startsWith("-") ||
+            (trimmed.startsWith("-") && !isStrictNegativeNumber) ||
             trimmed.startsWith("@") ||
             trimmed.startsWith("\t") ||
             trimmed.startsWith("\r")

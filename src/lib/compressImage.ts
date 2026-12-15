@@ -7,7 +7,7 @@ import {
 } from "./types";
 import { EngineError, toErrorMessage } from "./engineError";
 import { makeCanvas, get2D, resizeViaWebGL } from "./gpu";
-import { decodeImageBitmap } from "./imageDecode";
+import { decodeImageBitmapWithInfo } from "./imageDecode";
 import { resolveExecutionProfile } from "./settings";
 import {
   clampCanvasDimensions,
@@ -71,7 +71,7 @@ export async function compressImage(
   const maxW = Math.min(options.maxWidth ?? 16384, resourceCap || 16384);
   const maxH = Math.min(options.maxHeight ?? 16384, resourceCap || 16384);
 
-  const bitmap = await decodeImageBitmap(file);
+  const { bitmap, fallbackWarning: decodeFallbackWarning } = await decodeImageBitmapWithInfo(file);
   if (options.signal?.aborted) {
     bitmap.close();
     throwIfAborted(options.signal);
@@ -323,6 +323,7 @@ export async function compressImage(
   onProgress?.(100);
 
   const warnings = [
+    ...(decodeFallbackWarning ? [decodeFallbackWarning] : []),
     ...buildImageWarnings({
       avifFellBack,
       webpFellBack,
@@ -836,7 +837,7 @@ async function encodeWebpWasmOrJpegFallback(
     );
     if (webpBytes && webpBytes.length > 0) {
       return {
-        blob: new Blob([new Uint8Array(webpBytes)], { type: "image/webp" }),
+        blob: new Blob([webpBytes as BlobPart], { type: "image/webp" }),
         actualFormat: "image/webp",
         fellBack: false,
         webpFellBack: false,

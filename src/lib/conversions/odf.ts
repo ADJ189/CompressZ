@@ -11,7 +11,7 @@ import type { ExtractedBlock } from "../pdfToMarkdown";
 import type { EngineWarning } from "../types";
 import { escapeHtml, escapeXml, extractPdfPageBlocks, stripInvalidXml } from "./common";
 import { extractWorksheetGrids, gridToCsv } from "./excelToPdf";
-import { clusterTextIntoGrid, packageXlsx } from "./pdfToExcel";
+import { clusterTextIntoGrid, packageXlsxSheets } from "./pdfToExcel";
 import { packagePptx } from "./pdfToPpt";
 import { packageDocx } from "./pdfToWord";
 import {
@@ -42,7 +42,6 @@ export const MIME_ODS = "application/vnd.oasis.opendocument.spreadsheet";
 export const MIME_ODP = "application/vnd.oasis.opendocument.presentation";
 
 const MAX_REPEATED_CELLS = 1_000;
-const MAX_REPEATED_ROWS = 4_096;
 const MAX_ROWS_PER_SHEET = 50_000;
 const MAX_COLS_PER_ROW = 1_000;
 const textEncoder = new TextEncoder();
@@ -121,26 +120,17 @@ function collectOdfInlineText(el: XmlElementNode): string {
   }
   if (ln === "tab") return "\t";
   if (ln === "line-break") return "\n";
+  if (el.children.length === 0) return el.textParts.join("");
 
-  let out = el.textParts.length > 0 && el.children.length === 0 ? el.textParts.join("") : "";
-  if (el.children.length > 0) {
-    // Reassemble textContent safely by walking element children for spaces/tabs while
-    // falling back to textContent when no nested spacing elements exist.
-    const hasInlineSpacing = el.children.some((c) => {
-      const cln = localName(c);
-      return cln === "s" || cln === "tab" || cln === "line-break" || cln === "span" || cln === "a";
-    });
-    if (!hasInlineSpacing) {
-      return el.textContent;
+  let out = "";
+  for (const node of el.nodes) {
+    if (typeof node === "string") {
+      out += node;
+    } else {
+      out += collectOdfInlineText(node);
     }
-    const directText = el.textParts.join("");
-    if (directText) out += directText;
-    for (const child of el.children) {
-      out += collectOdfInlineText(child);
-    }
-    return out;
   }
-  return el.textContent;
+  return out;
 }
 
 interface OdfTextStyle {
@@ -203,32 +193,42 @@ function buildRunsForOdfParagraph(
   defaultHeadingSize?: number,
 ): VectorRun[] {
   const runs: VectorRun[] = [];
+  const pushTextRun = (text: string, style: OdfTextStyle): void => {
+    if (!text) return;
+    allTexts.push(text);
+    const bold = Boolean(style.bold || defaultHeadingSize);
+    const italic = Boolean(style.italic);
+    const sizePt = style.sizePt ?? defaultHeadingSize;
+    const color = style.color ?? null;
+    const prev = runs[runs.length - 1];
+    if (
+      prev &&
+      !prev.imageRelId &&
+      prev.bold === bold &&
+      prev.italic === italic &&
+      prev.sizePt === sizePt &&
+      prev.color?.r === color?.r &&
+      prev.color?.g === color?.g &&
+      prev.color?.b === color?.b
+    ) {
+      prev.text += text;
+    } else {
+      runs.push({ text, bold, italic, sizePt, color });
+    }
+  };
+
   const collectRunsFromNode = (node: XmlElementNode, inherited: OdfTextStyle): void => {
     const nodeStyleName = getAttr(node, "style-name");
     const nodeStyle = nodeStyleName ? { ...inherited, ...stylesMap.get(nodeStyleName) } : inherited;
 
-    if (node.children.length === 0) {
-      const t = node.textContent;
-      if (t) {
-        allTexts.push(t);
-        runs.push({
-          text: t,
-          bold: Boolean(nodeStyle.bold || defaultHeadingSize),
-          italic: Boolean(nodeStyle.italic),
-          sizePt: nodeStyle.sizePt ?? defaultHeadingSize,
-          color: nodeStyle.color ?? null,
-        });
+    for (const item of node.nodes) {
+      if (typeof item === "string") {
+        pushTextRun(item, nodeStyle);
+        continue;
       }
-      return;
-    }
-
-    // If this node mixes direct text and child nodes without interleaving position metadata,
-    // check whether child spans cover the text.
-    let childTextLen = 0;
-    for (const c of node.children) {
-      const ln = localName(c);
+      const ln = localName(item);
       if (ln === "frame" || ln === "image") {
-        const imgEl = ln === "image" ? c : firstElementByLocalName(c, "image");
+        const imgEl = ln === "image" ? item : firstElementByLocalName(item, "image");
         const href = imgEl ? getAttr(imgEl, "href") : null;
         if (href) {
           const resolved = resolveZipMediaPath(href, entries);
@@ -238,72 +238,16 @@ function buildRunsForOdfParagraph(
             runs.push({ text: "", bold: false, italic: false, imageRelId: relId });
           }
         }
-        continue;
-      }
-      if (ln === "s") {
-        const spaces = " ".repeat(parseRepeatCount(getAttr(c, "c"), 64));
-        childTextLen += spaces.length;
-        runs.push({
-          text: spaces,
-          bold: Boolean(nodeStyle.bold || defaultHeadingSize),
-          italic: Boolean(nodeStyle.italic),
-          sizePt: nodeStyle.sizePt ?? defaultHeadingSize,
-          color: nodeStyle.color ?? null,
-        });
-        continue;
-      }
-      if (ln === "tab") {
-        childTextLen += 1;
-        runs.push({
-          text: "  ",
-          bold: Boolean(nodeStyle.bold || defaultHeadingSize),
-          italic: Boolean(nodeStyle.italic),
-          sizePt: nodeStyle.sizePt ?? defaultHeadingSize,
-          color: nodeStyle.color ?? null,
-        });
-        continue;
-      }
-      if (ln === "span" || ln === "a") {
-        childTextLen += c.textContent.length;
-        collectRunsFromNode(c, nodeStyle);
-        continue;
-      }
-      const subText = collectOdfInlineText(c);
-      if (subText) {
-        childTextLen += subText.length;
-        allTexts.push(subText);
-        runs.push({
-          text: subText,
-          bold: Boolean(nodeStyle.bold || defaultHeadingSize),
-          italic: Boolean(nodeStyle.italic),
-          sizePt: nodeStyle.sizePt ?? defaultHeadingSize,
-          color: nodeStyle.color ?? null,
-        });
-      }
-    }
-
-    const directText = node.textParts.join("");
-    if (directText && (runs.length === 0 || childTextLen === 0)) {
-      allTexts.push(directText);
-      runs.unshift({
-        text: directText,
-        bold: Boolean(nodeStyle.bold || defaultHeadingSize),
-        italic: Boolean(nodeStyle.italic),
-        sizePt: nodeStyle.sizePt ?? defaultHeadingSize,
-        color: nodeStyle.color ?? null,
-      });
-    } else if (directText && directText.trim().length > 0 && childTextLen > 0) {
-      // Fallback: if direct text coexists with spans, include unwrapped direct prefix/suffix.
-      const totalFull = node.textContent;
-      if (totalFull.length > childTextLen && totalFull.includes(directText.trim())) {
-        allTexts.push(directText);
-        runs.unshift({
-          text: directText,
-          bold: Boolean(nodeStyle.bold || defaultHeadingSize),
-          italic: Boolean(nodeStyle.italic),
-          sizePt: nodeStyle.sizePt ?? defaultHeadingSize,
-          color: nodeStyle.color ?? null,
-        });
+      } else if (ln === "s") {
+        pushTextRun(" ".repeat(parseRepeatCount(getAttr(item, "c"), 128)), nodeStyle);
+      } else if (ln === "tab") {
+        pushTextRun("  ", nodeStyle);
+      } else if (ln === "line-break") {
+        pushTextRun("\n", nodeStyle);
+      } else if (ln === "span" || ln === "a") {
+        collectRunsFromNode(item, nodeStyle);
+      } else {
+        pushTextRun(collectOdfInlineText(item), nodeStyle);
       }
     }
   };
@@ -312,28 +256,29 @@ function buildRunsForOdfParagraph(
   if (runs.length === 0) {
     const raw = collectOdfInlineText(pEl);
     if (raw) {
-      allTexts.push(raw);
-      runs.push({
-        text: raw,
-        bold: Boolean(baseStyle.bold || defaultHeadingSize),
-        italic: Boolean(baseStyle.italic),
-        sizePt: baseStyle.sizePt ?? defaultHeadingSize,
-        color: baseStyle.color ?? null,
-      });
+      pushTextRun(raw, baseStyle);
     }
   }
   return runs;
 }
 
+export interface DocRun {
+  text: string;
+  bold?: boolean;
+  italic?: boolean;
+  sizePt?: number;
+}
+
 export interface DocBlock extends ExtractedBlock {
   rows?: string[][];
+  runs?: DocRun[];
 }
 
 export type DocBlockInput =
   | ExtractedBlock
   | DocBlock
-  | { type: "heading"; level?: number; text: string }
-  | { type: "paragraph" | "list-item" | "formula" | "figure" | "uncertain"; text: string }
+  | { type: "heading"; level?: number; text: string; runs?: DocRun[] }
+  | { type: "paragraph" | "list-item" | "formula" | "figure" | "uncertain"; text: string; runs?: DocRun[] }
   | { type: "table"; rows?: string[][]; text?: string };
 
 export function parseTableRows(block: DocBlockInput): string[][] {
@@ -356,7 +301,7 @@ export function makeDocBlock(
   type: ExtractedBlock["type"],
   text: string,
   readingOrder: number,
-  extra: { level?: number; rows?: string[][] } = {},
+  extra: { level?: number; rows?: string[][]; runs?: DocRun[] } = {},
 ): DocBlock {
   return {
     type,
@@ -365,6 +310,7 @@ export function makeDocBlock(
     text,
     ...(extra.level !== undefined ? { level: extra.level } : {}),
     ...(extra.rows !== undefined ? { rows: extra.rows } : {}),
+    ...(extra.runs !== undefined ? { runs: extra.runs } : {}),
     source: "native",
   };
 }
@@ -384,9 +330,11 @@ export function docBlocksToMarkdown(blocks: DocBlockInput[]): string {
       if (b.type === "table") {
         const rows = parseTableRows(b);
         if (rows.length === 0) return "";
-        const header = `| ${rows[0].join(" | ")} |`;
+        const escapeMdCell = (cell: string) =>
+          cell.replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
+        const header = `| ${rows[0].map(escapeMdCell).join(" | ")} |`;
         const sep = `| ${rows[0].map(() => "---").join(" | ")} |`;
-        const body = rows.slice(1).map((r) => `| ${r.join(" | ")} |`).join("\n");
+        const body = rows.slice(1).map((r) => `| ${r.map(escapeMdCell).join(" | ")} |`).join("\n");
         return body ? `${header}\n${sep}\n${body}` : `${header}\n${sep}`;
       }
       return b.type === "paragraph" || b.type === "formula" ? (b.text ?? "") : "";
@@ -395,21 +343,36 @@ export function docBlocksToMarkdown(blocks: DocBlockInput[]): string {
     .join("\n\n");
 }
 
+function renderHtmlRuns(runs: DocRun[] | undefined, fallbackText: string, skipHeadingBold = false): string {
+  if (!runs || runs.length === 0) {
+    return escapeHtml(fallbackText).replace(/\n/g, "<br>");
+  }
+  return runs
+    .map((r) => {
+      let html = escapeHtml(r.text).replace(/\n/g, "<br>");
+      if (r.italic) html = `<em>${html}</em>`;
+      if (r.bold && !skipHeadingBold) html = `<strong>${html}</strong>`;
+      return html;
+    })
+    .join("");
+}
+
 export function docBlocksToHtmlBody(blocks: DocBlockInput[]): string {
   return blocks
     .map((b) => {
+      const runs = "runs" in b ? b.runs : undefined;
       if (b.type === "heading") {
         const lvl = Math.max(1, Math.min(6, b.level ?? 1));
-        return `<h${lvl}>${escapeHtml(b.text)}</h${lvl}>`;
+        return `<h${lvl}>${renderHtmlRuns(runs, b.text, true)}</h${lvl}>`;
       }
-      if (b.type === "list-item") return `<li>${escapeHtml(b.text)}</li>`;
+      if (b.type === "list-item") return `<li>${renderHtmlRuns(runs, b.text)}</li>`;
       if (b.type === "table") {
         const trs = parseTableRows(b)
           .map((r) => `<tr>${r.map((c) => `<td>${escapeHtml(c)}</td>`).join("")}</tr>`)
           .join("");
         return `<table>${trs}</table>`;
       }
-      return b.type === "paragraph" ? `<p>${escapeHtml(b.text)}</p>` : "";
+      return b.type === "paragraph" ? `<p>${renderHtmlRuns(runs, b.text)}</p>` : "";
     })
     .filter(Boolean)
     .join("\n");
@@ -538,16 +501,25 @@ export async function parseOdt(input: File | Uint8Array): Promise<ParsedOdtDocum
         }
       } else if (ln === "table") {
         const rows: string[][] = [];
-        const rawRows = childElements(child).filter((c) => localName(c) === "table-row");
+        const rawRows = collectOdfTableRows(child);
         for (const rowEl of rawRows) {
           const rowCells: string[] = [];
+          let pendingEmptyCols = 0;
           for (const cellEl of childElements(rowEl)) {
             const cln = localName(cellEl);
             if (cln !== "table-cell" && cln !== "covered-table-cell") continue;
-            const repeat = parseRepeatCount(getAttr(cellEl, "number-columns-repeated"), 64);
+            const repeat = parseRepeatCount(getAttr(cellEl, "number-columns-repeated"), MAX_REPEATED_CELLS);
             const cellText = collectOdfInlineText(cellEl).replace(/\s+/g, " ").trim();
-            if (!cellText && repeat > 16) continue;
-            for (let k = 0; k < repeat; k++) {
+            if (!cellText) {
+              pendingEmptyCols += repeat;
+              continue;
+            }
+            while (pendingEmptyCols > 0 && rowCells.length < MAX_COLS_PER_ROW) {
+              rowCells.push("");
+              pendingEmptyCols--;
+            }
+            pendingEmptyCols = 0;
+            for (let k = 0; k < repeat && rowCells.length < MAX_COLS_PER_ROW; k++) {
               rowCells.push(cellText);
             }
           }
@@ -590,6 +562,18 @@ export async function parseOdt(input: File | Uint8Array): Promise<ParsedOdtDocum
   };
 }
 
+function collectOdfTableRows(tableEl: XmlElementNode): XmlElementNode[] {
+  const rows: XmlElementNode[] = [];
+  for (const child of childElements(tableEl)) {
+    const ln = localName(child);
+    if (ln === "table-row") {
+      rows.push(child);
+    } else if (ln === "table-header-rows" || ln === "table-row-group" || ln === "table-rows") {
+      rows.push(...collectOdfTableRows(child));
+    }
+  }
+  return rows;
+}
 function buildOdfManifestXml(parts: { path: string; mediaType: string }[]): string {
   const rows = parts
     .map(
@@ -613,6 +597,30 @@ function buildOdfMetaXml(title?: string): string {
 </office:document-meta>`;
 }
 
+function encodeOdtTextWithLineBreaks(text: string): string {
+  return text
+    .split("\n")
+    .map((part) => escapeXml(part))
+    .join("<text:line-break/>");
+}
+
+function encodeOdtRunsXml(runs: DocRun[] | undefined, fallbackText: string, skipHeadingBold = false): string {
+  if (!runs || runs.length === 0) {
+    return encodeOdtTextWithLineBreaks(fallbackText);
+  }
+  return runs
+    .map((r) => {
+      const inner = encodeOdtTextWithLineBreaks(r.text);
+      const useBold = Boolean(r.bold && !skipHeadingBold);
+      const useItalic = Boolean(r.italic);
+      if (useBold && useItalic) return `<text:span text:style-name="SpanBoldItalic">${inner}</text:span>`;
+      if (useBold) return `<text:span text:style-name="SpanBold">${inner}</text:span>`;
+      if (useItalic) return `<text:span text:style-name="SpanItalic">${inner}</text:span>`;
+      return inner;
+    })
+    .join("");
+}
+
 export async function encodeOdtFromBlocks(
   pages: DocBlockInput[][],
   options: { title?: string } = {},
@@ -623,14 +631,22 @@ export async function encodeOdtFromBlocks(
       bodyParts.push(`<text:p text:style-name="PageBreak"/>`);
     }
     for (const block of pages[p]) {
+      const runs = "runs" in block ? block.runs : undefined;
       if (block.type === "heading") {
         const level = Math.max(1, Math.min(3, block.level ?? 1));
         bodyParts.push(
-          `<text:h text:style-name="Heading${level}" text:outline-level="${level}">${escapeXml(block.text)}</text:h>`,
+          `<text:h text:style-name="Heading${level}" text:outline-level="${level}">${encodeOdtRunsXml(runs, block.text, true)}</text:h>`,
         );
       } else if (block.type === "list-item") {
+        const cleanRuns = runs
+          ? runs.map((r, idx) =>
+              idx === 0 ? { ...r, text: stripInvalidXml(r.text).replace(/^[-*•]\s*/, "") } : r,
+            )
+          : undefined;
         const clean = stripInvalidXml(block.text).replace(/^[-*•]\s*/, "");
-        bodyParts.push(`<text:list><text:list-item><text:p>${escapeXml(clean)}</text:p></text:list-item></text:list>`);
+        bodyParts.push(
+          `<text:list><text:list-item><text:p>${encodeOdtRunsXml(cleanRuns, clean)}</text:p></text:list-item></text:list>`,
+        );
       } else if (block.type === "table") {
         const rows = parseTableRows(block);
         const rowsXml = rows
@@ -643,7 +659,7 @@ export async function encodeOdtFromBlocks(
           .join("");
         bodyParts.push(`<table:table>${rowsXml}</table:table>`);
       } else if (block.type === "paragraph" || block.type === "formula") {
-        bodyParts.push(`<text:p>${escapeXml(block.text)}</text:p>`);
+        bodyParts.push(`<text:p>${encodeOdtRunsXml(runs, block.text)}</text:p>`);
       }
     }
   }
@@ -657,6 +673,15 @@ export async function encodeOdtFromBlocks(
   <office:automatic-styles>
     <style:style style:name="PageBreak" style:family="paragraph">
       <style:paragraph-properties fo:break-before="page"/>
+    </style:style>
+    <style:style style:name="SpanBold" style:family="text">
+      <style:text-properties fo:font-weight="bold"/>
+    </style:style>
+    <style:style style:name="SpanItalic" style:family="text">
+      <style:text-properties fo:font-style="italic"/>
+    </style:style>
+    <style:style style:name="SpanBoldItalic" style:family="text">
+      <style:text-properties fo:font-weight="bold" fo:font-style="italic"/>
     </style:style>
     <style:style style:name="Heading1" style:family="paragraph">
       <style:text-properties fo:font-size="18pt" fo:font-weight="bold"/>
@@ -738,7 +763,8 @@ export async function odtToDocx(input: File | Uint8Array, onProgress?: (pct: num
   onProgress?.(20);
   const parsed = await parseOdt(input);
   onProgress?.(60);
-  const docxBytes = await packageDocx([parsed.blocks]);
+  const pages = vectorFlowBlocksToExtracted(parsed.parsed.blocks);
+  const docxBytes = await packageDocx(pages.length > 0 ? pages : [[]]);
   onProgress?.(100);
   return new Blob([new Uint8Array(docxBytes)], {
     type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -759,18 +785,27 @@ export function vectorFlowBlocksToExtracted(blocks: VectorFlowBlock[]): DocBlock
       );
       continue;
     }
-    const text = (b.runs ?? []).map((r) => r.text).join("").trim();
+    const textRuns: DocRun[] = (b.runs ?? [])
+      .filter((r) => !r.imageRelId && r.text.length > 0)
+      .map((r) => ({
+        text: r.text,
+        ...(r.bold ? { bold: true } : {}),
+        ...(r.italic ? { italic: true } : {}),
+        ...(r.sizePt !== undefined ? { sizePt: r.sizePt } : {}),
+      }));
+    const text = textRuns.map((r) => r.text).join("").trim();
     if (!text) continue;
     if (b.headingLevel) {
       pages[pages.length - 1].push(
         makeDocBlock("heading", text, order++, {
           level: (b.headingLevel <= 1 ? 1 : b.headingLevel === 2 ? 2 : 3) as 1 | 2 | 3,
+          runs: textRuns,
         }),
       );
     } else if (b.isBullet) {
-      pages[pages.length - 1].push(makeDocBlock("list-item", text, order++));
+      pages[pages.length - 1].push(makeDocBlock("list-item", text, order++, { runs: textRuns }));
     } else {
-      pages[pages.length - 1].push(makeDocBlock("paragraph", text, order++));
+      pages[pages.length - 1].push(makeDocBlock("paragraph", text, order++, { runs: textRuns }));
     }
   }
   return pages.filter((p) => p.length > 0);
@@ -798,9 +833,19 @@ export async function pdfToOdt(pdfInput: File | Uint8Array, onProgress?: (pct: n
 // ODS (OpenDocument Spreadsheet)
 // ═══════════════════════════════════════════════════════════════════════════════
 
+export type OdsCellType = "string" | "float";
+
 export interface OdsSheet {
   name: string;
   grid: string[][];
+  cellTypes?: OdsCellType[][];
+}
+
+function parsePositiveIntOrDefault(raw: string | null, fallback = 1): number {
+  if (!raw) return fallback;
+  const n = Number.parseInt(raw, 10);
+  if (!Number.isFinite(n) || n < 1) return fallback;
+  return n;
 }
 
 export async function parseOds(input: File | Uint8Array): Promise<OdsSheet[]> {
@@ -820,17 +865,15 @@ export async function parseOds(input: File | Uint8Array): Promise<OdsSheet[]> {
     const tableEl = tables[sIdx];
     const name = getAttr(tableEl, "name") || `Sheet ${sIdx + 1}`;
     const grid: string[][] = [];
+    let pendingEmptyRows = 0;
 
-    for (const rowChild of childElements(tableEl)) {
-      if (localName(rowChild) !== "table-row") continue;
-      if (grid.length >= MAX_ROWS_PER_SHEET) break;
-
+    for (const rowChild of collectOdfTableRows(tableEl)) {
       const rowValues: string[] = [];
-      let lastNonEmpty = -1;
+      let pendingEmptyCols = 0;
+
       for (const cellEl of childElements(rowChild)) {
         const cln = localName(cellEl);
         if (cln !== "table-cell" && cln !== "covered-table-cell") continue;
-        if (rowValues.length >= MAX_COLS_PER_ROW) break;
 
         let val: string;
         const valueType = getAttr(cellEl, "value-type");
@@ -849,39 +892,51 @@ export async function parseOds(input: File | Uint8Array): Promise<OdsSheet[]> {
           }
         }
 
-        const repeatCols = parseRepeatCount(
+        const repeatCols = parsePositiveIntOrDefault(
           getAttr(cellEl, "number-columns-repeated"),
-          MAX_REPEATED_CELLS,
+          1,
         );
-        // LibreOffice pads every row to column 1024/16384 with an empty repeated cell.
-        if (!val && repeatCols > 32) {
-          break;
+        if (!val) {
+          pendingEmptyCols += repeatCols;
+          continue;
         }
-        for (let r = 0; r < repeatCols && rowValues.length < MAX_COLS_PER_ROW; r++) {
-          if (val) lastNonEmpty = rowValues.length;
+        if (rowValues.length + pendingEmptyCols + repeatCols > MAX_COLS_PER_ROW) {
+          throw new Error(
+            `ODS sheet "${name}" exceeds the ${MAX_COLS_PER_ROW}-column limit.`,
+          );
+        }
+        while (pendingEmptyCols > 0) {
+          rowValues.push("");
+          pendingEmptyCols--;
+        }
+        for (let r = 0; r < repeatCols; r++) {
           rowValues.push(val);
         }
       }
 
-      const trimmedRow = lastNonEmpty >= 0 ? rowValues.slice(0, lastNonEmpty + 1) : [];
-      const repeatRows = parseRepeatCount(
+      const repeatRows = parsePositiveIntOrDefault(
         getAttr(rowChild, "number-rows-repeated"),
-        MAX_REPEATED_ROWS,
+        1,
       );
-      if (trimmedRow.length === 0 && repeatRows > 32) {
+      if (rowValues.length === 0) {
+        // Accumulate blank rows (both leading and mid-sheet gaps) and discard only if trailing.
+        pendingEmptyRows += repeatRows;
         continue;
       }
-      if (trimmedRow.length > 0 || grid.length > 0) {
-        for (let rr = 0; rr < repeatRows && grid.length < MAX_ROWS_PER_SHEET; rr++) {
-          grid.push([...trimmedRow]);
-        }
+      if (grid.length + pendingEmptyRows + repeatRows > MAX_ROWS_PER_SHEET) {
+        throw new Error(
+          `ODS sheet "${name}" exceeds the ${MAX_ROWS_PER_SHEET}-row limit.`,
+        );
+      }
+      while (pendingEmptyRows > 0) {
+        grid.push([]);
+        pendingEmptyRows--;
+      }
+      for (let rr = 0; rr < repeatRows; rr++) {
+        grid.push([...rowValues]);
       }
     }
 
-    // Drop trailing completely-empty rows.
-    while (grid.length > 0 && grid[grid.length - 1].every((c) => !c)) {
-      grid.pop();
-    }
     sheets.push({ name, grid });
   }
   return sheets;
@@ -892,12 +947,17 @@ export async function encodeOdsFromSheets(sheets: OdsSheet[]): Promise<Uint8Arra
   const tablesXml = safeSheets
     .map((sheet) => {
       const rowsXml = sheet.grid
-        .map((row) => {
+        .map((row, rIdx) => {
           const cellsXml = row
-            .map((cell) => {
+            .map((cell, cIdx) => {
+              const explicitType = sheet.cellTypes?.[rIdx]?.[cIdx];
               const trimmed = cell.trim();
-              const isNum = trimmed !== "" && /^-?\d+(?:\.\d+)?$/.test(trimmed);
-              if (isNum) {
+              const isStrictFloat =
+                explicitType === "float" &&
+                trimmed !== "" &&
+                /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(trimmed) &&
+                Number.isFinite(Number(trimmed));
+              if (isStrictFloat) {
                 return `<table:table-cell office:value-type="float" office:value="${escapeXml(trimmed)}"><text:p>${escapeXml(trimmed)}</text:p></table:table-cell>`;
               }
               return `<table:table-cell office:value-type="string"><text:p>${escapeXml(cell)}</text:p></table:table-cell>`;
@@ -1011,15 +1071,10 @@ export async function csvToOds(input: File | Uint8Array, onProgress?: (pct: numb
 export async function odsToXlsx(input: File | Uint8Array, onProgress?: (pct: number) => void): Promise<Blob> {
   onProgress?.(20);
   const sheets = await parseOds(input);
-  const masterGrid: string[][] = [];
-  for (let i = 0; i < sheets.length; i++) {
-    if (sheets.length > 1 && i > 0) {
-      masterGrid.push([`--- ${sheets[i].name} ---`]);
-    }
-    masterGrid.push(...sheets[i].grid);
-  }
   onProgress?.(70);
-  const xlsxBytes = await packageXlsx(masterGrid);
+  const xlsxBytes = await packageXlsxSheets(
+    sheets.map((s) => ({ name: s.name, grid: s.grid })),
+  );
   onProgress?.(100);
   return new Blob([new Uint8Array(xlsxBytes)], {
     type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -1029,7 +1084,11 @@ export async function odsToXlsx(input: File | Uint8Array, onProgress?: (pct: num
 export async function xlsxToOds(file: File, onProgress?: (pct: number) => void): Promise<Blob> {
   const sheets = await extractWorksheetGrids(file, onProgress);
   const odsBytes = await encodeOdsFromSheets(
-    sheets.map((s, idx) => ({ name: s.name || `Sheet ${idx + 1}`, grid: s.grid })),
+    sheets.map((s, idx) => ({
+      name: s.name || `Sheet ${idx + 1}`,
+      grid: s.grid,
+      ...(s.cellTypes ? { cellTypes: s.cellTypes } : {}),
+    })),
   );
   onProgress?.(100);
   return new Blob([new Uint8Array(odsBytes)], { type: MIME_ODS });
@@ -1165,7 +1224,7 @@ export async function parseOdp(input: File | Uint8Array): Promise<ParsedOdpPrese
         const tableEl = firstChild(child, "table");
         if (tableEl) {
           const tableRows: string[][] = [];
-          for (const tr of childElements(tableEl, "table-row")) {
+          for (const tr of collectOdfTableRows(tableEl)) {
             const rVals = childElements(tr)
               .filter((c) => localName(c) === "table-cell")
               .map((c) => collectOdfInlineText(c).trim());

@@ -378,12 +378,15 @@ async function embedImageEntry(
 
 // ── Headless-safe zero-dependency XML DOM-lite parser ────────────────────────
 
+export type XmlChildNode = string | XmlElementNode;
+
 export interface XmlElementNode {
   tagName: string;
   localName: string;
   attributes: Record<string, string>;
   children: XmlElementNode[];
   textParts: string[];
+  nodes: XmlChildNode[];
   getAttribute: (name: string) => string | null;
   getElementsByTagName: (name: string) => XmlElementNode[];
   readonly textContent: string;
@@ -423,29 +426,21 @@ function decodeXmlEntities(raw: string): string {
 
 function collectNodeText(node: XmlElementNode): string {
   if (node.children.length === 0) return node.textParts.join("");
-  const stack: Array<{ node: XmlElementNode; idx: number }> = [{ node, idx: 0 }];
-  // Simple recursive descent over XML elements is bounded by practical OOXML depth,
-  // but use an explicit stack to handle arbitrary depth safely.
   const out: string[] = [];
-  let textIdx = 0;
-  const textQueue: Array<{ node: XmlElementNode; childIdx: number; textIdx: number }> = [
-    { node, childIdx: 0, textIdx: 0 },
+  const stack: Array<{ nodes: XmlChildNode[]; idx: number }> = [
+    { nodes: node.nodes, idx: 0 },
   ];
-  void stack;
-  void textIdx;
-  while (textQueue.length > 0) {
-    const top = textQueue[textQueue.length - 1];
-    if (top.textIdx < top.node.textParts.length && top.childIdx === 0 && top.textIdx === 0) {
-      // Interleaved order isn't tracked separately for mixed text/child nodes in OOXML
-      // because text lives in leaf <t>/<v> nodes; emit own textParts then children.
-      for (const tp of top.node.textParts) out.push(tp);
-      top.textIdx = top.node.textParts.length;
+  while (stack.length > 0) {
+    const top = stack[stack.length - 1];
+    if (top.idx >= top.nodes.length) {
+      stack.pop();
+      continue;
     }
-    if (top.childIdx < top.node.children.length) {
-      const child = top.node.children[top.childIdx++];
-      textQueue.push({ node: child, childIdx: 0, textIdx: 0 });
+    const item = top.nodes[top.idx++];
+    if (typeof item === "string") {
+      out.push(item);
     } else {
-      textQueue.pop();
+      stack.push({ nodes: item.nodes, idx: 0 });
     }
   }
   return out.join("");
@@ -482,6 +477,7 @@ function createXmlElement(
     attributes,
     children: [],
     textParts: [],
+    nodes: [],
     getAttribute(name: string) {
       return Object.prototype.hasOwnProperty.call(attributes, name)
         ? attributes[name]
@@ -567,12 +563,16 @@ export function parseXmlDoc(bytes: Uint8Array): XmlDocumentNode {
     if (lt < 0) {
       const tail = xml.slice(i);
       if (tail && stack.length > 0) {
-        stack[stack.length - 1].textParts.push(decodeXmlEntities(tail));
+        const decodedTail = decodeXmlEntities(tail);
+        stack[stack.length - 1].textParts.push(decodedTail);
+        stack[stack.length - 1].nodes.push(decodedTail);
       }
       break;
     }
     if (lt > i && stack.length > 0) {
-      stack[stack.length - 1].textParts.push(decodeXmlEntities(xml.slice(i, lt)));
+      const decodedSegment = decodeXmlEntities(xml.slice(i, lt));
+      stack[stack.length - 1].textParts.push(decodedSegment);
+      stack[stack.length - 1].nodes.push(decodedSegment);
     }
 
     if (xml.startsWith("<!--", lt)) {
@@ -584,7 +584,9 @@ export function parseXmlDoc(bytes: Uint8Array): XmlDocumentNode {
       const endCdata = xml.indexOf("]]>", lt + 9);
       const textEnd = endCdata >= 0 ? endCdata : len;
       if (stack.length > 0) {
-        stack[stack.length - 1].textParts.push(xml.slice(lt + 9, textEnd));
+        const cdataText = xml.slice(lt + 9, textEnd);
+        stack[stack.length - 1].textParts.push(cdataText);
+        stack[stack.length - 1].nodes.push(cdataText);
       }
       i = endCdata >= 0 ? endCdata + 3 : len;
       continue;
@@ -639,6 +641,7 @@ export function parseXmlDoc(bytes: Uint8Array): XmlDocumentNode {
 
     if (stack.length > 0) {
       stack[stack.length - 1].children.push(el);
+      stack[stack.length - 1].nodes.push(el);
     } else {
       roots.push(el);
     }
@@ -769,7 +772,13 @@ export async function readOfficeZip(
     fileOrBytes instanceof Uint8Array
       ? fileOrBytes
       : new Uint8Array(await fileOrBytes.arrayBuffer());
-  return readZip(raw.buffer as ArrayBuffer, {
+  const zipBuf =
+    raw.byteOffset === 0 &&
+    raw.byteLength === raw.buffer.byteLength &&
+    raw.buffer instanceof ArrayBuffer
+      ? raw.buffer
+      : (raw.slice().buffer as ArrayBuffer);
+  return readZip(zipBuf, {
     maxEntries: MAX_OFFICE_ZIP_ENTRIES,
     maxEntryBytes: MAX_OFFICE_ENTRY_BYTES,
     maxAggregateBytes: MAX_OFFICE_AGGREGATE_BYTES,

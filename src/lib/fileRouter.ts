@@ -222,6 +222,7 @@ const TARGET_FORMAT_NAMES: Record<string, string> = {
   rtf: "Rich Text Format",
   epub: "EPUB E-Book",
   md: "Markdown",
+  html: "HTML",
   txt: "Plain Text",
   csv: "Comma-Separated Values",
 };
@@ -278,9 +279,10 @@ const OFFICE_CONFIGS: Record<OfficeCategory, OfficeCategoryConfig> = {
       ["odt", "Word to ODT", "📝", "Convert DOCX to LibreOffice OpenDocument Text (.odt)"],
       ["rtf", "Word to RTF", "📃", "Convert DOCX to Rich Text Format (.rtf)"],
       ["epub", "Word to EPUB", "📚", "Convert DOCX to EPUB e-book"],
+      ["html", "Word to HTML", "🌐", "Export Word document as clean HTML"],
       ["txt", "Extract Text", "📝", "Extract raw document text without formatting"],
     ],
-    [["pdf", "Recommended"], ["odt", "LibreOffice"], "rtf", "epub", "txt"],
+    [["pdf", "Recommended"], ["odt", "LibreOffice"], "rtf", "epub", "html", "txt"],
   ),
   pptx: defineOfficeConfig(
     "pptx",
@@ -316,8 +318,9 @@ const OFFICE_CONFIGS: Record<OfficeCategory, OfficeCategoryConfig> = {
       ["docx", "ODT to Word (.docx)", "📄", "Convert ODT to Microsoft Word (.docx)"],
       ["rtf", "ODT to RTF", "📃", "Convert ODT to Rich Text Format (.rtf)"],
       ["epub", "ODT to EPUB", "📚", "Package ODT into an EPUB e-book"],
+      ["html", "ODT to HTML", "🌐", "Export OpenDocument text as clean HTML"],
     ],
-    [["pdf", "Recommended"], "docx", "rtf", "epub", "md", "txt"],
+    [["pdf", "Recommended"], "docx", "rtf", "epub", "md", "html", "txt"],
   ),
   ods: defineOfficeConfig(
     "ods",
@@ -352,8 +355,9 @@ const OFFICE_CONFIGS: Record<OfficeCategory, OfficeCategoryConfig> = {
       ["pdf", "RTF to PDF", "📄", "Convert Rich Text Format (.rtf) to PDF"],
       ["docx", "RTF to Word (.docx)", "📄", "Convert RTF to Microsoft Word (.docx)"],
       ["odt", "RTF to ODT", "📝", "Convert RTF to LibreOffice OpenDocument Text (.odt)"],
+      ["html", "RTF to HTML", "🌐", "Convert Rich Text Format (.rtf) to clean HTML"],
     ],
-    [["pdf", "Recommended"], "docx", "odt", "txt"],
+    [["pdf", "Recommended"], "docx", "odt", "html", "txt"],
   ),
   epub: defineOfficeConfig(
     "epub",
@@ -632,11 +636,17 @@ export function detectFileTypeAndActions(
     return buildDetection("html", "HTML Document", "text/html", HTML_ACTIONS, HTML_CONVERSION_GROUPS);
   }
 
+  const normalizedMime = file.type.toLowerCase().split(";")[0].trim();
+  const mimeOfficeKey =
+    (Object.entries(OFFICE_CONFIGS) as [OfficeCategory, OfficeCategoryConfig][]).find(
+      ([key, cfg]) => cfg.mime === normalizedMime || (key === "rtf" && normalizedMime === "text/rtf"),
+    )?.[0] ?? null;
+
   const officeKey = Object.prototype.hasOwnProperty.call(OFFICE_CONFIGS, ext)
     ? (ext as OfficeCategory)
     : Object.prototype.hasOwnProperty.call(OFFICE_CONFIGS, headerCategory) && headerCategory !== "docx"
       ? (headerCategory as OfficeCategory)
-      : null;
+      : mimeOfficeKey;
   if (officeKey) {
     const cfg = OFFICE_CONFIGS[officeKey];
     return buildDetection(officeKey, cfg.label, cfg.mime, cfg.actions, cfg.conversionGroups);
@@ -687,7 +697,7 @@ export function detectFileTypeAndActions(
 }
 
 /**
- * Read the first 64 bytes of a file asynchronously for magic byte analysis.
+ * Read the first 128 bytes of a file asynchronously for magic byte analysis.
  */
 export async function readFileHeaderBytes(file: File): Promise<Uint8Array> {
   const slice = file.slice(0, 128);
