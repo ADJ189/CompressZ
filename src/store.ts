@@ -299,6 +299,7 @@ export type ConvertCategory =
   | "pdf2office"
   | "pdf2img"
   | "img2pdf"
+  | "office"
   | "docx"
   | "xlsx"
   | "pptx"
@@ -335,6 +336,7 @@ function loadInitialConvertProfile(): ConvertState {
       "pdf2office",
       "pdf2img",
       "img2pdf",
+      "office",
       "docx",
       "xlsx",
       "pptx",
