@@ -12,6 +12,16 @@ Deno.test("trustedTypesGuard: scanHtmlTagsForUnsafeContent blocks script and eve
   assertEquals(scanHtmlTagsForUnsafeContent('<img src="x" onerror="alert(1)">'), true);
   assertEquals(scanHtmlTagsForUnsafeContent("<svg/onload=alert(1)>"), true);
   assertEquals(scanHtmlTagsForUnsafeContent('<div title="a>b" onclick="alert(1)"></div>'), true);
+  // HTML5 comment terminators (`<!-->`, `<!--->`, `--!>`)
+  assertEquals(scanHtmlTagsForUnsafeContent("<!--><script>alert(1)</script>"), true);
+  assertEquals(scanHtmlTagsForUnsafeContent("<!---><script>alert(1)</script>"), true);
+  assertEquals(scanHtmlTagsForUnsafeContent("<!--x--!><script>alert(1)</script>"), true);
+  assertEquals(scanHtmlTagsForUnsafeContent("<!-- safe --!><p>ok</p>"), false);
+  // Invalid tag openers (`<<`, `< `, `</`) must not skip following tags
+  assertEquals(scanHtmlTagsForUnsafeContent("<<script>alert(1)</script>"), true);
+  assertEquals(scanHtmlTagsForUnsafeContent('1 < 2 "<script>alert(1)</script>'), true);
+  // Unclosed quote before `>` in unquoted attribute value must fail closed without stalling
+  assertEquals(scanHtmlTagsForUnsafeContent('<div a=b"c>'), true);
 });
 
 Deno.test("trustedTypesGuard: prevents infinite recursion when DOMParser re-enters createHTML", () => {
@@ -37,7 +47,7 @@ Deno.test("trustedTypesGuard: prevents infinite recursion when DOMParser re-ente
   assertEquals(check('<img src="x" onerror="alert(1)">'), true);
   assertEquals(check("<script>evil()</script>"), true);
   // Once re-entry is detected, DOMParser must stay latched off for the session
-  assertEquals(parseCalls <= 2, true);
+  assertEquals(parseCalls, 1);
 });
 
 Deno.test("trustedTypesGuard: inspects DOMParser elements and nested <template> content when no re-entry occurs", () => {

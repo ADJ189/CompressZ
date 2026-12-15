@@ -13,6 +13,7 @@ import {
 } from "../src/lib/wasm/coreWasm.ts";
 import { initCryptoWasmFromBytes, argon2idWasm } from "../src/lib/wasm/cryptoWasm.ts";
 import {
+  decodeGifFirstFrameRustWasm,
   decodeGifRustWasm,
   decodeJpegRustWasm,
   decodeWebpRustWasm,
@@ -391,6 +392,31 @@ Deno.test("wasmCore: compressz_codecs (baseline + SIMD) WebP lossless roundtrip 
     assertEquals(decodedGif.height, 1);
     assertEquals(Array.from(decodedGif.frames[0]), [255, 0, 0, 255]);
 
+    const firstFrame = await decodeGifFirstFrameRustWasm(gif1x1);
+    assert(firstFrame !== null, "Expected first-frame GIF decode to succeed");
+    assertEquals(firstFrame.width, 1);
+    assertEquals(firstFrame.height, 1);
+    assertEquals(Array.from(firstFrame.data), [255, 0, 0, 255]);
+
+    const oversizedGif = new Uint8Array(gif1x1);
+    oversizedGif[6] = 5000 & 0xff;
+    oversizedGif[7] = (5000 >> 8) & 0xff;
+    oversizedGif[8] = 5000 & 0xff;
+    oversizedGif[9] = (5000 >> 8) & 0xff;
+    assertEquals(await decodeGifRustWasm(oversizedGif), null);
+    assertEquals(await decodeGifFirstFrameRustWasm(oversizedGif), null);
+
+    // Minimal valid 1x1 red RGB JPEG fixture (#fe0000 after YCbCr quantization)
+    const jpeg1x1Base64 =
+      "/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAARCAABAAEDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD50ooor8MP9Uz/2Q==";
+    const jpeg1x1 = Uint8Array.from(atob(jpeg1x1Base64), (c) => c.charCodeAt(0));
+    const decodedJpeg = await decodeJpegRustWasm(jpeg1x1);
+    assert(decodedJpeg !== null, "Expected valid 1x1 JPEG fixture to decode");
+    assertEquals(decodedJpeg.width, 1);
+    assertEquals(decodedJpeg.height, 1);
+    assertEquals(decodedJpeg.data.length, 4);
+    assert(decodedJpeg.data[0] > 200 && decodedJpeg.data[1] < 30 && decodedJpeg.data[2] < 30 && decodedJpeg.data[3] === 255);
+
     assertEquals(await decodeJpegRustWasm(new Uint8Array([1, 2, 3, 4])), null);
   }
 });
@@ -409,16 +435,23 @@ Deno.test("wasmCore: compressz_office converts ODT, ODS, ODP, RTF, and EPUB to P
   const rtf = encodeRtfFromPages([[{ type: "heading", level: 1, text: "RTF WASM Test" }, { type: "paragraph", text: "Hello from RTF." }]]);
   const epub = await encodeEpubFromPages("WASM Book", [[{ type: "heading", level: 1, text: "Chapter 1" }, { type: "paragraph", text: "EPUB story line." }]]);
 
-  for (const [ext, bytes] of [
-    ["odt", odt],
-    ["ods", ods],
-    ["odp", odp],
-    ["rtf", rtf],
-    ["epub", epub],
-  ] as const) {
-    const file = new File([new Uint8Array(bytes)], `sample.${ext}`);
-    const out = await convertWithOfficeWasmDetailed(file, ext, "pdf");
-    assert(out.pdf.length > 200, `Expected non-empty PDF for .${ext}`);
-    assertEquals(String.fromCharCode(...out.pdf.slice(0, 5)), "%PDF-");
+  const g = globalThis as { Worker?: unknown };
+  const prevWorker = g.Worker;
+  g.Worker = undefined;
+  try {
+    for (const [ext, bytes] of [
+      ["odt", odt],
+      ["ods", ods],
+      ["odp", odp],
+      ["rtf", rtf],
+      ["epub", epub],
+    ] as const) {
+      const file = new File([new Uint8Array(bytes)], `sample.${ext}`);
+      const out = await convertWithOfficeWasmDetailed(file, ext, "pdf");
+      assert(out.pdf.length > 200, `Expected non-empty PDF for .${ext}`);
+      assertEquals(String.fromCharCode(...out.pdf.slice(0, 5)), "%PDF-");
+    }
+  } finally {
+    g.Worker = prevWorker;
   }
 });

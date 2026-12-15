@@ -283,6 +283,7 @@ Deno.test("conversions: gridToCsv formats 2D grid into properly escaped CSV and 
   assertEquals(csv.includes("'+CMD"), true);
   assertEquals(csv.includes("'@HYPERLINK"), true);
   assertEquals(csv.includes("'\t=SUM"), true);
+  assertEquals(csv.includes(",-15,"), true);
   assertEquals(csv.includes("'-10+5"), true);
   assertEquals(csv.includes('"Includes ""quotes"" and, commas"'), true);
 });
