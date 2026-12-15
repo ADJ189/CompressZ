@@ -75,7 +75,7 @@
   import type { AudioFormat, EngineWarning, ImageFormat, VideoCodec } from "../lib/types";
   import { toast } from "../toast";
   import { getPlatformInfo } from "../lib/platform";
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
 
   type Category = ConvertCategory;
 
@@ -165,6 +165,13 @@
       icon: "pdf",
       accept: "image/*",
       targets: [{ value: "pdf", label: "PDF document" }],
+    },
+    office: {
+      label: "Office (All Formats)",
+      icon: "docs",
+      accept:
+        ".docx,.xlsx,.pptx,.odt,.ods,.odp,.rtf,.epub,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/vnd.oasis.opendocument.text,application/vnd.oasis.opendocument.spreadsheet,application/vnd.oasis.opendocument.presentation,application/rtf,text/rtf,application/epub+zip",
+      targets: [{ value: "pdf", label: "PDF Document" }],
     },
     docx: {
       label: "DOCX",
@@ -278,7 +285,7 @@
     {
       id: "pdf2office",
       name: "PDF to Office Documents",
-      description: "Extract PDF documents into editable Word (.docx), Excel (.xlsx), or PowerPoint (.pptx).",
+      description: "Extract PDF documents into editable Word (.docx), Excel (.xlsx), PowerPoint (.pptx), LibreOffice ODT/ODS/ODP, RTF, EPUB, or Markdown.",
       icon: "word",
       badge: "Fast OOXML",
     },
@@ -488,7 +495,7 @@
       activeCat = "pdf2office";
       targetFormat = qTo;
     } else if (qType === "office-pdf") {
-      activeCat = "docx";
+      activeCat = "office";
       targetFormat = "pdf";
     } else if (qFrom && Object.hasOwn(CATS, qFrom)) {
       const catKey = qFrom as Category;
@@ -542,6 +549,8 @@
     saveStoreProfile(profile);
   }
 
+  const IMAGE_EXT_RE = /\.(png|jpe?g|webp|avif|bmp|tiff?|gif|svg|heic|heif|jxl|qoi|ico)$/i;
+
   function fileMatchesCurrentCat(file: File, cat: Category): boolean {
     const name = file.name.toLowerCase();
     const type = file.type.toLowerCase();
@@ -552,13 +561,21 @@
         return type.startsWith("audio/") || /\.(mp3|wav|ogg|aac|flac|m4a|opus)$/i.test(name);
       case "image":
       case "img2pdf":
-        return (
-          type.startsWith("image/") ||
-          /\.(png|jpe?g|webp|avif|bmp|tiff|gif|svg|heic|heif)$/i.test(name)
-        );
+        return type.startsWith("image/") || IMAGE_EXT_RE.test(name);
       case "pdf2office":
       case "pdf2img":
         return name.endsWith(".pdf") || type === "application/pdf";
+      case "office":
+        return (
+          fileMatchesCurrentCat(file, "docx") ||
+          fileMatchesCurrentCat(file, "xlsx") ||
+          fileMatchesCurrentCat(file, "pptx") ||
+          fileMatchesCurrentCat(file, "odt") ||
+          fileMatchesCurrentCat(file, "ods") ||
+          fileMatchesCurrentCat(file, "odp") ||
+          fileMatchesCurrentCat(file, "rtf") ||
+          fileMatchesCurrentCat(file, "epub")
+        );
       case "docx":
         return name.endsWith(".docx") || type.includes("wordprocessingml");
       case "xlsx":
@@ -583,10 +600,7 @@
   function detectCategoryForFile(file: File): { cat: Category; target: string } | null {
     const name = file.name.toLowerCase();
     const type = file.type.toLowerCase();
-    if (
-      type.startsWith("image/") ||
-      /\.(png|jpe?g|webp|avif|bmp|tiff|gif|svg|heic|heif|jxl|qoi|ico)$/i.test(name)
-    ) {
+    if (type.startsWith("image/") || IMAGE_EXT_RE.test(name)) {
       return { cat: "image", target: "webp" };
     }
     if (type.startsWith("video/") || /\.(mp4|webm|mov|mkv|avi)$/i.test(name)) {
@@ -786,8 +800,9 @@
     saveConvertProfile();
   }
 
-  function selectCategoryAndScroll(cat: Category) {
+  async function selectCategoryAndScroll(cat: Category) {
     handleCatChange(cat);
+    await tick();
     if (typeof document !== "undefined") {
       const el = document.getElementById("convert-workspace-target");
       if (el) {
@@ -1042,6 +1057,7 @@
             suffix = "-images";
             itemWarnings = res.warnings;
           } else if (
+            cat === "office" ||
             cat === "docx" ||
             cat === "xlsx" ||
             cat === "pptx" ||
@@ -1051,6 +1067,18 @@
             cat === "rtf" ||
             cat === "epub"
           ) {
+            const detectedCat = cat === "office" ? (detectCategoryForFile(file)?.cat ?? "docx") : cat;
+            const effectiveCat =
+              detectedCat === "docx" ||
+              detectedCat === "xlsx" ||
+              detectedCat === "pptx" ||
+              detectedCat === "odt" ||
+              detectedCat === "ods" ||
+              detectedCat === "odp" ||
+              detectedCat === "rtf" ||
+              detectedCat === "epub"
+                ? detectedCat
+                : "docx";
             const convertOfficeViaSelectedEngine = async (
               ext: "docx" | "xlsx" | "pptx" | "odt" | "ods" | "odp" | "rtf" | "epub",
               vectorFallback: (onWarning: (w: EngineWarning) => void) => Promise<Blob>,
@@ -1088,7 +1116,7 @@
               );
             };
 
-            if (cat === "docx") {
+            if (effectiveCat === "docx") {
               if (target === "pdf") {
                 blob = await convertOfficeViaSelectedEngine("docx", (onWarning) =>
                   docxToPdf(file, { onWarning }),
@@ -1106,7 +1134,7 @@
                 const txt = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => docxToText(file));
                 blob = new Blob([txt], { type: "text/plain" });
               }
-            } else if (cat === "xlsx") {
+            } else if (effectiveCat === "xlsx") {
               if (target === "csv") {
                 blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => convertExcelToCsv(file));
               } else if (target === "ods") {
@@ -1116,7 +1144,7 @@
                   convertExcelToPdf(file, { onWarning }),
                 );
               }
-            } else if (cat === "pptx") {
+            } else if (effectiveCat === "pptx") {
               if (target === "pdf") {
                 blob = await convertOfficeViaSelectedEngine("pptx", (onWarning) =>
                   pptxToPdf(file, { onWarning }),
@@ -1127,7 +1155,7 @@
                 const txt = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => pptxToText(file));
                 blob = new Blob([txt], { type: "text/plain" });
               }
-            } else if (cat === "odt") {
+            } else if (effectiveCat === "odt") {
               if (target === "pdf") {
                 blob = await convertOfficeViaSelectedEngine("odt", (onWarning) => odtToPdf(file, { onWarning }));
               } else if (target === "docx") {
@@ -1143,7 +1171,7 @@
               } else {
                 blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => odtToText(file));
               }
-            } else if (cat === "ods") {
+            } else if (effectiveCat === "ods") {
               if (target === "pdf") {
                 blob = await convertOfficeViaSelectedEngine("ods", (onWarning) => odsToPdf(file, { onWarning }));
               } else if (target === "xlsx") {
@@ -1151,7 +1179,7 @@
               } else {
                 blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => odsToCsv(file));
               }
-            } else if (cat === "odp") {
+            } else if (effectiveCat === "odp") {
               if (target === "pdf") {
                 blob = await convertOfficeViaSelectedEngine("odp", (onWarning) => odpToPdf(file, { onWarning }));
               } else if (target === "pptx") {
@@ -1159,7 +1187,7 @@
               } else {
                 blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => odpToText(file));
               }
-            } else if (cat === "rtf") {
+            } else if (effectiveCat === "rtf") {
               if (target === "pdf") {
                 blob = await convertOfficeViaSelectedEngine("rtf", (onWarning) => rtfToPdf(file, { onWarning }));
               } else if (target === "docx") {
@@ -1939,7 +1967,7 @@
             </select>
           </div>
         </div>
-      {:else if (activeCat === "docx" || activeCat === "xlsx" || activeCat === "pptx" || activeCat === "odt" || activeCat === "ods" || activeCat === "odp" || activeCat === "rtf" || activeCat === "epub") && targetFormat === "pdf"}
+      {:else if (activeCat === "office" || activeCat === "docx" || activeCat === "xlsx" || activeCat === "pptx" || activeCat === "odt" || activeCat === "ods" || activeCat === "odp" || activeCat === "rtf" || activeCat === "epub") && targetFormat === "pdf"}
         <div class="cz-mac-inspector-group">
           <div class="cz-mac-prop-row">
             <span class="cz-mac-prop-label">

@@ -228,7 +228,7 @@
       icon: "📈",
       iconName: "excel",
       name: "Office, LibreOffice, RTF & EPUB",
-      desc: "Convert DOCX, PPTX, XLSX, LibreOffice ODT/ODS/ODP, RTF, EPUB, and HTML locally via Rust/Typst WASM.",
+      desc: "Convert DOCX, PPTX, XLSX, LibreOffice ODT/ODS/ODP, RTF, EPUB, and HTML locally (Rust/Typst WASM available for office-to-PDF conversion).",
       tags: ["DOCX · ODT/ODS", "RTF · EPUB"],
       keywords: "office docx pptx xlsx odt ods odp libreoffice rtf epub csv html web pdf convert spreadsheet table",
     },
