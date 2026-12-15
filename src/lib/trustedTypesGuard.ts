@@ -28,17 +28,22 @@ export function scanHtmlTagsForUnsafeContent(html: string): boolean {
       } else if (html.startsWith("->", lt + 4)) {
         i = lt + 6;
       } else {
-        const endStd = html.indexOf("-->", lt + 4);
-        const endBang = html.indexOf("--!>", lt + 4);
-        if (endStd >= 0 && endBang >= 0) {
-          i = endStd <= endBang ? endStd + 3 : endBang + 4;
-        } else if (endStd >= 0) {
-          i = endStd + 3;
-        } else if (endBang >= 0) {
-          i = endBang + 4;
-        } else {
-          i = len;
+        let c = lt + 4;
+        let closeEnd = len;
+        while (c < len) {
+          const dash = html.indexOf("--", c);
+          if (dash < 0) break;
+          if (html[dash + 2] === ">") {
+            closeEnd = dash + 3;
+            break;
+          }
+          if (html[dash + 2] === "!" && html[dash + 3] === ">") {
+            closeEnd = dash + 4;
+            break;
+          }
+          c = dash + 1;
         }
+        i = closeEnd;
       }
       continue;
     }

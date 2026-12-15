@@ -381,7 +381,7 @@ export function gridToCsv(grid: string[][]): string {
           // eslint-disable-next-line no-control-regex
           const trimmed = val.replace(/^[\s\x00-\x1f]+/, "");
           const isStrictNegativeNumber =
-            /^-\d+(?:\.\d+)?$/.test(trimmed) && val.charCodeAt(0) >= 0x20;
+            /^-(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(trimmed) && val.charCodeAt(0) >= 0x20;
           if (
             trimmed.startsWith("=") ||
             trimmed.startsWith("+") ||

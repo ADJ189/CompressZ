@@ -146,12 +146,15 @@ export function generateWorksheetXml(grid: string[][]): string {
  * Sanitize and deduplicate an Excel worksheet tab name (<= 31 chars, no []:*?/\).
  */
 function normalizeXlsxSheetName(raw: string, idx: number, used: Set<string>): string {
-  const cleaned = (raw || `Sheet ${idx + 1}`).replace(/[\\/?*[\]:]/g, "_").trim() || `Sheet ${idx + 1}`;
-  let candidate = cleaned.slice(0, 31);
+  const fallback = `Sheet ${idx + 1}`;
+  const replaceEdgeApostrophes = (s: string) => s.replace(/^'+|'+$/g, "_");
+  const cleaned =
+    replaceEdgeApostrophes((raw || fallback).replace(/[\\/?*[\]:]/g, "_").trim()) || fallback;
+  let candidate = replaceEdgeApostrophes(cleaned.slice(0, 31));
   let suffixNum = 2;
   while (used.has(candidate.toLowerCase())) {
     const suffix = ` (${suffixNum++})`;
-    candidate = cleaned.slice(0, Math.max(1, 31 - suffix.length)) + suffix;
+    candidate = replaceEdgeApostrophes(cleaned.slice(0, Math.max(1, 31 - suffix.length))) + suffix;
   }
   used.add(candidate.toLowerCase());
   return candidate;

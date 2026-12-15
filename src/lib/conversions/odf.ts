@@ -112,25 +112,37 @@ function resolveZipMediaPath(rawHref: string, entries: Map<string, Uint8Array>):
   return null;
 }
 
-function collectOdfInlineText(el: XmlElementNode): string {
-  const ln = localName(el);
-  if (ln === "s") {
-    const c = parseRepeatCount(getAttr(el, "c"), 128);
-    return " ".repeat(c);
-  }
-  if (ln === "tab") return "\t";
-  if (ln === "line-break") return "\n";
-  if (el.children.length === 0) return el.textParts.join("");
-
-  let out = "";
-  for (const node of el.nodes) {
-    if (typeof node === "string") {
-      out += node;
-    } else {
-      out += collectOdfInlineText(node);
+function collectOdfInlineText(root: XmlElementNode): string {
+  const parts: string[] = [];
+  const stack: Array<XmlElementNode | string> = [root];
+  while (stack.length > 0) {
+    const cur = stack.pop()!;
+    if (typeof cur === "string") {
+      parts.push(cur);
+      continue;
+    }
+    const ln = localName(cur);
+    if (ln === "s") {
+      parts.push(" ".repeat(parseRepeatCount(getAttr(cur, "c"), 128)));
+      continue;
+    }
+    if (ln === "tab") {
+      parts.push("\t");
+      continue;
+    }
+    if (ln === "line-break") {
+      parts.push("\n");
+      continue;
+    }
+    if (cur.children.length === 0) {
+      if (cur.textParts.length > 0) parts.push(cur.textParts.join(""));
+      continue;
+    }
+    for (let idx = cur.nodes.length - 1; idx >= 0; idx--) {
+      stack.push(cur.nodes[idx]);
     }
   }
-  return out;
+  return parts.join("");
 }
 
 interface OdfTextStyle {
@@ -217,18 +229,24 @@ function buildRunsForOdfParagraph(
     }
   };
 
-  const collectRunsFromNode = (node: XmlElementNode, inherited: OdfTextStyle): void => {
+  const stack: Array<{ item: XmlElementNode | string; inherited: OdfTextStyle }> = [
+    { item: pEl, inherited: baseStyle },
+  ];
+  while (stack.length > 0) {
+    const frame = stack.pop()!;
+    if (typeof frame.item === "string") {
+      pushTextRun(frame.item, frame.inherited);
+      continue;
+    }
+    const node = frame.item;
     const nodeStyleName = getAttr(node, "style-name");
-    const nodeStyle = nodeStyleName ? { ...inherited, ...stylesMap.get(nodeStyleName) } : inherited;
-
-    for (const item of node.nodes) {
-      if (typeof item === "string") {
-        pushTextRun(item, nodeStyle);
-        continue;
-      }
-      const ln = localName(item);
+    const nodeStyle = nodeStyleName
+      ? { ...frame.inherited, ...stylesMap.get(nodeStyleName) }
+      : frame.inherited;
+    if (node !== pEl) {
+      const ln = localName(node);
       if (ln === "frame" || ln === "image") {
-        const imgEl = ln === "image" ? item : firstElementByLocalName(item, "image");
+        const imgEl = ln === "image" ? node : firstElementByLocalName(node, "image");
         const href = imgEl ? getAttr(imgEl, "href") : null;
         if (href) {
           const resolved = resolveZipMediaPath(href, entries);
@@ -238,21 +256,29 @@ function buildRunsForOdfParagraph(
             runs.push({ text: "", bold: false, italic: false, imageRelId: relId });
           }
         }
-      } else if (ln === "s") {
-        pushTextRun(" ".repeat(parseRepeatCount(getAttr(item, "c"), 128)), nodeStyle);
-      } else if (ln === "tab") {
+        continue;
+      }
+      if (ln === "s") {
+        pushTextRun(" ".repeat(parseRepeatCount(getAttr(node, "c"), 128)), nodeStyle);
+        continue;
+      }
+      if (ln === "tab") {
         pushTextRun("  ", nodeStyle);
-      } else if (ln === "line-break") {
+        continue;
+      }
+      if (ln === "line-break") {
         pushTextRun("\n", nodeStyle);
-      } else if (ln === "span" || ln === "a") {
-        collectRunsFromNode(item, nodeStyle);
-      } else {
-        pushTextRun(collectOdfInlineText(item), nodeStyle);
+        continue;
+      }
+      if (ln !== "span" && ln !== "a") {
+        pushTextRun(collectOdfInlineText(node), nodeStyle);
+        continue;
       }
     }
-  };
-
-  collectRunsFromNode(pEl, baseStyle);
+    for (let idx = node.nodes.length - 1; idx >= 0; idx--) {
+      stack.push({ item: node.nodes[idx], inherited: nodeStyle });
+    }
+  }
   if (runs.length === 0) {
     const raw = collectOdfInlineText(pEl);
     if (raw) {

@@ -100,9 +100,44 @@ const CODEPAGE_LABELS: Record<number, string> = {
   10000: "macintosh",
 };
 
+const CP437_HIGH =
+  "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒáíóúñÑªº¿⌐¬½¼¡«»" +
+  "░▒▓│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀" +
+  "αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■\u00a0";
+
+const CP850_HIGH =
+  "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜø£Ø×ƒáíóúñÑªº¿®¬½¼¡«»" +
+  "░▒▓│┤ÁÂÀ©╣║╗╝¢¥┐└┴┬├─┼ãÃ╚╔╩╦╠═╬¤ðÐÊËÈıÍÎÏ┘┌█▄¦Ì▀" +
+  "ÓßÔÒõÕµþÞÚÛÙýÝ¯´\u00ad±‗¾¶§÷¸°¨·¹³²■\u00a0";
+
+function decodeHighLookup(bytes: Uint8Array, table: string): string {
+  let out = "";
+  for (let idx = 0; idx < bytes.length; idx++) {
+    const b = bytes[idx];
+    out += b < 0x80 ? String.fromCharCode(b) : table[b - 0x80];
+  }
+  return out;
+}
+
+function isDbcsLeadByte(codePage: number, b: number): boolean {
+  if (codePage === 932) return (b >= 0x81 && b <= 0x9f) || (b >= 0xe0 && b <= 0xfc);
+  if (codePage === 936 || codePage === 949 || codePage === 950) return b >= 0x81 && b <= 0xfe;
+  return false;
+}
+
+function isDbcsTrailByte(codePage: number, b: number): boolean {
+  if (codePage === 932) return (b >= 0x40 && b <= 0x7e) || (b >= 0x80 && b <= 0xfc);
+  if (codePage === 936) return (b >= 0x40 && b <= 0x7e) || (b >= 0x80 && b <= 0xfe);
+  if (codePage === 949) return (b >= 0x41 && b <= 0x5a) || (b >= 0x61 && b <= 0x7a) || (b >= 0x81 && b <= 0xfe);
+  if (codePage === 950) return (b >= 0x40 && b <= 0x7e) || (b >= 0xa1 && b <= 0xfe);
+  return false;
+}
+
 const decoderCache = new Map<string, TextDecoder>();
 
 function decodeRtfCodePageBytes(bytes: Uint8Array, codePage: number): string {
+  if (codePage === 437) return decodeHighLookup(bytes, CP437_HIGH);
+  if (codePage === 850) return decodeHighLookup(bytes, CP850_HIGH);
   const label = CODEPAGE_LABELS[codePage] ?? "windows-1252";
   let dec = decoderCache.get(label);
   if (!dec) {
@@ -228,9 +263,21 @@ export function parseRtf(input: Uint8Array | string): ParsedRtfDocument {
     currentRuns = [];
   };
 
+  let dbcsLeadPending = false;
+  let dbcsLeadPush = false;
   let i = 0;
   while (i < totalLen) {
     const code = byteAt(i);
+    if (dbcsLeadPending) {
+      dbcsLeadPending = false;
+      if (isDbcsTrailByte(codePage, code)) {
+        if (dbcsLeadPush && !current().skip) {
+          pendingBytes.push(code);
+        }
+        i++;
+        continue;
+      }
+    }
     if (code === 0x7b /* { */) {
       flushPendingBytes();
       pendingHighSurrogate = null;
@@ -402,7 +449,18 @@ export function parseRtf(input: Uint8Array | string): ParsedRtfDocument {
     }
 
     if (rawBytes && code >= 0x80) {
-      if (!current().skip) {
+      if (isDbcsLeadByte(codePage, code)) {
+        dbcsLeadPending = true;
+        if (current().skip) {
+          dbcsLeadPush = false;
+        } else if (pendingSkipChars > 0) {
+          pendingSkipChars--;
+          dbcsLeadPush = false;
+        } else {
+          pendingBytes.push(code);
+          dbcsLeadPush = true;
+        }
+      } else if (!current().skip) {
         if (pendingSkipChars > 0) {
           pendingSkipChars--;
         } else {
