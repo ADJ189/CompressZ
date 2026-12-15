@@ -4,6 +4,14 @@ import { crc32 as zlibCrc32 } from "node:zlib";
 import { test, expect, type Browser, type Download, type Page } from "@playwright/test";
 import { packageXlsx } from "../src/lib/conversions/pdfToExcel";
 import { packagePptx } from "../src/lib/conversions/pdfToPpt";
+import {
+  encodeOdpFromSlides,
+  encodeOdsFromSheets,
+  encodeOdtFromBlocks,
+  makeDocBlock,
+} from "../src/lib/conversions/odf";
+import { encodeRtfFromPages } from "../src/lib/conversions/rtf";
+import { encodeEpubFromPages } from "../src/lib/conversions/epub";
 import { makePdf, readDownload, upload } from "./helpers";
 
 /**
@@ -391,6 +399,11 @@ let fixtures: {
   webm: string | null;
   xlsx: string;
   pptx: string;
+  odt: string;
+  ods: string;
+  odp: string;
+  rtf: string;
+  epub: string;
   unsupported: string;
 };
 
@@ -414,6 +427,25 @@ test.beforeAll(async ({ browser }, testInfo) => {
       { type: "paragraph", text: "This is slide body content.", readingOrder: 1, pageNumber: 1, source: "native" },
     ],
   ]);
+  const odtBytes = await encodeOdtFromBlocks([[
+    makeDocBlock("heading", "ODT Header", 1, { level: 1 }),
+    makeDocBlock("paragraph", "ODT body line.", 2),
+  ]]);
+  const odsBytes = await encodeOdsFromSheets([
+    { name: "Sheet1", grid: [["Item", "Formula"], ["CalcA", "=SUM(A1:A2)"]] },
+  ]);
+  const odpBytes = await encodeOdpFromSlides([[
+    makeDocBlock("heading", "ODP Slide Title", 1, { level: 1 }),
+    makeDocBlock("paragraph", "Impress slide text.", 2),
+  ]]);
+  const rtfBytes = encodeRtfFromPages([[
+    makeDocBlock("heading", "RTF Heading", 1, { level: 1 }),
+    makeDocBlock("paragraph", "Rich text body.", 2),
+  ]]);
+  const epubBytes = await encodeEpubFromPages("E2E Book", [[
+    makeDocBlock("heading", "Chapter 1", 1, { level: 1 }),
+    makeDocBlock("paragraph", "EPUB chapter body.", 2),
+  ]]);
 
   fixtures = {
     png: write("photo.png", await makeImage(browser, "image/png")),
@@ -426,6 +458,11 @@ test.beforeAll(async ({ browser }, testInfo) => {
     webm: null,
     xlsx: write("sample.xlsx", Buffer.from(xlsxBytes)),
     pptx: write("sample.pptx", Buffer.from(pptxBytes)),
+    odt: write("sample.odt", Buffer.from(odtBytes)),
+    ods: write("sample.ods", Buffer.from(odsBytes)),
+    odp: write("sample.odp", Buffer.from(odpBytes)),
+    rtf: write("sample.rtf", Buffer.from(rtfBytes)),
+    epub: write("sample.epub", Buffer.from(epubBytes)),
     unsupported: write("dummy.unsupportedext", Buffer.from("arbitrary raw text")),
   };
 
@@ -714,6 +751,52 @@ test.describe("conversion matrix", () => {
     expect(bytes.subarray(0, 5).toString("latin1")).toBe("%PDF-");
     await expect(page.locator("#file-list .cz-card-format-note")).toContainText("Typst WASM");
     await expect(page.locator(".cz-warn-banner")).toHaveCount(0);
+  });
+
+  test("Convert: ODT → PDF (Typst Office WASM)", async ({ page }) => {
+    const odtPdf = await runConvertPipeline(page, "ODT", "PDF Document", fixtures.odt);
+    expect(odtPdf.download.suggestedFilename()).toMatch(/\.pdf$/);
+    expect(odtPdf.bytes.subarray(0, 5).toString("latin1")).toBe("%PDF-");
+    await expect(page.locator("#file-list .cz-card-format-note")).toContainText("Typst WASM");
+  });
+
+  test("Convert: ODS → CSV", async ({ page }) => {
+    const odsCsv = await runConvertPipeline(page, "ODS", "CSV (.csv)", fixtures.ods);
+    expect(odsCsv.download.suggestedFilename()).toMatch(/\.csv$/);
+    expect(odsCsv.bytes.toString("utf8")).toContain("'=SUM(A1:A2)");
+  });
+
+  test("Convert: ODS → PDF (Typst Office WASM)", async ({ page }) => {
+    const odsPdf = await runConvertPipeline(page, "ODS", "PDF Document", fixtures.ods);
+    expect(odsPdf.download.suggestedFilename()).toMatch(/\.pdf$/);
+    expect(odsPdf.bytes.subarray(0, 5).toString("latin1")).toBe("%PDF-");
+    await expect(page.locator("#file-list .cz-card-format-note")).toContainText("Typst WASM");
+    await expect(page.locator(".cz-warn-banner")).toHaveCount(0);
+    await expect(page.locator("#file-list .cz-card-warn-box")).toHaveCount(0);
+  });
+
+  test("Convert: ODP → PDF (Typst Office WASM)", async ({ page }) => {
+    const odpPdf = await runConvertPipeline(page, "ODP", "PDF Document", fixtures.odp);
+    expect(odpPdf.download.suggestedFilename()).toMatch(/\.pdf$/);
+    expect(odpPdf.bytes.subarray(0, 5).toString("latin1")).toBe("%PDF-");
+    await expect(page.locator("#file-list .cz-card-format-note")).toContainText("Typst WASM");
+    await expect(page.locator(".cz-warn-banner")).toHaveCount(0);
+    await expect(page.locator("#file-list .cz-card-warn-box")).toHaveCount(0);
+  });
+
+  test("Convert: RTF → PDF (Typst Office WASM)", async ({ page }) => {
+    const rtfPdf = await runConvertPipeline(page, "RTF", "PDF Document", fixtures.rtf);
+    expect(rtfPdf.download.suggestedFilename()).toMatch(/\.pdf$/);
+    expect(rtfPdf.bytes.subarray(0, 5).toString("latin1")).toBe("%PDF-");
+    await expect(page.locator("#file-list .cz-card-format-note")).toContainText("Typst WASM");
+    await expect(page.locator(".cz-warn-banner")).toHaveCount(0);
+    await expect(page.locator("#file-list .cz-card-warn-box")).toHaveCount(0);
+  });
+
+  test("Convert: EPUB → Markdown", async ({ page }) => {
+    const epubMd = await runConvertPipeline(page, "EPUB", "Markdown (.md)", fixtures.epub);
+    expect(epubMd.download.suggestedFilename()).toMatch(/\.md$/);
+    expect(epubMd.bytes.toString("utf8")).toContain("# Chapter 1");
   });
 
   test("Convert: DOCX → PDF recovers automatically via Fast Vector Native when WASM loading fails", async ({ page }) => {

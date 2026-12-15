@@ -714,8 +714,11 @@ version = "0.1.0"
 dependencies = [
  "compressz-ffi",
  "exoquant",
+ "gif",
+ "image-webp",
  "png",
  "tiff 0.11.3 (git+https://github.com/image-rs/image-tiff?rev=3302936b08e2260d4c66f40f51170efbb1fded4c)",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -750,6 +753,12 @@ version = "0.1.0"
 dependencies = [
  "compressz-ffi",
  "office2pdf",
+ "roxmltree",
+ "typst",
+ "typst-assets",
+ "typst-layout",
+ "typst-pdf",
+ "zip",
 ]
 
 [[package]]

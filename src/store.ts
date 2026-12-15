@@ -299,9 +299,15 @@ export type ConvertCategory =
   | "pdf2office"
   | "pdf2img"
   | "img2pdf"
+  | "office"
   | "docx"
   | "xlsx"
   | "pptx"
+  | "odt"
+  | "ods"
+  | "odp"
+  | "rtf"
+  | "epub"
   | "html";
 
 export interface ConvertState {
@@ -330,9 +336,15 @@ function loadInitialConvertProfile(): ConvertState {
       "pdf2office",
       "pdf2img",
       "img2pdf",
+      "office",
       "docx",
       "xlsx",
       "pptx",
+      "odt",
+      "ods",
+      "odp",
+      "rtf",
+      "epub",
       "html",
     ]);
     const activeCat = validCats.has(p.activeCat)
