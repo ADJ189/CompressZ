@@ -754,6 +754,10 @@ dependencies = [
  "compressz-ffi",
  "office2pdf",
  "roxmltree",
+ "typst",
+ "typst-assets",
+ "typst-layout",
+ "typst-pdf",
  "zip",
 ]
 
