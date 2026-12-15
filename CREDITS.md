@@ -69,7 +69,7 @@ FFmpeg's own are triggered by using it as a dynamically-loaded library.
 | **@jsquash/jpeg** and **@jsquash/webp** | Lazy-loaded WebAssembly JPEG/WebP encoders (MozJPEG and libwebp builds) | Apache 2.0 | https://github.com/jamsinclair/jSquash |
 | **@jsquash/jxl** and **@jsquash/oxipng** | Lazy-loaded WebAssembly JPEG XL codec and lossless OxiPNG optimizer | Apache 2.0 / MIT | https://github.com/jamsinclair/jSquash |
 | **UTIF.js** and **UPNG.js** | Lazy-loaded TIFF and quantized/animated PNG CDN fallbacks | MIT | https://github.com/photopea/UTIF.js |
-| **CompressZ Rust Codecs (`crates/compressz-codecs`: `image-webp`, `zune-jpeg`, `gif`, `oxipng`, `exoquant`, `image-tiff`)** | Self-hosted pure-Rust WASM codecs for lossless VP8L WebP encoding, WebP/JPEG/GIF/TIFF decoding, and PNG/APNG optimization/quantization | Apache 2.0 / MIT | In-repo (`crates/compressz-codecs/`) |
+| **CompressZ Rust Codecs (`crates/compressz-codecs`: `image-webp`, `zune-jpeg`, `gif`, `png`, `exoquant`, `image-tiff`)** | Self-hosted pure-Rust WASM codecs for lossless VP8L WebP encoding, WebP/JPEG/GIF/TIFF decoding, and PNG/APNG optimization/quantization | Apache 2.0 / MIT | In-repo (`crates/compressz-codecs/`) |
 | **zxing-wasm** | Lazy-loaded WebAssembly QR & 1D/2D barcode scanner/generator | Apache 2.0 | https://github.com/sec-ant/zxing-wasm |
 
 ## Frontend Framework & UI

@@ -211,7 +211,8 @@ tests/                     test suite (verified 100% passing)
   hallmark.test.ts         anti-slop and CSS floor compliance tests
   ocr.test.ts              OCR engine & handwriting disclosure tests
   options.test.ts          route → engine option contract tests
-  - `odf.test.ts`            ODT/ODS/ODP/RTF/EPUB ZIP mimetype storage, parsing, cross-conversion & XSS/formula tests
+  odf.test.ts              ODT/ODS/ODP/RTF/EPUB ZIP mimetype storage, parsing, cross-conversion & XSS/formula tests
+  pdfToMarkdown.test.ts    PDF → Markdown reading order, tables & SHA-256 tests
   qualityGuard.test.ts     image scaling ceiling tests
   recommendations.test.ts  natural ordering and format recommendation tests
   resourceManager.test.ts  workload estimation and allocation failure tests
