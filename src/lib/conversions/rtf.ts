@@ -228,13 +228,15 @@ export function parseRtf(input: Uint8Array | string): ParsedRtfDocument {
     currentRuns = [];
   };
 
-  for (let i = 0; i < totalLen; i++) {
+  let i = 0;
+  while (i < totalLen) {
     const code = byteAt(i);
     if (code === 0x7b /* { */) {
       flushPendingBytes();
       pendingHighSurrogate = null;
       stack.push({ ...current() });
       pendingSkipChars = 0;
+      i++;
       continue;
     }
     if (code === 0x7d /* } */) {
@@ -246,9 +248,13 @@ export function parseRtf(input: Uint8Array | string): ParsedRtfDocument {
         flushParagraph();
       }
       pendingSkipChars = 0;
+      i++;
       continue;
     }
-    if (code === 0x0d || code === 0x0a) continue;
+    if (code === 0x0d || code === 0x0a) {
+      i++;
+      continue;
+    }
 
     if (code === 0x5c /* \ */) {
       if (i + 1 >= totalLen) break;
@@ -256,37 +262,37 @@ export function parseRtf(input: Uint8Array | string): ParsedRtfDocument {
       if (nextCode === 0x5c || nextCode === 0x7b || nextCode === 0x7d) {
         flushPendingBytes();
         appendText(String.fromCharCode(nextCode));
-        i++;
+        i += 2;
         continue;
       }
       if (nextCode === 0x7e /* ~ */) {
         flushPendingBytes();
         appendText(" ");
-        i++;
+        i += 2;
         continue;
       }
       if (nextCode === 0x2d /* - */ || nextCode === 0x5f /* _ */) {
         flushPendingBytes();
         appendText(nextCode === 0x5f ? "-" : "");
-        i++;
+        i += 2;
         continue;
       }
       if (nextCode === 0x0a || nextCode === 0x0d) {
         flushParagraph();
-        i++;
+        i += 2;
         continue;
       }
       if (nextCode === 0x2a /* * */) {
         flushPendingBytes();
         current().skip = true;
-        i++;
+        i += 2;
         continue;
       }
       if (nextCode === 0x27 /* ' */) {
         const hex = asciiSlice(i + 2, i + 4);
         if (/^[0-9a-fA-F]{2}$/.test(hex)) {
           const byteVal = Number.parseInt(hex, 16);
-          i += 3;
+          i += 4;
           if (!current().skip) {
             if (pendingSkipChars > 0) {
               pendingSkipChars--;
@@ -303,12 +309,12 @@ export function parseRtf(input: Uint8Array | string): ParsedRtfDocument {
       if (match) {
         const word = match[1];
         const param = match[2] !== undefined ? Number.parseInt(match[2], 10) : undefined;
-        i += match[0].length - 1;
+        i += match[0].length;
 
         if (word === "bin") {
           flushPendingBytes();
           const binLen = param !== undefined && param > 0 ? param : 0;
-          i = Math.min(totalLen - 1, i + binLen);
+          i = Math.min(totalLen, i + binLen);
           continue;
         }
 
@@ -391,6 +397,7 @@ export function parseRtf(input: Uint8Array | string): ParsedRtfDocument {
         }
         continue;
       }
+      i++;
       continue;
     }
 
@@ -402,11 +409,13 @@ export function parseRtf(input: Uint8Array | string): ParsedRtfDocument {
           pendingBytes.push(code);
         }
       }
+      i++;
       continue;
     }
 
     flushPendingBytes();
     appendText(rawStr ? rawStr[i] : String.fromCharCode(code));
+    i++;
   }
 
   flushParagraph();

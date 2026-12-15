@@ -331,7 +331,7 @@ export function docBlocksToMarkdown(blocks: DocBlockInput[]): string {
         const rows = parseTableRows(b);
         if (rows.length === 0) return "";
         const escapeMdCell = (cell: string) =>
-          cell.replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
+          cell.replace(/\\/g, "\\\\").replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
         const header = `| ${rows[0].map(escapeMdCell).join(" | ")} |`;
         const sep = `| ${rows[0].map(() => "---").join(" | ")} |`;
         const body = rows.slice(1).map((r) => `| ${r.map(escapeMdCell).join(" | ")} |`).join("\n");
