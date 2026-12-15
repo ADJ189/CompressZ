@@ -263,42 +263,56 @@ export type Html2CanvasRenderer = (
   options?: Record<string, unknown>,
 ) => Promise<HTMLCanvasElement>;
 
+const MIME_EXT_SPECS: Record<string, string> = {
+  webp: "image/webp",
+  jpg: "image/jpeg",
+  png: "image/png",
+  avif: "image/avif",
+  jxl: "image/jxl",
+  qoi: "image/qoi",
+  tiff: "image/tiff",
+  gif: "image/gif",
+  svg: "image/svg+xml",
+  bmp: "image/bmp",
+  ico: "image/x-icon image/vnd.microsoft.icon",
+  pdf: "application/pdf",
+  odt: "application/vnd.oasis.opendocument.text",
+  ods: "application/vnd.oasis.opendocument.spreadsheet",
+  odp: "application/vnd.oasis.opendocument.presentation",
+  rtf: "application/rtf text/rtf",
+  epub: "application/epub+zip",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  csv: "text/csv",
+  zip: "application/zip application/x-zip-compressed",
+  txt: "text/plain",
+  html: "text/html",
+  md: "text/markdown",
+  webm: "video/webm",
+  mp4: "video/mp4",
+  mov: "video/quicktime",
+  mkv: "video/x-matroska",
+  avi: "video/x-msvideo",
+  mp3: "audio/mpeg",
+  m4a: "audio/mp4", // AAC in an MP4 container
+  opus: "audio/opus",
+  flac: "audio/flac",
+  wav: "audio/wav audio/x-wav",
+  ogg: "audio/ogg",
+  mka: "audio/x-matroska",
+};
+
+const MIME_TO_EXTENSION: Record<string, string> = Object.create(null);
+for (const [ext, mimes] of Object.entries(MIME_EXT_SPECS)) {
+  for (const mime of mimes.split(" ")) {
+    MIME_TO_EXTENSION[mime] = ext;
+  }
+}
+
 export function extensionForMime(type: string): string | null {
   const mime = type.toLowerCase().split(";")[0].trim();
-  switch (mime) {
-    case "image/webp": return "webp";
-    case "image/jpeg": return "jpg";
-    case "image/png": return "png";
-    case "image/avif": return "avif";
-    case "image/jxl": return "jxl";
-    case "image/qoi": return "qoi";
-    case "image/tiff": return "tiff";
-    case "image/gif": return "gif";
-    case "image/svg+xml": return "svg";
-    case "image/bmp": return "bmp";
-    case "image/x-icon":
-    case "image/vnd.microsoft.icon": return "ico";
-    case "application/pdf": return "pdf";
-    case "application/zip":
-    case "application/x-zip-compressed": return "zip";
-    case "text/plain": return "txt";
-    case "text/html": return "html";
-    case "text/markdown": return "md";
-    case "video/webm": return "webm";
-    case "video/mp4": return "mp4";
-    case "video/quicktime": return "mov";
-    case "video/x-matroska": return "mkv";
-    case "video/x-msvideo": return "avi";
-    case "audio/mpeg": return "mp3";
-    case "audio/mp4": return "m4a"; // AAC in an MP4 container
-    case "audio/opus": return "opus";
-    case "audio/flac": return "flac";
-    case "audio/wav":
-    case "audio/x-wav": return "wav";
-    case "audio/ogg": return "ogg";
-    case "audio/x-matroska": return "mka";
-    default: return null;
-  }
+  return Object.hasOwn(MIME_TO_EXTENSION, mime) ? MIME_TO_EXTENSION[mime] : null;
 }
 
 /**

@@ -16,27 +16,71 @@ export interface PdfToWordOptions {
   onProgress?: (pct: number) => void;
 }
 
+interface DocRunLike {
+  text: string;
+  bold?: boolean;
+  italic?: boolean;
+  sizePt?: number;
+}
+
+function buildTextSegmentsXml(text: string): string {
+  const parts = text.split("\n");
+  return parts
+    .map((part, idx) =>
+      idx === 0
+        ? `<w:t xml:space="preserve">${escapeXml(part)}</w:t>`
+        : `<w:br/><w:t xml:space="preserve">${escapeXml(part)}</w:t>`,
+    )
+    .join("");
+}
+
+function buildRunsXml(
+  runs: DocRunLike[] | undefined,
+  fallbackText: string,
+  defaults: { bold?: boolean; sizeHalfPt?: number } = {},
+): string {
+  if (!runs || runs.length === 0) {
+    const rPrParts: string[] = [];
+    if (defaults.bold) rPrParts.push("<w:b/>");
+    if (defaults.sizeHalfPt) rPrParts.push(`<w:sz w:val="${defaults.sizeHalfPt}"/>`);
+    const rPr = rPrParts.length > 0 ? `<w:rPr>${rPrParts.join("")}</w:rPr>` : "";
+    return `<w:r>${rPr}${buildTextSegmentsXml(fallbackText)}</w:r>`;
+  }
+  return runs
+    .map((r) => {
+      const rPrParts: string[] = [];
+      if (r.bold || defaults.bold) rPrParts.push("<w:b/>");
+      if (r.italic) rPrParts.push("<w:i/>");
+      const sz = r.sizePt ? Math.max(12, Math.min(192, Math.round(r.sizePt * 2))) : defaults.sizeHalfPt;
+      if (sz) rPrParts.push(`<w:sz w:val="${sz}"/>`);
+      const rPr = rPrParts.length > 0 ? `<w:rPr>${rPrParts.join("")}</w:rPr>` : "";
+      return `<w:r>${rPr}${buildTextSegmentsXml(r.text)}</w:r>`;
+    })
+    .join("");
+}
+
 /**
  * Build WordprocessingML paragraph for a heading.
  */
-export function buildHeadingXml(text: string, level: number = 1): string {
+export function buildHeadingXml(text: string, level: number = 1, runs?: DocRunLike[]): string {
   const safeLevel = Math.max(1, Math.min(3, level));
-  return `<w:p><w:pPr><w:pStyle w:val="Heading${safeLevel}"/><w:spacing w:before="240" w:after="120"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="${safeLevel === 1 ? "32" : safeLevel === 2 ? "28" : "24"}"/></w:rPr><w:t xml:space="preserve">${escapeXml(text)}</w:t></w:r></w:p>`;
+  const sz = safeLevel === 1 ? 32 : safeLevel === 2 ? 28 : 24;
+  return `<w:p><w:pPr><w:pStyle w:val="Heading${safeLevel}"/><w:spacing w:before="240" w:after="120"/></w:pPr>${buildRunsXml(runs, text, { bold: true, sizeHalfPt: sz })}</w:p>`;
 }
 
 /**
  * Build WordprocessingML paragraph for normal text.
  */
-export function buildParagraphXml(text: string): string {
-  return `<w:p><w:pPr><w:spacing w:after="160" w:line="276" w:lineRule="auto"/></w:pPr><w:r><w:t xml:space="preserve">${escapeXml(text)}</w:t></w:r></w:p>`;
+export function buildParagraphXml(text: string, runs?: DocRunLike[]): string {
+  return `<w:p><w:pPr><w:spacing w:after="160" w:line="276" w:lineRule="auto"/></w:pPr>${buildRunsXml(runs, text)}</w:p>`;
 }
 
 /**
  * Build WordprocessingML paragraph for bullet list items.
  */
-export function buildListItemXml(text: string): string {
+export function buildListItemXml(text: string, runs?: DocRunLike[]): string {
   const cleanText = text.replace(/^[-*•]\s*/, "");
-  return `<w:p><w:pPr><w:ind w:left="360" w:hanging="240"/><w:spacing w:after="80"/></w:pPr><w:r><w:t xml:space="preserve">&#8226; </w:t></w:r><w:r><w:t xml:space="preserve">${escapeXml(cleanText)}</w:t></w:r></w:p>`;
+  return `<w:p><w:pPr><w:ind w:left="360" w:hanging="240"/><w:spacing w:after="80"/></w:pPr><w:r><w:t xml:space="preserve">&#8226; </w:t></w:r>${buildRunsXml(runs, cleanText)}</w:p>`;
 }
 
 /**
@@ -55,14 +99,17 @@ export function generateDocumentXml(pages: ExtractedBlock[][]): string {
   for (let p = 0; p < pages.length; p++) {
     const blocks = pages[p];
     for (const block of blocks) {
+      const runs = "runs" in block && Array.isArray((block as { runs?: DocRunLike[] }).runs)
+        ? (block as { runs?: DocRunLike[] }).runs
+        : undefined;
       if (block.type === "heading") {
-        bodyContent += buildHeadingXml(block.text, block.level || 1);
+        bodyContent += buildHeadingXml(block.text, block.level || 1, runs);
       } else if (block.type === "list-item") {
-        bodyContent += buildListItemXml(block.text);
+        bodyContent += buildListItemXml(block.text, runs);
       } else if (block.type === "paragraph") {
-        bodyContent += buildParagraphXml(block.text);
+        bodyContent += buildParagraphXml(block.text, runs);
       } else {
-        bodyContent += buildParagraphXml(block.text);
+        bodyContent += buildParagraphXml(block.text, runs);
       }
     }
     // Add page break between pages (except the last page)

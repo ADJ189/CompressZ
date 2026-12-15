@@ -16,6 +16,7 @@ import {
   clusterTextIntoGrid,
   generateWorksheetXml,
   packageXlsx,
+  packageXlsxSheets,
 } from "../src/lib/conversions/pdfToExcel.ts";
 import {
   generateSlideXml,
@@ -283,6 +284,7 @@ Deno.test("conversions: gridToCsv formats 2D grid into properly escaped CSV and 
   assertEquals(csv.includes("'+CMD"), true);
   assertEquals(csv.includes("'@HYPERLINK"), true);
   assertEquals(csv.includes("'\t=SUM"), true);
+  assertEquals(csv.includes(",-15,"), true);
   assertEquals(csv.includes("'-10+5"), true);
   assertEquals(csv.includes('"Includes ""quotes"" and, commas"'), true);
 });
@@ -485,4 +487,21 @@ Deno.test("conversions: pdfToExcel numeric detection handles decimals, thousands
   assertEquals(xml.includes('<c r="G1"><v>-0.25</v></c>'), true);
   assertEquals(xml.includes('<c r="H1"><v>1234.56</v></c>'), true);
   assertEquals(xml.includes('<c r="I1" t="inlineStr"><is><t xml:space="preserve">00123</t></is></c>'), true);
+});
+
+Deno.test("conversions: pdfToExcel sheet name sanitization replaces edge apostrophes without backtracking", async () => {
+  const longInteriorApostrophes = `A'B${"'".repeat(40000)}C`;
+  const longEdgeApostrophes = `${"'".repeat(40000)}A${"'".repeat(40000)}`;
+  const xlsx = await packageXlsxSheets([
+    { name: "'Quoted'", grid: [["ok"]] },
+    { name: "'''", grid: [["only-quotes"]] },
+    { name: longInteriorApostrophes, grid: [["interior"]] },
+    { name: longEdgeApostrophes, grid: [["edges"]] },
+  ]);
+  const entries = await readZip(xlsx.buffer as ArrayBuffer);
+  const wbXml = new TextDecoder().decode(entries.get("xl/workbook.xml")!);
+  assertEquals(wbXml.includes('name="_Quoted_"'), true);
+  assertEquals(wbXml.includes('name="_"'), true);
+  assertEquals(wbXml.includes('name="A&apos;B_"'), true);
+  assertEquals(wbXml.includes('name="_A_"'), true);
 });

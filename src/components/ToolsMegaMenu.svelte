@@ -96,7 +96,7 @@
         { id: "conv-word", route: "convert?type=pdf-word", name: "PDF to Word (DOCX)", desc: "Export formatted Word document from PDF layout", icon: "word", badge: "Office" },
         { id: "conv-excel", route: "convert?type=pdf-excel", name: "PDF to Excel (XLSX)", desc: "Extract tabular coordinates into editable spreadsheet", icon: "excel", badge: "Office" },
         { id: "conv-ppt", route: "convert?type=pdf-ppt", name: "PDF to PowerPoint (PPTX)", desc: "Vector slides and layout deck generation", icon: "ppt", badge: "Office" },
-        { id: "conv-office-pdf", route: "convert?type=office-pdf", name: "Office to PDF & CSV", desc: "Convert DOCX, XLSX, and PPTX to PDF or Excel CSV", icon: "pdf" },
+        { id: "conv-office-pdf", route: "convert?type=office-pdf", name: "Office & ODF to PDF", desc: "Convert DOCX, XLSX, PPTX, ODT, ODS, ODP, RTF, and EPUB locally", icon: "pdf", badge: "Rust WASM" },
         { id: "conv-html-pdf", route: "convert?cat=html", name: "HTML to PDF", desc: "Render HTML documents cleanly to paginated PDF", icon: "docs" },
         { id: "conv-img-pdf", route: "compress/images-to-pdf", name: "Images to PDF", desc: "Compile image sequence into clean multi-page PDF", icon: "image" },
       ],

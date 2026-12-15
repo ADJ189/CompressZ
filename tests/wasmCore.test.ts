@@ -12,8 +12,24 @@ import {
   diffLinesCoreWasm,
 } from "../src/lib/wasm/coreWasm.ts";
 import { initCryptoWasmFromBytes, argon2idWasm } from "../src/lib/wasm/cryptoWasm.ts";
-import { initCodecsWasmFromBytes } from "../src/lib/wasm/codecsWasm.ts";
+import {
+  decodeGifFirstFrameRustWasm,
+  decodeGifRustWasm,
+  decodeJpegRustWasm,
+  decodeWebpRustWasm,
+  encodeWebpLosslessRustWasm,
+  getCodecsWasm,
+  initCodecsWasmFromBytes,
+  resetCodecsWasmForTesting,
+} from "../src/lib/wasm/codecsWasm.ts";
+import {
+  convertWithOfficeWasmDetailed,
+  initOfficeWasmFromBytes,
+} from "../src/lib/conversions/officeWasm.ts";
 import { createOfficeWasmImports } from "../src/lib/conversions/officeWorker.ts";
+import { encodeOdtFromBlocks, encodeOdsFromSheets, encodeOdpFromSlides } from "../src/lib/conversions/odf.ts";
+import { encodeRtfFromPages } from "../src/lib/conversions/rtf.ts";
+import { encodeEpubFromPages } from "../src/lib/conversions/epub.ts";
 import { fetchAndInstantiateTrusted, gunzipBytes } from "../src/lib/wasm/verifiedWasm.ts";
 import { WASM_SHA256 } from "../src/lib/wasm/wasmChecksums.ts";
 import { computeCrc32 } from "../src/lib/wasmMath.ts";
@@ -335,5 +351,137 @@ Deno.test("verifiedWasm: versions fetch URLs with digest and retries mismatches 
     assertEquals(failSeen[1], "reload");
   } finally {
     globalThis.fetch = origFetch;
+  }
+});
+
+Deno.test("wasmCore: compressz_codecs (baseline + SIMD) WebP lossless roundtrip & GIF/JPEG ABI", async () => {
+  for (const filename of ["compressz_codecs.wasm", "compressz_codecs_simd.wasm"]) {
+    const wasmBytes = await readFile(join(process.cwd(), "public", "wasm", filename));
+    const exp = await initCodecsWasmFromBytes(wasmBytes);
+    assert(exp !== null, `Expected ${filename} to instantiate`);
+
+    const rgba = new Uint8ClampedArray([
+      255, 0, 0, 255,
+      0, 255, 0, 255,
+      0, 0, 255, 255,
+      255, 255, 0, 255,
+    ]);
+    const webp = await encodeWebpLosslessRustWasm(rgba, 2, 2);
+    assert(webp !== null && webp.length > 12, `${filename} failed WebP lossless encode`);
+    assertEquals(String.fromCharCode(...webp.slice(0, 4)), "RIFF");
+    assertEquals(String.fromCharCode(...webp.slice(8, 12)), "WEBP");
+
+    const decodedWebp = await decodeWebpRustWasm(webp);
+    assert(decodedWebp !== null, `${filename} failed WebP decode`);
+    assertEquals(decodedWebp.width, 2);
+    assertEquals(decodedWebp.height, 2);
+    assertEquals(Array.from(decodedWebp.data), Array.from(rgba));
+
+    // Minimal 1x1 GIF89a (red pixel #ff0000)
+    const gif1x1 = new Uint8Array([
+      0x47, 0x49, 0x46, 0x38, 0x39, 0x61, // GIF89a
+      0x01, 0x00, 0x01, 0x00, // 1x1
+      0x80, 0x00, 0x00, // GCT 2 colors
+      0xff, 0x00, 0x00, // color 0: red
+      0x00, 0x00, 0x00, // color 1: black
+      0x2c, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, // image descriptor
+      0x02, 0x02, 0x44, 0x01, 0x00, // LZW min=2, 1 data sub-block, terminator
+      0x3b, // trailer
+    ]);
+    const decodedGif = await decodeGifRustWasm(gif1x1);
+    assert(decodedGif !== null && decodedGif.frames.length === 1, `${filename} failed GIF decode`);
+    assertEquals(decodedGif.width, 1);
+    assertEquals(decodedGif.height, 1);
+    assertEquals(Array.from(decodedGif.frames[0]), [255, 0, 0, 255]);
+
+    const firstFrame = await decodeGifFirstFrameRustWasm(gif1x1);
+    assert(firstFrame !== null, "Expected first-frame GIF decode to succeed");
+    assertEquals(firstFrame.width, 1);
+    assertEquals(firstFrame.height, 1);
+    assertEquals(Array.from(firstFrame.data), [255, 0, 0, 255]);
+
+    const oversizedGif = new Uint8Array(gif1x1);
+    oversizedGif[6] = 5000 & 0xff;
+    oversizedGif[7] = (5000 >> 8) & 0xff;
+    oversizedGif[8] = 5000 & 0xff;
+    oversizedGif[9] = (5000 >> 8) & 0xff;
+    assertEquals(await decodeGifRustWasm(oversizedGif), null);
+    assertEquals(await decodeGifFirstFrameRustWasm(oversizedGif), null);
+
+    // Minimal valid 1x1 red RGB JPEG fixture (#fe0000 after YCbCr quantization)
+    const jpeg1x1Base64 =
+      "/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAARCAABAAEDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD50ooor8MP9Uz/2Q==";
+    const jpeg1x1 = Uint8Array.from(atob(jpeg1x1Base64), (c) => c.charCodeAt(0));
+    const decodedJpeg = await decodeJpegRustWasm(jpeg1x1);
+    assert(decodedJpeg !== null, "Expected valid 1x1 JPEG fixture to decode");
+    assertEquals(decodedJpeg.width, 1);
+    assertEquals(decodedJpeg.height, 1);
+    assertEquals(decodedJpeg.data.length, 4);
+    assert(decodedJpeg.data[0] > 200 && decodedJpeg.data[1] < 30 && decodedJpeg.data[2] < 30 && decodedJpeg.data[3] === 255);
+
+    assertEquals(await decodeJpegRustWasm(new Uint8Array([1, 2, 3, 4])), null);
+  }
+});
+
+Deno.test("wasmCore: getCodecsWasm applies brief retry cooldown after persistent failure", async () => {
+  const origFetch = globalThis.fetch;
+  let fetchCount = 0;
+  try {
+    resetCodecsWasmForTesting();
+    globalThis.fetch = (async () => {
+      fetchCount++;
+      return new Response(null, { status: 500 });
+    }) as typeof fetch;
+
+    const first = await getCodecsWasm();
+    assertEquals(first, null);
+    const afterFirstFailure = fetchCount;
+    assert(afterFirstFailure >= 1, "Expected initial failed fetch attempt");
+
+    // Subsequent immediate call during cooldown must not repeat fetch requests
+    const second = await getCodecsWasm();
+    assertEquals(second, null);
+    assertEquals(fetchCount, afterFirstFailure);
+
+    // Explicit reset/re-init still recovers cleanly
+    const wasmBytes = await readFile(join(process.cwd(), "public", "wasm", "compressz_codecs.wasm"));
+    assert((await initCodecsWasmFromBytes(wasmBytes)) !== null);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+Deno.test("wasmCore: compressz_office converts ODT, ODS, ODP, RTF, and EPUB to PDF", async () => {
+  const gzBytes = await readFile(join(process.cwd(), "public", "wasm", "compressz_office.wasm.gz"));
+  const exp = await initOfficeWasmFromBytes(new Uint8Array(gzBytes), true);
+  assert(exp !== null, "Expected compressz_office.wasm.gz to instantiate");
+
+  const odt = await encodeOdtFromBlocks([[
+    { type: "heading", level: 1, text: "ODT WASM Test" },
+    { type: "paragraph", text: "Pure-Rust OpenDocument text pipeline." },
+  ]]);
+  const ods = await encodeOdsFromSheets([{ name: "Budget", grid: [["Item", "Cost"], ["Server", "0"]] }]);
+  const odp = await encodeOdpFromSlides([[{ type: "heading", level: 1, text: "Impress Slide" }, { type: "paragraph", text: "Deck body" }]]);
+  const rtf = encodeRtfFromPages([[{ type: "heading", level: 1, text: "RTF WASM Test" }, { type: "paragraph", text: "Hello from RTF." }]]);
+  const epub = await encodeEpubFromPages("WASM Book", [[{ type: "heading", level: 1, text: "Chapter 1" }, { type: "paragraph", text: "EPUB story line." }]]);
+
+  const g = globalThis as { Worker?: unknown };
+  const prevWorker = g.Worker;
+  g.Worker = undefined;
+  try {
+    for (const [ext, bytes] of [
+      ["odt", odt],
+      ["ods", ods],
+      ["odp", odp],
+      ["rtf", rtf],
+      ["epub", epub],
+    ] as const) {
+      const file = new File([new Uint8Array(bytes)], `sample.${ext}`);
+      const out = await convertWithOfficeWasmDetailed(file, ext, "pdf");
+      assert(out.pdf.length > 200, `Expected non-empty PDF for .${ext}`);
+      assertEquals(String.fromCharCode(...out.pdf.slice(0, 5)), "%PDF-");
+    }
+  } finally {
+    g.Worker = prevWorker;
   }
 });

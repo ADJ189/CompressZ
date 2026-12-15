@@ -12,7 +12,7 @@ import {
 } from "../wasm/verifiedWasm";
 import type { WorkerReply } from "../codecs/workerBridge";
 
-export type OfficeFormatCode = 1 | 2 | 3; // 1=docx, 2=xlsx, 3=pptx
+export type OfficeFormatCode = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8; // 1=docx, 2=xlsx, 3=pptx, 4=odt, 5=ods, 6=odp, 7=rtf, 8=epub
 
 export interface CompresszOfficeExports extends WebAssembly.Exports {
   memory: WebAssembly.Memory;

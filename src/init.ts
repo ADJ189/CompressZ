@@ -4,50 +4,13 @@
  * and sets up a fallback watchdog timer for the splash screen.
  */
 import { applyThemePreference, getColorScheme, getThemePreference, setColorScheme } from "./lib/theme";
-
-interface TrustedTypesPolicyLike {
-  createHTML: (s: string) => unknown;
-}
+import { createHtmlSafetyChecker, type TrustedTypesPolicyLike } from "./lib/trustedTypesGuard";
 
 let domParserPolicy: TrustedTypesPolicyLike | null = null;
 
-function isUnsafeHtmlString(html: string): boolean {
-  const hasTrustedTypes =
-    typeof window !== "undefined" &&
-    Boolean((window as unknown as { trustedTypes?: unknown }).trustedTypes);
-
-  if (typeof DOMParser !== "undefined" && (domParserPolicy || !hasTrustedTypes)) {
-    const input = domParserPolicy
-      ? (domParserPolicy.createHTML(html) as string)
-      : html;
-    const doc = new DOMParser().parseFromString(input, "text/html");
-    const checkRoot = (root: ParentNode): boolean => {
-      const elements = root.querySelectorAll("*");
-      for (const el of elements) {
-        const local = el.localName.toLowerCase();
-        if (local === "script") return true;
-        for (const attr of el.attributes) {
-          if (attr.name.toLowerCase().startsWith("on")) return true;
-        }
-        if (local === "template" && "content" in el) {
-          if (checkRoot((el as HTMLTemplateElement).content)) return true;
-        }
-      }
-      return false;
-    };
-    return checkRoot(doc);
-  }
-  // Fallback for non-DOM environments or when Trusted Types blocks helper policies:
-  // inspect inside `<...>` tags only, never text nodes.
-  const tagRe = /<([^<>]*?)>/g;
-  let match: RegExpExecArray | null;
-  while ((match = tagRe.exec(html)) !== null) {
-    const tagBody = match[1].trim();
-    if (/^\/?\s*script(?:\s|\/|$)/i.test(tagBody)) return true;
-    if (/(?:^|[\s/])on[a-z]+\s*=/i.test(tagBody)) return true;
-  }
-  return false;
-}
+const isUnsafeHtmlString = createHtmlSafetyChecker({
+  getDomParserPolicy: () => domParserPolicy,
+});
 
 // Enforce Trusted Types defense-in-depth (`require-trusted-types-for 'script'`).
 if (typeof window !== "undefined") {

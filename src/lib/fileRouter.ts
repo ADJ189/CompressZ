@@ -35,6 +35,11 @@ export type DetectedCategory =
   | "docx"
   | "pptx"
   | "xlsx"
+  | "odt"
+  | "ods"
+  | "odp"
+  | "rtf"
+  | "epub"
   | "image"
   | "video"
   | "audio"
@@ -104,6 +109,7 @@ const MAGIC_PREFIX_SIGNATURES: [sig: number[], category: DetectedCategory][] = [
   [[0x43, 0x5a, 0x32, 0x35], "vault"], // CZ25 / CZ25S Legacy Vault
   [[0x50, 0x41, 0x52, 0x32, 0x00, 0x50, 0x4b, 0x54], "archive"], // PAR2 recovery file
   [[0x25, 0x50, 0x44, 0x46], "pdf"], // %PDF-
+  [[0x7b, 0x5c, 0x72, 0x74, 0x66], "rtf"], // {\rtf
   [[0x89, 0x50, 0x4e, 0x47], "image"], // PNG
   [[0xff, 0xd8, 0xff], "image"], // JPEG
   [[0x47, 0x49, 0x46, 0x38], "image"], // GIF87a / GIF89a
@@ -113,14 +119,29 @@ const MAGIC_PREFIX_SIGNATURES: [sig: number[], category: DetectedCategory][] = [
   [[0x1a, 0x45, 0xdf, 0xa3], "video"], // Matroska / WebM EBML
   [[0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c], "archive"], // 7z
   [[0x1f, 0x8b], "archive"], // GZIP / .tar.gz
-  [[0x50, 0x4b, 0x03, 0x04], "docx"], // ZIP-based container (.zip / Office OOXML)
+  [[0x50, 0x4b, 0x03, 0x04], "docx"], // ZIP-based container (.zip / Office OOXML / ODF / EPUB)
 ];
+
+function sniffZipMimeHeader(bytes: Uint8Array): DetectedCategory | null {
+  if (!matchesMagic(bytes, 0, [0x50, 0x4b, 0x03, 0x04]) || bytes.length < 48) {
+    return null;
+  }
+  const probe = new TextDecoder("latin1").decode(bytes.subarray(0, Math.min(bytes.length, 128)));
+  if (probe.includes("mimetypeapplication/vnd.oasis.opendocument.text")) return "odt";
+  if (probe.includes("mimetypeapplication/vnd.oasis.opendocument.spreadsheet")) return "ods";
+  if (probe.includes("mimetypeapplication/vnd.oasis.opendocument.presentation")) return "odp";
+  if (probe.includes("mimetypeapplication/epub+zip")) return "epub";
+  return null;
+}
 
 /**
  * Inspect magic bytes from a header buffer to identify file signatures.
  */
 export function identifyHeader(bytes: Uint8Array): DetectedCategory {
   if (!bytes || bytes.length < 4) return "unknown";
+
+  const odfOrEpub = sniffZipMimeHeader(bytes);
+  if (odfOrEpub) return odfOrEpub;
 
   for (const [sig, category] of MAGIC_PREFIX_SIGNATURES) {
     if (matchesMagic(bytes, 0, sig)) return category;
@@ -181,57 +202,175 @@ const PDF_ACTION_DEFS: ActionTuple[] = [
   ["repair-pdf", "Repair Corrupt PDF", "🩹", "Rebuild broken XREF tables and trailer dictionaries", "pdf/repair", "pdf"],
 ];
 
-const OFFICE_CONFIGS: Record<
-  "docx" | "pptx" | "xlsx",
-  {
-    label: string;
-    mime: string;
-    actions: ActionTuple[];
-    conversionGroups: ConversionGroup[];
-  }
-> = {
-  docx: {
-    label: "Microsoft Word Document",
-    mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    actions: [
-      ["docx-to-pdf", "Word to PDF", "📄", "Convert DOCX to high-fidelity PDF with styles & tables", "convert?from=docx&to=pdf", "convert"],
-      ["docx-to-txt", "Extract Text", "📝", "Extract raw document text without formatting", "convert?from=docx&to=txt", "convert"],
-    ],
+type OfficeCategory = "docx" | "pptx" | "xlsx" | "odt" | "ods" | "odp" | "rtf" | "epub";
+
+interface OfficeCategoryConfig {
+  label: string;
+  mime: string;
+  actions: ActionTuple[];
+  conversionGroups: ConversionGroup[];
+}
+
+const TARGET_FORMAT_NAMES: Record<string, string> = {
+  pdf: "PDF Document",
+  docx: "Word Document",
+  xlsx: "Excel Workbook",
+  pptx: "PowerPoint Slides",
+  odt: "OpenDocument Text",
+  ods: "OpenDocument Sheet",
+  odp: "OpenDocument Slides",
+  rtf: "Rich Text Format",
+  epub: "EPUB E-Book",
+  md: "Markdown",
+  html: "HTML",
+  txt: "Plain Text",
+  csv: "Comma-Separated Values",
+};
+
+type OfficeActionSpec = [to: string, name: string, icon: string, desc: string];
+type OfficeTargetSpec = string | [to: string, badge?: string, name?: string];
+
+function defineOfficeConfig(
+  from: OfficeCategory,
+  label: string,
+  mime: string,
+  groupTitle: string,
+  actionSpecs: OfficeActionSpec[],
+  targetSpecs: OfficeTargetSpec[],
+): OfficeCategoryConfig {
+  return {
+    label,
+    mime,
+    actions: actionSpecs.map(([to, name, icon, desc]) => [
+      `${from}-to-${to}`,
+      name,
+      icon,
+      desc,
+      `convert?from=${from}&to=${to}`,
+      "convert",
+    ]),
     conversionGroups: [
-      buildGroup("Convert Document", [
-        ["docx-to-pdf", "PDF Document", "PDF", "convert?from=docx&to=pdf", "convert", "Recommended"],
-        ["docx-to-txt", "Plain Text", "TXT", "convert?from=docx&to=txt", "convert"],
-      ]),
+      buildGroup(
+        groupTitle,
+        targetSpecs.map((spec) => {
+          const [to, badge, customName] = typeof spec === "string" ? [spec] : spec;
+          return [
+            `${from}-to-${to}`,
+            customName ?? TARGET_FORMAT_NAMES[to] ?? to.toUpperCase(),
+            to.toUpperCase(),
+            `convert?from=${from}&to=${to}`,
+            "convert",
+            badge,
+          ];
+        }),
+      ),
     ],
-  },
-  pptx: {
-    label: "PowerPoint Presentation",
-    mime: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-    actions: [
-      ["pptx-to-pdf", "PowerPoint to PDF", "📊", "Convert slides into multi-page landscape PDF", "convert?from=pptx&to=pdf", "convert"],
-      ["pptx-to-txt", "Extract Slide Text", "📝", "Extract text content from every slide in order", "convert?from=pptx&to=txt", "convert"],
+  };
+}
+
+const OFFICE_CONFIGS: Record<OfficeCategory, OfficeCategoryConfig> = {
+  docx: defineOfficeConfig(
+    "docx",
+    "Microsoft Word Document",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "Convert Document",
+    [
+      ["pdf", "Word to PDF", "📄", "Convert DOCX to high-fidelity PDF with styles & tables"],
+      ["odt", "Word to ODT", "📝", "Convert DOCX to LibreOffice OpenDocument Text (.odt)"],
+      ["rtf", "Word to RTF", "📃", "Convert DOCX to Rich Text Format (.rtf)"],
+      ["epub", "Word to EPUB", "📚", "Convert DOCX to EPUB e-book"],
+      ["html", "Word to HTML", "🌐", "Export Word document as clean HTML"],
+      ["txt", "Extract Text", "📝", "Extract raw document text without formatting"],
     ],
-    conversionGroups: [
-      buildGroup("Convert Presentation", [
-        ["pptx-to-pdf", "PDF Slides", "PDF", "convert?from=pptx&to=pdf", "convert", "Recommended"],
-        ["pptx-to-txt", "Slide Text", "TXT", "convert?from=pptx&to=txt", "convert"],
-      ]),
+    [["pdf", "Recommended"], ["odt", "LibreOffice"], "rtf", "epub", "html", "txt"],
+  ),
+  pptx: defineOfficeConfig(
+    "pptx",
+    "PowerPoint Presentation",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "Convert Presentation",
+    [
+      ["pdf", "PowerPoint to PDF", "📊", "Convert slides into multi-page landscape PDF"],
+      ["odp", "PowerPoint to ODP", "📊", "Convert PPTX to LibreOffice Impress (.odp)"],
+      ["txt", "Extract Slide Text", "📝", "Extract text content from every slide in order"],
     ],
-  },
-  xlsx: {
-    label: "Excel Spreadsheet",
-    mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    actions: [
-      ["xlsx-to-pdf", "Excel to PDF", "📈", "Convert spreadsheet sheets into formatted PDF tables", "convert?from=xlsx&to=pdf", "convert"],
-      ["xlsx-to-csv", "Convert to CSV", "📑", "Export active sheet to comma-separated values", "convert?from=xlsx&to=csv", "convert"],
+    [["pdf", "Recommended", "PDF Slides"], ["odp", "LibreOffice"], ["txt", undefined, "Slide Text"]],
+  ),
+  xlsx: defineOfficeConfig(
+    "xlsx",
+    "Excel Spreadsheet",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "Convert Spreadsheet",
+    [
+      ["pdf", "Excel to PDF", "📈", "Convert spreadsheet sheets into formatted PDF tables"],
+      ["ods", "Excel to ODS", "📈", "Convert XLSX to LibreOffice Calc (.ods)"],
+      ["csv", "Convert to CSV", "📑", "Export active sheet to comma-separated values"],
     ],
-    conversionGroups: [
-      buildGroup("Convert Spreadsheet", [
-        ["xlsx-to-pdf", "PDF Document", "PDF", "convert?from=xlsx&to=pdf", "convert"],
-        ["xlsx-to-csv", "Comma-Separated Values", "CSV", "convert?from=xlsx&to=csv", "convert", "Standard"],
-      ]),
+    ["pdf", ["ods", "LibreOffice"], ["csv", "Standard"]],
+  ),
+  odt: defineOfficeConfig(
+    "odt",
+    "OpenDocument Text (LibreOffice Writer)",
+    "application/vnd.oasis.opendocument.text",
+    "Convert OpenDocument Text",
+    [
+      ["pdf", "ODT to PDF", "📄", "Convert LibreOffice ODT to PDF via Typst WASM or Vector engine"],
+      ["docx", "ODT to Word (.docx)", "📄", "Convert ODT to Microsoft Word (.docx)"],
+      ["rtf", "ODT to RTF", "📃", "Convert ODT to Rich Text Format (.rtf)"],
+      ["epub", "ODT to EPUB", "📚", "Package ODT into an EPUB e-book"],
+      ["html", "ODT to HTML", "🌐", "Export OpenDocument text as clean HTML"],
     ],
-  },
+    [["pdf", "Recommended"], "docx", "rtf", "epub", "md", "html", "txt"],
+  ),
+  ods: defineOfficeConfig(
+    "ods",
+    "OpenDocument Spreadsheet (LibreOffice Calc)",
+    "application/vnd.oasis.opendocument.spreadsheet",
+    "Convert OpenDocument Sheet",
+    [
+      ["pdf", "ODS to PDF", "📈", "Convert LibreOffice ODS workbook to PDF tables"],
+      ["xlsx", "ODS to Excel (.xlsx)", "📈", "Convert ODS to Microsoft Excel (.xlsx)"],
+      ["csv", "ODS to CSV", "📑", "Export ODS cells to safe CSV with formula neutralization"],
+    ],
+    [["pdf", "Recommended"], "xlsx", "csv"],
+  ),
+  odp: defineOfficeConfig(
+    "odp",
+    "OpenDocument Presentation (LibreOffice Impress)",
+    "application/vnd.oasis.opendocument.presentation",
+    "Convert OpenDocument Slides",
+    [
+      ["pdf", "ODP to PDF", "📊", "Convert LibreOffice Impress slides to landscape PDF"],
+      ["pptx", "ODP to PowerPoint (.pptx)", "📊", "Convert ODP slides to PowerPoint (.pptx)"],
+      ["txt", "Extract Slide Text", "📝", "Extract slide headings and body text"],
+    ],
+    [["pdf", "Recommended", "PDF Slides"], "pptx", ["txt", undefined, "Slide Text"]],
+  ),
+  rtf: defineOfficeConfig(
+    "rtf",
+    "Rich Text Format (RTF)",
+    "application/rtf",
+    "Convert Rich Text",
+    [
+      ["pdf", "RTF to PDF", "📄", "Convert Rich Text Format (.rtf) to PDF"],
+      ["docx", "RTF to Word (.docx)", "📄", "Convert RTF to Microsoft Word (.docx)"],
+      ["odt", "RTF to ODT", "📝", "Convert RTF to LibreOffice OpenDocument Text (.odt)"],
+      ["html", "RTF to HTML", "🌐", "Convert Rich Text Format (.rtf) to clean HTML"],
+    ],
+    [["pdf", "Recommended"], "docx", "odt", "html", "txt"],
+  ),
+  epub: defineOfficeConfig(
+    "epub",
+    "EPUB E-Book",
+    "application/epub+zip",
+    "Convert E-Book",
+    [
+      ["pdf", "EPUB to PDF", "📚", "Convert EPUB chapters to readable vector PDF"],
+      ["md", "EPUB to Markdown", "📝", "Export EPUB chapters cleanly as Markdown"],
+      ["txt", "EPUB to Plain Text", "📃", "Extract EPUB text in spine reading order"],
+    ],
+    [["pdf", "Recommended"], "md", "txt"],
+  ),
 };
 
 const IMAGE_ACTIONS: ActionTuple[] = [
@@ -290,6 +429,11 @@ const PDF_CONVERSION_GROUPS: ConversionGroup[] = [
     ["pdf-to-word", "Word Document", "DOCX", "convert?from=pdf&to=docx", "convert", "Editable"],
     ["pdf-to-excel", "Excel Spreadsheet", "XLSX", "convert?from=pdf&to=xlsx", "convert", "Tables"],
     ["pdf-to-ppt", "PowerPoint Slides", "PPTX", "convert?from=pdf&to=pptx", "convert"],
+    ["pdf-to-odt", "LibreOffice Writer", "ODT", "convert?from=pdf&to=odt", "convert", "OpenDocument"],
+    ["pdf-to-ods", "LibreOffice Calc", "ODS", "convert?from=pdf&to=ods", "convert"],
+    ["pdf-to-odp", "LibreOffice Impress", "ODP", "convert?from=pdf&to=odp", "convert"],
+    ["pdf-to-rtf", "Rich Text Format", "RTF", "convert?from=pdf&to=rtf", "convert"],
+    ["pdf-to-epub", "EPUB E-Book", "EPUB", "convert?from=pdf&to=epub", "convert"],
     ["pdf-markdown", "Structured Markdown", "MD", "convert/pdf-markdown", "ai", "Tables & Math"],
   ]),
   buildGroup("Convert to Images", [
@@ -492,9 +636,20 @@ export function detectFileTypeAndActions(
     return buildDetection("html", "HTML Document", "text/html", HTML_ACTIONS, HTML_CONVERSION_GROUPS);
   }
 
-  if (ext === "docx" || ext === "pptx" || ext === "xlsx") {
-    const cfg = OFFICE_CONFIGS[ext];
-    return buildDetection(ext, cfg.label, cfg.mime, cfg.actions, cfg.conversionGroups);
+  const normalizedMime = file.type.toLowerCase().split(";")[0].trim();
+  const mimeOfficeKey =
+    (Object.entries(OFFICE_CONFIGS) as [OfficeCategory, OfficeCategoryConfig][]).find(
+      ([key, cfg]) => cfg.mime === normalizedMime || (key === "rtf" && normalizedMime === "text/rtf"),
+    )?.[0] ?? null;
+
+  const officeKey = Object.prototype.hasOwnProperty.call(OFFICE_CONFIGS, ext)
+    ? (ext as OfficeCategory)
+    : Object.prototype.hasOwnProperty.call(OFFICE_CONFIGS, headerCategory) && headerCategory !== "docx"
+      ? (headerCategory as OfficeCategory)
+      : mimeOfficeKey;
+  if (officeKey) {
+    const cfg = OFFICE_CONFIGS[officeKey];
+    return buildDetection(officeKey, cfg.label, cfg.mime, cfg.actions, cfg.conversionGroups);
   }
 
   if (
@@ -542,10 +697,10 @@ export function detectFileTypeAndActions(
 }
 
 /**
- * Read the first 64 bytes of a file asynchronously for magic byte analysis.
+ * Read the first 128 bytes of a file asynchronously for magic byte analysis.
  */
 export async function readFileHeaderBytes(file: File): Promise<Uint8Array> {
-  const slice = file.slice(0, 64);
+  const slice = file.slice(0, 128);
   const buf = await slice.arrayBuffer();
   return new Uint8Array(buf);
 }

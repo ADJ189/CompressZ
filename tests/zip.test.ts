@@ -373,3 +373,21 @@ Deno.test("zip: readZip rejects multi-disk Zip64 locator/EOCD64 and handles extr
   assertEquals(new TextDecoder().decode(resolvedZip.get("ok.txt")!), "hi");
 });
 
+Deno.test("zip: writeZip honors store:true for uncompressed ODF/EPUB mimetype entry #1", async () => {
+  const mime = "application/vnd.oasis.opendocument.presentation";
+  const mimeBytes = new TextEncoder().encode(mime);
+  const archive = await writeZip([
+    { name: "mimetype", data: mimeBytes, store: true },
+    { name: "content.xml", data: new TextEncoder().encode("<office:document-content/>") },
+  ]);
+  const dv = new DataView(archive.buffer, archive.byteOffset, archive.byteLength);
+  assertEquals(dv.getUint32(0, true), 0x04034b50); // PK\x03\x04
+  assertEquals(dv.getUint16(8, true), 0); // method 0 = STORE (uncompressed)
+  assertEquals(dv.getUint16(26, true), 8); // "mimetype"
+  assertEquals(dv.getUint16(28, true), 0); // extra len = 0
+  assertEquals(new TextDecoder().decode(archive.subarray(30, 38)), "mimetype");
+  assertEquals(new TextDecoder().decode(archive.subarray(38, 38 + mimeBytes.length)), mime);
+  const extracted = await readZip(archive.buffer as ArrayBuffer);
+  assertEquals(new TextDecoder().decode(extracted.get("mimetype")!), mime);
+});
+

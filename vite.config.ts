@@ -51,7 +51,7 @@ export default defineConfig(({ mode }) => ({
   build: {
     outDir: "dist",
     target: "esnext",
-    sourcemap: mode === "production" ? false : true,
+    sourcemap: mode !== "production",
     rollupOptions: {
       input: {
         main: "index.html",

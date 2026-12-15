@@ -52,7 +52,7 @@ GitHub re-review and Cloudflare Pages deployment specification, see
 
 ### Verification checklist (run all before calling work done)
 
-1. `npm test` (or `deno test --allow-read --allow-env` locally) — runs all suites offline (67 test files, 455 tests — run `npm test` to see the exact current count).
+1. `npm test` (or `deno test --allow-read --allow-env` locally) — runs all suites offline (68 test files, 463 tests — run `npm test` to see the exact current count).
 2. `npm run typecheck` — must be clean. This runs `tsc --noEmit` **and**
    `svelte-check`; `tsc` alone never inspects `.svelte` files, so a clean
    `tsc` is not evidence that the UI type-checks.
@@ -149,7 +149,7 @@ src/style.css              app stylesheet: tokens + floor rules
 src/styles/workbench.css   scoped utility styles (`.cz-*`)
 src/lib/                   pure framework-independent TypeScript engines
   pdfTools/                modular PDF suite utilities (split, organize, crop, watermark, forms, redact, security, repair)
-  conversions/             multi-format conversions (pdfToWord, pdfToExcel, pdfToPpt, excelToPdf, officeWasm, officeWorker, vectorOfficePdf, common)
+  conversions/             multi-format conversions (pdfToWord, pdfToExcel, pdfToPpt, excelToPdf, odf, rtf, epub, officeWasm, officeWorker, vectorOfficePdf, common)
   archives.ts              multi-file archive packing & unpacking (.tar.gz, .tgz, .tar, .zip, .7z, CHECKSUMS.sha256)
   sevenZip.ts / sevenZipWorker.ts  lazy CDN 7z-wasm bridge & worker execution
   reedSolomon.ts / par2.ts / recoveryWorker.ts  GF(2^8)/GF(2^16) Reed-Solomon FEC & PAR2 create/verify/repair
@@ -211,7 +211,8 @@ tests/                     test suite (verified 100% passing)
   hallmark.test.ts         anti-slop and CSS floor compliance tests
   ocr.test.ts              OCR engine & handwriting disclosure tests
   options.test.ts          route → engine option contract tests
-  pdfToMarkdown.test.ts    PDF reading order and Markdown export tests
+  odf.test.ts              ODT/ODS/ODP/RTF/EPUB ZIP mimetype storage, parsing, cross-conversion & XSS/formula tests
+  pdfToMarkdown.test.ts    PDF → Markdown reading order, tables & SHA-256 tests
   qualityGuard.test.ts     image scaling ceiling tests
   recommendations.test.ts  natural ordering and format recommendation tests
   resourceManager.test.ts  workload estimation and allocation failure tests
@@ -226,6 +227,7 @@ tests/                     test suite (verified 100% passing)
   privacy-parity.test.ts   storage-key / CDN-host parity with PRIVACY.md
   cfCdn.test.ts            Cloudflare Pages `/cf-cdn/` proxy & cache-header parity tests
   toolLanding.test.ts      tool-first landing grids & CSS floor compliance
+  safariProxy.test.ts      Safari E2E proxy, PDF inspection, sanitize & WebDriver retry tests
   phase2Studio.test.ts     filters, .cube LUT, curves, dithers, homography, masks & steganography tests
   phase3Labs.test.ts       collage, stitch, code cards, 42 palette formats, scopes, SVG tracer & dHash tests
   aiVision.test.ts         document quad detector, spot-heal inpaint, depth bokeh & mocked ONNX pipeline tests
