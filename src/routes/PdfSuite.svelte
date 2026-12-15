@@ -3555,7 +3555,7 @@
   }
   .cz-remove-page-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+    grid-template-columns: repeat(var(--cz-thumb-cols, 4), minmax(0, 1fr));
     gap: 1rem;
     margin: 1.25rem 0;
     max-height: 480px;

@@ -55,8 +55,8 @@
   <section class="cz-content-section">
     <h2 class="cz-content-heading">Studio &amp; Labs, Full-Screen Workspace &amp; Shortcuts</h2>
     <ul>
-      <li><strong>Unified Studio &amp; Labs Hub:</strong> Every creative, inspection, and utility lab (Image Studio Pro, Collage &amp; Layout Lab, Color &amp; Vector Lab, AI Vision Lab, EXIF &amp; Metadata, Image &amp; PDF Compare Pro, QR &amp; Barcodes, and Data/Diff/Rename/Hash) shares a consistent cross-lab switcher, collapsible desktop inspector, and thumb-friendly mobile action dock.</li>
-      <li><strong>Full-Screen &amp; Zen Compact Mode:</strong> Press <code>Alt+F</code> (or click the Full-Screen header toggle) to expand any route — including Home, Compress, Convert, PDF Suite, and Studios — to full desktop width. Press <code>Ctrl/Cmd+\</code> to toggle Zen Compact Chrome with a floating reveal pill.</li>
+      <li><strong>Unified Studio &amp; Labs Hub:</strong> Every creative, inspection, and utility lab (Image Studio Pro, Collage &amp; Layout Lab, Color &amp; Vector Lab, AI Vision Lab, EXIF &amp; Metadata, Image &amp; PDF Compare Pro, QR &amp; Barcodes, and Data/Diff/Rename/Hash) shares a consistent cross-lab switcher; Image Studio Pro and AI Vision Lab provide a collapsible desktop inspector, and those two plus EXIF &amp; Metadata provide a thumb-friendly mobile action dock.</li>
+      <li><strong>Full-Screen &amp; Zen Compact Mode:</strong> Press <code>Alt+Shift+F</code> (or click the Full-Screen header toggle) to expand any route — including Home, Compress, Convert, PDF Suite, and Studios — to full desktop width. Press <code>Ctrl/Cmd+\</code> to toggle Zen Compact Chrome with a floating reveal pill.</li>
       <li><strong>Tools Palette:</strong> Press <code>Ctrl/Cmd+K</code> anywhere to open the Spotlight Tools Palette or drop a file anywhere on the window for format auto-routing.</li>
     </ul>
   </section>

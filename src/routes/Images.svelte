@@ -420,7 +420,7 @@ import { entryError } from "../lib/engineError";
 <div class="tool-wrap cz-apple-workbench">
   <div class="cz-workbench-hub">
     <CompressHubHeader
-      activeRoute="compress/images"
+      activeRoute={svgMode ? "compress/images?mode=svg" : "compress/images"}
       title="Image Compression & Conversion"
       description="SSIM-guarded WebP, AVIF, JPEG, PNG encoding plus SVG vector optimization."
       icon="image"

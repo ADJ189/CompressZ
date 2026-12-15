@@ -858,6 +858,9 @@
     flex-direction: column;
     gap: 1.5rem;
   }
+  .cz-tool-view :global(.cz-hub-banner) {
+    margin-bottom: 0;
+  }
   .cz-tool-settings-bar {
     display: flex;
     flex-wrap: wrap;

@@ -51,7 +51,10 @@
   let codeTitle = $state("snippet.ts");
   let codeLineNumbers = $state(true);
   let codePadding = $state(36);
-  let codeSvg = $derived(renderCodePreviewSvg(codeText, codeLang, codeThemeId, codeTitle, codeLineNumbers, codePadding));
+  let clampedCodePadding = $derived(
+    Math.max(12, Math.min(80, Math.round(Number.isFinite(Number(codePadding)) ? Number(codePadding) : 36))),
+  );
+  let codeSvg = $derived(renderCodePreviewSvg(codeText, codeLang, codeThemeId, codeTitle, codeLineNumbers, clampedCodePadding));
   let codeSvgDataUrl = $derived(`data:image/svg+xml;utf8,${encodeURIComponent(codeSvg)}`);
 
   // Social Presets
@@ -66,6 +69,12 @@
       return `${p.platform} ${p.name}`.toLowerCase().includes(presetSearch.trim().toLowerCase());
     }),
   );
+
+  $effect(() => {
+    if (filteredPresets.length > 0 && !filteredPresets.some((p) => p.id === selectedPresetId)) {
+      selectedPresetId = filteredPresets[0].id;
+    }
+  });
 
   // Duplicates
   let dupClusters = $state<DuplicateCluster[]>([]);
@@ -296,12 +305,6 @@
     </div>
   {/snippet}
 
-  {#snippet toolbarActions()}
-    {#if previewUrl}
-      <button type="button" class="cz-btn cz-btn-primary cz-btn-sm" onclick={() => downloadBlobUrl(previewUrl, `layout-${activeTab}.png`)}>Download PNG</button>
-    {/if}
-  {/snippet}
-
   {#if activeTab === "collage"}
     <div class="cz-card cz-panel">
       <div class="cz-form-row">
@@ -383,7 +386,7 @@
           <option value="contain">Contain (Letterbox)</option>
           <option value="cover">Cover (Fill Crop)</option>
         </select>
-        <button type="button" class="cz-btn cz-btn-primary" disabled={!files.length} onclick={renderSocialResize}>Frame First Image</button>
+        <button type="button" class="cz-btn cz-btn-primary" disabled={!files.length || filteredPresets.length === 0} onclick={renderSocialResize}>Frame First Image</button>
       </div>
       {#if previewUrl}
         <img class="cz-out-img" src={previewUrl} alt="Framed social export" />

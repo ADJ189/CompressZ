@@ -68,7 +68,19 @@
   let imageGen = 0;
 
   // Stage inspection & Undo stack
-  let undoStack = $state<Array<{ rgba: Uint8ClampedArray; width: number; height: number }>>([]);
+  type CurveChannel = "master" | "red" | "green" | "blue";
+  interface StudioSnapshot {
+    baseRgba: Uint8ClampedArray;
+    workingRgba: Uint8ClampedArray;
+    width: number;
+    height: number;
+    activeFilters: FilterStep[];
+    lutInfo: CubeLut | null;
+    lutStrength: number;
+    curveState: Record<CurveChannel, { shadows: number; mid: number; highlights: number }>;
+  }
+  let undoStack = $state<StudioSnapshot[]>([]);
+  let previewGen = 0;
   let compareSplit = $state(false);
   let comparePct = $state(50);
   let stageZoom = $state<"fit" | "actual">("fit");
@@ -82,7 +94,6 @@
   let lutInfo = $state<CubeLut | null>(null);
   let lutStrength = $state(1.0);
 
-  type CurveChannel = "master" | "red" | "green" | "blue";
   let curveChannel = $state<CurveChannel>("master");
   let curveState = $state<Record<CurveChannel, { shadows: number; mid: number; highlights: number }>>({
     master: { shadows: 0, mid: 0.5, highlights: 1 },
@@ -170,12 +181,32 @@
     return unsub;
   });
 
+  function cloneCurveState(
+    c: Record<CurveChannel, { shadows: number; mid: number; highlights: number }>,
+  ): Record<CurveChannel, { shadows: number; mid: number; highlights: number }> {
+    return {
+      master: { ...c.master },
+      red: { ...c.red },
+      green: { ...c.green },
+      blue: { ...c.blue },
+    };
+  }
+
   function pushUndoSnapshot() {
-    const snap = workingRgba ?? baseRgba;
-    if (!snap || !srcWidth || !srcHeight) return;
+    if (!baseRgba || !srcWidth || !srcHeight) return;
+    const working = workingRgba ?? baseRgba;
     undoStack = [
       ...undoStack.slice(-7),
-      { rgba: new Uint8ClampedArray(snap), width: srcWidth, height: srcHeight },
+      {
+        baseRgba: new Uint8ClampedArray(baseRgba),
+        workingRgba: new Uint8ClampedArray(working),
+        width: srcWidth,
+        height: srcHeight,
+        activeFilters: activeFilters.map((f) => ({ ...f })),
+        lutInfo,
+        lutStrength,
+        curveState: cloneCurveState(curveState),
+      },
     ];
   }
 
@@ -185,8 +216,12 @@
     undoStack = undoStack.slice(0, -1);
     srcWidth = last.width;
     srcHeight = last.height;
-    baseRgba = new Uint8ClampedArray(last.rgba);
-    workingRgba = new Uint8ClampedArray(last.rgba);
+    baseRgba = new Uint8ClampedArray(last.baseRgba);
+    workingRgba = new Uint8ClampedArray(last.workingRgba);
+    activeFilters = last.activeFilters.map((f) => ({ ...f }));
+    lutInfo = last.lutInfo;
+    lutStrength = last.lutStrength;
+    curveState = cloneCurveState(last.curveState);
     await renderBufferToPreview(workingRgba, srcWidth, srcHeight);
     toast("Reverted last edit", "info");
   }
@@ -205,7 +240,12 @@
   }
 
   async function renderBufferToPreview(rgba: Uint8ClampedArray, w: number, h: number) {
+    const gen = ++previewGen;
     const nextUrl = await renderBufferToUrl(rgba, w, h);
+    if (gen !== previewGen) {
+      revoke(nextUrl);
+      return;
+    }
     revoke(previewUrl);
     previewUrl = nextUrl;
   }
@@ -252,10 +292,21 @@
         asciiOutput = "";
         stegoDecoded = "";
         const initialUrl = await renderBufferToUrl(workingRgba, w, h);
+        if (myGen !== imageGen) {
+          revoke(initialUrl);
+          return;
+        }
+        const initialPreviewUrl = initialUrl ? await renderBufferToUrl(workingRgba, w, h) : null;
+        if (myGen !== imageGen) {
+          revoke(initialUrl);
+          revoke(initialPreviewUrl);
+          return;
+        }
+        ++previewGen;
         revoke(origUrl);
         revoke(previewUrl);
         origUrl = initialUrl;
-        previewUrl = initialUrl ? await renderBufferToUrl(workingRgba, w, h) : null;
+        previewUrl = initialPreviewUrl;
       } finally {
         c.width = 0;
         c.height = 0;
@@ -593,6 +644,7 @@
     if (!target || !stegoMessage.trim()) return;
     try {
       const encoded = embedLsbMessage(target, srcWidth, srcHeight, stegoMessage);
+      pushUndoSnapshot();
       workingRgba = encoded;
       await renderBufferToPreview(encoded, srcWidth, srcHeight);
       toast("Hidden message embedded in PNG LSB channels", "success");
@@ -992,9 +1044,9 @@
 
   {#snippet stage()}
     {#if previewUrl}
-      <div class="cz-studio-stage-inner">
+      <div class="cz-studio-stage-inner" class:is-actual={stageZoom === "actual"}>
         {#if compareSplit && origUrl}
-          <div class="cz-studio-compare-wrap" style="--split: {comparePct}%;">
+          <div class="cz-studio-compare-wrap" class:is-actual={stageZoom === "actual"} style="--split: {comparePct}%;">
             <img src={previewUrl} alt="Studio canvas preview" class:is-actual={stageZoom === "actual"} />
             <div class="cz-studio-compare-clip">
               <img src={origUrl} alt="Original source" class:is-actual={stageZoom === "actual"} />
@@ -1006,7 +1058,7 @@
             <input type="range" min="0" max="100" bind:value={comparePct} />
           </label>
         {:else}
-          <div class="cz-studio-canvas-wrap">
+          <div class="cz-studio-canvas-wrap" class:is-actual={stageZoom === "actual"}>
             <img src={previewUrl} alt="Studio canvas preview" class:is-actual={stageZoom === "actual"} />
             {#if activeTab === "crop"}
               <div
@@ -1151,6 +1203,11 @@
     display: block;
     border-radius: var(--r-sm);
   }
+  .cz-studio-stage-inner.is-actual {
+    align-items: flex-start;
+    max-height: 70dvh;
+    overflow: auto;
+  }
   .cz-studio-stage-inner img.is-actual {
     max-width: none;
     max-height: none;
@@ -1162,6 +1219,12 @@
     max-width: 100%;
     overflow: hidden;
     border-radius: var(--r-sm);
+  }
+  .cz-studio-canvas-wrap.is-actual,
+  .cz-studio-compare-wrap.is-actual {
+    max-width: none;
+    flex-shrink: 0;
+    margin: 0 auto;
   }
   .cz-studio-compare-clip {
     position: absolute;

@@ -85,6 +85,7 @@
   });
 
   function handleStagePointer(e: MouseEvent) {
+    if (e.detail === 0) return;
     if (activeTab !== "heal" && activeTab !== "sam") return;
     const target = e.currentTarget as HTMLElement;
     const rect = target.getBoundingClientRect();

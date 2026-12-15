@@ -291,7 +291,7 @@
   tools={STUDIO_LABS_HUB_TOOLS}
   activeToolId="tools/compare"
   onSelectTool={(id) => navigate(id)}
-  capabilityTool="studio"
+  capabilityTool={compareKind === "pdf" ? "pdf" : "studio"}
   tabs={COMPARE_TABS}
   activeTab={compareKind}
   onSelectTab={(id) => switchCompareKind(id as CompareKind)}

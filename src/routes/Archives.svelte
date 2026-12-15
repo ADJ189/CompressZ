@@ -118,12 +118,29 @@
     return route === "tools/archives" || route === "archives";
   }
 
-  function applyQueryMode() {
+  let lastQuerySearch = typeof window !== "undefined" ? window.location.search : "";
+
+  function applyQueryMode(defaultToPackWhenUnset = false) {
     if (isBusy || typeof window === "undefined") return;
-    const qMode = new URLSearchParams(window.location.search).get("mode");
+    lastQuerySearch = window.location.search;
+    const qMode = new URLSearchParams(lastQuerySearch).get("mode");
     if (qMode === "extract") mode = "extract";
     else if (qMode === "recover") mode = "recover";
-    else if (qMode === "pack") mode = "pack";
+    else if (qMode === "pack" || defaultToPackWhenUnset) mode = "pack";
+  }
+
+  function setArchiveMode(next: ArchiveMode) {
+    mode = next;
+    errorMsg = null;
+    if (typeof window === "undefined") return;
+    const url = new URL(window.location.href);
+    if (next === "pack") url.searchParams.delete("mode");
+    else url.searchParams.set("mode", next);
+    const nextSearch = url.search;
+    if (nextSearch !== window.location.search) {
+      history.replaceState({}, "", `${url.pathname}${nextSearch}${url.hash}`);
+    }
+    lastQuerySearch = nextSearch;
   }
 
   function applyStaged() {
@@ -159,7 +176,11 @@
       const enteredRoute = r !== prevRoute;
       prevRoute = r;
       if (isArchivesRoute(r)) {
-        if (enteredRoute) applyQueryMode();
+        const currentSearch = typeof window !== "undefined" ? window.location.search : "";
+        const searchChanged = currentSearch !== lastQuerySearch;
+        if (enteredRoute || searchChanged) {
+          applyQueryMode(searchChanged);
+        }
         applyStaged();
       }
     });
@@ -802,10 +823,7 @@
       role="tab"
       aria-selected={mode === "pack"}
       class="cz-seg-btn {mode === 'pack' ? 'is-active' : ''}"
-      onclick={() => {
-        mode = "pack";
-        errorMsg = null;
-      }}
+      onclick={() => setArchiveMode("pack")}
     >
       Create Archive (Pack)
     </button>
@@ -814,10 +832,7 @@
       role="tab"
       aria-selected={mode === "extract"}
       class="cz-seg-btn {mode === 'extract' ? 'is-active' : ''}"
-      onclick={() => {
-        mode = "extract";
-        errorMsg = null;
-      }}
+      onclick={() => setArchiveMode("extract")}
     >
       Extract Archive (Unpack)
     </button>
@@ -826,10 +841,7 @@
       role="tab"
       aria-selected={mode === "recover"}
       class="cz-seg-btn {mode === 'recover' ? 'is-active' : ''}"
-      onclick={() => {
-        mode = "recover";
-        errorMsg = null;
-      }}
+      onclick={() => setArchiveMode("recover")}
     >
       Verify &amp; Repair (.par2)
     </button>

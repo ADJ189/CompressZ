@@ -91,6 +91,8 @@
 
   // Raster -> SVG Tracer
   let sourcePreviewUrl = $state<string | null>(null);
+  let uploadGen = 0;
+  let traceGen = 0;
   let lastLoadedRgba = $state<Uint8ClampedArray | null>(null);
   let lastLoadedW = $state(0);
   let lastLoadedH = $state(0);
@@ -139,13 +141,21 @@
     return bars.map((b) => Math.round((b / maxBar) * 100));
   }
 
-  async function runTraceOnBuffer(rgba: Uint8ClampedArray, w: number, h: number) {
+  async function runTraceOnBuffer(
+    rgba: Uint8ClampedArray,
+    w: number,
+    h: number,
+    expectedUploadGen?: number,
+  ) {
+    const myTraceGen = ++traceGen;
     const traced = await traceRgbaToSvgAsync(rgba, w, h, {
       colors: traceColors,
       smoothPasses: traceSmoothPasses,
       simplifyEpsilon: traceEpsilon,
       alphaThreshold: traceAlphaMin,
     });
+    if (myTraceGen !== traceGen) return;
+    if (expectedUploadGen !== undefined && expectedUploadGen !== uploadGen) return;
     tracedSvg = traced.svg;
     tracedStats = `${traced.pathCount} quantized color layers (${w}x${h} lattice)`;
   }
@@ -153,10 +163,10 @@
   async function inspectImageUpload(files: FileList | File[] | null) {
     const f = files?.[0];
     if (!f) return;
-    revoke(sourcePreviewUrl);
-    sourcePreviewUrl = URL.createObjectURL(f);
+    const myGen = ++uploadGen;
     const bmp = await decodeImageBitmap(f);
     try {
+      if (myGen !== uploadGen) return;
       const w = Math.min(256, bmp.width);
       const h = Math.max(1, Math.round((bmp.height / bmp.width) * w));
       const c = makeCanvas(w, h);
@@ -164,12 +174,24 @@
         const ctx = get2D(c, "images");
         ctx.drawImage(bmp, 0, 0, w, h);
         const rgba = new Uint8ClampedArray(ctx.getImageData(0, 0, w, h).data);
+        const { blob } = await encodeCanvasBlob(c, "image/png");
+        const nextPreviewUrl = URL.createObjectURL(blob);
+        if (myGen !== uploadGen) {
+          revoke(nextPreviewUrl);
+          return;
+        }
+        const scopes = await computeImageScopesAsync(rgba);
+        if (myGen !== uploadGen) {
+          revoke(nextPreviewUrl);
+          return;
+        }
+        revoke(sourcePreviewUrl);
+        sourcePreviewUrl = nextPreviewUrl;
         lastLoadedRgba = rgba;
         lastLoadedW = w;
         lastLoadedH = h;
 
         palette = extractPaletteRgba(rgba, swatchCount);
-        const scopes = await computeImageScopesAsync(rgba);
         lumaMean = scopes.meanLuma;
         const pxTotal = Math.max(1, scopes.pixelCount);
         clippedShadows = Number(((scopes.histLuma[0] / pxTotal) * 100).toFixed(1));
@@ -181,7 +203,7 @@
           b: bucketHistogram(scopes.histB),
         };
 
-        await runTraceOnBuffer(rgba, w, h);
+        await runTraceOnBuffer(rgba, w, h, myGen);
       } finally {
         c.width = 0;
         c.height = 0;
@@ -409,7 +431,7 @@
             <option value="1280x720">1280×720 (720p)</option>
           </select>
         </label>
-        <label>Iterations <input type="number" min="16" max="160" bind:value={fractalIterations} style="width:68px" /></label>
+        <label>Iterations <input type="number" min="16" max="128" bind:value={fractalIterations} style="width:68px" /></label>
         <label>Scale <input type="number" min="0.25" max="4" step="0.25" bind:value={fractalScale} style="width:68px" /></label>
         <label>Seed <input type="number" min="1" max="9999" bind:value={fractalSeed} style="width:68px" /></label>
         <button type="button" class="cz-btn cz-btn-primary" onclick={generateFractal}>Generate Procedural Texture</button>
@@ -425,7 +447,7 @@
     <div class="cz-card cz-panel">
       <div class="cz-form-row">
         <label>Color Layers (2-16) <input type="number" min="2" max="16" bind:value={traceColors} style="width:64px" /></label>
-        <label>Smooth Passes (0-3) <input type="number" min="0" max="3" bind:value={traceSmoothPasses} style="width:64px" /></label>
+        <label>Smooth Passes (0-2) <input type="number" min="0" max="2" bind:value={traceSmoothPasses} style="width:64px" /></label>
         <label>Simplify ε <input type="number" min="0.5" max="4" step="0.5" bind:value={traceEpsilon} style="width:64px" /></label>
         <label>Min Alpha <input type="number" min="1" max="250" bind:value={traceAlphaMin} style="width:64px" /></label>
         <button type="button" class="cz-btn" disabled={!lastLoadedRgba} onclick={retraceCurrent}>Re-Trace</button>
