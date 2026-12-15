@@ -2,7 +2,7 @@
 
 > **Fast-Lookup Contributor & AI Agent Playbook**  
 > *Designed to orient coding agents in one read and minimize directory scans / token usage*  
-> *Last Updated: December 2026 | Package Version: `1.16.0` | Tests: 69+ suites*
+> *Last Updated: December 2026 | Package Version: `1.16.0` | Tests: 71 suites*
 
 ---
 
@@ -39,7 +39,7 @@ graph TD
         HTML["index.html (#app)"] --> Main["src/main.ts"]
         Main --> Init["src/init.ts (Trusted Types + Theme/Scheme + Watchdog)"]
         Main --> App["src/App.svelte -> src/app/AppShell.svelte"]
-        AppShell["AppShell.svelte (Lazy Routes, Cmd/Ctrl+K, Alt+F Fullscreen, Cmd/Ctrl+\\ Zen, Global Drop)"] --> Header["Header.svelte"]
+        AppShell["AppShell.svelte (Lazy Routes, Cmd/Ctrl+K, Alt+Shift+F Fullscreen, Cmd/Ctrl+\\ Zen, Global Drop)"] --> Header["Header.svelte"]
         AppShell --> Nav["Navigation.svelte + ToolsMegaMenu.svelte"]
         AppShell --> Dialogs["ToolsDialog.svelte / SettingsDialog.svelte / ActionPalette.svelte"]
         AppShell --> Routes["26 Lazy Routes (src/routes/*.svelte)"]
