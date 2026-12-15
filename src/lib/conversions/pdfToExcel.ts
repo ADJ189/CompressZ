@@ -147,7 +147,14 @@ export function generateWorksheetXml(grid: string[][]): string {
  */
 function normalizeXlsxSheetName(raw: string, idx: number, used: Set<string>): string {
   const fallback = `Sheet ${idx + 1}`;
-  const replaceEdgeApostrophes = (s: string) => s.replace(/^'+|'+$/g, "_");
+  const replaceEdgeApostrophes = (s: string): string => {
+    let start = 0;
+    while (start < s.length && s[start] === "'") start++;
+    if (start === s.length) return start > 0 ? "_" : "";
+    let end = s.length;
+    while (end > start && s[end - 1] === "'") end--;
+    return `${start > 0 ? "_" : ""}${s.slice(start, end)}${end < s.length ? "_" : ""}`;
+  };
   const cleaned =
     replaceEdgeApostrophes((raw || fallback).replace(/[\\/?*[\]:]/g, "_").trim()) || fallback;
   let candidate = replaceEdgeApostrophes(cleaned.slice(0, 31));
