@@ -1,8 +1,8 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
-  import HubHeader from "../components/HubHeader.svelte";
+  import StudioShell, { type StudioTabItem } from "../components/StudioShell.svelte";
   import FileDropzone from "../components/FileDropzone.svelte";
-  import BrowserCapabilityNotice from "../components/BrowserCapabilityNotice.svelte";
+  import { STUDIO_LABS_HUB_TOOLS } from "../lib/studioHub";
   import { decodeImageBitmap } from "../lib/imageDecode";
   import { makeCanvas, get2D } from "../lib/gpu";
   import { encodeCanvasBlob } from "../lib/canvasEncode";
@@ -23,19 +23,24 @@
     type CacheStats,
   } from "../lib/aiVision";
   import { formatBytes } from "../lib/types";
+  import { currentRoute } from "../store";
   import { navigate } from "../router";
   import { toast } from "../toast";
 
   type VisionToolTab = "docscan" | "heal" | "rmbg" | "depth" | "upscale" | "sam" | "privacy";
 
-  const HUB_TOOLS = [
-    { id: "ai/images", name: "AI Vision Lab", icon: "ocr", desc: "BG Remove, Depth, Doc Scan & Heal" },
-    { id: "compress/ocr", name: "OCR Workbench", icon: "ocr", desc: "Printed & Handwriting OCR" },
-    { id: "studio/image", name: "Image Studio Pro", icon: "studio", desc: "Filters, LUTs & Shaders" },
-    { id: "tools/color", name: "Color & Vector Lab", icon: "svg", desc: "42 Palettes & SVG Tracer" },
+  const VISION_TABS: readonly StudioTabItem[] = [
+    { id: "docscan", label: "Document Scan", badge: "0 MB" },
+    { id: "heal", label: "Spot-Heal Inpaint", badge: "0 MB" },
+    { id: "rmbg", label: `BG Removal (${AI_VISION_MODELS.rmbg.downloadMb} MB)` },
+    { id: "depth", label: `Depth Bokeh (${AI_VISION_MODELS.depth.downloadMb} MB)` },
+    { id: "upscale", label: `2x Upscale (${AI_VISION_MODELS.upscale.downloadMb} MB)` },
+    { id: "sam", label: `MobileSAM (${AI_VISION_MODELS.sam.downloadMb} MB)` },
+    { id: "privacy", label: `Privacy Redact (${AI_VISION_MODELS.privacy.downloadMb} MB)` },
   ];
 
   let activeTab = $state<VisionToolTab>("docscan");
+  let stageView = $state<"result" | "original">("result");
   let srcFile = $state<File | null>(null);
   let srcUrl = $state<string | null>(null);
   let outUrl = $state<string | null>(null);
@@ -62,9 +67,38 @@
     if (u) URL.revokeObjectURL(u);
   }
 
-  onMount(async () => {
-    cacheInfo = await inspectTransformersCache();
+  function syncTabFromUrl() {
+    if (typeof location === "undefined") return;
+    const t = new URLSearchParams(location.search).get("tab") as VisionToolTab | null;
+    if (t && VISION_TABS.some((tab) => tab.id === t)) {
+      activeTab = t;
+    }
+  }
+
+  onMount(() => {
+    syncTabFromUrl();
+    void inspectTransformersCache().then((res) => (cacheInfo = res));
+    const unsub = currentRoute.subscribe((r) => {
+      if (r === "ai/images") syncTabFromUrl();
+    });
+    return unsub;
   });
+
+  function handleStagePointer(e: MouseEvent) {
+    if (activeTab !== "heal" && activeTab !== "sam") return;
+    const target = e.currentTarget as HTMLElement;
+    const rect = target.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const xPct = Math.max(0, Math.min(100, Math.round(((e.clientX - rect.left) / rect.width) * 100)));
+    const yPct = Math.max(0, Math.min(100, Math.round(((e.clientY - rect.top) / rect.height) * 100)));
+    if (activeTab === "heal") {
+      healCenterX = xPct;
+      healCenterY = yPct;
+    } else {
+      samX = xPct;
+      samY = yPct;
+    }
+  }
 
   onDestroy(() => {
     revoke(srcUrl);
@@ -267,50 +301,56 @@
   }
 </script>
 
-<div class="cz-page">
-  <HubHeader
-    title="AI Vision, Document Scan &amp; Retouch Lab"
-    description="Zero-upload on-device vision powered by isolated Rust/WASM (Candle &amp; RTen) with CPU post-processing, plus instant 0 MB Document Auto-Perspective Scan & Spot-Heal Inpainting."
-    icon="ocr"
-    tools={HUB_TOOLS}
-    activeToolId="ai/images"
-    onSelectTool={(id) => navigate(id)}
-  />
-
-  <BrowserCapabilityNotice tool="ai" />
-
-  <div class="cz-card cz-ai-bar">
-    <div style="flex: 1 1 320px;">
-      <FileDropzone
-        accept="image/*"
-        icon="✨"
-        title={srcFile ? `${srcFile.name} (${srcW}×${srcH})` : "Drop a photo or document scan"}
-        subtitle="Instant 0 MB document quad scan & spot-heal, or local Rust/WASM ONNX & Safetensors vision tools"
-        multiple={false}
-        hasFiles={Boolean(srcFile)}
-        compactLabel={srcFile ? `Loaded: ${srcFile.name} (${srcW}×${srcH}) · Choose another` : "Add photo or scan"}
-        onFiles={(files) => handleFile(files)}
-      />
-    </div>
-    {#if cacheInfo.entryCount > 0}
-      <div class="cz-cache-pill">
-        <span>Cached ONNX: {cacheInfo.entryCount} files ({formatBytes(cacheInfo.totalBytes)})</span>
-        <button type="button" class="cz-btn cz-btn-sm" onclick={purgeCache}>Clear Cache</button>
+<StudioShell
+  title="AI Vision, Document Scan &amp; Retouch Lab"
+  description="Zero-upload on-device vision powered by isolated Rust/WASM (Candle &amp; RTen) with CPU post-processing, plus instant 0 MB Document Auto-Perspective Scan &amp; Spot-Heal Inpainting."
+  icon="ocr"
+  tools={STUDIO_LABS_HUB_TOOLS}
+  activeToolId="ai/images"
+  onSelectTool={(id) => navigate(id)}
+  capabilityTool="ai"
+  tabs={VISION_TABS}
+  {activeTab}
+  onSelectTab={(id) => (activeTab = id as VisionToolTab)}
+  statusText={srcFile ? `${srcFile.name} · ${srcW}×${srcH} px` : "Drop an image to inspect"}
+  badgeText={activeTab === "docscan" || activeTab === "heal" ? "0 MB Instant" : "On-Device WASM"}
+  layout="split"
+  stageFirstOnMobile={true}
+>
+  {#snippet intake()}
+    <div class="cz-card cz-ai-bar">
+      <div style="flex: 1 1 320px;">
+        <FileDropzone
+          accept="image/*"
+          icon="✨"
+          title={srcFile ? `${srcFile.name} (${srcW}×${srcH})` : "Drop a photo or document scan"}
+          subtitle="Instant 0 MB document quad scan & spot-heal, or local Rust/WASM ONNX & Safetensors vision tools"
+          multiple={false}
+          hasFiles={Boolean(srcFile)}
+          compactLabel={srcFile ? `Loaded: ${srcFile.name} (${srcW}×${srcH}) · Choose another` : "Add photo or scan"}
+          onFiles={(files) => handleFile(files)}
+        />
       </div>
+      {#if cacheInfo.entryCount > 0}
+        <div class="cz-cache-pill">
+          <span>Cached ONNX: {cacheInfo.entryCount} files ({formatBytes(cacheInfo.totalBytes)})</span>
+          <button type="button" class="cz-btn cz-btn-sm" onclick={purgeCache}>Clear Cache</button>
+        </div>
+      {/if}
+    </div>
+  {/snippet}
+
+  {#snippet toolbarActions()}
+    {#if srcUrl && outUrl}
+      <div class="cz-segmented-track" role="group" aria-label="Stage view">
+        <button type="button" class="cz-segmented-item {stageView === 'result' ? 'is-active' : ''}" onclick={() => (stageView = "result")}>Result</button>
+        <button type="button" class="cz-segmented-item {stageView === 'original' ? 'is-active' : ''}" onclick={() => (stageView = "original")}>Original</button>
+      </div>
+      <a class="cz-btn cz-btn-primary cz-btn-sm" href={outUrl} download="ai-vision-output.png">Download PNG</a>
     {/if}
-  </div>
+  {/snippet}
 
-  <div class="cz-tabs" role="tablist">
-    <button type="button" class="cz-tab" class:active={activeTab === "docscan"} onclick={() => (activeTab = "docscan")}>Document Scan (0 MB)</button>
-    <button type="button" class="cz-tab" class:active={activeTab === "heal"} onclick={() => (activeTab = "heal")}>Spot-Heal Inpaint (0 MB)</button>
-    <button type="button" class="cz-tab" class:active={activeTab === "rmbg"} onclick={() => (activeTab = "rmbg")}>BG Removal ({AI_VISION_MODELS.rmbg.downloadMb} MB)</button>
-    <button type="button" class="cz-tab" class:active={activeTab === "depth"} onclick={() => (activeTab = "depth")}>Depth Bokeh ({AI_VISION_MODELS.depth.downloadMb} MB)</button>
-    <button type="button" class="cz-tab" class:active={activeTab === "upscale"} onclick={() => (activeTab = "upscale")}>2x Upscale ({AI_VISION_MODELS.upscale.downloadMb} MB)</button>
-    <button type="button" class="cz-tab" class:active={activeTab === "sam"} onclick={() => (activeTab = "sam")}>MobileSAM ({AI_VISION_MODELS.sam.downloadMb} MB)</button>
-    <button type="button" class="cz-tab" class:active={activeTab === "privacy"} onclick={() => (activeTab = "privacy")}>Privacy Redact ({AI_VISION_MODELS.privacy.downloadMb} MB)</button>
-  </div>
-
-  <div class="cz-card cz-ai-body">
+  {#snippet controls()}
     <p class="cz-opt-label">{statusMsg}</p>
 
     {#if activeTab === "docscan"}
@@ -318,6 +358,7 @@
         <button type="button" class="cz-btn cz-btn-primary" disabled={!baseRgba} onclick={runDocScanFlatten}>Auto-Flatten Detected Document Quad</button>
       </div>
     {:else if activeTab === "heal"}
+      <p class="cz-opt-label">Click or tap directly on the preview image to place the Spot-Heal target.</p>
       <div class="cz-row-btns">
         <label>X % <input type="number" min="0" max="100" bind:value={healCenterX} style="width:64px" /></label>
         <label>Y % <input type="number" min="0" max="100" bind:value={healCenterY} style="width:64px" /></label>
@@ -328,33 +369,75 @@
       <div class="cz-model-notice">
         <strong>Download Notice:</strong>
         {#if activeTab === "rmbg"}
-          {AI_VISION_MODELS.rmbg.modelId} (~{AI_VISION_MODELS.rmbg.downloadMb} MB)
+          <span>{AI_VISION_MODELS.rmbg.modelId} (~{AI_VISION_MODELS.rmbg.downloadMb} MB)</span>
         {:else if activeTab === "depth"}
-          {AI_VISION_MODELS.depth.modelId} (~{AI_VISION_MODELS.depth.downloadMb} MB) — Focal Depth:
-          <input type="range" min="10" max="245" bind:value={depthFocal} />
+          <span>{AI_VISION_MODELS.depth.modelId} (~{AI_VISION_MODELS.depth.downloadMb} MB)</span>
+          <label>Focal Depth ({depthFocal}) <input type="range" min="10" max="245" bind:value={depthFocal} /></label>
         {:else if activeTab === "upscale"}
-          {AI_VISION_MODELS.upscale.modelId} (~{AI_VISION_MODELS.upscale.downloadMb} MB; max 512×512 px source edge)
+          <span>{AI_VISION_MODELS.upscale.modelId} (~{AI_VISION_MODELS.upscale.downloadMb} MB; max 512×512 px source edge)</span>
         {:else if activeTab === "sam"}
-          {AI_VISION_MODELS.sam.modelId} (~{AI_VISION_MODELS.sam.downloadMb} MB) — Point: X%
-          <input type="number" min="0" max="100" bind:value={samX} style="width:54px" /> Y%
-          <input type="number" min="0" max="100" bind:value={samY} style="width:54px" />
+          <span>{AI_VISION_MODELS.sam.modelId} (~{AI_VISION_MODELS.sam.downloadMb} MB) — Click image to pick point:</span>
+          <div class="cz-row-btns">
+            <label>X% <input type="number" min="0" max="100" bind:value={samX} style="width:54px" /></label>
+            <label>Y% <input type="number" min="0" max="100" bind:value={samY} style="width:54px" /></label>
+          </div>
         {:else}
-          {AI_VISION_MODELS.privacy.modelId} (~{AI_VISION_MODELS.privacy.downloadMb} MB)
+          <span>{AI_VISION_MODELS.privacy.modelId} (~{AI_VISION_MODELS.privacy.downloadMb} MB)</span>
         {/if}
         <button type="button" class="cz-btn cz-btn-primary" disabled={!baseRgba || busy} onclick={() => executeVisionModel(activeTab)}>
           {busy ? "Running On-Device..." : "Download Once & Run Locally"}
         </button>
       </div>
     {/if}
+  {/snippet}
 
+  {#snippet stage()}
     {#if outUrl}
-      <div class="cz-ai-stage">
-        <img src={outUrl} alt="AI Vision output" />
-        <a class="cz-btn" href={outUrl} download="ai-vision-output.png">Download Result PNG</a>
-      </div>
+      {#if activeTab === "heal" || activeTab === "sam"}
+        <button
+          type="button"
+          class="cz-ai-stage-wrap is-pickable"
+          onclick={handleStagePointer}
+          aria-label="Click image to set target point"
+        >
+          <img
+            src={stageView === "original" && srcUrl ? srcUrl : outUrl}
+            alt={stageView === "original" ? "Original image" : "AI Vision output"}
+          />
+          {#if activeTab === "heal"}
+            <div class="cz-ai-reticle" style="left: {healCenterX}%; top: {healCenterY}%;" aria-hidden="true"></div>
+          {:else}
+            <div class="cz-ai-reticle is-sam" style="left: {samX}%; top: {samY}%;" aria-hidden="true"></div>
+          {/if}
+        </button>
+      {:else}
+        <div class="cz-ai-stage-wrap">
+          <img
+            src={stageView === "original" && srcUrl ? srcUrl : outUrl}
+            alt={stageView === "original" ? "Original image" : "AI Vision output"}
+          />
+        </div>
+      {/if}
+    {:else}
+      <div class="cz-empty-stage">Drop a photo or document scan above to flatten quads, spot-heal, or run local Rust/WASM vision models.</div>
     {/if}
-  </div>
-</div>
+  {/snippet}
+
+  {#snippet bottomDock()}
+    {#if activeTab === "docscan"}
+      <button type="button" class="cz-btn cz-btn-primary cz-btn-sm" disabled={!baseRgba} onclick={runDocScanFlatten}>Flatten Quad</button>
+    {:else if activeTab === "heal"}
+      <button type="button" class="cz-btn cz-btn-primary cz-btn-sm" disabled={!baseRgba} onclick={runSpotHealCircle}>Heal Spot</button>
+    {:else}
+      <button type="button" class="cz-btn cz-btn-primary cz-btn-sm" disabled={!baseRgba || busy} onclick={() => executeVisionModel(activeTab)}>
+        {busy ? "Running..." : "Run Model"}
+      </button>
+    {/if}
+    {#if outUrl}
+      <a class="cz-btn cz-btn-ghost cz-btn-sm" href={outUrl} download="ai-vision-output.png">Download</a>
+    {/if}
+  {/snippet}
+</StudioShell>
 
 <style>
   .cz-ai-bar {
@@ -364,7 +447,6 @@
     align-items: center;
     gap: 0.75rem;
     padding: 0.85rem 1rem;
-    margin-bottom: 0.85rem;
   }
   .cz-cache-pill {
     display: flex;
@@ -373,52 +455,48 @@
     font-size: 0.8rem;
     color: var(--text-2);
   }
-  .cz-tabs {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.4rem;
-    margin-bottom: 0.85rem;
-  }
-  .cz-tab {
-    padding: 0.45rem 0.85rem;
-    border-radius: 8px;
-    border: 1px solid var(--border);
-    background: var(--surface);
-    color: var(--text-2);
-    cursor: pointer;
-    font-size: 0.82rem;
-  }
-  .cz-tab.active {
-    background: var(--highlight-bg, var(--accent-soft));
-    color: var(--highlight-fg, var(--accent-ink));
-    border-color: var(--highlight-border, var(--accent));
-    font-weight: 700;
-  }
-  .cz-ai-body {
-    padding: 1rem;
-    display: flex;
-    flex-direction: column;
-    gap: 0.85rem;
-  }
   .cz-row-btns, .cz-model-notice {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.6rem;
-    font-size: 0.84rem;
-  }
-  .cz-ai-stage {
     display: flex;
     flex-direction: column;
     align-items: flex-start;
     gap: 0.65rem;
+    font-size: 0.84rem;
   }
-  .cz-ai-stage img {
+  .cz-ai-stage-wrap {
+    position: relative;
+    display: inline-block;
     max-width: 100%;
-    max-height: 55dvh;
+  }
+  .cz-ai-stage-wrap.is-pickable {
+    cursor: crosshair;
+  }
+  .cz-ai-stage-wrap img {
+    max-width: 100%;
+    max-height: 60dvh;
     object-fit: contain;
     border-radius: 8px;
     border: 1px solid var(--border);
-    background: repeating-conic-gradient(var(--bg2) 0% 25%, var(--surface2) 0% 50%) 50% / 16px 16px;
+    display: block;
+  }
+  .cz-ai-reticle {
+    position: absolute;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    border: 2px solid var(--accent);
+    background: rgba(16, 185, 129, 0.22);
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+    box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.4);
+  }
+  .cz-ai-reticle.is-sam {
+    border-color: #38bdf8;
+    background: rgba(56, 189, 248, 0.28);
+  }
+  .cz-empty-stage {
+    color: var(--text-2);
+    font-size: 0.9rem;
+    text-align: center;
+    max-width: 34ch;
   }
 </style>

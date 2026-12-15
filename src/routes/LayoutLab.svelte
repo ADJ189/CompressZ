@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { onDestroy } from "svelte";
-  import HubHeader from "../components/HubHeader.svelte";
+  import { onDestroy, onMount } from "svelte";
+  import StudioShell, { type StudioTabItem } from "../components/StudioShell.svelte";
   import FileDropzone from "../components/FileDropzone.svelte";
-  import BrowserCapabilityNotice from "../components/BrowserCapabilityNotice.svelte";
+  import { STUDIO_LABS_HUB_TOOLS } from "../lib/studioHub";
   import { decodeImageBitmap } from "../lib/imageDecode";
   import { makeCanvas, get2D } from "../lib/gpu";
   import { encodeCanvasBlob } from "../lib/canvasEncode";
@@ -18,16 +18,18 @@
   import { computeDHash64Async, clusterDuplicates, type DuplicateCandidate, type DuplicateCluster } from "../lib/duplicateFinder";
   import { computeHashes } from "../lib/hashTools";
   import { formatBytes } from "../lib/types";
+  import { currentRoute } from "../store";
   import { navigate } from "../router";
   import { toast } from "../toast";
 
   type BatchTab = "collage" | "stitch" | "code" | "presets" | "duplicates";
 
-  const HUB_TOOLS = [
-    { id: "studio/batch", name: "Collage & Layout Lab", icon: "tools", desc: "Collages, Stitch, Code & Dupes" },
-    { id: "studio/image", name: "Image Studio Pro", icon: "studio", desc: "Filters, LUTs & Shaders" },
-    { id: "tools/color", name: "Color & Vector Lab", icon: "svg", desc: "42 Palettes & SVG Tracer" },
-    { id: "ai/images", name: "AI Vision Lab", icon: "ocr", desc: "BG Remove, Depth & Doc Scan" },
+  const LAYOUT_TABS: readonly StudioTabItem[] = [
+    { id: "collage", label: "Collage Maker" },
+    { id: "stitch", label: "Image Stitch" },
+    { id: "code", label: "Code Card Generator" },
+    { id: "presets", label: "61 Social Presets", badge: "61" },
+    { id: "duplicates", label: "Duplicate Finder (dHash)" },
   ];
 
   let activeTab = $state<BatchTab>("collage");
@@ -47,16 +49,22 @@
   let codeLang = $state<CodeLanguage>("typescript");
   let codeThemeId = $state(CODE_THEMES[0].id);
   let codeTitle = $state("snippet.ts");
-  let codeSvg = $derived(renderCodePreviewSvg(codeText, codeLang, codeThemeId, codeTitle, true, 36));
+  let codeLineNumbers = $state(true);
+  let codePadding = $state(36);
+  let codeSvg = $derived(renderCodePreviewSvg(codeText, codeLang, codeThemeId, codeTitle, codeLineNumbers, codePadding));
   let codeSvgDataUrl = $derived(`data:image/svg+xml;utf8,${encodeURIComponent(codeSvg)}`);
 
   // Social Presets
   let selectedPresetId = $state(SOCIAL_EXPORT_PRESETS[0].id);
   let presetSearch = $state("");
+  let presetPlatform = $state("All");
+  let presetFit = $state<"contain" | "cover">("contain");
+  const presetPlatforms = $derived(["All", ...Array.from(new Set(SOCIAL_EXPORT_PRESETS.map((p) => p.platform)))]);
   let filteredPresets = $derived(
-    SOCIAL_EXPORT_PRESETS.filter((p) =>
-      `${p.platform} ${p.name}`.toLowerCase().includes(presetSearch.trim().toLowerCase()),
-    ),
+    SOCIAL_EXPORT_PRESETS.filter((p) => {
+      if (presetPlatform !== "All" && p.platform !== presetPlatform) return false;
+      return `${p.platform} ${p.name}`.toLowerCase().includes(presetSearch.trim().toLowerCase());
+    }),
   );
 
   // Duplicates
@@ -67,6 +75,22 @@
   function revoke(u: string | null) {
     if (u) URL.revokeObjectURL(u);
   }
+
+  function syncTabFromUrl() {
+    if (typeof location === "undefined") return;
+    const t = new URLSearchParams(location.search).get("tab") as BatchTab | null;
+    if (t && LAYOUT_TABS.some((tab) => tab.id === t)) {
+      activeTab = t;
+    }
+  }
+
+  onMount(() => {
+    syncTabFromUrl();
+    const unsub = currentRoute.subscribe((r) => {
+      if (r === "studio/batch") syncTabFromUrl();
+    });
+    return unsub;
+  });
 
   onDestroy(() => revoke(previewUrl));
 
@@ -160,7 +184,10 @@
         const ctx = get2D(c, "images");
         ctx.fillStyle = collageBg;
         ctx.fillRect(0, 0, preset.width, preset.height);
-        const scale = Math.min(preset.width / bmp.width, preset.height / bmp.height);
+        const scale =
+          presetFit === "cover"
+            ? Math.max(preset.width / bmp.width, preset.height / bmp.height)
+            : Math.min(preset.width / bmp.width, preset.height / bmp.height);
         const dw = bmp.width * scale;
         const dh = bmp.height * scale;
         ctx.drawImage(bmp, (preset.width - dw) / 2, (preset.height - dh) / 2, dw, dh);
@@ -235,43 +262,45 @@
   }
 </script>
 
-<div class="cz-page">
-  <HubHeader
-    title="Collage, Stitch &amp; Layout Lab"
-    description="Multi-image Collages, Stitch, Social Presets (61 targets), Code Snippet Social Cards, and perceptual dHash64 Duplicate Finder."
-    icon="tools"
-    tools={HUB_TOOLS}
-    activeToolId="studio/batch"
-    onSelectTool={(id) => navigate(id)}
-  />
-
-  <BrowserCapabilityNotice tool="studio" />
-
-  <div class="cz-card cz-batch-top">
-    <div style="flex: 1 1 320px;">
-      <FileDropzone
-        accept="image/*"
-        icon="🧩"
-        title="Drop multiple images to Collage, Stitch, Social-Resize or Find Duplicates"
-        subtitle="Or paste from clipboard · Perceptual dHash64 runs locally in Rust WASM"
-        multiple={true}
-        hasFiles={files.length > 0}
-        compactLabel={`${files.length} image(s) loaded · Replace images`}
-        onFiles={(picked) => handleFiles(picked)}
-      />
+<StudioShell
+  title="Collage, Stitch &amp; Layout Lab"
+  description="Multi-image Collages, Stitch, Social Presets (61 targets), Code Snippet Social Cards, and perceptual dHash64 Duplicate Finder."
+  icon="tools"
+  tools={STUDIO_LABS_HUB_TOOLS}
+  activeToolId="studio/batch"
+  onSelectTool={(id) => navigate(id)}
+  capabilityTool="studio"
+  tabs={LAYOUT_TABS}
+  {activeTab}
+  onSelectTab={(id) => (activeTab = id as BatchTab)}
+  statusText={files.length ? `${files.length} image(s) queued` : "Drop images or build a code card"}
+  layout="single"
+>
+  {#snippet intake()}
+    <div class="cz-card cz-batch-top">
+      <div style="flex: 1 1 320px;">
+        <FileDropzone
+          accept="image/*"
+          icon="🧩"
+          title="Drop multiple images to Collage, Stitch, Social-Resize or Find Duplicates"
+          subtitle="Or paste from clipboard · Perceptual dHash64 runs locally in Rust WASM"
+          multiple={true}
+          hasFiles={files.length > 0}
+          compactLabel={`${files.length} image(s) loaded · Replace images`}
+          onFiles={(picked) => handleFiles(picked)}
+        />
+      </div>
+      {#if previewUrl}
+        <button type="button" class="cz-btn cz-btn-primary" onclick={() => downloadBlobUrl(previewUrl, `layout-${activeTab}.png`)}>Download Rendered PNG</button>
+      {/if}
     </div>
-    {#if previewUrl}
-      <button type="button" class="cz-btn cz-btn-primary" onclick={() => downloadBlobUrl(previewUrl, `layout-${activeTab}.png`)}>Download Rendered PNG</button>
-    {/if}
-  </div>
+  {/snippet}
 
-  <div class="cz-tabs" role="tablist">
-    <button type="button" class="cz-tab" class:active={activeTab === "collage"} onclick={() => (activeTab = "collage")}>Collage Maker</button>
-    <button type="button" class="cz-tab" class:active={activeTab === "stitch"} onclick={() => (activeTab = "stitch")}>Image Stitch</button>
-    <button type="button" class="cz-tab" class:active={activeTab === "code"} onclick={() => (activeTab = "code")}>Code Card Generator</button>
-    <button type="button" class="cz-tab" class:active={activeTab === "presets"} onclick={() => (activeTab = "presets")}>61 Social Presets</button>
-    <button type="button" class="cz-tab" class:active={activeTab === "duplicates"} onclick={() => (activeTab = "duplicates")}>Duplicate Finder (dHash)</button>
-  </div>
+  {#snippet toolbarActions()}
+    {#if previewUrl}
+      <button type="button" class="cz-btn cz-btn-primary cz-btn-sm" onclick={() => downloadBlobUrl(previewUrl, `layout-${activeTab}.png`)}>Download PNG</button>
+    {/if}
+  {/snippet}
 
   {#if activeTab === "collage"}
     <div class="cz-card cz-panel">
@@ -327,6 +356,8 @@
           </select>
         </label>
         <label>Filename <input type="text" bind:value={codeTitle} /></label>
+        <label>Padding <input type="number" min="12" max="80" bind:value={codePadding} style="width:64px" /></label>
+        <label class="cz-inline-check"><input type="checkbox" bind:checked={codeLineNumbers} /> <span>Line Numbers</span></label>
         <button type="button" class="cz-btn cz-btn-primary" onclick={downloadCodeSvg}>Export SVG Card</button>
       </div>
       <textarea class="cz-code-input" rows="6" bind:value={codeText}></textarea>
@@ -334,12 +365,23 @@
     </div>
   {:else if activeTab === "presets"}
     <div class="cz-card cz-panel">
+      <div class="cz-chip-rail">
+        {#each presetPlatforms as plat}
+          <button type="button" class="cz-chip-btn {presetPlatform === plat ? 'is-active' : ''}" onclick={() => (presetPlatform = plat)}>
+            {plat}
+          </button>
+        {/each}
+      </div>
       <div class="cz-form-row">
         <input type="search" placeholder="Search 61 presets (Instagram, YouTube, Discord, A4)..." bind:value={presetSearch} />
         <select bind:value={selectedPresetId}>
           {#each filteredPresets as p}
             <option value={p.id}>{p.platform}: {p.name} ({p.width}x{p.height})</option>
           {/each}
+        </select>
+        <select bind:value={presetFit} aria-label="Framing mode">
+          <option value="contain">Contain (Letterbox)</option>
+          <option value="cover">Cover (Fill Crop)</option>
         </select>
         <button type="button" class="cz-btn cz-btn-primary" disabled={!files.length} onclick={renderSocialResize}>Frame First Image</button>
       </div>
@@ -376,7 +418,7 @@
       {/if}
     </div>
   {/if}
-</div>
+</StudioShell>
 
 <style>
   .cz-batch-top {
@@ -386,34 +428,17 @@
     align-items: center;
     padding: 0.85rem 1rem;
     gap: 0.75rem;
-    margin-bottom: 0.85rem;
-  }
-  .cz-tabs {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.4rem;
-    margin-bottom: 0.85rem;
-  }
-  .cz-tab {
-    padding: 0.45rem 0.85rem;
-    border-radius: 8px;
-    border: 1px solid var(--border);
-    background: var(--surface);
-    color: var(--text-2);
-    cursor: pointer;
-    font-size: 0.84rem;
-  }
-  .cz-tab.active {
-    background: var(--highlight-bg, var(--accent-soft));
-    color: var(--highlight-fg, var(--accent-ink));
-    border-color: var(--highlight-border, var(--accent));
-    font-weight: 700;
   }
   .cz-panel {
     padding: 1rem;
     display: flex;
     flex-direction: column;
     gap: 0.85rem;
+  }
+  .cz-chip-rail {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
   }
   .cz-form-row {
     display: flex;
@@ -427,6 +452,12 @@
     gap: 0.25rem;
     font-size: 0.8rem;
   }
+  .cz-form-row label.cz-inline-check {
+    flex-direction: row;
+    align-items: center;
+    gap: 0.4rem;
+    padding-bottom: 0.35rem;
+  }
   .cz-code-input {
     font-family: var(--mono);
     font-size: 0.82rem;
@@ -437,7 +468,7 @@
   }
   .cz-out-img {
     max-width: 100%;
-    max-height: 55dvh;
+    max-height: 60dvh;
     object-fit: contain;
     border-radius: 8px;
     border: 1px solid var(--border);

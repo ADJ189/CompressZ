@@ -1060,7 +1060,8 @@ import { entryError } from "../lib/engineError";
     padding: 0.5rem 0;
   }
   .cz-apple-workbench {
-    max-width: 1200px;
+    width: 100%;
+    max-width: var(--cz-workspace-max-w, 1200px);
     margin: 0 auto;
     padding: 2rem 1.5rem 4rem;
     display: grid;

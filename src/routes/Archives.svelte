@@ -37,14 +37,10 @@
   import { acquireWakeLock } from "../lib/wakeLock";
   import { entryError } from "../lib/engineError";
   import { formatBytes, type EngineWarning } from "../lib/types";
+  import { ARCHIVE_HUB_TOOLS } from "../lib/studioHub";
   import { consumeStagedUniversalFile, currentRoute, stagedUniversalFile } from "../store";
   import { navigate } from "../router";
   import { toast } from "../toast";
-
-  const ARCHIVE_HUB_TOOLS = [
-    { id: "tools/archives", name: "Archives & 7-Zip", icon: "archive", desc: "ZIP, 7z, TAR, SHA-256 & PAR2" },
-    { id: "tools/vault", name: "Encrypted Vault", icon: "security", desc: "Argon2id + 256-bit CZ26" },
-  ];
 
   const ARCHIVE_EXT_RE = /\.(zip|7z|tar|tar\.gz|tgz|gz)$/i;
   const STREAMING_THRESHOLD_BYTES = 64 * 1024 * 1024;
@@ -787,8 +783,17 @@
     description="Create and extract ZIP (Zip64), 7-Zip (.7z), TAR, TAR.GZ, and GZIP archives locally in your browser with path-traversal protection and chunked streaming."
     icon="archive"
     tools={ARCHIVE_HUB_TOOLS}
-    activeToolId="tools/archives"
-    onSelectTool={(id) => navigate(id)}
+    activeToolId={mode === "recover" ? "tools/archives?mode=recover" : "tools/archives"}
+    onSelectTool={(id) => {
+      if (id === "tools/archives?mode=recover") {
+        mode = "recover";
+        errorMsg = null;
+      } else if (id === "tools/archives") {
+        mode = "pack";
+        errorMsg = null;
+      }
+      navigate(id);
+    }}
   />
 
   <div class="cz-arch-mode-bar" role="tablist" aria-label="Archive operation">
@@ -1318,7 +1323,8 @@
 
 <style>
   .cz-tool-view {
-    max-width: 1060px;
+    width: 100%;
+    max-width: var(--cz-workbench-max-w, 1060px);
     margin: 0 auto;
     padding: 2rem 1.5rem 4rem;
     display: flex;

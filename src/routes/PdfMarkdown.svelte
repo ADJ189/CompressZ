@@ -613,7 +613,8 @@
 
 <style>
   .cz-tool-view {
-    max-width: 1120px;
+    width: 100%;
+    max-width: var(--cz-workspace-max-w, 1120px);
     margin: 0 auto;
     padding: 2rem 1.5rem 4rem;
     display: flex;

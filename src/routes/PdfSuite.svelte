@@ -77,7 +77,7 @@
     | "security"
     | "repair";
 
-  function subToolFromPath(path: string): { tool: SubTool; nup?: 2 | 4 } | null {
+  function subToolFromPath(path: string): { tool: SubTool; nup?: 2 | 4; studioTool?: "select" | "text" | "ink" | "highlighter" | "stamp" | "redact" } | null {
     const parts = path.split("/").filter(Boolean);
     const sub = parts[parts.length - 1];
     if (sub === "split") return { tool: "split" };
@@ -94,7 +94,8 @@
     if (sub === "redact") return { tool: "redact" };
     if (sub === "protect" || sub === "security") return { tool: "security" };
     if (sub === "repair") return { tool: "repair" };
-    if (sub === "edit" || sub === "studio" || sub === "sign") return { tool: "studio" };
+    if (sub === "sign") return { tool: "studio", studioTool: "stamp" };
+    if (sub === "edit" || sub === "studio") return { tool: "studio", studioTool: "select" };
     return null;
   }
 
@@ -114,7 +115,9 @@
   let splitMode = $state<"ranges" | "chunk" | "burst">("ranges");
   let splitRanges = $state<string>("1-2, 3");
   let splitChunkSize = $state<number>(2);
-  let studioInitialTool = $state<"select" | "text" | "ink" | "highlighter" | "stamp" | "redact">("select");
+  let studioInitialTool = $state<"select" | "text" | "ink" | "highlighter" | "stamp" | "redact">(
+    initialRouteTool?.studioTool ?? "select",
+  );
 
   // Remove Pages tool state
   let removePagesInput = $state<string>("");
@@ -539,7 +542,7 @@
     },
     {
       id: "studio",
-      name: "Edit & Annotate",
+      name: "Edit, Sign & Annotate",
       description: "Annotate directly, draw freehand, add text notes, and stamp digital signatures.",
       icon: "studio",
       badge: "Studio",
@@ -558,8 +561,8 @@
     },
     {
       id: "forms",
-      name: "Fill & Sign",
-      description: "Complete interactive PDF form fields and flatten them into permanent vectors.",
+      name: "Fill Forms",
+      description: "Complete interactive PDF AcroForm fields and flatten them into permanent vectors.",
       icon: "forms",
     },
     {
@@ -596,6 +599,14 @@
       icon: "markdown",
       badge: "New",
       route: "convert/pdf-markdown",
+    },
+    {
+      id: "compare-pdf",
+      name: "Compare PDFs",
+      description: "Compare two PDFs side-by-side with page visual diff heatmap and line-by-line text diff.",
+      icon: "compare",
+      badge: "Diff",
+      route: "tools/compare?kind=pdf",
     },
   ];
 
@@ -1344,6 +1355,7 @@
     isReviewingOutput = false;
     activeTool = match.tool;
     if (match.nup) nupPagesPerSheet = match.nup;
+    if (match.studioTool) studioInitialTool = match.studioTool;
   }
 
   function applyStagedFile() {
@@ -1417,6 +1429,8 @@
         navigate("compress/merge-pdf");
       } else if (id === "markdown") {
         navigate("convert/pdf-markdown");
+      } else if (id === "compare-pdf") {
+        navigate("tools/compare?kind=pdf");
       } else {
         isReviewingOutput = false;
         activeTool = id as SubTool;
@@ -2913,7 +2927,8 @@
 
 <style>
   .cz-pdf-suite-page {
-    max-width: 1200px;
+    width: 100%;
+    max-width: var(--cz-workspace-max-w, 1200px);
     margin: 0 auto;
     padding: 1.5rem 1rem 4rem;
     display: flex;

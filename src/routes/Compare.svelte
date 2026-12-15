@@ -1,8 +1,8 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
-  import HubHeader from "../components/HubHeader.svelte";
+  import StudioShell, { type StudioTabItem } from "../components/StudioShell.svelte";
   import FileDropzone from "../components/FileDropzone.svelte";
-  import BrowserCapabilityNotice from "../components/BrowserCapabilityNotice.svelte";
+  import { STUDIO_LABS_HUB_TOOLS } from "../lib/studioHub";
   import { decodeImageBitmap } from "../lib/imageDecode";
   import { computeComparisonMetricsAsync, renderPixelDiffRgbaAsync, type CompareMetrics } from "../lib/imageCompare";
   import { comparePdfPagePair, type PdfTextDiffLine } from "../lib/pdfTools/comparePdf";
@@ -16,12 +16,9 @@
   type ViewMode = "slide" | "toggle" | "onion" | "side" | "diff";
   type CompareKind = "image" | "pdf";
 
-  const TOOLS = [
-    { id: "compress/images", name: "Compress Images", icon: "image", desc: "WebP, AVIF, JXL & more" },
-    { id: "image/exif", name: "EXIF & Metadata", icon: "metadata", desc: "Lossless inspect & strip" },
-    { id: "tools/compare", name: "Image & PDF Compare", icon: "compare", desc: "Visual SSIM & Text Diff" },
-    { id: "tools/barcodes", name: "QR & Barcodes", icon: "qr", desc: "Scan & generate 13 codes" },
-    { id: "tools/utilities", name: "Data, Diff & Hashes", icon: "tools", desc: "Format, Diff, Rename, Hash" },
+  const COMPARE_TABS: readonly StudioTabItem[] = [
+    { id: "image", label: "Image Compare (SSIM / Pixel)" },
+    { id: "pdf", label: "PDF Compare (Visual + Text Diff)" },
   ];
 
   let compareKind = $state<CompareKind>("image");
@@ -68,13 +65,44 @@
     void pickFile(!fileA ? "a" : "b", [staged.file]);
   }
 
+  function syncCompareKindFromUrl() {
+    if (typeof location === "undefined") return;
+    const k = new URLSearchParams(location.search).get("kind");
+    if (k === "pdf" || k === "image") {
+      switchCompareKind(k);
+    }
+  }
+
+  function switchCompareKind(next: CompareKind) {
+    if (compareKind === next) return;
+    compareGen++;
+    compareKind = next;
+    fileA = null;
+    fileB = null;
+    revoke(urlA);
+    revoke(urlB);
+    revoke(diffUrl);
+    urlA = null;
+    urlB = null;
+    diffUrl = null;
+    metrics = null;
+    pdfPageNum = 1;
+    pdfMaxPages = 1;
+    pdfCheckedPage = null;
+    pdfTextDiff = [];
+  }
+
   onMount(() => {
+    syncCompareKindFromUrl();
     applyStagedFile();
   });
 
   $effect(() => {
     const unsubRoute = currentRoute.subscribe((r) => {
-      if (r === "tools/compare") applyStagedFile();
+      if (r === "tools/compare") {
+        syncCompareKindFromUrl();
+        applyStagedFile();
+      }
     });
     const unsubStaged = stagedUniversalFile.subscribe((item) => {
       if (item && currentRoute.get() === "tools/compare") applyStagedFile();
@@ -256,48 +284,27 @@
   }
 </script>
 
-<div class="cz-page">
-  <HubHeader
-    title="Image & PDF Compare Pro"
-    description="Inspect images or PDF documents side-by-side, via split slider, onion-skin blend, or amplified pixel diff heatmap with SSIM, PSNR & line-by-line PDF text diff."
-    icon="compare"
-    tools={TOOLS}
-    activeToolId="tools/compare"
-    onSelectTool={(id) => navigate(id)}
-  />
-
-  <BrowserCapabilityNotice tool="pdf" />
-
-  <div class="cz-options-pill-bar" style="margin-bottom: 0.75rem;">
-    <div class="cz-segmented-track" role="tablist" aria-label="Comparison document type">
-      <button
-        type="button"
-        role="tab"
-        aria-selected={compareKind === "image"}
-        class="cz-segmented-item {compareKind === 'image' ? 'is-active' : ''}"
-        onclick={() => { compareGen++; compareKind = "image"; fileA = null; fileB = null; revoke(urlA); revoke(urlB); revoke(diffUrl); urlA = null; urlB = null; diffUrl = null; metrics = null; pdfCheckedPage = null; pdfTextDiff = []; }}
-      >
-        Image Compare (SSIM / Pixel)
-      </button>
-      <button
-        type="button"
-        role="tab"
-        aria-selected={compareKind === "pdf"}
-        class="cz-segmented-item {compareKind === 'pdf' ? 'is-active' : ''}"
-        onclick={() => { compareGen++; compareKind = "pdf"; fileA = null; fileB = null; revoke(urlA); revoke(urlB); revoke(diffUrl); urlA = null; urlB = null; diffUrl = null; metrics = null; pdfPageNum = 1; pdfMaxPages = 1; pdfCheckedPage = null; pdfTextDiff = []; }}
-      >
-        PDF Compare (Visual + Text Diff)
-      </button>
-    </div>
-
+<StudioShell
+  title="Image & PDF Compare Pro"
+  description="Inspect images or PDF documents side-by-side, via split slider, onion-skin blend, or amplified pixel diff heatmap with SSIM, PSNR & line-by-line PDF text diff."
+  icon="compare"
+  tools={STUDIO_LABS_HUB_TOOLS}
+  activeToolId="tools/compare"
+  onSelectTool={(id) => navigate(id)}
+  capabilityTool="studio"
+  tabs={COMPARE_TABS}
+  activeTab={compareKind}
+  onSelectTab={(id) => switchCompareKind(id as CompareKind)}
+  statusText={metrics ? `SSIM ${metrics.ssim.toFixed(4)} · PSNR ${Number.isFinite(metrics.psnr) ? `${metrics.psnr.toFixed(1)} dB` : "∞"}` : compareKind === "pdf" ? "PDF Visual + Text Diff" : "Image SSIM / Pixel Diff"}
+  layout="single"
+>
+  {#snippet toolbarActions()}
     {#if compareKind === "pdf" && fileA && fileB}
-      <div class="cz-opt-group">
-        <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" disabled={busy || pdfPageNum <= 1} onclick={() => { pdfPageNum--; void computeDiff(); }}>← Prev Page</button>
-        <span class="cz-opt-label">Page {pdfPageNum} / {pdfMaxPages}</span>
-        <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" disabled={busy || pdfPageNum >= pdfMaxPages} onclick={() => { pdfPageNum++; void computeDiff(); }}>Next Page →</button>
-      </div>
+      <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" disabled={busy || pdfPageNum <= 1} onclick={() => { pdfPageNum--; void computeDiff(); }}>← Prev</button>
+      <span class="cz-opt-label">Page {pdfPageNum} / {pdfMaxPages}</span>
+      <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" disabled={busy || pdfPageNum >= pdfMaxPages} onclick={() => { pdfPageNum++; void computeDiff(); }}>Next →</button>
     {/if}
-  </div>
+  {/snippet}
 
   <div class="cz-cmp-pickers">
     <FileDropzone
@@ -447,7 +454,7 @@
       </div>
     </div>
   {/if}
-</div>
+</StudioShell>
 
 <style>
   .cz-cmp-pickers {

@@ -8,7 +8,7 @@
 
   let rootEl: HTMLElement;
   let activeCategory = $state<
-    "all" | "compress" | "pdf" | "convert" | "archives" | "ai"
+    "all" | "compress" | "pdf" | "convert" | "studio" | "archives" | "ai"
   >("all");
   let searchQuery = $state("");
   let catTabEls = $state<Array<HTMLButtonElement | undefined>>([]);
@@ -18,6 +18,7 @@
     { id: "compress", label: "Compress" },
     { id: "pdf", label: "PDF Suite" },
     { id: "convert", label: "Convert" },
+    { id: "studio", label: "Studio & Labs" },
     { id: "archives", label: "Archives & Vault" },
     { id: "ai", label: "AI & Docs" },
   ] as const;
@@ -67,7 +68,7 @@
 
   interface HomeToolCard {
     id: string;
-    category: "compress" | "pdf" | "convert" | "archives" | "ai";
+    category: "compress" | "pdf" | "convert" | "studio" | "archives" | "ai";
     route: string;
     icon: string;
     iconName: string;
@@ -300,7 +301,7 @@
     },
     {
       id: "exif",
-      category: "compress",
+      category: "studio",
       route: "image/exif",
       icon: "🏷️",
       iconName: "metadata",
@@ -311,18 +312,18 @@
     },
     {
       id: "compare",
-      category: "compress",
+      category: "studio",
       route: "tools/compare",
       icon: "⚖️",
       iconName: "compare",
-      name: "Image Compare Pro",
-      desc: "Compare two images via split slider, toggle tap, onion-skin, side-by-side, or pixel diff with SSIM, PSNR & MAE.",
-      tags: ["SSIM · PSNR", "Pixel Diff"],
-      keywords: "compare diff ssim psnr mae rmse side by side slider overlay quality",
+      name: "Image & PDF Compare Pro",
+      desc: "Compare images or PDF pages via split slider, toggle tap, onion-skin, pixel diff (SSIM/PSNR/MAE) & text line diff.",
+      tags: ["SSIM · PSNR", "PDF Diff"],
+      keywords: "compare diff ssim psnr mae rmse side by side slider overlay quality pdf text compare",
     },
     {
       id: "barcodes",
-      category: "archives",
+      category: "studio",
       route: "tools/barcodes",
       icon: "📱",
       iconName: "qr",
@@ -333,29 +334,29 @@
     },
     {
       id: "utilities",
-      category: "archives",
+      category: "studio",
       route: "tools/utilities",
       icon: "🧰",
       iconName: "tools",
-      name: "Batch Rename, Hash & Base64",
-      desc: "Pattern-based batch file renamer, multi-algorithm checksum verifier (SHA-256, BLAKE3, MD5, CRC-32), and Base64 tool.",
-      tags: ["Rename · Hash", "Base64 URI"],
-      keywords: "rename pattern checksum hash sha256 blake3 md5 crc32 base64 data uri",
+      name: "Data, Diff, Rename & Hash",
+      desc: "JSON/CSV/YAML/XML formatter, side-by-side line diff, pattern batch rename, multi-algo checksums (BLAKE3, SHA-256) & Base64.",
+      tags: ["JSON · CSV · Diff", "Rename · Hash"],
+      keywords: "json csv yaml xml format diff line compare rename pattern checksum hash sha256 blake3 md5 crc32 base64 data uri",
     },
     {
       id: "image-studio",
-      category: "compress",
+      category: "studio",
       route: "studio/image",
       icon: "🎛️",
       iconName: "studio",
       name: "Image Studio Pro",
-      desc: "Non-destructive GPU filters, .cube 3D LUTs, Tone Curves, custom GLSL shaders, 14 dithers, ASCII art, masks & steganography.",
+      desc: "Non-destructive 50 GPU filters, .cube 3D LUTs, R/G/B Tone Curves, custom GLSL shaders, 14 dithers, ASCII art, masks & steganography.",
       tags: ["WebGL2 · LUT", "Filters & Stego"],
-      keywords: "filter lut cube tone curve shader glsl dither ascii perspective crop watermark steganography",
+      keywords: "filter lut cube tone curve rgb shader glsl dither ascii perspective crop watermark steganography",
     },
     {
       id: "layout-lab",
-      category: "compress",
+      category: "studio",
       route: "studio/batch",
       icon: "🧩",
       iconName: "tools",
@@ -366,14 +367,14 @@
     },
     {
       id: "color-vector",
-      category: "compress",
+      category: "studio",
       route: "tools/color",
       icon: "🎨",
       iconName: "svg",
       name: "Color, Palettes & SVG Tracer",
-      desc: "OKLCH/WCAG/APCA color converter, 42 palette exporters (.ase, .aco, .gpl, CSS, Swift, Kotlin), scopes, fractals & SVG tracer.",
+      desc: "OKLCH/WCAG/APCA color converter, 42 palette exporters (.ase, .aco, .gpl, CSS, Swift, Kotlin), RGB scopes, fractals & SVG tracer.",
       tags: ["42 Palettes", "Raster → SVG"],
-      keywords: "color oklch contrast wcag apca palette ase aco gpl tailwind histogram fractal raster svg trace",
+      keywords: "color oklch contrast wcag apca palette ase aco gpl tailwind histogram rgb scopes fractal raster svg trace vector",
     },
     {
       id: "ai-vision",
