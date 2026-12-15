@@ -25,6 +25,7 @@ export interface CompresszCodecsExports extends WebAssembly.Exports {
   cz_decode_webp: (bytesPtr: number, len: number, outLenPtr: number) => number;
   cz_decode_jpeg: (bytesPtr: number, len: number, outLenPtr: number) => number;
   cz_decode_gif: (bytesPtr: number, len: number, outLenPtr: number) => number;
+  cz_decode_gif_first_frame: (bytesPtr: number, len: number, outLenPtr: number) => number;
 }
 
 const CODECS_WASM_URL = "/wasm/compressz_codecs.wasm";
@@ -49,12 +50,21 @@ export async function getCodecsWasm(): Promise<CompresszCodecsExports | null> {
   if (_exportsPromise) return _exportsPromise;
 
   _exportsPromise = (async () => {
-    const exp = await loadTrustedWasmPair<CompresszCodecsExports>(
-      CODECS_WASM_SIMD_URL,
-      CODECS_WASM_URL,
-    );
-    if (exp) _exportsSync = exp;
-    return exp;
+    try {
+      const exp = await loadTrustedWasmPair<CompresszCodecsExports>(
+        CODECS_WASM_SIMD_URL,
+        CODECS_WASM_URL,
+      );
+      if (exp) {
+        _exportsSync = exp;
+      } else {
+        _exportsPromise = null;
+      }
+      return exp;
+    } catch (err) {
+      _exportsPromise = null;
+      throw err;
+    }
   })();
   return _exportsPromise;
 }
@@ -231,7 +241,7 @@ export function decodeTiffRustWasm(
 
 function decodeImageHeaderedRustWasm(
   bytes: Uint8Array,
-  fnName: "cz_decode_tiff" | "cz_decode_webp" | "cz_decode_jpeg",
+  fnName: "cz_decode_tiff" | "cz_decode_webp" | "cz_decode_jpeg" | "cz_decode_gif_first_frame",
 ): Promise<{ data: Uint8ClampedArray; width: number; height: number } | null> {
   return withWasmBytesInput(
     bytes,
@@ -283,6 +293,19 @@ export function decodeJpegRustWasm(
   bytes: Uint8Array,
 ): Promise<{ data: Uint8ClampedArray; width: number; height: number } | null> {
   return decodeImageHeaderedRustWasm(bytes, "cz_decode_jpeg");
+}
+
+/** Pure-Rust first-frame-only GIF decoder returning RGBA pixels without retaining extra frames. */
+export async function decodeGifFirstFrameRustWasm(
+  bytes: Uint8Array,
+): Promise<{ data: Uint8ClampedArray; width: number; height: number } | null> {
+  const firstFrame = await decodeImageHeaderedRustWasm(bytes, "cz_decode_gif_first_frame");
+  if (firstFrame) return firstFrame;
+  const full = await decodeGifRustWasm(bytes);
+  if (full && full.frames.length > 0) {
+    return { data: full.frames[0], width: full.width, height: full.height };
+  }
+  return null;
 }
 
 /** Pure-Rust animated GIF decoder returning RGBA frames + delays in milliseconds. */
