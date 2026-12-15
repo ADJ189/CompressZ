@@ -654,17 +654,20 @@ mod tests {
             odf::convert_odf_to_pdf_with_fonts(&odt, odf::OdfFormat::Odt, std::slice::from_ref(&bundled_font)).unwrap();
         assert!(odt_font_pdf.starts_with(b"%PDF-"));
 
-        // 1b. ODT embedded paragraph text-box + mixed multi-level list styles (level 1 ordered, level 2 bullet)
+        // 1b. ODT embedded paragraph text-box (styled nested paragraph) + mixed multi-level list styles (level 1 ordered, level 2 bullet)
         let odt_mixed = br#"<?xml version="1.0" encoding="UTF-8"?>
-<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">
+<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">
   <office:automatic-styles>
+    <style:style style:name="BoxStyle" style:family="paragraph">
+      <style:text-properties fo:font-weight="bold" fo:font-style="italic" fo:font-size="14pt"/>
+    </style:style>
     <text:list-style style:name="MixedList">
       <text:list-level-style-number text:level="1" style:num-format="1"/>
       <text:list-level-style-bullet text:level="2" text:bullet-char="&#x2022;"/>
     </text:list-style>
   </office:automatic-styles>
   <office:body><office:text>
-    <text:p>Outer <draw:frame><draw:text-box><text:p>Boxed Note</text:p></draw:text-box></draw:frame> tail</text:p>
+    <text:p>Outer <draw:frame><draw:text-box><text:p text:style-name="BoxStyle">Boxed Note</text:p></draw:text-box></draw:frame> tail</text:p>
     <text:list text:style-name="MixedList">
       <text:list-item><text:p>Top ordered</text:p>
         <text:list><text:list-item><text:p>Nested bullet</text:p></text:list-item></text:list>
@@ -673,6 +676,58 @@ mod tests {
   </office:text></office:body>
 </office:document-content>"#;
         let odt_mixed_zip = build_store_zip(&[("content.xml", odt_mixed)]);
+        let (mixed_doc, mixed_parse_warn) =
+            odf::parse_odf_document(&odt_mixed_zip, odf::OdfFormat::Odt).unwrap();
+        assert!(mixed_parse_warn.is_empty());
+        let mixed_blocks = match &mixed_doc.pages[0] {
+            office2pdf::ir::Page::Flow(flow) => &flow.content,
+            _ => panic!("Expected flow page for ODT mixed document"),
+        };
+        assert_eq!(mixed_blocks.len(), 2, "Expected paragraph and list blocks to survive parsing");
+        match &mixed_blocks[0] {
+            office2pdf::ir::Block::Paragraph(para) => {
+                let full_text: String = para.runs.iter().map(|r| r.text.as_str()).collect();
+                assert!(full_text.contains("Outer "));
+                assert!(full_text.contains("Boxed Note"));
+                assert!(full_text.contains(" tail"));
+                let boxed_run = para
+                    .runs
+                    .iter()
+                    .find(|r| r.text == "Boxed Note")
+                    .expect("Expected nested text-box run");
+                assert_eq!(boxed_run.style.bold, Some(true));
+                assert_eq!(boxed_run.style.italic, Some(true));
+                assert_eq!(boxed_run.style.font_size, Some(14.0));
+                let outer_run = para
+                    .runs
+                    .iter()
+                    .find(|r| r.text == "Outer ")
+                    .expect("Expected outer paragraph run");
+                assert_eq!(outer_run.style.bold, None);
+            }
+            other => panic!("Expected paragraph block, got {other:?}"),
+        }
+        match &mixed_blocks[1] {
+            office2pdf::ir::Block::List(list) => {
+                assert_eq!(list.kind, office2pdf::ir::ListKind::Ordered);
+                assert_eq!(
+                    list.level_styles.get(&0).map(|s| s.kind),
+                    Some(office2pdf::ir::ListKind::Ordered)
+                );
+                assert_eq!(
+                    list.level_styles.get(&1).map(|s| s.kind),
+                    Some(office2pdf::ir::ListKind::Unordered)
+                );
+                assert_eq!(list.items.len(), 2);
+                assert_eq!(list.items[0].level, 0);
+                let top_text: String = list.items[0].content[0].runs.iter().map(|r| r.text.as_str()).collect();
+                assert_eq!(top_text, "Top ordered");
+                assert_eq!(list.items[1].level, 1);
+                let nested_text: String = list.items[1].content[0].runs.iter().map(|r| r.text.as_str()).collect();
+                assert_eq!(nested_text, "Nested bullet");
+            }
+            other => panic!("Expected list block, got {other:?}"),
+        }
         let (mixed_pdf, mixed_warn) =
             odf::convert_odf_to_pdf_with_fonts(&odt_mixed_zip, odf::OdfFormat::Odt, std::slice::from_ref(&bundled_font)).unwrap();
         assert!(mixed_pdf.starts_with(b"%PDF-"));

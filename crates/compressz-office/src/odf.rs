@@ -455,6 +455,25 @@ fn parse_metadata(entries: &HashMap<String, Vec<u8>>) -> Metadata {
     meta
 }
 
+fn apply_heading_text_defaults(node: Node<'_, '_>, t_style: &mut TextStyle) -> u8 {
+    let lvl = attr_local(node, "outline-level")
+        .and_then(|v| v.parse::<u8>().ok())
+        .unwrap_or(1)
+        .clamp(1, 6);
+    if t_style.bold.is_none() {
+        t_style.bold = Some(true);
+    }
+    if t_style.font_size.is_none() {
+        t_style.font_size = Some(match lvl {
+            1 => 20.0,
+            2 => 16.0,
+            3 => 13.5,
+            _ => 12.0,
+        });
+    }
+    lvl
+}
+
 fn collect_inline_runs(
     node: Node<'_, '_>,
     inherited: &TextStyle,
@@ -503,7 +522,14 @@ fn collect_inline_runs(
                 if !out.is_empty() && !out.last().is_some_and(|r| r.text.ends_with('\n')) {
                     out.push(make_run("\n".to_string(), inherited.clone()));
                 }
-                collect_inline_runs(child, inherited, styles, out);
+                let mut next = inherited.clone();
+                let (_p, mut nested_style, _bb) =
+                    resolve_style(attr_local(child, "style-name"), styles);
+                if child.tag_name().name() == "h" {
+                    apply_heading_text_defaults(child, &mut nested_style);
+                }
+                next.merge_from(&nested_style);
+                collect_inline_runs(child, &next, styles, out);
             }
             _ => collect_inline_runs(child, inherited, styles, out),
         }
@@ -519,22 +545,7 @@ fn parse_paragraph_node(
     let (mut p_style, mut t_style, break_before_page) = resolve_style(style_name, styles);
 
     if is_heading {
-        let lvl = attr_local(node, "outline-level")
-            .and_then(|v| v.parse::<u8>().ok())
-            .unwrap_or(1)
-            .clamp(1, 6);
-        p_style.heading_level = Some(lvl);
-        if t_style.bold.is_none() {
-            t_style.bold = Some(true);
-        }
-        if t_style.font_size.is_none() {
-            t_style.font_size = Some(match lvl {
-                1 => 20.0,
-                2 => 16.0,
-                3 => 13.5,
-                _ => 12.0,
-            });
-        }
+        p_style.heading_level = Some(apply_heading_text_defaults(node, &mut t_style));
     }
 
     let mut runs = Vec::new();
@@ -1354,11 +1365,10 @@ pub fn convert_odf_to_pdf(
     convert_odf_to_pdf_with_fonts(bytes, format, &[])
 }
 
-pub fn convert_odf_to_pdf_with_fonts(
+pub(crate) fn parse_odf_document(
     bytes: &[u8],
     format: OdfFormat,
-    font_bytes: &[Vec<u8>],
-) -> Result<(Vec<u8>, Vec<ConvertWarning>), String> {
+) -> Result<(Document, Vec<ConvertWarning>), String> {
     let entries = read_zip_entries_bounded(bytes)?;
     let content_bytes = entries
         .get("content.xml")
@@ -1418,7 +1428,6 @@ pub fn convert_odf_to_pdf_with_fonts(
         )?,
     };
 
-    let pdf = crate::render_document_with_fonts(&doc, font_bytes)?;
     let warnings = raw_warnings
         .into_iter()
         .map(|element| ConvertWarning::UnsupportedElement {
@@ -1426,5 +1435,15 @@ pub fn convert_odf_to_pdf_with_fonts(
             element,
         })
         .collect();
+    Ok((doc, warnings))
+}
+
+pub fn convert_odf_to_pdf_with_fonts(
+    bytes: &[u8],
+    format: OdfFormat,
+    font_bytes: &[Vec<u8>],
+) -> Result<(Vec<u8>, Vec<ConvertWarning>), String> {
+    let (doc, warnings) = parse_odf_document(bytes, format)?;
+    let pdf = crate::render_document_with_fonts(&doc, font_bytes)?;
     Ok((pdf, warnings))
 }
