@@ -71,6 +71,7 @@
         { id: "pdf-redact", route: "pdf/redact", name: "Redact Content", desc: "Purge text streams and burn-in permanent redaction", icon: "redact", badge: "Security" },
         { id: "pdf-security", route: "pdf/protect", name: "Password Protect", desc: "PDF 2.0 AES-256 encryption with user permissions", icon: "security" },
         { id: "pdf-repair", route: "pdf/repair", name: "Repair File", desc: "Rebuild corrupted PDF xref tables and inspect/salvage MP4 headers", icon: "repair" },
+        { id: "pdf-compare", route: "tools/compare?kind=pdf", name: "Compare PDFs", desc: "Visual page-by-page diff heatmap and text line diff", icon: "compare", badge: "Diff" },
         { id: "pdf-markdown", route: "convert/pdf-markdown", name: "Extract to Markdown", desc: "Extract structured text, tables, and math equations", icon: "markdown", badge: "Advanced" },
       ],
     },
@@ -106,6 +107,7 @@
       icon: "archive",
       items: [
         { id: "arch-pack", route: "tools/archives", name: "Archives & 7-Zip", desc: "Pack, extract & PAR2 recover ZIP, .7z (AES-256), TAR & GZIP locally", icon: "archive", badge: "New" },
+        { id: "arch-par2", route: "tools/archives?mode=recover", name: "PAR2 Verify & Repair", desc: "Verify parity slices and reconstruct damaged files locally", icon: "repair", badge: "PAR2" },
         { id: "arch-vault", route: "tools/vault", name: "Encrypted Vault", desc: "Argon2id + AES-256-GCM / XChaCha20 CZ26 vault & legacy CZ25 decrypt", icon: "security", badge: "256-bit" },
       ],
     },
@@ -119,16 +121,17 @@
       ],
     },
     {
-      title: "Image & File Utilities",
-      icon: "tools",
+      title: "Studio & Labs",
+      icon: "studio",
       items: [
-        { id: "util-studio", route: "studio/image", name: "Image Studio Pro", desc: "GPU filters, .cube LUTs, Tone Curves, GLSL shaders, Dither & Stego", icon: "studio", badge: "WebGL2" },
+        { id: "util-studio", route: "studio/image", name: "Image Studio Pro", desc: "50 GPU filters, .cube LUTs, RGB Tone Curves, GLSL shaders, Dither & Stego", icon: "studio", badge: "WebGL2" },
         { id: "util-layout", route: "studio/batch", name: "Collage, Stitch & Layout Lab", desc: "Collages, stitch grids, 61 social presets, code cards & duplicates", icon: "tools", badge: "61 Presets" },
-        { id: "util-color", route: "tools/color", name: "Color, Palettes & SVG Tracer", desc: "OKLCH converter, 42 palette exports, scopes, fractals & vector tracer", icon: "svg", badge: "42 Formats" },
+        { id: "util-color", route: "tools/color", name: "Color, Palettes & SVG Tracer", desc: "OKLCH converter, 42 palette exports, RGB scopes, fractals & vector tracer", icon: "svg", badge: "42 Formats" },
+        { id: "util-vector", route: "tools/vector", name: "Raster to SVG Tracer", desc: "Quantize and trace raster images directly into clean vector SVG", icon: "svg", badge: "Vector" },
         { id: "util-exif", route: "image/exif", name: "EXIF & Metadata Lab", desc: "Losslessly inspect, edit JPEG EXIF, or strip GPS/camera metadata", icon: "metadata", badge: "New" },
         { id: "util-compare", route: "tools/compare", name: "Image Compare Pro", desc: "Split, toggle, onion-skin, side-by-side & pixel diff with SSIM/PSNR", icon: "compare", badge: "Metrics" },
         { id: "util-barcodes", route: "tools/barcodes", name: "QR & Barcode Studio", desc: "Scan offline images or generate 13 barcode formats in SVG & PNG", icon: "qr", badge: "13 Codes" },
-        { id: "util-batch", route: "tools/utilities", name: "Batch Rename, Hashes & Base64", desc: "Pattern file renamer, multi-algo checksum verifier & Data URI tool", icon: "tools", badge: "Suite" },
+        { id: "util-batch", route: "tools/utilities", name: "Data, Diff, Rename & Hash", desc: "JSON/CSV/YAML/XML formatter, line diff, pattern rename, BLAKE3/SHA-256 & Base64", icon: "tools", badge: "Suite" },
       ],
     },
   ];

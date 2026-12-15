@@ -14,7 +14,7 @@
     title: string;
     description: string;
     icon: string;
-    tools: HubToolItem[];
+    tools: readonly HubToolItem[];
     activeToolId?: string;
     onSelectTool?: (toolId: string) => void;
   }
