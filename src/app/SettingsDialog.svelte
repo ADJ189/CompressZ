@@ -843,6 +843,55 @@
                 {settings.appearance.highContrastAccents ? "Enabled" : "Off"}
               </button>
             </div>
+
+            <div class="cz-settings-row">
+              <div>
+                <div class="cz-settings-label">Workspace Width</div>
+                <div class="cz-settings-desc">Expand tools across wide or full-screen desktop displays (Alt+F)</div>
+              </div>
+              <div class="cz-segmented-track" role="group" aria-label="Workspace width">
+                <button
+                  type="button"
+                  class="cz-segmented-item {settings.appearance.workspaceWidth === 'standard' ? 'is-active' : ''}"
+                  aria-pressed={settings.appearance.workspaceWidth === "standard" ? "true" : "false"}
+                  onclick={() => saveChanges({ appearance: { ...settings.appearance, workspaceWidth: "standard" } })}
+                >
+                  Standard
+                </button>
+                <button
+                  type="button"
+                  class="cz-segmented-item {settings.appearance.workspaceWidth === 'wide' ? 'is-active' : ''}"
+                  aria-pressed={settings.appearance.workspaceWidth === "wide" ? "true" : "false"}
+                  onclick={() => saveChanges({ appearance: { ...settings.appearance, workspaceWidth: "wide" } })}
+                >
+                  Wide
+                </button>
+                <button
+                  type="button"
+                  class="cz-segmented-item {settings.appearance.workspaceWidth === 'fullscreen' ? 'is-active' : ''}"
+                  aria-pressed={settings.appearance.workspaceWidth === "fullscreen" ? "true" : "false"}
+                  onclick={() => saveChanges({ appearance: { ...settings.appearance, workspaceWidth: "fullscreen" } })}
+                >
+                  Full Screen
+                </button>
+              </div>
+            </div>
+
+            <div class="cz-settings-row">
+              <div>
+                <div class="cz-settings-label">Zen Compact Chrome</div>
+                <div class="cz-settings-desc">Collapse top header &amp; tab bar into a floating pill (Ctrl/Cmd+\)</div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                class="cz-btn cz-btn-sm cz-btn-pill {settings.appearance.zenCompactChrome ? 'cz-btn-primary' : 'cz-btn-secondary'}"
+                aria-checked={settings.appearance.zenCompactChrome ? "true" : "false"}
+                onclick={() => saveChanges({ appearance: { ...settings.appearance, zenCompactChrome: !settings.appearance.zenCompactChrome } })}
+              >
+                {settings.appearance.zenCompactChrome ? "Enabled" : "Off"}
+              </button>
+            </div>
           </div>
           </div>
           <aside class="cz-appearance-aside" aria-label="Live appearance preview">
@@ -853,6 +902,7 @@
               density={settings.appearance.density}
               reduceTransparency={settings.appearance.reduceTransparency}
               highContrastAccents={settings.appearance.highContrastAccents}
+              workspaceWidth={settings.appearance.workspaceWidth}
             />
             <p class="cz-appearance-aside-hint">
               Updates immediately for theme mode, palette, density, transparency, and high-contrast borders.

@@ -7,6 +7,7 @@
   import MacIcon from "../components/MacIcon.svelte";
   import { currentRoute } from "../store";
   import { navigate } from "../router";
+  import { getSettings, onSettingsChange, updateSettings } from "../lib/settings";
   import Home from "../routes/Home.svelte";
 
   const lazyImages = () => import("../routes/Images.svelte");
@@ -39,6 +40,8 @@
   let toolsOpen = $state(false);
   let settingsOpen = $state(false);
   let settingsReturnFocusEl = $state<HTMLElement | null>(null);
+  let zenCompact = $state(getSettings().appearance.zenCompactChrome);
+  let workspaceWidth = $state(getSettings().appearance.workspaceWidth);
   let globalDropFile = $state<File | null>(null);
   let globalDropPaletteOpen = $state(false);
   let globalDragActive = $state(false);
@@ -56,11 +59,31 @@
     return Boolean(types && Array.from(types).includes("Files"));
   }
 
+  function isTypingTarget(target: EventTarget | null): boolean {
+    if (!(target instanceof HTMLElement)) return false;
+    const tag = target.tagName;
+    return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
+  }
+
   function handleWindowKeydown(e: KeyboardEvent) {
     if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "k") {
       e.preventDefault();
       settingsOpen = false;
       toolsOpen = !toolsOpen;
+      return;
+    }
+    if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key === "\\") {
+      e.preventDefault();
+      updateSettings((s) => {
+        s.appearance.zenCompactChrome = !s.appearance.zenCompactChrome;
+      });
+      return;
+    }
+    if (e.altKey && !e.metaKey && !e.ctrlKey && e.key.toLowerCase() === "f" && !isTypingTarget(e.target)) {
+      e.preventDefault();
+      updateSettings((s) => {
+        s.appearance.workspaceWidth = s.appearance.workspaceWidth === "fullscreen" ? "standard" : "fullscreen";
+      });
     }
   }
 
@@ -160,6 +183,11 @@
   }
 
   $effect(() => {
+    const unsubSettings = onSettingsChange(() => {
+      const next = getSettings();
+      zenCompact = next.appearance.zenCompactChrome;
+      workspaceWidth = next.appearance.workspaceWidth;
+    });
     const unsub = currentRoute.subscribe((r) => {
       if (r === "settings") {
         openSettings();
@@ -170,7 +198,10 @@
       activeRoute = r;
       window.scrollTo(0, 0);
     });
-    return unsub;
+    return () => {
+      unsubSettings();
+      unsub();
+    };
   });
 </script>
 
@@ -190,6 +221,46 @@
   />
 
   <Navigation />
+
+  {#if zenCompact}
+    <div class="cz-zen-float-bar" role="region" aria-label="Zen compact workspace controls">
+      <button
+        type="button"
+        class="cz-zen-pill-btn"
+        onclick={() => {
+          updateSettings((s) => {
+            s.appearance.zenCompactChrome = false;
+          });
+        }}
+        title="Restore top bar (Ctrl/Cmd + \)"
+      >
+        <MacIcon name="sidebar" size={14} />
+        <span>Show Bar</span>
+      </button>
+      <button
+        type="button"
+        class="cz-zen-pill-btn"
+        onclick={() => (toolsOpen = true)}
+        title="Tools Palette (Ctrl/Cmd + K)"
+      >
+        <MacIcon name="tools" size={14} />
+        <span>Tools</span>
+      </button>
+      <button
+        type="button"
+        class="cz-zen-pill-btn"
+        onclick={() => {
+          updateSettings((s) => {
+            s.appearance.workspaceWidth = workspaceWidth === "fullscreen" ? "standard" : "fullscreen";
+          });
+        }}
+        title="Toggle full-screen width (Alt + F)"
+      >
+        <MacIcon name={workspaceWidth === "fullscreen" ? "minimize" : "expand"} size={14} />
+        <span>{workspaceWidth === "fullscreen" ? "Standard" : "Full Screen"}</span>
+      </button>
+    </div>
+  {/if}
 
   <main id="page-view" class="cz-main-outlet">
     {#if activeRoute === "" || activeRoute === "home"}
@@ -354,7 +425,7 @@
     margin-top: auto;
   }
   .cz-footer-inner {
-    max-width: 1060px;
+    max-width: var(--cz-workbench-max-w, 1060px);
     margin: 0 auto;
     display: flex;
     align-items: center;
@@ -362,6 +433,49 @@
     flex-wrap: wrap;
     gap: 1rem;
     font-size: 0.84rem;
+  }
+  .cz-zen-float-bar {
+    position: fixed;
+    top: 0.55rem;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 140;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.28rem 0.45rem;
+    border-radius: 9999px;
+    background: var(--material-elevated, var(--surface));
+    backdrop-filter: blur(var(--chrome-blur, 20px)) saturate(180%);
+    -webkit-backdrop-filter: blur(var(--chrome-blur, 20px)) saturate(180%);
+    border: 1px solid var(--border-mid);
+    box-shadow: var(--hairline), var(--shadow-md);
+    opacity: 0.76;
+    transition: opacity var(--t), transform var(--t);
+  }
+  .cz-zen-float-bar:hover,
+  .cz-zen-float-bar:focus-within {
+    opacity: 1;
+  }
+  .cz-zen-pill-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.32rem 0.68rem;
+    border-radius: 9999px;
+    font-size: 0.76rem;
+    font-weight: 600;
+    color: var(--text-2);
+    background: transparent;
+    transition: background var(--t), color var(--t);
+  }
+  .cz-zen-pill-btn:hover {
+    background: var(--accent-soft);
+    color: var(--accent-ink, var(--accent));
+  }
+  :global(:root[data-zen-compact="true"] .cz-header),
+  :global(:root[data-zen-compact="true"] #tabbar) {
+    display: none;
   }
   .cz-footer-left {
     display: flex;

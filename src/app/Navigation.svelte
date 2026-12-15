@@ -237,10 +237,11 @@
   }
   .cz-tabbar-center {
     width: 100%;
-    max-width: 1040px;
+    max-width: var(--cz-workbench-max-w, 1040px);
     display: flex;
     justify-content: center;
     padding: 0 0.75rem;
+    transition: max-width var(--t2);
   }
   .cz-tabbar-scroll {
     position: relative;

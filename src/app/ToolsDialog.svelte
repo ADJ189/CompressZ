@@ -73,6 +73,7 @@
         { route: "pdf/redact", name: "Redact Content", desc: "Purge text streams and burn-in permanent redaction blocks", icon: "redact", badge: "Security" },
         { route: "pdf/protect", name: "Password Protect", desc: "PDF 2.0 AES-256 encryption with user/owner permissions & legacy decrypt", icon: "security" },
         { route: "pdf/repair", name: "Repair File (PDF & MP4)", desc: "Rebuild corrupted PDF xref tables and inspect/salvage MP4 headers", icon: "repair" },
+        { route: "tools/compare?kind=pdf", name: "Compare PDFs", desc: "Visual page-by-page diff heatmap and line-by-line text comparison", icon: "compare", badge: "Diff" },
       ],
     },
     {
@@ -104,19 +105,28 @@
       ],
     },
     {
-      id: "archives",
-      title: "Archives & Vault",
-      icon: "archive",
+      id: "studio",
+      title: "Studio & Labs",
+      icon: "studio",
       items: [
-        { route: "studio/image", name: "Image Studio Pro", desc: "Interactive Crop & aspect ratios, GPU filters, .cube LUTs, Tone Curves, shaders, dithers & LSB stego", icon: "studio", badge: "WebGL2" },
+        { route: "studio/image", name: "Image Studio Pro", desc: "Interactive Crop & aspect ratios, 50 GPU filters, .cube LUTs, RGB Tone Curves, shaders, dithers & LSB stego", icon: "studio", badge: "WebGL2" },
         { route: "studio/batch", name: "Collage, Stitch & Layout Lab", desc: "Collages, H/V/Grid stitch, 61 social presets, code cards & perceptual duplicate finder", icon: "tools", badge: "61 Presets" },
-        { route: "tools/color", name: "Color, Palettes & SVG Tracer", desc: "OKLCH/WCAG/APCA picker, 42 palette exports (.ase/.aco/CSS/Swift/Kotlin) & raster tracer", icon: "svg", badge: "42 Formats" },
-        { route: "tools/archives", name: "Archives & 7-Zip", desc: "Pack, SHA-256 verify & PAR2 repair for ZIP (Zip64), .7z (AES-256), TAR, TAR.GZ & GZ", icon: "archive", badge: "New" },
-        { route: "tools/vault", name: "Encrypted Vault", desc: "Zero-knowledge Argon2id + AES-256-GCM / XChaCha20-Poly1305 CZ26 vault with optional Reed-Solomon recovery", icon: "security", badge: "AES-256 / XChaCha20" },
+        { route: "tools/color", name: "Color, Palettes & SVG Tracer", desc: "OKLCH/WCAG/APCA picker, 42 palette exports (.ase/.aco/CSS/Swift/Kotlin), RGB scopes & fractals", icon: "svg", badge: "42 Formats" },
+        { route: "tools/vector", name: "Raster to SVG Tracer", desc: "Trace raster logos and artwork into clean quantized SVG vector paths", icon: "svg", badge: "Vector" },
         { route: "image/exif", name: "EXIF & Metadata Lab", desc: "Losslessly inspect, edit JPEG EXIF, or strip GPS metadata", icon: "metadata", badge: "Lossless" },
         { route: "tools/compare", name: "Image & PDF Compare Pro", desc: "Compare images or PDF pages side-by-side with SSIM/PSNR visual heatmap & text diff", icon: "compare", badge: "Visual + Text" },
         { route: "tools/barcodes", name: "QR & Barcode Studio", desc: "Scan image barcodes or generate 13 formats as SVG/PNG", icon: "qr", badge: "13 Codes" },
         { route: "tools/utilities", name: "Data, Diff, Rename & Hash", desc: "JSON/CSV/YAML/XML formatter, side-by-side line diff, batch rename, BLAKE3/SHA-256 & Base64", icon: "tools", badge: "Suite" },
+      ],
+    },
+    {
+      id: "archives",
+      title: "Archives & Vault",
+      icon: "archive",
+      items: [
+        { route: "tools/archives", name: "Archives & 7-Zip", desc: "Pack, SHA-256 verify & PAR2 repair for ZIP (Zip64), .7z (AES-256), TAR, TAR.GZ & GZ", icon: "archive", badge: "New" },
+        { route: "tools/archives?mode=recover", name: "PAR2 Verify & Repair", desc: "Verify Reed-Solomon parity slices and reconstruct damaged archive files", icon: "repair", badge: "PAR2" },
+        { route: "tools/vault", name: "Encrypted Vault", desc: "Zero-knowledge Argon2id + AES-256-GCM / XChaCha20-Poly1305 CZ26 vault with optional Reed-Solomon recovery", icon: "security", badge: "AES-256 / XChaCha20" },
       ],
     },
     {

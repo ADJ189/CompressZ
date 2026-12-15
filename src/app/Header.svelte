@@ -1,5 +1,6 @@
 <script lang="ts">
   import { toggleTheme, resolveThemePreference, getThemePreference, THEME_EVENT } from "../lib/theme";
+  import { getSettings, onSettingsChange, updateSettings, type WorkspaceWidth } from "../lib/settings";
   import UniversalUpload from "../components/UniversalUpload.svelte";
   import MacIcon from "../components/MacIcon.svelte";
   import { onMount } from "svelte";
@@ -13,6 +14,7 @@
 
   let resolvedTheme = $state<"light" | "dark">("light");
   let prefTheme = $state<"light" | "dark" | "system">("system");
+  let workspaceWidth = $state<WorkspaceWidth>(getSettings().appearance.workspaceWidth);
 
   function syncTheme() {
     resolvedTheme = resolveThemePreference();
@@ -22,14 +24,26 @@
   onMount(() => {
     syncTheme();
     document.addEventListener(THEME_EVENT, syncTheme);
+    const unsubSettings = onSettingsChange(() => {
+      workspaceWidth = getSettings().appearance.workspaceWidth;
+    });
     return () => {
       document.removeEventListener(THEME_EVENT, syncTheme);
+      unsubSettings();
     };
   });
 
   function handleThemeToggle() {
     toggleTheme();
     syncTheme();
+  }
+
+  function handleToggleFullscreenWidth() {
+    const next: WorkspaceWidth = workspaceWidth === "fullscreen" ? "standard" : "fullscreen";
+    updateSettings((s) => {
+      s.appearance.workspaceWidth = next;
+    });
+    workspaceWidth = next;
   }
 </script>
 
@@ -61,6 +75,22 @@
     >
       <MacIcon name="tools" size={16} />
       <span class="cz-hdr-btn-label">Tools</span>
+    </button>
+
+    <button
+      id="fullscreen-btn"
+      class="cz-hdr-btn cz-hdr-desktop-only {workspaceWidth === 'fullscreen' ? 'is-active' : ''}"
+      type="button"
+      aria-label={workspaceWidth === "fullscreen" ? "Restore standard workspace width" : "Expand workspace to full screen"}
+      aria-pressed={workspaceWidth === "fullscreen"}
+      title={workspaceWidth === "fullscreen" ? "Standard width (Alt+F)" : "Full-screen workspace (Alt+F)"}
+      onclick={handleToggleFullscreenWidth}
+    >
+      {#if workspaceWidth === "fullscreen"}
+        <MacIcon name="minimize" size={16} />
+      {:else}
+        <MacIcon name="expand" size={16} />
+      {/if}
     </button>
 
     <button
@@ -178,6 +208,16 @@
     font-weight: 600;
     line-height: 1;
     white-space: nowrap;
+  }
+  .cz-hdr-btn.is-active {
+    background: var(--accent-soft);
+    border-color: color-mix(in oklab, var(--accent) 32%, transparent);
+    color: var(--accent-ink, var(--accent));
+  }
+  @media (max-width: 680px) {
+    .cz-hdr-desktop-only {
+      display: none;
+    }
   }
   @media (hover: hover) and (pointer: fine) {
     .cz-hdr-btn:hover {
