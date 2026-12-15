@@ -70,7 +70,6 @@ export interface BrowserProfile {
     animateLayoutWidth: boolean;
     scrollbarStyle: "native" | "thin" | "overlay";
     motionScale: number;
-    preferBottomDock?: boolean;
   };
 }
 
@@ -587,7 +586,6 @@ export function getBrowserProfileCssVars(
       ? "220ms cubic-bezier(0.22, 1, 0.36, 1)"
       : "0ms",
     "--cz-motion-scale": String(profile.ui.motionScale),
-    "--cz-chrome-style": profile.ui.chromeStyle,
   };
 }
 
