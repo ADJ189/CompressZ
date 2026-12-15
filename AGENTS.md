@@ -52,7 +52,7 @@ GitHub re-review and Cloudflare Pages deployment specification, see
 
 ### Verification checklist (run all before calling work done)
 
-1. `npm test` (or `deno test --allow-read --allow-env` locally) — runs all suites offline (68 test files, 463 tests — run `npm test` to see the exact current count).
+1. `npm test` (or `deno test --allow-read --allow-env` locally) — runs all suites offline (71 test files, 482 tests — run `npm test` to see the exact current count).
 2. `npm run typecheck` — must be clean. This runs `tsc --noEmit` **and**
    `svelte-check`; `tsc` alone never inspects `.svelte` files, so a clean
    `tsc` is not evidence that the UI type-checks.
@@ -478,7 +478,7 @@ match. Several were previously wrong; don't regress them.
   Appearance, Performance, AI engine, Suggestions, Compression, Privacy &
   data, Diagnostics, Support. Tests must click `#settings-nav` before asserting
   section content. Its Appearance section includes `workspaceWidth`
-  (`standard` / `wide` / `fullscreen`, `Alt+F`) and `zenCompactChrome`
+  (`standard` / `wide` / `fullscreen`, `Alt+Shift+F`) and `zenCompactChrome`
   (`Ctrl/Cmd+\`) which expand all routed views via `--cz-workspace-max-w`,
   `--cz-workbench-max-w`, and `--cz-prose-max-w` without changing the modal
   Settings dialog layout.
