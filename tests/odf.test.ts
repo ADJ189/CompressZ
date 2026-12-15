@@ -334,7 +334,7 @@ Deno.test("epub: OCF container encodes stored mimetype #1, honors spine order, a
     <text:p>Hello <text:span>world</text:span>!</text:p>
     <table:table>
       <table:table-header-rows><table:table-row><table:table-cell><text:p>H|1</text:p></table:table-cell></table:table-row></table:table-header-rows>
-      <table:table-row><table:table-cell><text:p>Body|Cell</text:p></table:table-cell></table:table-row>
+      <table:table-row><table:table-cell><text:p>Body\\|Cell</text:p></table:table-cell></table:table-row>
     </table:table>
   </office:text></office:body>
 </office:document-content>`;
@@ -345,7 +345,7 @@ Deno.test("epub: OCF container encodes stored mimetype #1, honors spine order, a
   const parsedMixed = await parseOdt(mixedOdt);
   assert(parsedMixed.plainText.includes("Hello world!"));
   const mixedMd = await (await odtToMarkdown(mixedOdt)).text();
-  assert(mixedMd.includes("H\\|1") && mixedMd.includes("Body\\|Cell"));
+  assert(mixedMd.includes("H\\|1") && mixedMd.includes("Body\\\\\\|Cell"));
 
   const odsFromCsv = await csvToOds(new TextEncoder().encode("ID,Val\n007,42"));
   const parsedCsvOds = await parseOds(new Uint8Array(await odsFromCsv.arrayBuffer()));
