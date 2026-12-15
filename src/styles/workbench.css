@@ -1560,3 +1560,23 @@
 :root[data-browser-engine="gecko"] .cz-studio-window-bar {
   background: color-mix(in oklab, var(--surface2) 86%, var(--accent) 4%);
 }
+
+:root[data-chrome-style="crisp-layered"] {
+  --material-chrome: color-mix(in oklab, var(--surface) 84%, transparent);
+  --material-elevated: color-mix(in oklab, var(--surface) 92%, transparent);
+}
+
+:root[data-chrome-style="vibrancy-glass"] {
+  --material-chrome: color-mix(in oklab, var(--surface) 74%, var(--bg2) 10%);
+  --material-elevated: color-mix(in oklab, var(--surface) 84%, var(--bg2) 8%);
+}
+
+:root[data-chrome-style="gecko-vibrant"] {
+  --material-chrome: color-mix(in oklab, var(--surface2) 82%, var(--accent) 6%);
+  --material-elevated: color-mix(in oklab, var(--surface) 88%, var(--accent) 5%);
+}
+
+:root[data-reduce-transparency="true"][data-chrome-style] {
+  --material-chrome: var(--surface);
+  --material-elevated: var(--surface);
+}
