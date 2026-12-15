@@ -52,6 +52,8 @@
   } from "../lib/resourceManager";
   import {
     isTelemetryOptedOut,
+    isTelemetryActive,
+    isTelemetryLocallySuppressed,
     setTelemetryOptOut,
     disableTelemetry,
     enableTelemetry,
@@ -181,7 +183,8 @@
   let resetArmed = $state(false);
   let clearArmed = $state(false);
   let optOutArmed = $state(false);
-  let telemetryEnabled = $state(!isTelemetryOptedOut());
+  let telemetrySuppressed = $state(isTelemetryLocallySuppressed());
+  let telemetryEnabled = $state(isTelemetryActive());
   let dismissedCount = $state(0);
   let resourceSnap = $state<ResourceSnapshot>(getResourceSnapshot());
   let dialogEl: HTMLElement | undefined = $state();
@@ -204,7 +207,8 @@
     syncTheme();
     colorScheme = getColorScheme();
     dismissedCount = dismissedRecommendationCount();
-    telemetryEnabled = !isTelemetryOptedOut();
+    telemetrySuppressed = isTelemetryLocallySuppressed();
+    telemetryEnabled = isTelemetryActive();
     optOutArmed = false;
   }
 
@@ -226,11 +230,16 @@
 
   function handleEnableTelemetry() {
     telemetryTransitionId++;
-    telemetryEnabled = true;
     optOutArmed = false;
     const saved = setTelemetryOptOut(false);
-    enableTelemetry();
-    if (saved) {
+    const active = enableTelemetry();
+    telemetrySuppressed = isTelemetryLocallySuppressed();
+    telemetryEnabled = active || isTelemetryActive();
+    if (telemetrySuppressed) {
+      toast("Error diagnostics suppressed on local preview origin", "info");
+    } else if (!telemetryEnabled) {
+      toast("Anonymous error diagnostics could not be initialized", "warn");
+    } else if (saved) {
       toast("Anonymous error diagnostics enabled", "success");
     } else {
       toast("Diagnostics enabled for session (storage unavailable)", "success");
@@ -258,7 +267,7 @@
       `- **WebGPU Support:** ${hasWebGpu ? "Available" : "Unavailable (Fallback to CPU/WASM)"}`,
       `- **WASM SIMD / WebP Encode:** ${supportsWasmSimd() ? "SIMD ✓" : "Non-SIMD"} · ${supportsWebpCanvasEncode() ? "WebP ✓" : "JPEG fallback"}`,
       `- **Resource Mode:** ${settings.resourceMode} (${resolvedConcurrency(settings)} concurrent jobs)`,
-      `- **Anonymous Diagnostics:** ${telemetryEnabled ? "Active" : "Opted out (Disabled)"}`,
+      `- **Anonymous Diagnostics:** ${telemetrySuppressed ? "Suppressed (Local preview)" : telemetryEnabled ? "Active" : isTelemetryOptedOut() ? "Opted out (Disabled)" : "Inactive"}`,
     ].join("\n");
   }
 
@@ -1340,7 +1349,9 @@
                   Detects application crashes and errors to improve stability. Strips all file names, URLs, and personal data.
                 </div>
               </div>
-              {#if telemetryEnabled}
+              {#if telemetrySuppressed}
+                <span class="cz-tier-tag">Suppressed (Local preview)</span>
+              {:else if telemetryEnabled}
                 {#if !optOutArmed}
                   <button
                     type="button"
@@ -1557,7 +1568,13 @@
                 <div class="cz-settings-desc">Automated crash and stability reporting</div>
               </div>
               <span class="cz-tier-tag device-info-val">
-                {telemetryEnabled ? "Active (Anonymous)" : "Opted out (Disabled)"}
+                {telemetrySuppressed
+                  ? "Suppressed (Local preview)"
+                  : telemetryEnabled
+                    ? "Active (Anonymous)"
+                    : isTelemetryOptedOut()
+                      ? "Opted out (Disabled)"
+                      : "Inactive"}
               </span>
             </div>
 
