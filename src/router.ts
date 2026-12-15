@@ -4,7 +4,7 @@
  * Dispatches routes and syncs with currentRoute store for Svelte reactivity.
  */
 
-import { currentRoute } from "./store";
+import { currentRoute, currentRouteUrl } from "./store";
 import { trackRecent } from "./lib/recents";
 
 type Handler = (params?: Record<string, string>) => void;
@@ -46,8 +46,10 @@ import { getSettings } from "./lib/settings";
 
 export function dispatch(path: string) {
   const route = getRouteFromPath(path);
+  const routeWithQuery = getRouteWithQueryFromPath(path);
+  currentRouteUrl.set(routeWithQuery);
   currentRoute.set(route);
-  trackRecent(getRouteWithQueryFromPath(path));
+  trackRecent(routeWithQuery);
   recordWorkflowUse("/" + route, getSettings().ai.trackWorkflowHabits);
 
   // Validate route pattern and safely invoke registered handler (allow empty route for home)
