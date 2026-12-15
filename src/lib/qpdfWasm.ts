@@ -7,6 +7,7 @@
  */
 
 import { EngineError } from "./engineError";
+import { importCdnModule } from "./cfCdn";
 import { blobUrlFromVerifiedBytes, fetchVerifiedCdnBytes } from "./cdnIntegrity";
 
 let _qpdfModule: any = null;
@@ -73,7 +74,7 @@ export async function getQpdf(customLoader?: () => Promise<any>): Promise<any> {
       const wasmBlobUrl = blobUrlFromVerifiedBytes(verifiedWasmBytes, "application/wasm");
       try {
         // Load version-locked ESM module
-        const mod = await import(/* @vite-ignore */ QPDF_ESM_URL);
+        const mod = await importCdnModule<any>(QPDF_ESM_URL, { probeUrl: QPDF_WASM_URL });
         const initQpdf = mod.default || mod;
         if (typeof initQpdf !== "function") {
           throw new Error("QPDF module does not export an initializer function");

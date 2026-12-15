@@ -7,6 +7,7 @@
  */
 
 import { blobUrlFromVerifiedBytes, fetchVerifiedCdnBytes } from "./cdnIntegrity";
+import { importCdnModule } from "./cfCdn";
 
 export const QPDF_ESM_URL =
   "https://cdn.jsdelivr.net/npm/@neslinesli93/qpdf-wasm@0.3.0/+esm";
@@ -40,9 +41,9 @@ async function getWorkerQpdf(): Promise<QpdfModuleLike> {
       blobUrlToRevoke = blobUrlFromVerifiedBytes(bytes, "application/wasm");
       const wasmUrl = blobUrlToRevoke;
 
-      const mod = (await import(/* @vite-ignore */ QPDF_ESM_URL)) as {
+      const mod = await importCdnModule<{
         default?: (opts: Record<string, unknown>) => Promise<QpdfModuleLike>;
-      };
+      }>(QPDF_ESM_URL, { probeUrl: QPDF_WASM_URL });
       const initQpdf = mod.default ?? (mod as unknown as (opts: Record<string, unknown>) => Promise<QpdfModuleLike>);
       if (typeof initQpdf !== "function") {
         throw new Error("QPDF module does not export an initializer function");

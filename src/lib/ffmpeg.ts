@@ -3,7 +3,7 @@
 
 import { EngineError, cleanLogLines, engineFailure, toErrorMessage } from "./engineError";
 import { resolveExecutionProfile } from "./settings";
-import { fetchViaPagesOrCdn } from "./cfCdn";
+import { fetchViaPagesOrCdn, importCdnModule } from "./cfCdn";
 
 const FFMPEG_PKG = "https://esm.sh/@ffmpeg/ffmpeg@0.12.10";
 const FFMPEG_UTIL = "https://esm.sh/@ffmpeg/util@0.12.2";
@@ -121,7 +121,7 @@ export async function getFFmpeg(): Promise<unknown> {
   _loading = (async () => {
     try {
       const [{ FFmpeg }] = await Promise.all([
-        import(/* @vite-ignore */ FFMPEG_PKG),
+        importCdnModule<any>(FFMPEG_PKG, { probeUrl: `${FFMPEG_CLASS_ESM}/worker.js` }),
       ]);
 
       let ff = new FFmpeg();
@@ -303,7 +303,7 @@ export async function ffFetch(file: File | Blob | string): Promise<Uint8Array> {
   if (typeof Blob !== "undefined" && file instanceof Blob) {
     return new Uint8Array(await file.arrayBuffer());
   }
-  const { fetchFile } = await import(/* @vite-ignore */ FFMPEG_UTIL);
+  const { fetchFile } = await importCdnModule<any>(FFMPEG_UTIL);
   return fetchFile(file);
 }
 

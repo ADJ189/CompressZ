@@ -11,6 +11,7 @@
  */
 
 import { blobUrlFromVerifiedBytes, fetchVerifiedCdnBytes } from "./cdnIntegrity";
+import { importCdnModule, isPagesProxyActive, toPagesCdnUrl } from "./cfCdn";
 import { EngineError, toErrorMessage } from "./engineError";
 import type { EngineWarning } from "./types";
 
@@ -62,7 +63,7 @@ export async function getPdfJs(): Promise<any> {
     try {
       const cdnWorkerUrl = `${PDFJS_BASE}/build/pdf.worker.mjs`;
       const [lib, workerSrc] = await Promise.all([
-        import(/* @vite-ignore */ `${PDFJS_BASE}/build/pdf.mjs`) as Promise<any>,
+        importCdnModule<any>(`${PDFJS_BASE}/build/pdf.mjs`, { probeUrl: cdnWorkerUrl }),
         resolvePdfWorkerSrc(cdnWorkerUrl),
       ]);
       lib.GlobalWorkerOptions.workerSrc = workerSrc;
@@ -95,7 +96,7 @@ export async function getPdfLib(): Promise<any> {
   if (_pdfLibPromise) return _pdfLibPromise;
   _pdfLibPromise = (async () => {
     try {
-      const lib = (await import(/* @vite-ignore */ PDFLIB_ESM)) as any;
+      const lib = await importCdnModule<any>(PDFLIB_ESM);
       _pdfLib = lib;
       return lib;
     } catch (err) {
@@ -116,12 +117,13 @@ export async function getPdfLib(): Promise<any> {
  * reuse/transfer their own copy of the buffer afterwards. */
 export async function openPdfDocument(bytes: Uint8Array): Promise<any> {
   const lib = await getPdfJs();
+  const pdfjsBase = isPagesProxyActive() ? (toPagesCdnUrl(PDFJS_BASE) ?? PDFJS_BASE) : PDFJS_BASE;
   try {
     return await lib.getDocument({
       data: bytes.slice(0),
-      cMapUrl: `${PDFJS_BASE}/cmaps/`,
+      cMapUrl: `${pdfjsBase}/cmaps/`,
       cMapPacked: true,
-      standardFontDataUrl: `${PDFJS_BASE}/standard_fonts/`,
+      standardFontDataUrl: `${pdfjsBase}/standard_fonts/`,
       useSystemFonts: true,
       useWorkerFetch: false,
       isEvalSupported: false,
