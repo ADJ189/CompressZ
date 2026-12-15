@@ -5,8 +5,9 @@ use office2pdf::error::ConvertWarning;
 use office2pdf::ir::{
     Alignment, Block, CellBorder, BorderLineStyle, BorderSide, Color, Document, FixedElement,
     FixedElementKind, FixedPage, FlowPage, ImageData, ImageFormat, Insets, List, ListItem,
-    ListKind, Margins, Metadata, Page, PageSize, Paragraph, ParagraphStyle, Run, SheetPage,
-    StyleSheet, Table, TableCell, TableRow, TextBoxData, TextBoxVerticalAlign, TextStyle,
+    ListKind, ListLevelStyle, Margins, Metadata, Page, PageSize, Paragraph, ParagraphStyle, Run,
+    SheetPage, StyleSheet, Table, TableCell, TableRow, TextBoxData, TextBoxVerticalAlign,
+    TextStyle,
 };
 use roxmltree::{Document as XmlDoc, Node};
 use zip::ZipArchive;
@@ -483,7 +484,13 @@ fn collect_inline_runs(
             }
             "tab" => out.push(make_run("\t".to_string(), inherited.clone())),
             "line-break" => out.push(make_run("\n".to_string(), inherited.clone())),
-            "frame" => {}
+            "frame" => {
+                for frame_child in child.children().filter(|c| c.is_element()) {
+                    if frame_child.tag_name().name() == "text-box" {
+                        collect_inline_runs(frame_child, inherited, styles, out);
+                    }
+                }
+            }
             "span" | "a" => {
                 let mut next = inherited.clone();
                 if let Some(sname) = attr_local(child, "style-name") {
@@ -491,6 +498,12 @@ fn collect_inline_runs(
                     next.merge_from(&span_style);
                 }
                 collect_inline_runs(child, &next, styles, out);
+            }
+            "p" | "h" => {
+                if !out.is_empty() && !out.last().is_some_and(|r| r.text.ends_with('\n')) {
+                    out.push(make_run("\n".to_string(), inherited.clone()));
+                }
+                collect_inline_runs(child, inherited, styles, out);
             }
             _ => collect_inline_runs(child, inherited, styles, out),
         }
@@ -532,12 +545,51 @@ fn parse_paragraph_node(
     (make_paragraph(p_style, runs), break_before_page)
 }
 
+fn make_list_level_style(kind: ListKind) -> ListLevelStyle {
+    ListLevelStyle {
+        kind,
+        numbering_pattern: None,
+        full_numbering: false,
+        marker_text: None,
+        marker_style: None,
+    }
+}
+
+fn resolve_list_level_kind(
+    style_name: Option<&str>,
+    level: u32,
+    list_styles: &ListStylesMap,
+) -> Option<ListKind> {
+    let levels = style_name.and_then(|sname| list_styles.get(sname))?;
+    let odf_level = level + 1;
+    levels
+        .get(&odf_level)
+        .copied()
+        .or_else(|| levels.get(&1).copied())
+        .or_else(|| levels.values().next().copied())
+}
+
 fn collect_list_items(
     list_node: Node<'_, '_>,
     level: u32,
+    inherited_style: Option<&str>,
     styles: &HashMap<String, OdfStyleDef>,
+    list_styles: &ListStylesMap,
     items: &mut Vec<ListItem>,
+    level_styles: &mut BTreeMap<u32, ListLevelStyle>,
 ) {
+    let explicit_style = attr_local(list_node, "style-name");
+    let active_style = explicit_style.or(inherited_style);
+    if let Some(kind) = resolve_list_level_kind(active_style, level, list_styles) {
+        if explicit_style.is_some() {
+            level_styles.insert(level, make_list_level_style(kind));
+        } else {
+            level_styles
+                .entry(level)
+                .or_insert_with(|| make_list_level_style(kind));
+        }
+    }
+
     for child in list_node.children().filter(|c| c.is_element()) {
         if child.tag_name().name() != "list-item" {
             continue;
@@ -561,7 +613,15 @@ fn collect_list_items(
                             start_at: None,
                         });
                     }
-                    collect_list_items(item_child, (level + 1).min(8), styles, items);
+                    collect_list_items(
+                        item_child,
+                        (level + 1).min(8),
+                        active_style,
+                        styles,
+                        list_styles,
+                        items,
+                        level_styles,
+                    );
                 }
                 _ => {}
             }
@@ -812,17 +872,35 @@ fn parse_flow_children(
                 }
             }
             "list" => {
+                let root_style = attr_local(child, "style-name");
+                let mut level_styles = BTreeMap::new();
+                if let Some(levels) = root_style.and_then(|sname| list_styles.get(sname)) {
+                    for (&odf_level, &lvl_kind) in levels {
+                        if odf_level >= 1 {
+                            level_styles.insert(odf_level - 1, make_list_level_style(lvl_kind));
+                        }
+                    }
+                }
                 let mut items = Vec::new();
-                collect_list_items(child, 0, styles, &mut items);
+                collect_list_items(
+                    child,
+                    0,
+                    root_style,
+                    styles,
+                    list_styles,
+                    &mut items,
+                    &mut level_styles,
+                );
                 if !items.is_empty() {
-                    let kind = attr_local(child, "style-name")
-                        .and_then(|sname| list_styles.get(sname))
-                        .and_then(|levels| levels.get(&1).copied().or_else(|| levels.values().next().copied()))
+                    let kind = level_styles
+                        .get(&0)
+                        .map(|s| s.kind)
+                        .or_else(|| resolve_list_level_kind(root_style, 0, list_styles))
                         .unwrap_or(ListKind::Unordered);
                     blocks.push(Block::List(List {
                         kind,
                         items,
-                        level_styles: BTreeMap::new(),
+                        level_styles,
                     }));
                 }
             }
@@ -835,7 +913,8 @@ fn parse_flow_children(
             "frame" => {
                 if let Some(img) = try_extract_image(child, entries, warnings) {
                     blocks.push(Block::Image(img));
-                } else if let Some(tb) = child.children().find(|c| c.is_element() && c.tag_name().name() == "text-box") {
+                }
+                if let Some(tb) = child.children().find(|c| c.is_element() && c.tag_name().name() == "text-box") {
                     parse_flow_children(tb, styles, list_styles, entries, blocks, warnings);
                 }
             }

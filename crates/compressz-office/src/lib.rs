@@ -654,6 +654,30 @@ mod tests {
             odf::convert_odf_to_pdf_with_fonts(&odt, odf::OdfFormat::Odt, std::slice::from_ref(&bundled_font)).unwrap();
         assert!(odt_font_pdf.starts_with(b"%PDF-"));
 
+        // 1b. ODT embedded paragraph text-box + mixed multi-level list styles (level 1 ordered, level 2 bullet)
+        let odt_mixed = br#"<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">
+  <office:automatic-styles>
+    <text:list-style style:name="MixedList">
+      <text:list-level-style-number text:level="1" style:num-format="1"/>
+      <text:list-level-style-bullet text:level="2" text:bullet-char="&#x2022;"/>
+    </text:list-style>
+  </office:automatic-styles>
+  <office:body><office:text>
+    <text:p>Outer <draw:frame><draw:text-box><text:p>Boxed Note</text:p></draw:text-box></draw:frame> tail</text:p>
+    <text:list text:style-name="MixedList">
+      <text:list-item><text:p>Top ordered</text:p>
+        <text:list><text:list-item><text:p>Nested bullet</text:p></text:list-item></text:list>
+      </text:list-item>
+    </text:list>
+  </office:text></office:body>
+</office:document-content>"#;
+        let odt_mixed_zip = build_store_zip(&[("content.xml", odt_mixed)]);
+        let (mixed_pdf, mixed_warn) =
+            odf::convert_odf_to_pdf_with_fonts(&odt_mixed_zip, odf::OdfFormat::Odt, std::slice::from_ref(&bundled_font)).unwrap();
+        assert!(mixed_pdf.starts_with(b"%PDF-"));
+        assert!(mixed_warn.is_empty());
+
         // 2. Sparse ODS with large repeated blank cols/rows before populated cell + excess row truncation warning
         let ods_sparse = br#"<?xml version="1.0" encoding="UTF-8"?>
 <office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">
@@ -675,21 +699,24 @@ mod tests {
         assert!(ods_pdf.starts_with(b"%PDF-"));
         assert!(!ods_warn.is_empty(), "Expected truncation warning when row repeat exceeds MAX_ODS_ROWS");
 
-        // 3. RTF with CP1251, \binN containing '}', surrogate emoji, and final line without \par
-        let rtf_raw = b"{\\rtf1\\ansi\\ansicpg1251 \\'cf\\'f0\\'e8\\'e2\\'e5\\'f2 {\\pict\\bin4 }}}} \\u55357?\\u56832? Tail}";
+        // 3. RTF with CP1251, \pc/\pca/\mac, \binN containing '}', surrogate emoji, and final line without \par
+        let rtf_raw = b"{\\rtf1\\ansi\\ansicpg1251 \\'cf\\'f0\\'e8\\'e2\\'e5\\'f2 {\\pict\\bin4 }}}} \\u55357?\\u56832? {\\pc \\'80\\'9b} {\\pca \\'9b} {\\mac \\'80} Tail}";
         let (rtf_pdf, rtf_warn) = rtf::convert_rtf_to_pdf_with_fonts(rtf_raw, &[bundled_font.clone()]).unwrap();
         assert!(rtf_pdf.starts_with(b"%PDF-"));
         assert!(rtf_warn.is_empty());
 
-        // 4. EPUB with bare DOCTYPE, percent-encoded chapter path, nested table, and unresolved second spine item
+        // 4. EPUB with bare DOCTYPE, percent-encoded chapter path, wide colspan flood, nested table, and unresolved second spine item
         let container_xml = br#"<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#;
         let opf_xml = br#"<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Book</dc:title></metadata><manifest><item id="c1" href="ch%201.xhtml" media-type="application/xhtml+xml"/><item id="c2" href="missing.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/><itemref idref="c2"/></spine></package>"#;
-        let ch1 = br#"<?xml version="1.0"?><!DOCTYPE html><html xmlns="http://www.w3.org/1999/xhtml"><body><div>Before <em>mid</em> after<table><tr><td colspan="2">Outer<table><tr><td>Inner</td></tr></table></td></tr></table></div></body></html>"#;
+        let wide_cells = "<td colspan=\"64\">W</td>".repeat(16);
+        let ch1 = format!(
+            "<?xml version=\"1.0\"?><!DOCTYPE html><html xmlns=\"http://www.w3.org/1999/xhtml\"><body><div>   <span> </span>  Before <em>mid</em> after<table><tr>{wide_cells}</tr><tr><td colspan=\"2\">Outer<table><tr><td>Inner</td></tr></table></td></tr></table></div></body></html>"
+        );
         let epub = build_store_zip(&[
             ("mimetype", b"application/epub+zip"),
             ("META-INF/container.xml", container_xml),
             ("OEBPS/content.opf", opf_xml),
-            ("OEBPS/ch 1.xhtml", ch1),
+            ("OEBPS/ch 1.xhtml", ch1.as_bytes()),
         ]);
         let (epub_pdf, epub_warn) = epub::convert_epub_to_pdf_with_fonts(&epub, &[bundled_font]).unwrap();
         assert!(epub_pdf.starts_with(b"%PDF-"));

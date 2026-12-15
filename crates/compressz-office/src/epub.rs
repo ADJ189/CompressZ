@@ -14,6 +14,8 @@ use crate::odf::{
     read_zip_entries_bounded,
 };
 
+const MAX_XHTML_TABLE_COLS: usize = 256;
+
 fn percent_decode_path(raw: &str) -> Option<String> {
     let bytes = raw.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -75,14 +77,15 @@ fn collapse_html_ws(raw: &str) -> String {
 }
 
 fn trim_runs_whitespace(runs: &mut Vec<Run>) {
-    while let Some(first) = runs.first_mut() {
-        let trimmed = first.text.trim_start().to_string();
-        if trimmed.is_empty() {
-            runs.remove(0);
-        } else {
-            first.text = trimmed;
-            break;
-        }
+    let drop_leading = runs
+        .iter()
+        .take_while(|r| r.text.trim_start().is_empty())
+        .count();
+    if drop_leading > 0 {
+        runs.drain(..drop_leading);
+    }
+    if let Some(first) = runs.first_mut() {
+        first.text = first.text.trim_start().to_string();
     }
     while let Some(last) = runs.last_mut() {
         let trimmed = last.text.trim_end().to_string();
@@ -95,6 +98,23 @@ fn trim_runs_whitespace(runs: &mut Vec<Run>) {
     }
 }
 
+fn flush_xhtml_paragraph_runs(runs: &mut Vec<Run>, trim_ws: bool, out_blocks: &mut Vec<Block>) {
+    if trim_ws {
+        trim_runs_whitespace(runs);
+    }
+    if runs.iter().any(|r| !r.text.trim().is_empty()) {
+        out_blocks.push(Block::Paragraph(make_paragraph(
+            ParagraphStyle {
+                space_after: Some(6.0),
+                ..ParagraphStyle::default()
+            },
+            std::mem::take(runs),
+        )));
+    } else {
+        runs.clear();
+    }
+}
+
 fn dir_of(path: &str) -> &str {
     match path.rfind('/') {
         Some(idx) => &path[..idx],
@@ -102,11 +122,18 @@ fn dir_of(path: &str) -> &str {
     }
 }
 
-fn collect_xhtml_inline(
+struct XhtmlImageCtx<'a, 'b> {
+    chapter_dir: &'a str,
+    entries: &'a HashMap<String, Vec<u8>>,
+    blocks: &'b mut Vec<Block>,
+}
+
+fn collect_xhtml_segments(
     node: Node<'_, '_>,
     inherited: &TextStyle,
     preserve_ws: bool,
-    out: &mut Vec<Run>,
+    mut img_ctx: Option<XhtmlImageCtx<'_, '_>>,
+    out_runs: &mut Vec<Run>,
 ) {
     for child in node.children() {
         if child.is_text() {
@@ -118,7 +145,7 @@ fn collect_xhtml_inline(
                     collapse_html_ws(txt)
                 };
                 if !normalized.is_empty() {
-                    out.push(make_run(normalized, inherited.clone()));
+                    out_runs.push(make_run(normalized, inherited.clone()));
                 }
             }
             continue;
@@ -130,8 +157,17 @@ fn collect_xhtml_inline(
         if matches!(tag.as_str(), "script" | "style" | "head") {
             continue;
         }
+        if tag == "img" {
+            if let Some(ctx) = img_ctx.as_mut() {
+                if let Some(img_data) = try_build_xhtml_image(child, ctx.chapter_dir, ctx.entries) {
+                    flush_xhtml_paragraph_runs(out_runs, !preserve_ws, ctx.blocks);
+                    ctx.blocks.push(Block::Image(img_data));
+                }
+                continue;
+            }
+        }
         if tag == "br" {
-            out.push(make_run("\n".to_string(), inherited.clone()));
+            out_runs.push(make_run("\n".to_string(), inherited.clone()));
             continue;
         }
         let mut next = inherited.clone();
@@ -144,8 +180,27 @@ fn collect_xhtml_inline(
             "code" | "kbd" => next.font_family = Some("monospace".to_string()),
             _ => {}
         }
-        collect_xhtml_inline(child, &next, next_preserve, out);
+        collect_xhtml_segments(
+            child,
+            &next,
+            next_preserve,
+            img_ctx.as_mut().map(|ctx| XhtmlImageCtx {
+                chapter_dir: ctx.chapter_dir,
+                entries: ctx.entries,
+                blocks: &mut *ctx.blocks,
+            }),
+            out_runs,
+        );
     }
+}
+
+fn collect_xhtml_inline(
+    node: Node<'_, '_>,
+    inherited: &TextStyle,
+    preserve_ws: bool,
+    out: &mut Vec<Run>,
+) {
+    collect_xhtml_segments(node, inherited, preserve_ws, None, out);
 }
 
 fn collect_owned_table_rows<'a>(
@@ -204,14 +259,21 @@ fn parse_xhtml_table(
             if t != "th" {
                 all_th = false;
             }
-            while active_rowspans.get(col_cursor).copied().unwrap_or(0) > 0 {
+            while col_cursor < MAX_XHTML_TABLE_COLS
+                && active_rowspans.get(col_cursor).copied().unwrap_or(0) > 0
+            {
                 col_cursor += 1;
             }
+            if col_cursor >= MAX_XHTML_TABLE_COLS {
+                break;
+            }
+            let remaining_cols = (MAX_XHTML_TABLE_COLS - col_cursor) as u32;
             let col_span = cell_node
                 .attribute("colspan")
                 .and_then(|v| v.trim().parse::<u32>().ok())
                 .unwrap_or(1)
-                .clamp(1, 64);
+                .clamp(1, 64)
+                .min(remaining_cols);
             let row_span = cell_node
                 .attribute("rowspan")
                 .and_then(|v| v.trim().parse::<u32>().ok())
@@ -343,76 +405,17 @@ fn emit_paragraph_segments(
     pending_runs: &mut Vec<Run>,
     blocks: &mut Vec<Block>,
 ) {
-    let flush_pending = |runs: &mut Vec<Run>, out_blocks: &mut Vec<Block>| {
-        if !preserve_ws {
-            trim_runs_whitespace(runs);
-        }
-        if runs.iter().any(|r| !r.text.trim().is_empty()) {
-            out_blocks.push(Block::Paragraph(make_paragraph(
-                ParagraphStyle {
-                    space_after: Some(6.0),
-                    ..ParagraphStyle::default()
-                },
-                std::mem::take(runs),
-            )));
-        } else {
-            runs.clear();
-        }
-    };
-
-    for child in node.children() {
-        if child.is_text() {
-            let txt = child.text().unwrap_or("");
-            if !txt.is_empty() {
-                let normalized = if preserve_ws {
-                    txt.to_string()
-                } else {
-                    collapse_html_ws(txt)
-                };
-                if !normalized.is_empty() {
-                    pending_runs.push(make_run(normalized, inherited.clone()));
-                }
-            }
-            continue;
-        }
-        if !child.is_element() {
-            continue;
-        }
-        let tag = child.tag_name().name().to_ascii_lowercase();
-        if matches!(tag.as_str(), "script" | "style" | "head") {
-            continue;
-        }
-        if tag == "img" {
-            if let Some(img_data) = try_build_xhtml_image(child, chapter_dir, entries) {
-                flush_pending(pending_runs, blocks);
-                blocks.push(Block::Image(img_data));
-            }
-            continue;
-        }
-        if tag == "br" {
-            pending_runs.push(make_run("\n".to_string(), inherited.clone()));
-            continue;
-        }
-        let mut next = inherited.clone();
-        let next_preserve = preserve_ws || tag == "pre";
-        match tag.as_str() {
-            "b" | "strong" => next.bold = Some(true),
-            "i" | "em" => next.italic = Some(true),
-            "u" => next.underline = Some(true),
-            "s" | "del" | "strike" => next.strikethrough = Some(true),
-            "code" | "kbd" => next.font_family = Some("monospace".to_string()),
-            _ => {}
-        }
-        emit_paragraph_segments(
-            child,
-            &next,
-            next_preserve,
+    collect_xhtml_segments(
+        node,
+        inherited,
+        preserve_ws,
+        Some(XhtmlImageCtx {
             chapter_dir,
             entries,
-            pending_runs,
             blocks,
-        );
-    }
+        }),
+        pending_runs,
+    );
 }
 
 fn is_xhtml_inline_tag(tag: &str) -> bool {
@@ -449,20 +452,6 @@ fn parse_xhtml_blocks(
     blocks: &mut Vec<Block>,
 ) {
     let mut pending_inline: Vec<Run> = Vec::new();
-    let flush_inline = |runs: &mut Vec<Run>, out: &mut Vec<Block>| {
-        trim_runs_whitespace(runs);
-        if runs.iter().any(|r| !r.text.trim().is_empty()) {
-            out.push(Block::Paragraph(make_paragraph(
-                ParagraphStyle {
-                    space_after: Some(6.0),
-                    ..ParagraphStyle::default()
-                },
-                std::mem::take(runs),
-            )));
-        } else {
-            runs.clear();
-        }
-    };
 
     for child in node.children() {
         if child.is_text() {
@@ -494,7 +483,7 @@ fn parse_xhtml_blocks(
             continue;
         }
 
-        flush_inline(&mut pending_inline, blocks);
+        flush_xhtml_paragraph_runs(&mut pending_inline, true, blocks);
 
         match tag.as_str() {
             "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
@@ -543,18 +532,7 @@ fn parse_xhtml_blocks(
                     &mut runs,
                     blocks,
                 );
-                if !preserve_ws {
-                    trim_runs_whitespace(&mut runs);
-                }
-                if runs.iter().any(|r| !r.text.trim().is_empty()) {
-                    blocks.push(Block::Paragraph(make_paragraph(
-                        ParagraphStyle {
-                            space_after: Some(6.0),
-                            ..ParagraphStyle::default()
-                        },
-                        runs,
-                    )));
-                }
+                flush_xhtml_paragraph_runs(&mut runs, !preserve_ws, blocks);
             }
             "ul" | "ol" => {
                 let kind = if tag == "ol" {
@@ -603,7 +581,7 @@ fn parse_xhtml_blocks(
         }
     }
 
-    flush_inline(&mut pending_inline, blocks);
+    flush_xhtml_paragraph_runs(&mut pending_inline, true, blocks);
 }
 
 fn strip_bare_doctype(raw: &str) -> Cow<'_, str> {
