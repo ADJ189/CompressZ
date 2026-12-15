@@ -50,6 +50,7 @@ import {
 import { packageDocx } from "../src/lib/conversions/pdfToWord.ts";
 import { packageXlsx } from "../src/lib/conversions/pdfToExcel.ts";
 import { packagePptx } from "../src/lib/conversions/pdfToPpt.ts";
+import { gridToCsv } from "../src/lib/conversions/excelToPdf.ts";
 
 Deno.test("odf: ODT encodes uncompressed mimetype #1 and round-trips text, lists, and tables", async () => {
   const bytes = await encodeOdtFromBlocks(
@@ -207,6 +208,21 @@ Deno.test("rtf: parser decodes Unicode/hex escapes, skips fonttbl/pict, and cros
   ]);
   assert(parseRtf(cp1251Bytes).plainText.includes("Привет мир"));
 
+  // Codepage 932 raw DBCS bytes with 0x5c trail byte ('ソ' = 0x83 0x5c) + \pc / \pca code pages
+  const cp932Raw = new Uint8Array([
+    ...new TextEncoder().encode("{\\rtf1\\ansi\\ansicpg932 {\\fonttbl{\\f0 "),
+    0x83, 0x5c,
+    ...new TextEncoder().encode(";}}"),
+    0x83, 0x5c, 0x20, 0x95, 0x5c,
+    ...new TextEncoder().encode("}"),
+  ]);
+  assert(parseRtf(cp932Raw).plainText.includes("ソ 表"));
+
+  const pcBytes = new TextEncoder().encode("{\\rtf1\\pc \\'80\\'9b}");
+  assert(parseRtf(pcBytes).plainText.includes("Ç¢"));
+  const pcaBytes = new TextEncoder().encode("{\\rtf1\\pca \\'80\\'9b}");
+  assert(parseRtf(pcaBytes).plainText.includes("Çø"));
+
   // Non-RTF plain text must be rejected
   let rejectedPlain = false;
   try {
@@ -220,7 +236,7 @@ Deno.test("rtf: parser decodes Unicode/hex escapes, skips fonttbl/pict, and cros
   assert(!html.includes("<script>"), "RTF to HTML must escape HTML tags");
   assert(html.includes("&lt;script&gt;"));
   assert(html.includes("<br>"), "RTF \\line should preserve inline line break in HTML");
-  assert(html.includes("<strong>") || html.includes("Header Title"));
+  assert(html.includes("<h1>Header Title</h1>"));
 
   const docx = await rtfToDocx(rtfBytes);
   const rtfFromDocx = await docxToRtf(new Uint8Array(await docx.arrayBuffer()));
@@ -357,6 +373,33 @@ Deno.test("epub: OCF container encodes stored mimetype #1, honors spine order, a
   const xlsxBlob = await odsToXlsx(multiOds);
   const xlsxFiles = await readZip(await xlsxBlob.arrayBuffer());
   assert(xlsxFiles.has("xl/worksheets/sheet1.xml") && xlsxFiles.has("xl/worksheets/sheet2.xml"));
+
+  // Deeply nested ODT inline spans must traverse iteratively without stack overflow
+  const deepDepth = 4000;
+  const deepOdtXml = `<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">
+  <office:body><office:text><text:p>${"<text:span>".repeat(deepDepth)}DeepLeaf${"</text:span>".repeat(deepDepth)}</text:p></office:text></office:body>
+</office:document-content>`;
+  const deepOdt = await writeZip([
+    { name: "mimetype", data: new TextEncoder().encode(MIME_ODT), store: true },
+    { name: "content.xml", data: new TextEncoder().encode(deepOdtXml) },
+  ]);
+  assert((await parseOdt(deepOdt)).plainText.includes("DeepLeaf"));
+
+  // XLSX sheet names strip/replace edge apostrophes & CSV leaves negative scientific notation unquoted
+  const quotedSheetOds = await encodeOdsFromSheets([
+    { name: "'Report'", grid: [["Val"], ["-1E-5"]] },
+  ]);
+  const quotedXlsx = await readZip(await (await odsToXlsx(quotedSheetOds)).arrayBuffer());
+  const wbXml = new TextDecoder().decode(quotedXlsx.get("xl/workbook.xml")!);
+  const sheetNameMatch = wbXml.match(/<sheet[^>]*name="([^"]+)"/);
+  assert(sheetNameMatch !== null);
+  assert(!sheetNameMatch[1].startsWith("'") && !sheetNameMatch[1].endsWith("'"));
+
+  assertEquals(
+    gridToCsv([["-1E-5", "-1.25e+3", "-1+2", "=SUM(A1:A2)"]]),
+    "-1E-5,-1.25e+3,'-1+2,'=SUM(A1:A2)",
+  );
 
   // Fallback XHTML/HTML stripping must safely drop <script>/<style> even with spaces in closing tags
   const stripped = stripMarkupToText(

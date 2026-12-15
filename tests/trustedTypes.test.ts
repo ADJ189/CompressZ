@@ -22,6 +22,10 @@ Deno.test("trustedTypesGuard: scanHtmlTagsForUnsafeContent blocks script and eve
   assertEquals(scanHtmlTagsForUnsafeContent('1 < 2 "<script>alert(1)</script>'), true);
   // Unclosed quote before `>` in unquoted attribute value must fail closed without stalling
   assertEquals(scanHtmlTagsForUnsafeContent('<div a=b"c>'), true);
+  // Comment-heavy markup without `--!>` must complete linearly without timing out
+  const manyComments = "<!-- safe comment -->".repeat(25_000);
+  assertEquals(scanHtmlTagsForUnsafeContent(manyComments), false);
+  assertEquals(scanHtmlTagsForUnsafeContent(`${manyComments}<script>alert(1)</script>`), true);
 });
 
 Deno.test("trustedTypesGuard: prevents infinite recursion when DOMParser re-enters createHTML", () => {

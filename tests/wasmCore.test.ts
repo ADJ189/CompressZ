@@ -18,7 +18,9 @@ import {
   decodeJpegRustWasm,
   decodeWebpRustWasm,
   encodeWebpLosslessRustWasm,
+  getCodecsWasm,
   initCodecsWasmFromBytes,
+  resetCodecsWasmForTesting,
 } from "../src/lib/wasm/codecsWasm.ts";
 import {
   convertWithOfficeWasmDetailed,
@@ -418,6 +420,34 @@ Deno.test("wasmCore: compressz_codecs (baseline + SIMD) WebP lossless roundtrip 
     assert(decodedJpeg.data[0] > 200 && decodedJpeg.data[1] < 30 && decodedJpeg.data[2] < 30 && decodedJpeg.data[3] === 255);
 
     assertEquals(await decodeJpegRustWasm(new Uint8Array([1, 2, 3, 4])), null);
+  }
+});
+
+Deno.test("wasmCore: getCodecsWasm applies brief retry cooldown after persistent failure", async () => {
+  const origFetch = globalThis.fetch;
+  let fetchCount = 0;
+  try {
+    resetCodecsWasmForTesting();
+    globalThis.fetch = (async () => {
+      fetchCount++;
+      return new Response(null, { status: 500 });
+    }) as typeof fetch;
+
+    const first = await getCodecsWasm();
+    assertEquals(first, null);
+    const afterFirstFailure = fetchCount;
+    assert(afterFirstFailure >= 1, "Expected initial failed fetch attempt");
+
+    // Subsequent immediate call during cooldown must not repeat fetch requests
+    const second = await getCodecsWasm();
+    assertEquals(second, null);
+    assertEquals(fetchCount, afterFirstFailure);
+
+    // Explicit reset/re-init still recovers cleanly
+    const wasmBytes = await readFile(join(process.cwd(), "public", "wasm", "compressz_codecs.wasm"));
+    assert((await initCodecsWasmFromBytes(wasmBytes)) !== null);
+  } finally {
+    globalThis.fetch = origFetch;
   }
 });
 
