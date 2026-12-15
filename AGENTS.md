@@ -136,7 +136,8 @@ src/components/            reusable UI atoms (Svelte 5)
   FileQueue.svelte        ordered list of jobs with batch actions
   ProgressStatus.svelte   real-time progress bar and status line
   HubHeader.svelte        unified wrapped hub tool strip with zero sideways scrolling
-  CompressHubHeader.svelte compression hub quick switcher (Images/PDF/Video/Audio/GIF)
+  StudioShell.svelte      unified Studio & Labs window bar, collapsible inspector & mobile dock
+  CompressHubHeader.svelte compression hub quick switcher (Images/SVG/PDF/Video/Audio/GIF/Images→PDF)
   MacIcon.svelte          macOS-style vector icon glyphs & squircles
   ToolCard.svelte         rectangular interactive tool card with squircle icon
   ToolGrid.svelte         responsive CSS grid container for tool discovery
@@ -175,6 +176,7 @@ src/lib/                   pure framework-independent TypeScript engines
   resourceManager.ts       Adaptive Resource Guard (admission, queue, snapshot)
   recommendations.ts       deterministic contextual suggestions + dismissals
   recents.ts               cz-recent-tools / cz-favourite-tools helpers
+  stagedQueue.ts / studioHub.ts  staged file intake & canonical Studio/AI/Archive hub tool lists
   workbench.ts             home search, pins, live queue panel
   theme.ts                 light / dark / system preference
   platform.ts              device detection + performance-tier recommendation
@@ -475,7 +477,11 @@ match. Several were previously wrong; don't regress them.
 - Settings is a sectioned dialog (`src/app/SettingsDialog.svelte`): General,
   Appearance, Performance, AI engine, Suggestions, Compression, Privacy &
   data, Diagnostics, Support. Tests must click `#settings-nav` before asserting
-  section content.
+  section content. Its Appearance section includes `workspaceWidth`
+  (`standard` / `wide` / `fullscreen`, `Alt+F`) and `zenCompactChrome`
+  (`Ctrl/Cmd+\`) which expand all routed views via `--cz-workspace-max-w`,
+  `--cz-workbench-max-w`, and `--cz-prose-max-w` without changing the modal
+  Settings dialog layout.
 - Theme preference is three-way (`light`/`dark`/`system`) in `lib/theme.ts`
   under the existing `theme` key. `data-theme` always receives the *resolved*
   value (`light`/`dark`), so `[data-theme="dark"]` rules stay valid.
