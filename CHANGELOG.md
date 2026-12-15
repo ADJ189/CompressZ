@@ -10,6 +10,18 @@ The suffix is dropped on the release that ships it (`1.12.0`).
 
 ## [Unreleased]
 
+### Unified Studio & Labs Redesign, Full Tool Discoverability & Global Full-Screen / Zen Mode
+
+- **Global Full-Screen & Zen Compact Workspace (`src/lib/settings.ts`, `src/app/Header.svelte`, `src/app/AppShell.svelte`, `src/styles/workbench.css`, `src/style.css`, all routes)**:
+  - Added `workspaceWidth` (`standard` | `wide` | `fullscreen`, toggleable from the desktop header or `Alt+F`) and `zenCompactChrome` (`Ctrl/Cmd+\` with a floating reveal pill) inside `AppearanceSettings` (`cz-settings-v2`), expanding every routed view (`Home`, `Compress`, `Convert`, `PDF Suite`, `Archives`, `Vault`, `OCR`, `PDF → Markdown`, and `Studio & Labs`) via `--cz-workspace-max-w`, `--cz-workbench-max-w`, and `--cz-prose-max-w` while keeping the `SettingsDialog` modal layout unchanged.
+  - Wired `data-viewport-tier`, `data-pointer-kind`, `data-browser-engine`, `data-browser-profile`, and `--cz-thumb-cols` (`browserProfile.ts`, `responsiveLayout.ts`) into `style.css`, `workbench.css`, and `StudioShell.svelte` for Blink/WebKit/Gecko desktop & mobile ergonomics (`>= 44px` coarse-pointer targets, `16px` touch input floor, safe-area sticky mobile action docks).
+- **Complete Tool Visibility & Route Fixes (`src/lib/studioHub.ts`, `ToolsDialog.svelte`, `ToolsMegaMenu.svelte`, `Home.svelte`, `Ocr.svelte`, `PdfSuite.svelte`, `CompressHubHeader.svelte`)**:
+  - Unified all 8 Studio & Labs routes under `STUDIO_LABS_HUB_TOOLS` so every lab links directly to `Image Studio Pro`, `Collage & Layout Lab`, `Color & Vector Lab`, `AI Vision Lab`, `EXIF & Metadata`, `Compare Pro`, `QR & Barcodes`, `Data, Diff & Hashes`, and `Compress Images`.
+  - Added a dedicated **Studio & Labs** category to `ToolsDialog.svelte` and `Home.svelte`, surfaced `Compare PDFs` (`tools/compare?kind=pdf`), `PAR2 Verify & Repair` (`tools/archives?mode=recover`), `Raster → SVG Tracer` (`tools/vector`), and `Structured Data (JSON/CSV/YAML/XML) & Line Diff`, added `AI_OCR_HUB_TOOLS` `HubHeader` to `Ocr.svelte`, fixed `/pdf/sign` to open `PdfSuite` signature stamp mode, and expanded `CompressHubHeader.svelte` with `Optimize SVG` and `Images to PDF`.
+- **StudioShell & Missing Lab Engine Controls (`src/components/StudioShell.svelte`, `ImageStudio.svelte`, `ColorVectorLab.svelte`, `AiVisionLab.svelte`, `LayoutLab.svelte`, `ExifEditor.svelte`, `Compare.svelte`, `Barcodes.svelte`, `Utilities.svelte`)**:
+  - Built `StudioShell.svelte` combining collapsible desktop inspector panels, subtle adaptive stage tinting, expressive pill tabs, and sticky mobile bottom action docks.
+  - Exposed categorized 50-filter browser chips, 4-channel (`RGB/R/G/B`) Tone Curves, 8-step Undo stack, Before/After split compare, `Fit/100%` zoom, and `PNG/WebP/JPEG/AVIF` export in `ImageStudio.svelte`; R/G/B/Luma scopes + clipping stats, fractal resolution/iterations/scale/seed + PNG download, palette search/copy, and SVG tracer smoothing/epsilon controls in `ColorVectorLab.svelte`; click/tap-to-pick point reticles for Spot-Heal & MobileSAM + Original/Result stage switch in `AiVisionLab.svelte`; and platform preset filter chips + cover/contain fit + code card line-number/padding options in `LayoutLab.svelte`.
+
 ### Self-Hosted Rust/WASM AI Engines, Cloudflare Pages `/cf-cdn/` Proxy & Security Hardening
 
 - **Cloudflare Pages Same-Origin CDN/WASM Proxy (`functions/cf-cdn/[[path]].ts`, `src/lib/cfCdn.ts`, `tests/cfCdn.test.ts`)**:
