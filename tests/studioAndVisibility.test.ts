@@ -1,0 +1,85 @@
+import { assert, assertEquals } from "./assert.ts";
+import { STUDIO_LABS_HUB_TOOLS, AI_OCR_HUB_TOOLS, ARCHIVE_HUB_TOOLS } from "../src/lib/studioHub.ts";
+
+Deno.test("studioHub: all 8 Studio & Labs routes are exposed in STUDIO_LABS_HUB_TOOLS", () => {
+  const ids = STUDIO_LABS_HUB_TOOLS.map((t) => t.id);
+  for (const required of [
+    "studio/image",
+    "studio/batch",
+    "tools/color",
+    "ai/images",
+    "image/exif",
+    "tools/compare",
+    "tools/barcodes",
+    "tools/utilities",
+    "compress/images",
+  ]) {
+    assert(ids.includes(required), `STUDIO_LABS_HUB_TOOLS must expose ${required}`);
+  }
+});
+
+Deno.test("studioHub: AI_OCR_HUB_TOOLS and ARCHIVE_HUB_TOOLS expose cross-route tools", () => {
+  const aiIds = AI_OCR_HUB_TOOLS.map((t) => t.id);
+  assert(aiIds.includes("compress/ocr"));
+  assert(aiIds.includes("compress/ocr?profile=handwriting"));
+  assert(aiIds.includes("ai/images"));
+  assert(aiIds.includes("convert/pdf-markdown"));
+
+  const archIds = ARCHIVE_HUB_TOOLS.map((t) => t.id);
+  assert(archIds.includes("tools/archives"));
+  assert(archIds.includes("tools/archives?mode=recover"));
+  assert(archIds.includes("tools/vault"));
+  assert(archIds.includes("tools/utilities?tab=hash"));
+});
+
+Deno.test("visibility: all 8 Studio & Labs routes mount StudioShell with STUDIO_LABS_HUB_TOOLS", async () => {
+  const studioRoutes = [
+    "../src/routes/ImageStudio.svelte",
+    "../src/routes/LayoutLab.svelte",
+    "../src/routes/ColorVectorLab.svelte",
+    "../src/routes/AiVisionLab.svelte",
+    "../src/routes/ExifEditor.svelte",
+    "../src/routes/Compare.svelte",
+    "../src/routes/Barcodes.svelte",
+    "../src/routes/Utilities.svelte",
+  ];
+  for (const rel of studioRoutes) {
+    const src = await Deno.readTextFile(new URL(rel, import.meta.url));
+    assert(src.includes("StudioShell"), `${rel} must use StudioShell`);
+    assert(src.includes("STUDIO_LABS_HUB_TOOLS"), `${rel} must pass STUDIO_LABS_HUB_TOOLS`);
+  }
+});
+
+Deno.test("visibility: StudioShell adheres to CSS floor (no transition: all, reduced-motion, focus-visible)", async () => {
+  const shell = await Deno.readTextFile(new URL("../src/components/StudioShell.svelte", import.meta.url));
+  assert(!shell.includes("transition: all"), "StudioShell must never use transition: all");
+  assert(shell.includes("prefers-reduced-motion: reduce"), "StudioShell must respect reduced motion");
+  assert(shell.includes(":focus-visible"), "StudioShell must include :focus-visible styles");
+  assert(shell.includes("env(safe-area-inset-bottom"), "StudioShell mobile dock must respect safe-area insets");
+});
+
+Deno.test("visibility: ToolsDialog, Home, Ocr, and PdfSuite expose previously hidden categories and links", async () => {
+  const [toolsDialog, home, ocr, pdfSuite, colorLab, compare] = await Promise.all([
+    Deno.readTextFile(new URL("../src/app/ToolsDialog.svelte", import.meta.url)),
+    Deno.readTextFile(new URL("../src/routes/Home.svelte", import.meta.url)),
+    Deno.readTextFile(new URL("../src/routes/Ocr.svelte", import.meta.url)),
+    Deno.readTextFile(new URL("../src/routes/PdfSuite.svelte", import.meta.url)),
+    Deno.readTextFile(new URL("../src/routes/ColorVectorLab.svelte", import.meta.url)),
+    Deno.readTextFile(new URL("../src/routes/Compare.svelte", import.meta.url)),
+  ]);
+
+  assert(toolsDialog.includes('id: "studio"') && toolsDialog.includes('title: "Studio & Labs"'), "ToolsDialog must have a dedicated Studio & Labs category");
+  assert(toolsDialog.includes('route: "tools/compare?kind=pdf"'), "ToolsDialog must expose Compare PDFs");
+  assert(toolsDialog.includes('route: "tools/archives?mode=recover"'), "ToolsDialog must expose PAR2 Verify & Repair");
+
+  assert(home.includes('{ id: "studio", label: "Studio & Labs" }'), "Home must expose Studio & Labs category pill");
+  assert(home.includes("JSON/CSV/YAML/XML"), "Home Utilities card must advertise Structured Data formatter & diff");
+
+  assert(ocr.includes("HubHeader") && ocr.includes("AI_OCR_HUB_TOOLS"), "Ocr must render AI_OCR_HUB_TOOLS HubHeader");
+  assert(pdfSuite.includes('id: "compare-pdf"') && pdfSuite.includes('route: "tools/compare?kind=pdf"'), "PdfSuite must expose Compare PDFs");
+  assert(pdfSuite.includes('sub === "sign"') && pdfSuite.includes('studioTool: "stamp"'), "PdfSuite /pdf/sign must select stamp tool");
+
+  assert(colorLab.includes('r === "tools/vector"') && colorLab.includes('activeTab = "tracer"'), "ColorVectorLab must open tracer tab on tools/vector");
+  assert(compare.includes("syncCompareKindFromUrl"), "Compare must sync ?kind=pdf query parameter");
+  assertEquals(STUDIO_LABS_HUB_TOOLS.length, 9);
+});
