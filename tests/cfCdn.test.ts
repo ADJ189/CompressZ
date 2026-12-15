@@ -280,3 +280,45 @@ Deno.test("public/_headers: covers /wasm/*.wasm, immutable .wasm.gz, and HTML re
     "public/_headers must revalidate HTML shell",
   );
 });
+
+Deno.test("cf-cdn Pages Function: rewrites unscoped esm.sh imports, sets traineddata.gz/bcmap types, and avoids caching HF 302 redirects", async () => {
+  const unscopedJs = [
+    'export * from "/mediabunny@1.62.1/es2022/mediabunny.mjs";',
+    'const sub = "/heic2any@0.0.4/dist/libheif";',
+    'importScripts("/helper/worker-shim");',
+  ].join("\n");
+  const jsRes = await handleCfCdnRequest(
+    new Request("https://compressz.pages.dev/cf-cdn/esm.sh/mediabunny@1.62.1"),
+    undefined,
+    (async () =>
+      new Response(unscopedJs, {
+        status: 200,
+        headers: { "Content-Type": "application/javascript; charset=utf-8" },
+      })) as unknown as typeof fetch,
+  );
+  assertEquals(jsRes.status, 200);
+  const body = await jsRes.text();
+  assert(body.includes('"/cf-cdn/esm.sh/mediabunny@1.62.1/es2022/mediabunny.mjs"'));
+  assert(body.includes('"/cf-cdn/esm.sh/heic2any@0.0.4/dist/libheif"'));
+  assert(body.includes('importScripts("/cf-cdn/esm.sh/helper/worker-shim")'));
+
+  const trainedRes = await handleCfCdnRequest(
+    new Request("https://compressz.pages.dev/cf-cdn/tessdata.projectnaptha.com/4.0.0/eng.traineddata.gz"),
+    undefined,
+    (async () => new Response(new Uint8Array([0x1f, 0x8b]), { status: 200 })) as unknown as typeof fetch,
+  );
+  assertEquals(trainedRes.status, 200);
+  assertEquals(trainedRes.headers.get("content-type"), "application/octet-stream");
+
+  let seenCf: Record<string, unknown> | undefined;
+  const hfRes = await handleCfCdnRequest(
+    new Request("https://compressz.pages.dev/cf-cdn/huggingface.co/org/repo/resolve/0123456789abcdef0123456789abcdef01234567/model.onnx"),
+    undefined,
+    (async (_url: RequestInfo | URL, init?: RequestInit & { cf?: Record<string, unknown> }) => {
+      seenCf = init?.cf;
+      return new Response(new Uint8Array([1, 2, 3]), { status: 200 });
+    }) as unknown as typeof fetch,
+  );
+  assertEquals(hfRes.status, 200);
+  assertEquals(seenCf?.cacheEverything, false);
+});

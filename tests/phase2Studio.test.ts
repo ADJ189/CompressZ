@@ -19,6 +19,13 @@ import {
   embedLsbMessage,
   extractLsbMessage,
 } from "../src/lib/imageEdit/watermarkStego.ts";
+import {
+  createStudioSnapshot,
+  estimateUndoBytes,
+  pushBoundedUndoSnapshot,
+  type StudioCurveState,
+  type StudioSnapshot,
+} from "../src/lib/imageEdit/studioHistory.ts";
 
 function gradientRgba(w: number, h: number): Uint8ClampedArray {
   const buf = new Uint8ClampedArray(w * h * 4);
@@ -149,4 +156,107 @@ Deno.test("phase2/geometry+stego: perspective warp, masks, grid split, rotate, a
   const bad = extractLsbMessage(corrupted);
   assertEquals(bad.found, true);
   assertEquals(bad.crcValid, false);
+});
+
+Deno.test("phase2/studioHistory: reuses unchanged buffers, preserves rotation/effect state, and evicts by byte budget", () => {
+  const curves: StudioCurveState = {
+    master: { shadows: 0, mid: 0.5, highlights: 1 },
+    red: { shadows: 0, mid: 0.5, highlights: 1 },
+    green: { shadows: 0, mid: 0.5, highlights: 1 },
+    blue: { shadows: 0, mid: 0.5, highlights: 1 },
+  };
+  const base = new Uint8ClampedArray(1024);
+  const s1 = createStudioSnapshot({
+    baseRgba: base,
+    workingRgba: base,
+    width: 16,
+    height: 16,
+    activeFilters: [],
+    lutInfo: null,
+    lutStrength: 1,
+    curveState: curves,
+    rotateSteps: 1,
+    flipH: true,
+    flipV: false,
+    shaderSource: "",
+    shaderIntensity: 0.8,
+  });
+  assert(s1.baseRgba === s1.workingRgba, "Identical working buffer should share base reference");
+  assertEquals(estimateUndoBytes([s1]), 1024);
+  assertEquals(s1.rotateSteps, 1);
+  assertEquals(s1.flipH, true);
+  assertEquals(s1.flipV, false);
+
+  const work2 = new Uint8ClampedArray(1024);
+  const s2 = createStudioSnapshot(
+    {
+      baseRgba: new Uint8ClampedArray(base),
+      workingRgba: work2,
+      width: 16,
+      height: 16,
+      activeFilters: [{ id: "f1", kind: "invert", intensity: 1, enabled: true }],
+      lutInfo: null,
+      lutStrength: 1,
+      curveState: curves,
+      rotateSteps: 2,
+      flipH: false,
+      flipV: true,
+      shaderSource: "",
+      shaderIntensity: 0.8,
+    },
+    s1,
+  );
+  // Note: different buffer reference for baseRgba if cloned, same reference if unchanged
+  const s2Shared = createStudioSnapshot(
+    {
+      baseRgba: base,
+      workingRgba: work2,
+      width: 16,
+      height: 16,
+      activeFilters: [{ id: "f1", kind: "invert", intensity: 1, enabled: true }],
+      lutInfo: null,
+      lutStrength: 1,
+      curveState: curves,
+      rotateSteps: 2,
+      flipH: false,
+      flipV: true,
+      shaderSource: "",
+      shaderIntensity: 0.8,
+    },
+    s1,
+  );
+  assert(s2Shared.baseRgba === s1.baseRgba, "Unchanged base buffer should be reused across snapshots");
+  assertEquals(estimateUndoBytes([s1, s2Shared]), 2048);
+
+  const work3 = new Uint8ClampedArray(1024);
+  const s3 = createStudioSnapshot(
+    {
+      baseRgba: base,
+      workingRgba: work3,
+      width: 16,
+      height: 16,
+      activeFilters: [],
+      lutInfo: null,
+      lutStrength: 1,
+      curveState: curves,
+      rotateSteps: 0,
+      flipH: false,
+      flipV: false,
+      shaderSource: "",
+      shaderIntensity: 0.8,
+    },
+    s2Shared,
+  );
+
+  let stack: StudioSnapshot[] = [];
+  stack = pushBoundedUndoSnapshot(stack, s1, { maxEntries: 8, maxBytes: 2500 });
+  stack = pushBoundedUndoSnapshot(stack, s2Shared, { maxEntries: 8, maxBytes: 2500 });
+  stack = pushBoundedUndoSnapshot(stack, s3, { maxEntries: 8, maxBytes: 2500 });
+  // Total unique bytes for [s1, s2Shared, s3] is 3072 > 2500, so oldest (s1) stays evicted; s2+s3 is 3072? Wait:
+  // s2Shared references base + work2 (2048), s3 references base + work3 (+1024 = 3072), so s2Shared is also evicted leaving [s3] (2048 <= 2500).
+  assertEquals(stack.length, 1);
+  assertEquals(stack[0], s3);
+  assert(estimateUndoBytes(stack) <= 2500);
+  // Sanity check s2 exists for TypeScript
+  assertEquals(s2.flipV, true);
 });
