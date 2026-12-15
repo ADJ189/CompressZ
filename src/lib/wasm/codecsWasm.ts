@@ -30,9 +30,17 @@ export interface CompresszCodecsExports extends WebAssembly.Exports {
 
 const CODECS_WASM_URL = "/wasm/compressz_codecs.wasm";
 const CODECS_WASM_SIMD_URL = "/wasm/compressz_codecs_simd.wasm";
+const CODECS_WASM_RETRY_COOLDOWN_MS = 30_000;
 
 let _exportsPromise: Promise<CompresszCodecsExports | null> | null = null;
 let _exportsSync: CompresszCodecsExports | null = null;
+let _lastFailureAt = 0;
+
+export function resetCodecsWasmForTesting(): void {
+  _exportsSync = null;
+  _exportsPromise = null;
+  _lastFailureAt = 0;
+}
 
 export async function initCodecsWasmFromBytes(
   bytes: BufferSource,
@@ -40,6 +48,7 @@ export async function initCodecsWasmFromBytes(
   const exp = await instantiateVerifiedWasm<CompresszCodecsExports>(bytes);
   if (exp) {
     _exportsSync = exp;
+    _lastFailureAt = 0;
     _exportsPromise = Promise.resolve(exp);
   }
   return exp;
@@ -48,6 +57,9 @@ export async function initCodecsWasmFromBytes(
 export async function getCodecsWasm(): Promise<CompresszCodecsExports | null> {
   if (_exportsSync) return _exportsSync;
   if (_exportsPromise) return _exportsPromise;
+  if (_lastFailureAt > 0 && Date.now() - _lastFailureAt < CODECS_WASM_RETRY_COOLDOWN_MS) {
+    return null;
+  }
 
   _exportsPromise = (async () => {
     try {
@@ -57,11 +69,14 @@ export async function getCodecsWasm(): Promise<CompresszCodecsExports | null> {
       );
       if (exp) {
         _exportsSync = exp;
+        _lastFailureAt = 0;
       } else {
+        _lastFailureAt = Date.now();
         _exportsPromise = null;
       }
       return exp;
     } catch (err) {
+      _lastFailureAt = Date.now();
       _exportsPromise = null;
       throw err;
     }

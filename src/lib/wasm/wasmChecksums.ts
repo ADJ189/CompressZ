@@ -14,7 +14,7 @@ export const WASM_SHA256 = {
   "/wasm/compressz_crypto.wasm": "dfc2ed0d3ac1282d2d474f9a9b82dc2838568cbc73d64a8b1738c2a5d96d7573",
   "/wasm/compressz_imaging_simd.wasm": "ac8950cc8007497bf473800d28893aeb895ee209a8df2fe4b626217a539f091c",
   "/wasm/compressz_imaging.wasm": "d45a04b1448c9ebeb1f94c102f345c517b3fdb7667d021c3bd108d9a4ab15723",
-  "/wasm/compressz_office.wasm.gz": "01eb2337f27fdb7deff6182ac5eba33a7a4cbed7977f314aa0483eaba32fa88a",
+  "/wasm/compressz_office.wasm.gz": "a02a93d46142ffdf8274adfb1957ae062ea401843bd71cbf2c09bb7b7a7c0104",
 } as const;
 
 export type TrustedWasmUrl = keyof typeof WASM_SHA256;
@@ -26,5 +26,5 @@ export const WASM_RAW_SHA256: Partial<Record<TrustedWasmUrl, string>> = {
   "/wasm/compressz_ai_ocr.wasm.gz": "67fd6471f5e01bfbb230badb210287df08354e967eaaf64abb5be0d08929ee5a",
   "/wasm/compressz_ai_vision_simd.wasm.gz": "0613ee974f1908faf2f2d4dc46c432cc35f0f5ee9d0094c4ff408275a7394489",
   "/wasm/compressz_ai_vision.wasm.gz": "1d4f0b2d5b2eb11ed154336f5502be10833073b10339470a08c1ea525ff2606b",
-  "/wasm/compressz_office.wasm.gz": "3375a22bbc5ece6ca2c6da4f51d6fd24267ff1c36b4fc13705ffe207024dcbba",
+  "/wasm/compressz_office.wasm.gz": "6b574a794ba7e4baa615e1a47880d22283ed69217cb89383beae53c53b4590ef",
 };
