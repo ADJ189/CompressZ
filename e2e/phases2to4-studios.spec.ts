@@ -155,16 +155,30 @@ test.describe("Phases 2-4 Offline Studio & Labs", () => {
       await expect(page.locator("html")).toHaveAttribute("data-workspace-width", "fullscreen");
     }
 
-    // Cross-lab navigation via unified HubHeader on Image Studio Pro -> EXIF -> Compare PDF -> Vector Tracer
+    // Cross-lab navigation via unified HubHeader on Image Studio Pro -> EXIF -> Compare -> Color & Vector
     await page.goto("/studio/image");
     await expect(page.locator(".cz-studio-shell")).toBeVisible();
+
+    if (isDesktop) {
+      await page.getByRole("button", { name: "Zen" }).click();
+      await expect(page.locator("html")).toHaveAttribute("data-zen-compact", "true");
+      const showBarBtn = page.getByRole("button", { name: "Show Bar" });
+      await expect(showBarBtn).toBeVisible();
+      await showBarBtn.click();
+      await expect(page.locator("html")).not.toHaveAttribute("data-zen-compact", "true");
+    }
+
     await page.getByRole("tab", { name: /EXIF & Metadata/i }).click();
     await expect(page.getByRole("heading", { level: 1, name: /EXIF & Metadata Lab/i })).toBeVisible();
 
-    await page.goto("/tools/compare?kind=pdf");
+    await page.getByRole("tab", { name: /Compare Pro/i }).click();
+    await expect(page).toHaveURL(/\/tools\/compare/);
+    await page.getByRole("tab", { name: /PDF Compare/i }).click();
     await expect(page.getByRole("tab", { name: /PDF Compare/i })).toHaveAttribute("aria-selected", "true");
 
-    await page.goto("/tools/vector");
+    await page.getByRole("tab", { name: /Color & Vector Lab/i }).click();
+    await expect(page).toHaveURL(/\/tools\/color/);
+    await page.getByRole("tab", { name: /Raster .* SVG Tracer/i }).click();
     await expect(page.getByRole("tab", { name: /Raster .* SVG Tracer/i })).toHaveAttribute("aria-selected", "true");
 
     if (isDesktop) {
