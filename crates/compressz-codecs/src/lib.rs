@@ -444,27 +444,62 @@ pub fn decode_jpeg_bytes(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
     Ok((u32::from(info.width), u32::from(info.height), rgba))
 }
 
-pub fn decode_gif_frames_bytes(bytes: &[u8]) -> Result<DecodedGifFrames, String> {
+const MAX_GIF_DIM: u32 = 16_384;
+const MAX_GIF_TOTAL_BYTES: usize = 64 * 1024 * 1024;
+
+pub fn decode_gif_frames_bytes_limited(
+    bytes: &[u8],
+    max_frames: usize,
+) -> Result<DecodedGifFrames, String> {
     let mut opts = gif::DecodeOptions::new();
     opts.set_color_output(gif::ColorOutput::RGBA);
     let mut dec = opts.read_info(Cursor::new(bytes)).map_err(|e| format!("{e}"))?;
     let w = u32::from(dec.width());
     let h = u32::from(dec.height());
-    let frame_len = (w as usize).saturating_mul(h as usize).saturating_mul(4);
-    if frame_len == 0 {
-        return Err("Empty GIF dimensions".to_string());
+    if w == 0 || h == 0 || w > MAX_GIF_DIM || h > MAX_GIF_DIM {
+        return Err("Invalid or oversized GIF dimensions".to_string());
     }
+    let frame_len = (w as usize)
+        .checked_mul(h as usize)
+        .and_then(|px| px.checked_mul(4))
+        .ok_or_else(|| "GIF dimensions overflow memory".to_string())?;
+    let single_frame_only = max_frames == 1;
+    // Budget covers working canvas(es) + at least 1 retained frame + serialized output copy.
+    let min_budget = frame_len
+        .checked_mul(if single_frame_only { 3 } else { 4 })
+        .and_then(|b| b.checked_add(16))
+        .ok_or_else(|| "GIF frame size exceeds memory budget".to_string())?;
+    if min_budget > MAX_GIF_TOTAL_BYTES {
+        return Err("GIF canvas exceeds 64 MiB memory budget".to_string());
+    }
+
     let mut canvas = vec![0_u8; frame_len];
-    let mut prev_canvas = canvas.clone();
+    let mut prev_canvas = if single_frame_only {
+        Vec::new()
+    } else {
+        vec![0_u8; frame_len]
+    };
     let mut delays_ms = Vec::new();
     let mut frames = Vec::new();
 
     while let Some(frame) = dec.read_next_frame().map_err(|e| format!("{e}"))? {
+        let next_frames = frames.len().saturating_add(1);
+        // Count retained frames + final serialized output buffer + working canvas(es).
+        let canvas_bytes = if single_frame_only { frame_len } else { frame_len * 2 };
+        let projected_total = next_frames
+            .checked_mul(frame_len)
+            .and_then(|fb| fb.checked_mul(2))
+            .and_then(|b| b.checked_add(12 + next_frames * 4))
+            .and_then(|b| b.checked_add(canvas_bytes));
+        if projected_total.is_none_or(|total| total > MAX_GIF_TOTAL_BYTES) {
+            return Err("Decoded GIF exceeds 64 MiB memory budget".to_string());
+        }
+
         let fw = usize::from(frame.width);
         let fh = usize::from(frame.height);
         let fx = usize::from(frame.left);
         let fy = usize::from(frame.top);
-        if frame.dispose == gif::DisposalMethod::Previous {
+        if !single_frame_only && frame.dispose == gif::DisposalMethod::Previous {
             prev_canvas.copy_from_slice(&canvas);
         }
 
@@ -488,6 +523,10 @@ pub fn decode_gif_frames_bytes(bytes: &[u8]) -> Result<DecodedGifFrames, String>
 
         frames.push(canvas.clone());
         delays_ms.push((u32::from(frame.delay) * 10).max(20));
+
+        if max_frames > 0 && frames.len() >= max_frames {
+            break;
+        }
 
         match frame.dispose {
             gif::DisposalMethod::Background => {
@@ -517,6 +556,18 @@ pub fn decode_gif_frames_bytes(bytes: &[u8]) -> Result<DecodedGifFrames, String>
         return Err("No GIF frames decoded".to_string());
     }
     Ok((w, h, delays_ms, frames))
+}
+
+pub fn decode_gif_frames_bytes(bytes: &[u8]) -> Result<DecodedGifFrames, String> {
+    decode_gif_frames_bytes_limited(bytes, usize::MAX)
+}
+
+pub fn decode_gif_first_frame_bytes(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
+    let (w, h, _delays, mut frames) = decode_gif_frames_bytes_limited(bytes, 1)?;
+    let first = frames
+        .pop()
+        .ok_or_else(|| "No GIF frames decoded".to_string())?;
+    Ok((w, h, first))
 }
 
 /// # Safety
@@ -731,8 +782,20 @@ pub unsafe extern "C" fn cz_decode_gif(
     let bytes = unsafe { slice::from_raw_parts(bytes_ptr, len) };
     match decode_gif_frames_bytes(bytes) {
         Ok((w, h, delays, frames)) => {
-            let frame_len = (w as usize) * (h as usize) * 4;
-            let mut out = Vec::with_capacity(12 + delays.len() * 4 + frames.len() * frame_len);
+            let Some(frame_len) = (w as usize).checked_mul(h as usize).and_then(|p| p.checked_mul(4)) else {
+                return core::ptr::null_mut();
+            };
+            let Some(total_len) = frames
+                .len()
+                .checked_mul(frame_len)
+                .and_then(|fb| fb.checked_add(12 + delays.len() * 4))
+            else {
+                return core::ptr::null_mut();
+            };
+            if total_len > MAX_GIF_TOTAL_BYTES {
+                return core::ptr::null_mut();
+            }
+            let mut out = Vec::with_capacity(total_len);
             out.extend_from_slice(&w.to_le_bytes());
             out.extend_from_slice(&h.to_le_bytes());
             out.extend_from_slice(&(frames.len() as u32).to_le_bytes());
@@ -742,6 +805,32 @@ pub unsafe extern "C" fn cz_decode_gif(
             for f in frames {
                 out.extend_from_slice(&f[..frame_len]);
             }
+            return_allocated(out, out_len_ptr)
+        }
+        Err(_) => core::ptr::null_mut(),
+    }
+}
+
+/// Returns `[w(u32 LE), h(u32 LE), rgba...]` for only the first GIF frame.
+///
+/// # Safety
+/// `bytes_ptr` covers `len` bytes; `out_len_ptr` is valid.
+#[no_mangle]
+pub unsafe extern "C" fn cz_decode_gif_first_frame(
+    bytes_ptr: *const u8,
+    len: usize,
+    out_len_ptr: *mut usize,
+) -> *mut u8 {
+    if bytes_ptr.is_null() || out_len_ptr.is_null() || len == 0 {
+        return core::ptr::null_mut();
+    }
+    let bytes = unsafe { slice::from_raw_parts(bytes_ptr, len) };
+    match decode_gif_first_frame_bytes(bytes) {
+        Ok((w, h, rgba)) => {
+            let mut out = Vec::with_capacity(8 + rgba.len());
+            out.extend_from_slice(&w.to_le_bytes());
+            out.extend_from_slice(&h.to_le_bytes());
+            out.extend_from_slice(&rgba);
             return_allocated(out, out_len_ptr)
         }
         Err(_) => core::ptr::null_mut(),
@@ -891,5 +980,24 @@ mod tests {
         let (w, h, actual_rgba) = decode_tiff_bytes_rust(&tif).unwrap();
         assert_eq!((w, h), (17, 2));
         assert_eq!(actual_rgba, expected_rgba);
+    }
+
+    #[test]
+    fn test_gif_budget_and_first_frame() {
+        let gif_1x1: &[u8] = &[
+            0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00, 0x01, 0x00, 0x80, 0x00, 0x00, 0xff,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x2c, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00,
+            0x00, 0x02, 0x02, 0x44, 0x01, 0x00, 0x3b,
+        ];
+        let (w, h, rgba) = decode_gif_first_frame_bytes(gif_1x1).unwrap();
+        assert_eq!((w, h), (1, 1));
+        assert_eq!(rgba, vec![255, 0, 0, 255]);
+
+        // Logical screen 5000x5000 (100 MiB RGBA) exceeds the 64 MiB budget before allocation.
+        let mut oversized_gif = gif_1x1.to_vec();
+        oversized_gif[6..8].copy_from_slice(&5000_u16.to_le_bytes());
+        oversized_gif[8..10].copy_from_slice(&5000_u16.to_le_bytes());
+        assert!(decode_gif_frames_bytes(&oversized_gif).is_err());
+        assert!(decode_gif_first_frame_bytes(&oversized_gif).is_err());
     }
 }
