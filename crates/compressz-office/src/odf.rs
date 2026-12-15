@@ -16,6 +16,10 @@ pub const MAX_ENTRY_BYTES: u64 = 32 * 1024 * 1024;
 pub const MAX_TOTAL_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_ODS_ROWS: usize = 5000;
 const MAX_ODS_COLS: usize = 256;
+const MAX_ODS_TOTAL_CELLS: usize = 250_000;
+const MAX_ODS_TOTAL_TEXT_BYTES: usize = 16 * 1024 * 1024;
+
+type ListStylesMap = HashMap<String, HashMap<u32, ListKind>>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OdfFormat {
@@ -37,6 +41,7 @@ struct OdfStyleDef {
     align: Option<Alignment>,
     space_before: Option<f64>,
     space_after: Option<f64>,
+    break_before_page: Option<bool>,
 }
 
 #[derive(Debug, Clone)]
@@ -124,6 +129,10 @@ pub fn read_zip_entries_bounded(bytes: &[u8]) -> Result<HashMap<String, Vec<u8>>
 }
 
 pub fn parse_length_pt(raw: &str) -> Option<f64> {
+    parse_signed_length_pt(raw).filter(|v| *v >= 0.0)
+}
+
+pub fn parse_signed_length_pt(raw: &str) -> Option<f64> {
     let s = raw.trim().to_ascii_lowercase();
     if s.is_empty() {
         return None;
@@ -142,7 +151,7 @@ pub fn parse_length_pt(raw: &str) -> Option<f64> {
         (s.as_str(), 1.0)
     };
     let val: f64 = num_str.trim().parse().ok()?;
-    if val.is_finite() && val >= 0.0 {
+    if val.is_finite() {
         Some(val * factor)
     } else {
         None
@@ -245,6 +254,7 @@ fn parse_align(val: &str) -> Option<Alignment> {
 fn collect_styles_from_xml(
     doc: &XmlDoc<'_>,
     styles: &mut HashMap<String, OdfStyleDef>,
+    list_styles: &mut ListStylesMap,
     page_layout: &mut OdfPageLayout,
 ) {
     for node in doc.descendants().filter(|n| n.is_element()) {
@@ -302,11 +312,39 @@ fn collect_styles_from_xml(
                             if let Some(mb) = attr_local(child, "margin-bottom") {
                                 def.space_after = parse_length_pt(mb);
                             }
+                            if let Some(bb) = attr_local(child, "break-before") {
+                                if bb.trim().eq_ignore_ascii_case("page") {
+                                    def.break_before_page = Some(true);
+                                }
+                            }
                         }
                         _ => {}
                     }
                 }
                 styles.insert(name.to_string(), def);
+            }
+            "list-style" => {
+                let Some(name) = attr_local(node, "name") else {
+                    continue;
+                };
+                let mut levels = HashMap::new();
+                for child in node.children().filter(|c| c.is_element()) {
+                    let level = attr_local(child, "level")
+                        .and_then(|v| v.parse::<u32>().ok())
+                        .unwrap_or(1);
+                    match child.tag_name().name() {
+                        "list-level-style-number" => {
+                            levels.insert(level, ListKind::Ordered);
+                        }
+                        "list-level-style-bullet" => {
+                            levels.insert(level, ListKind::Unordered);
+                        }
+                        _ => {}
+                    }
+                }
+                if !levels.is_empty() {
+                    list_styles.insert(name.to_string(), levels);
+                }
             }
             "page-layout-properties" => {
                 if let Some(w) = attr_local(node, "page-width").and_then(parse_length_pt) {
@@ -340,7 +378,7 @@ fn collect_styles_from_xml(
 fn resolve_style(
     name: Option<&str>,
     styles: &HashMap<String, OdfStyleDef>,
-) -> (ParagraphStyle, TextStyle) {
+) -> (ParagraphStyle, TextStyle, bool) {
     let mut chain: Vec<&OdfStyleDef> = Vec::new();
     let mut cur = name;
     for _ in 0..16 {
@@ -352,6 +390,7 @@ fn resolve_style(
 
     let mut p_style = ParagraphStyle::default();
     let mut t_style = TextStyle::default();
+    let mut break_before_page = false;
     for def in chain.into_iter().rev() {
         if let Some(a) = def.align {
             p_style.alignment = Some(a);
@@ -361,6 +400,9 @@ fn resolve_style(
         }
         if let Some(sa) = def.space_after {
             p_style.space_after = Some(sa);
+        }
+        if let Some(bb) = def.break_before_page {
+            break_before_page = bb;
         }
         if let Some(b) = def.bold {
             t_style.bold = Some(b);
@@ -384,7 +426,7 @@ fn resolve_style(
             t_style.font_family = Some(ff.clone());
         }
     }
-    (p_style, t_style)
+    (p_style, t_style, break_before_page)
 }
 
 fn parse_metadata(entries: &HashMap<String, Vec<u8>>) -> Metadata {
@@ -434,15 +476,18 @@ fn collect_inline_runs(
                 let count = attr_local(child, "c")
                     .and_then(|v| v.parse::<usize>().ok())
                     .unwrap_or(1)
-                    .clamp(1, 256);
-                out.push(make_run(" ".repeat(count), inherited.clone()));
+                    .min(256);
+                if count > 0 {
+                    out.push(make_run(" ".repeat(count), inherited.clone()));
+                }
             }
             "tab" => out.push(make_run("\t".to_string(), inherited.clone())),
             "line-break" => out.push(make_run("\n".to_string(), inherited.clone())),
+            "frame" => {}
             "span" | "a" => {
                 let mut next = inherited.clone();
                 if let Some(sname) = attr_local(child, "style-name") {
-                    let (_p, span_style) = resolve_style(Some(sname), styles);
+                    let (_p, span_style, _bb) = resolve_style(Some(sname), styles);
                     next.merge_from(&span_style);
                 }
                 collect_inline_runs(child, &next, styles, out);
@@ -456,9 +501,9 @@ fn parse_paragraph_node(
     node: Node<'_, '_>,
     is_heading: bool,
     styles: &HashMap<String, OdfStyleDef>,
-) -> Paragraph {
+) -> (Paragraph, bool) {
     let style_name = attr_local(node, "style-name");
-    let (mut p_style, mut t_style) = resolve_style(style_name, styles);
+    let (mut p_style, mut t_style, break_before_page) = resolve_style(style_name, styles);
 
     if is_heading {
         let lvl = attr_local(node, "outline-level")
@@ -484,7 +529,7 @@ fn parse_paragraph_node(
     if runs.is_empty() {
         runs.push(make_run(String::new(), t_style));
     }
-    make_paragraph(p_style, runs)
+    (make_paragraph(p_style, runs), break_before_page)
 }
 
 fn collect_list_items(
@@ -501,11 +546,12 @@ fn collect_list_items(
         for item_child in child.children().filter(|c| c.is_element()) {
             match item_child.tag_name().name() {
                 "p" | "h" => {
-                    paras.push(parse_paragraph_node(
+                    let (para, _bb) = parse_paragraph_node(
                         item_child,
                         item_child.tag_name().name() == "h",
                         styles,
-                    ));
+                    );
+                    paras.push(para);
                 }
                 "list" => {
                     if !paras.is_empty() {
@@ -549,6 +595,7 @@ fn build_grid_border() -> CellBorder {
 fn parse_odt_table(
     tbl_node: Node<'_, '_>,
     styles: &HashMap<String, OdfStyleDef>,
+    list_styles: &ListStylesMap,
     entries: &HashMap<String, Vec<u8>>,
     warnings: &mut Vec<String>,
 ) -> Table {
@@ -556,18 +603,51 @@ fn parse_odt_table(
     let mut max_cols = 0usize;
     let mut header_count = 0usize;
     let cell_border = build_grid_border();
+    let mut active_rowspans: Vec<usize> = Vec::new();
 
     let mut parse_row = |tr: Node<'_, '_>, is_header: bool| {
         let mut cells = Vec::new();
+        let mut col_cursor = 0usize;
+        let mut covered_by_colspan = 0usize;
+        let mut next_rowspans: Vec<(usize, u32, u32)> = Vec::new();
+
         for cell_node in tr.children().filter(|c| c.is_element()) {
             let tag = cell_node.tag_name().name();
-            if tag != "table-cell" {
+            if tag != "table-cell" && tag != "covered-table-cell" {
                 continue;
             }
             let repeat = attr_local(cell_node, "number-columns-repeated")
                 .and_then(|v| v.parse::<usize>().ok())
                 .unwrap_or(1)
                 .clamp(1, 32);
+
+            if tag == "covered-table-cell" {
+                for _ in 0..repeat {
+                    let covered_by_rowspan =
+                        active_rowspans.get(col_cursor).copied().unwrap_or(0) > 0;
+                    if covered_by_colspan > 0 {
+                        covered_by_colspan -= 1;
+                    } else if !covered_by_rowspan {
+                        // Orphan covered-table-cell without an active span: preserve grid position.
+                        cells.push(TableCell {
+                            content: Vec::new(),
+                            col_span: 1,
+                            row_span: 1,
+                            border: Some(cell_border.clone()),
+                            padding: Some(Insets {
+                                top: 4.0,
+                                right: 6.0,
+                                bottom: 4.0,
+                                left: 6.0,
+                            }),
+                            ..TableCell::default()
+                        });
+                    }
+                    col_cursor += 1;
+                }
+                continue;
+            }
+
             let col_span = attr_local(cell_node, "number-columns-spanned")
                 .and_then(|v| v.parse::<u32>().ok())
                 .unwrap_or(1)
@@ -578,7 +658,7 @@ fn parse_odt_table(
                 .clamp(1, 256);
 
             let mut content = Vec::new();
-            parse_flow_children(cell_node, styles, entries, &mut content, warnings);
+            parse_flow_children(cell_node, styles, list_styles, entries, &mut content, warnings);
             for _ in 0..repeat {
                 cells.push(TableCell {
                     content: content.clone(),
@@ -593,10 +673,29 @@ fn parse_odt_table(
                     }),
                     ..TableCell::default()
                 });
+                if row_span > 1 {
+                    next_rowspans.push((col_cursor, col_span, row_span - 1));
+                }
+                covered_by_colspan = (col_span as usize).saturating_sub(1);
+                col_cursor += 1;
+            }
+        }
+        for rem in active_rowspans.iter_mut() {
+            if *rem > 0 {
+                *rem -= 1;
+            }
+        }
+        for (start_col, span_w, rem_rows) in next_rowspans {
+            let needed_len = start_col + span_w as usize;
+            if active_rowspans.len() < needed_len {
+                active_rowspans.resize(needed_len, 0);
+            }
+            for slot in active_rowspans.iter_mut().take(needed_len).skip(start_col) {
+                *slot = (*slot).max(rem_rows as usize);
             }
         }
         if !cells.is_empty() {
-            max_cols = max_cols.max(cells.len());
+            max_cols = max_cols.max(col_cursor);
             if is_header {
                 header_count += 1;
             }
@@ -611,9 +710,10 @@ fn parse_odt_table(
 
     for child in tbl_node.children().filter(|c| c.is_element()) {
         match child.tag_name().name() {
-            "table-header-rows" => {
+            "table-header-rows" | "table-row-group" | "table-rows" => {
+                let is_hdr = child.tag_name().name() == "table-header-rows";
                 for tr in child.children().filter(|c| c.is_element() && c.tag_name().name() == "table-row") {
-                    parse_row(tr, true);
+                    parse_row(tr, is_hdr);
                 }
             }
             "table-row" => parse_row(child, false),
@@ -667,22 +767,46 @@ fn try_extract_image(
 fn parse_flow_children(
     parent: Node<'_, '_>,
     styles: &HashMap<String, OdfStyleDef>,
+    list_styles: &ListStylesMap,
     entries: &HashMap<String, Vec<u8>>,
     blocks: &mut Vec<Block>,
     warnings: &mut Vec<String>,
 ) {
     for child in parent.children().filter(|c| c.is_element()) {
         match child.tag_name().name() {
-            "h" => blocks.push(Block::Paragraph(parse_paragraph_node(child, true, styles))),
-            "p" => {
-                // Check for inline draw:frame images inside paragraphs too.
-                let para = parse_paragraph_node(child, false, styles);
-                let has_text = para.runs.iter().any(|r| !r.text.trim().is_empty());
-                if has_text {
-                    blocks.push(Block::Paragraph(para));
+            "h" => {
+                let (para, break_before_page) = parse_paragraph_node(child, true, styles);
+                if break_before_page && !blocks.is_empty() {
+                    blocks.push(Block::PageBreak);
                 }
-                for frame in child.children().filter(|c| c.is_element() && c.tag_name().name() == "frame") {
+                blocks.push(Block::Paragraph(para));
+            }
+            "p" => {
+                let (para, break_before_page) = parse_paragraph_node(child, false, styles);
+                if break_before_page && !blocks.is_empty() {
+                    blocks.push(Block::PageBreak);
+                }
+                let has_text = para.runs.iter().any(|r| !r.text.is_empty());
+                let mut frame_images = Vec::new();
+                for frame in child
+                    .descendants()
+                    .filter(|c| c.is_element() && c.tag_name().name() == "frame")
+                {
                     if let Some(img) = try_extract_image(frame, entries, warnings) {
+                        frame_images.push(img);
+                    }
+                }
+                if !has_text && !frame_images.is_empty() {
+                    // Image-only paragraph: emit images without extra spacer paragraph.
+                    for img in frame_images {
+                        blocks.push(Block::Image(img));
+                    }
+                } else if !has_text && break_before_page {
+                    // Page-break-only paragraph already emitted Block::PageBreak above.
+                } else {
+                    // Preserve empty text paragraphs for vertical spacing; emit any inline frames after.
+                    blocks.push(Block::Paragraph(para));
+                    for img in frame_images {
                         blocks.push(Block::Image(img));
                     }
                 }
@@ -691,15 +815,19 @@ fn parse_flow_children(
                 let mut items = Vec::new();
                 collect_list_items(child, 0, styles, &mut items);
                 if !items.is_empty() {
+                    let kind = attr_local(child, "style-name")
+                        .and_then(|sname| list_styles.get(sname))
+                        .and_then(|levels| levels.get(&1).copied().or_else(|| levels.values().next().copied()))
+                        .unwrap_or(ListKind::Unordered);
                     blocks.push(Block::List(List {
-                        kind: ListKind::Unordered,
+                        kind,
                         items,
                         level_styles: BTreeMap::new(),
                     }));
                 }
             }
             "table" => {
-                let tbl = parse_odt_table(child, styles, entries, warnings);
+                let tbl = parse_odt_table(child, styles, list_styles, entries, warnings);
                 if !tbl.rows.is_empty() {
                     blocks.push(Block::Table(tbl));
                 }
@@ -708,10 +836,10 @@ fn parse_flow_children(
                 if let Some(img) = try_extract_image(child, entries, warnings) {
                     blocks.push(Block::Image(img));
                 } else if let Some(tb) = child.children().find(|c| c.is_element() && c.tag_name().name() == "text-box") {
-                    parse_flow_children(tb, styles, entries, blocks, warnings);
+                    parse_flow_children(tb, styles, list_styles, entries, blocks, warnings);
                 }
             }
-            "section" => parse_flow_children(child, styles, entries, blocks, warnings),
+            "section" => parse_flow_children(child, styles, list_styles, entries, blocks, warnings),
             _ => {}
         }
     }
@@ -721,6 +849,7 @@ fn build_odt_document(
     content_doc: &XmlDoc<'_>,
     metadata: Metadata,
     styles: &HashMap<String, OdfStyleDef>,
+    list_styles: &ListStylesMap,
     layout: &OdfPageLayout,
     entries: &HashMap<String, Vec<u8>>,
     warnings: &mut Vec<String>,
@@ -731,7 +860,7 @@ fn build_odt_document(
         .ok_or_else(|| "Missing <office:text> in ODT content.xml".to_string())?;
 
     let mut blocks = Vec::new();
-    parse_flow_children(text_root, styles, entries, &mut blocks, warnings);
+    parse_flow_children(text_root, styles, list_styles, entries, &mut blocks, warnings);
     if blocks.is_empty() {
         blocks.push(Block::Paragraph(make_paragraph(
             ParagraphStyle::default(),
@@ -763,11 +892,25 @@ fn extract_cell_text(cell: Node<'_, '_>) -> String {
     if !joined.trim().is_empty() {
         return joined;
     }
-    attr_local(cell, "value")
+    attr_local(cell, "string-value")
+        .or_else(|| attr_local(cell, "value"))
         .or_else(|| attr_local(cell, "date-value"))
         .or_else(|| attr_local(cell, "boolean-value"))
+        .or_else(|| attr_local(cell, "time-value"))
         .unwrap_or("")
         .to_string()
+}
+
+fn collect_ods_table_rows<'a>(tbl: Node<'a, 'a>, out: &mut Vec<Node<'a, 'a>>) {
+    for child in tbl.children().filter(|c| c.is_element()) {
+        match child.tag_name().name() {
+            "table-row" => out.push(child),
+            "table-header-rows" | "table-row-group" | "table-rows" => {
+                collect_ods_table_rows(child, out);
+            }
+            _ => {}
+        }
+    }
 }
 
 fn build_ods_document(
@@ -787,6 +930,8 @@ fn build_ods_document(
         width: layout.width_pt.max(792.0),
         height: layout.height_pt.clamp(540.0, 612.0),
     };
+    let mut cumulative_cells: usize = 0;
+    let mut cumulative_text_bytes: usize = 0;
 
     for tbl in spreadsheet
         .children()
@@ -795,56 +940,125 @@ fn build_ods_document(
         let name = attr_local(tbl, "name").unwrap_or("Sheet").to_string();
         let mut grid_rows: Vec<Vec<String>> = Vec::new();
         let mut max_cols = 0usize;
+        let mut pending_empty_rows = 0usize;
+        let mut row_truncated_warned = false;
+        let mut col_truncated_warned = false;
 
-        for tr in tbl
-            .children()
-            .filter(|n| n.is_element() && n.tag_name().name() == "table-row")
-        {
-            if grid_rows.len() >= MAX_ODS_ROWS {
-                warnings.push(format!("Truncated sheet '{name}' at {MAX_ODS_ROWS} rows."));
-                break;
-            }
-            let row_repeat = attr_local(tr, "number-rows-repeated")
+        let mut table_rows = Vec::new();
+        collect_ods_table_rows(tbl, &mut table_rows);
+
+        for tr in table_rows {
+            let raw_row_repeat = attr_local(tr, "number-rows-repeated")
                 .and_then(|v| v.parse::<usize>().ok())
                 .unwrap_or(1)
-                .clamp(1, 256);
+                .max(1);
 
             let mut row_vals: Vec<String> = Vec::new();
-            for cell in tr
-                .children()
-                .filter(|n| n.is_element() && n.tag_name().name() == "table-cell")
-            {
-                let col_repeat = attr_local(cell, "number-columns-repeated")
-                    .and_then(|v| v.parse::<usize>().ok())
-                    .unwrap_or(1)
-                    .min(MAX_ODS_COLS);
-                let val = extract_cell_text(cell);
-                // LibreOffice pads empty trailing columns up to 1024; skip large empty repeats.
-                if val.is_empty() && col_repeat > 16 {
+            let mut pending_empty_cols = 0usize;
+            for cell in tr.children().filter(|n| n.is_element()) {
+                let ctag = cell.tag_name().name();
+                if ctag != "table-cell" && ctag != "covered-table-cell" {
                     continue;
                 }
-                for _ in 0..col_repeat {
-                    if row_vals.len() >= MAX_ODS_COLS {
-                        break;
+                let raw_col_repeat = attr_local(cell, "number-columns-repeated")
+                    .and_then(|v| v.parse::<usize>().ok())
+                    .unwrap_or(1)
+                    .max(1);
+                let val = if ctag == "covered-table-cell" {
+                    String::new()
+                } else {
+                    extract_cell_text(cell)
+                };
+                if val.is_empty() {
+                    pending_empty_cols = pending_empty_cols.saturating_add(raw_col_repeat);
+                    continue;
+                }
+                if row_vals.len().saturating_add(pending_empty_cols) >= MAX_ODS_COLS {
+                    if !col_truncated_warned {
+                        warnings.push(format!("Truncated sheet '{name}' columns at {MAX_ODS_COLS}."));
+                        col_truncated_warned = true;
                     }
+                    break;
+                }
+                let emit_empty_cols = pending_empty_cols;
+                pending_empty_cols = 0;
+                let avail_cols = MAX_ODS_COLS - row_vals.len() - emit_empty_cols;
+                let emit_cols = raw_col_repeat.min(avail_cols);
+                if raw_col_repeat > emit_cols && !col_truncated_warned {
+                    warnings.push(format!("Truncated sheet '{name}' columns at {MAX_ODS_COLS}."));
+                    col_truncated_warned = true;
+                }
+
+                let added_cells = emit_empty_cols + emit_cols;
+                let added_bytes = emit_cols.saturating_mul(val.len());
+                if cumulative_cells.saturating_add(added_cells) > MAX_ODS_TOTAL_CELLS
+                    || cumulative_text_bytes.saturating_add(added_bytes) > MAX_ODS_TOTAL_TEXT_BYTES
+                {
+                    return Err("ODS spreadsheet exceeds cell/memory expansion limit".to_string());
+                }
+                cumulative_cells += added_cells;
+                cumulative_text_bytes += added_bytes;
+                row_vals.resize(row_vals.len() + emit_empty_cols, String::new());
+                for _ in 0..emit_cols {
                     row_vals.push(val.clone());
                 }
             }
-            while row_vals.last().is_some_and(|s| s.is_empty()) {
-                row_vals.pop();
-            }
+
             if row_vals.is_empty() {
-                if row_repeat <= 4 && !grid_rows.is_empty() {
-                    grid_rows.push(vec![]);
-                }
+                pending_empty_rows = pending_empty_rows.saturating_add(raw_row_repeat);
                 continue;
             }
-            max_cols = max_cols.max(row_vals.len());
-            for _ in 0..row_repeat {
-                if grid_rows.len() >= MAX_ODS_ROWS {
-                    break;
+
+            let remaining_rows = MAX_ODS_ROWS.saturating_sub(grid_rows.len());
+            if remaining_rows == 0 {
+                if !row_truncated_warned {
+                    warnings.push(format!("Truncated sheet '{name}' at {MAX_ODS_ROWS} rows."));
                 }
-                grid_rows.push(row_vals.clone());
+                break;
+            }
+            if pending_empty_rows > remaining_rows {
+                if !row_truncated_warned {
+                    warnings.push(format!("Truncated sheet '{name}' at {MAX_ODS_ROWS} rows."));
+                }
+                break;
+            }
+            for _ in 0..pending_empty_rows {
+                grid_rows.push(Vec::new());
+            }
+            pending_empty_rows = 0;
+
+            let remaining_after_empty = MAX_ODS_ROWS.saturating_sub(grid_rows.len());
+            let emit_rows = raw_row_repeat.min(remaining_after_empty);
+            if raw_row_repeat > emit_rows && !row_truncated_warned {
+                warnings.push(format!("Truncated sheet '{name}' at {MAX_ODS_ROWS} rows."));
+                row_truncated_warned = true;
+            }
+            if emit_rows == 0 {
+                break;
+            }
+
+            max_cols = max_cols.max(row_vals.len());
+            let row_text_bytes: usize = row_vals.iter().map(String::len).sum();
+            let extra_rows = emit_rows.saturating_sub(1);
+            let extra_cells = extra_rows.saturating_mul(row_vals.len());
+            let extra_bytes = extra_rows.saturating_mul(row_text_bytes);
+            if cumulative_cells.saturating_add(extra_cells) > MAX_ODS_TOTAL_CELLS
+                || cumulative_text_bytes.saturating_add(extra_bytes) > MAX_ODS_TOTAL_TEXT_BYTES
+            {
+                return Err("ODS spreadsheet exceeds cell/memory expansion limit".to_string());
+            }
+            cumulative_cells += extra_cells;
+            cumulative_text_bytes += extra_bytes;
+
+            for idx in 0..emit_rows {
+                if idx + 1 == emit_rows {
+                    grid_rows.push(std::mem::take(&mut row_vals));
+                } else {
+                    grid_rows.push(row_vals.clone());
+                }
+            }
+            if raw_row_repeat > emit_rows {
+                break;
             }
         }
 
@@ -852,6 +1066,14 @@ fn build_ods_document(
             grid_rows.push(vec![String::new()]);
             max_cols = 1;
         }
+
+        let padded_cells = grid_rows
+            .iter()
+            .fold(0usize, |acc, r| acc.saturating_add(max_cols.saturating_sub(r.len())));
+        if cumulative_cells.saturating_add(padded_cells) > MAX_ODS_TOTAL_CELLS {
+            return Err("ODS spreadsheet exceeds cell/memory expansion limit".to_string());
+        }
+        cumulative_cells += padded_cells;
 
         let ir_rows: Vec<TableRow> = grid_rows
             .into_iter()
@@ -934,6 +1156,7 @@ fn build_odp_document(
     content_doc: &XmlDoc<'_>,
     metadata: Metadata,
     styles: &HashMap<String, OdfStyleDef>,
+    list_styles: &ListStylesMap,
     layout: &OdfPageLayout,
     entries: &HashMap<String, Vec<u8>>,
     warnings: &mut Vec<String>,
@@ -958,8 +1181,8 @@ fn build_odp_document(
             .children()
             .filter(|n| n.is_element() && n.tag_name().name() == "frame")
         {
-            let x = attr_local(frame, "x").and_then(parse_length_pt).unwrap_or(36.0);
-            let y = attr_local(frame, "y").and_then(parse_length_pt).unwrap_or(36.0);
+            let x = attr_local(frame, "x").and_then(parse_signed_length_pt).unwrap_or(36.0);
+            let y = attr_local(frame, "y").and_then(parse_signed_length_pt).unwrap_or(36.0);
             let width = attr_local(frame, "width")
                 .and_then(parse_length_pt)
                 .unwrap_or((slide_size.width - 72.0).max(120.0));
@@ -980,7 +1203,7 @@ fn build_odp_document(
                 .find(|c| c.is_element() && c.tag_name().name() == "text-box")
             {
                 let mut content = Vec::new();
-                parse_flow_children(tb, styles, entries, &mut content, warnings);
+                parse_flow_children(tb, styles, list_styles, entries, &mut content, warnings);
                 if !content.is_empty() {
                     elements.push(FixedElement {
                         x,
@@ -1011,7 +1234,7 @@ fn build_odp_document(
                 .children()
                 .find(|c| c.is_element() && c.tag_name().name() == "table")
             {
-                let tbl = parse_odt_table(tbl_node, styles, entries, warnings);
+                let tbl = parse_odt_table(tbl_node, styles, list_styles, entries, warnings);
                 if !tbl.rows.is_empty() {
                     elements.push(FixedElement {
                         x,
@@ -1044,9 +1267,18 @@ fn build_odp_document(
     })
 }
 
+#[allow(dead_code)]
 pub fn convert_odf_to_pdf(
     bytes: &[u8],
     format: OdfFormat,
+) -> Result<(Vec<u8>, Vec<ConvertWarning>), String> {
+    convert_odf_to_pdf_with_fonts(bytes, format, &[])
+}
+
+pub fn convert_odf_to_pdf_with_fonts(
+    bytes: &[u8],
+    format: OdfFormat,
+    font_bytes: &[Vec<u8>],
 ) -> Result<(Vec<u8>, Vec<ConvertWarning>), String> {
     let entries = read_zip_entries_bounded(bytes)?;
     let content_bytes = entries
@@ -1058,6 +1290,7 @@ pub fn convert_odf_to_pdf(
         .map_err(|e| format!("Failed parsing ODF content.xml: {e}"))?;
 
     let mut styles = HashMap::new();
+    let mut list_styles = HashMap::new();
     let mut layout = match format {
         OdfFormat::Odp => OdfPageLayout {
             width_pt: 720.0,
@@ -1070,11 +1303,11 @@ pub fn convert_odf_to_pdf(
     if let Some(styles_bytes) = entries.get("styles.xml") {
         if let Ok(styles_xml) = std::str::from_utf8(styles_bytes) {
             if let Ok(styles_doc) = XmlDoc::parse(styles_xml) {
-                collect_styles_from_xml(&styles_doc, &mut styles, &mut layout);
+                collect_styles_from_xml(&styles_doc, &mut styles, &mut list_styles, &mut layout);
             }
         }
     }
-    collect_styles_from_xml(&content_doc, &mut styles, &mut layout);
+    collect_styles_from_xml(&content_doc, &mut styles, &mut list_styles, &mut layout);
 
     let metadata = parse_metadata(&entries);
     let mut raw_warnings = Vec::new();
@@ -1085,16 +1318,28 @@ pub fn convert_odf_to_pdf(
     };
 
     let doc = match format {
-        OdfFormat::Odt => {
-            build_odt_document(&content_doc, metadata, &styles, &layout, &entries, &mut raw_warnings)?
-        }
+        OdfFormat::Odt => build_odt_document(
+            &content_doc,
+            metadata,
+            &styles,
+            &list_styles,
+            &layout,
+            &entries,
+            &mut raw_warnings,
+        )?,
         OdfFormat::Ods => build_ods_document(&content_doc, metadata, &layout, &mut raw_warnings)?,
-        OdfFormat::Odp => {
-            build_odp_document(&content_doc, metadata, &styles, &layout, &entries, &mut raw_warnings)?
-        }
+        OdfFormat::Odp => build_odp_document(
+            &content_doc,
+            metadata,
+            &styles,
+            &list_styles,
+            &layout,
+            &entries,
+            &mut raw_warnings,
+        )?,
     };
 
-    let pdf = office2pdf::render_document(&doc).map_err(|e| format!("Typst PDF render error: {e}"))?;
+    let pdf = crate::render_document_with_fonts(&doc, font_bytes)?;
     let warnings = raw_warnings
         .into_iter()
         .map(|element| ConvertWarning::UnsupportedElement {

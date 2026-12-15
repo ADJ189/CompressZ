@@ -1,8 +1,17 @@
 use core::{ptr, slice};
 use std::cell::RefCell;
+use std::collections::HashMap;
+use std::path::PathBuf;
 
 use office2pdf::config::{ConvertOptions, Format, XlsxUiScript};
 use office2pdf::convert_bytes;
+use typst::diag::FileResult;
+use typst::foundations::{Bytes, Datetime, Duration};
+use typst::syntax::{FileId, RootedPath, Source, VirtualPath, VirtualRoot};
+use typst::text::{Font, FontBook};
+use typst::utils::LazyHash;
+use typst::{Library, LibraryExt, World};
+use typst_layout::PagedDocument;
 
 mod epub;
 mod odf;
@@ -105,6 +114,107 @@ pub extern "C" fn cz_office_clear_fonts() {
     });
 }
 
+struct RegisteredFontWorld {
+    library: LazyHash<Library>,
+    book: LazyHash<FontBook>,
+    fonts: Vec<Font>,
+    source: Source,
+    images: HashMap<String, Bytes>,
+}
+
+impl RegisteredFontWorld {
+    fn new(typst_source: &str, font_bytes: &[Vec<u8>]) -> Self {
+        let mut fonts = Vec::new();
+        for data in font_bytes {
+            fonts.extend(Font::iter(Bytes::new(data.clone())));
+        }
+        for embedded in typst_assets::fonts() {
+            fonts.extend(Font::iter(Bytes::new(embedded.to_vec())));
+        }
+        let book = FontBook::from_fonts(&fonts);
+        let path = VirtualPath::new("main.typ").expect("main.typ is a valid virtual path");
+        let id = FileId::new(RootedPath::new(VirtualRoot::Project, path));
+        let source = Source::new(id, typst_source.to_string());
+        Self {
+            library: LazyHash::new(Library::default()),
+            book: LazyHash::new(book),
+            fonts,
+            source,
+            images: HashMap::new(),
+        }
+    }
+}
+
+impl World for RegisteredFontWorld {
+    fn library(&self) -> &LazyHash<Library> {
+        &self.library
+    }
+
+    fn book(&self) -> &LazyHash<FontBook> {
+        &self.book
+    }
+
+    fn main(&self) -> FileId {
+        self.source.id()
+    }
+
+    fn source(&self, id: FileId) -> FileResult<Source> {
+        if id == self.source.id() {
+            Ok(self.source.clone())
+        } else {
+            Err(typst::diag::FileError::NotFound(PathBuf::from(
+                id.vpath().get_without_slash(),
+            )))
+        }
+    }
+
+    fn file(&self, id: FileId) -> FileResult<Bytes> {
+        if id == self.source.id() {
+            Ok(Bytes::new(self.source.text().as_bytes().to_vec()))
+        } else if let Some(data) = self.images.get(id.vpath().get_without_slash()) {
+            Ok(data.clone())
+        } else {
+            Err(typst::diag::FileError::NotFound(PathBuf::from(
+                id.vpath().get_without_slash(),
+            )))
+        }
+    }
+
+    fn font(&self, index: usize) -> Option<Font> {
+        self.fonts.get(index).cloned()
+    }
+
+    fn today(&self, _offset: Option<Duration>) -> Option<Datetime> {
+        None
+    }
+}
+
+pub(crate) fn render_document_with_fonts(
+    doc: &office2pdf::ir::Document,
+    font_bytes: &[Vec<u8>],
+) -> Result<Vec<u8>, String> {
+    if font_bytes.is_empty() {
+        return office2pdf::render_document(doc).map_err(|e| format!("Typst PDF render error: {e}"));
+    }
+
+    let output = office2pdf::internal::generate_typst(doc)
+        .map_err(|e| format!("Typst generation error: {e}"))?;
+    let mut world = RegisteredFontWorld::new(&output.source, font_bytes);
+    for asset in output.images {
+        world.images.insert(asset.path, Bytes::new(asset.data));
+    }
+
+    let warned = typst::compile::<PagedDocument>(&world);
+    let document = warned.output.map_err(|errors| {
+        let messages: Vec<String> = errors.iter().map(|e| e.message.to_string()).collect();
+        format!("Typst compilation failed: {}", messages.join("; "))
+    })?;
+    typst_pdf::pdf(&document, &typst_pdf::PdfOptions::default()).map_err(|errors| {
+        let messages: Vec<String> = errors.iter().map(|e| e.message.to_string()).collect();
+        format!("PDF export failed: {}", messages.join("; "))
+    })
+}
+
 /// Convert an in-memory document (`1=docx`, `2=xlsx`, `3=pptx`, `4=odt`, `5=ods`, `6=odp`, `7=rtf`, `8=epub`) to PDF.
 ///
 /// Returns a `cz_alloc`-owned buffer whose first byte is:
@@ -129,10 +239,10 @@ pub unsafe extern "C" fn cz_office_to_pdf(
     }
 
     let input = unsafe { slice::from_raw_parts(in_ptr, in_len) };
+    let font_bytes = REGISTERED_FONTS.with(|fonts| fonts.borrow().clone());
 
     match format {
         OfficeDocFormat::Ooxml(ooxml_fmt) => {
-            let font_bytes = REGISTERED_FONTS.with(|fonts| fonts.borrow().clone());
             let options = ConvertOptions {
                 xlsx_ui_script: XlsxUiScript::Latin,
                 font_bytes,
@@ -143,15 +253,17 @@ pub unsafe extern "C" fn cz_office_to_pdf(
                 Err(err) => pack_status_buffer(1, err.to_string().as_bytes(), out_len_ptr),
             }
         }
-        OfficeDocFormat::Odf(odf_fmt) => match odf::convert_odf_to_pdf(input, odf_fmt) {
+        OfficeDocFormat::Odf(odf_fmt) => {
+            match odf::convert_odf_to_pdf_with_fonts(input, odf_fmt, &font_bytes) {
+                Ok((pdf, warnings)) => pack_success_buffer(&pdf, &warnings, out_len_ptr),
+                Err(msg) => pack_status_buffer(1, msg.as_bytes(), out_len_ptr),
+            }
+        }
+        OfficeDocFormat::Rtf => match rtf::convert_rtf_to_pdf_with_fonts(input, &font_bytes) {
             Ok((pdf, warnings)) => pack_success_buffer(&pdf, &warnings, out_len_ptr),
             Err(msg) => pack_status_buffer(1, msg.as_bytes(), out_len_ptr),
         },
-        OfficeDocFormat::Rtf => match rtf::convert_rtf_to_pdf(input) {
-            Ok((pdf, warnings)) => pack_success_buffer(&pdf, &warnings, out_len_ptr),
-            Err(msg) => pack_status_buffer(1, msg.as_bytes(), out_len_ptr),
-        },
-        OfficeDocFormat::Epub => match epub::convert_epub_to_pdf(input) {
+        OfficeDocFormat::Epub => match epub::convert_epub_to_pdf_with_fonts(input, &font_bytes) {
             Ok((pdf, warnings)) => pack_success_buffer(&pdf, &warnings, out_len_ptr),
             Err(msg) => pack_status_buffer(1, msg.as_bytes(), out_len_ptr),
         },
@@ -506,5 +618,81 @@ mod tests {
         let (pdf_epub, _) = unpack_success_frame(unsafe { slice::from_raw_parts(p_epub, out_len as usize) });
         assert!(pdf_epub.starts_with(b"%PDF-"));
         unsafe { cz_free(p_epub, out_len as usize) };
+    }
+
+    #[test]
+    fn test_odf_rtf_epub_regressions_and_registered_fonts() {
+        // 1. ODT with fo:break-before, numbered list style, empty spacing paragraph, and covered table cells
+        let odt_content = br#"<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">
+  <office:automatic-styles>
+    <style:style style:name="PB" style:family="paragraph"><style:paragraph-properties fo:break-before="page"/></style:style>
+    <text:list-style style:name="NumList"><text:list-level-style-number text:level="1" style:num-format="1"/></text:list-style>
+  </office:automatic-styles>
+  <office:body><office:text>
+    <text:p>Before break</text:p>
+    <text:p/>
+    <text:p text:style-name="PB">After break</text:p>
+    <text:list text:style-name="NumList"><text:list-item><text:p>Numbered step</text:p></text:list-item></text:list>
+    <table:table><table:table-row>
+      <table:table-cell table:number-columns-spanned="2"><text:p>Merged</text:p></table:table-cell>
+      <table:covered-table-cell/>
+    </table:table-row></table:table>
+  </office:text></office:body>
+</office:document-content>"#;
+        let odt = build_store_zip(&[
+            ("mimetype", b"application/vnd.oasis.opendocument.text"),
+            ("content.xml", odt_content),
+        ]);
+        let (odt_pdf, odt_warn) = odf::convert_odf_to_pdf_with_fonts(&odt, odf::OdfFormat::Odt, &[]).unwrap();
+        assert!(odt_pdf.starts_with(b"%PDF-"));
+        assert!(odt_warn.is_empty());
+
+        // Registered embedded font path succeeds without falling back exclusively to defaults.
+        let bundled_font = typst_assets::fonts().next().expect("typst-assets font").to_vec();
+        let (odt_font_pdf, _) =
+            odf::convert_odf_to_pdf_with_fonts(&odt, odf::OdfFormat::Odt, std::slice::from_ref(&bundled_font)).unwrap();
+        assert!(odt_font_pdf.starts_with(b"%PDF-"));
+
+        // 2. Sparse ODS with large repeated blank cols/rows before populated cell + excess row truncation warning
+        let ods_sparse = br#"<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">
+  <office:body><office:spreadsheet>
+    <table:table table:name="Sparse">
+      <table:table-row table:number-rows-repeated="300"><table:table-cell/></table:table-row>
+      <table:table-row>
+        <table:table-cell table:number-columns-repeated="600"/>
+        <table:table-cell office:value-type="string" office:string-value="FarRight"/>
+      </table:table-row>
+      <table:table-row table:number-rows-repeated="6000">
+        <table:table-cell><text:p>RepeatOverflow</text:p></table:table-cell>
+      </table:table-row>
+    </table:table>
+  </office:spreadsheet></office:body>
+</office:document-content>"#;
+        let ods = build_store_zip(&[("content.xml", ods_sparse)]);
+        let (ods_pdf, ods_warn) = odf::convert_odf_to_pdf_with_fonts(&ods, odf::OdfFormat::Ods, &[bundled_font.clone()]).unwrap();
+        assert!(ods_pdf.starts_with(b"%PDF-"));
+        assert!(!ods_warn.is_empty(), "Expected truncation warning when row repeat exceeds MAX_ODS_ROWS");
+
+        // 3. RTF with CP1251, \binN containing '}', surrogate emoji, and final line without \par
+        let rtf_raw = b"{\\rtf1\\ansi\\ansicpg1251 \\'cf\\'f0\\'e8\\'e2\\'e5\\'f2 {\\pict\\bin4 }}}} \\u55357?\\u56832? Tail}";
+        let (rtf_pdf, rtf_warn) = rtf::convert_rtf_to_pdf_with_fonts(rtf_raw, &[bundled_font.clone()]).unwrap();
+        assert!(rtf_pdf.starts_with(b"%PDF-"));
+        assert!(rtf_warn.is_empty());
+
+        // 4. EPUB with bare DOCTYPE, percent-encoded chapter path, nested table, and unresolved second spine item
+        let container_xml = br#"<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#;
+        let opf_xml = br#"<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Book</dc:title></metadata><manifest><item id="c1" href="ch%201.xhtml" media-type="application/xhtml+xml"/><item id="c2" href="missing.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/><itemref idref="c2"/></spine></package>"#;
+        let ch1 = br#"<?xml version="1.0"?><!DOCTYPE html><html xmlns="http://www.w3.org/1999/xhtml"><body><div>Before <em>mid</em> after<table><tr><td colspan="2">Outer<table><tr><td>Inner</td></tr></table></td></tr></table></div></body></html>"#;
+        let epub = build_store_zip(&[
+            ("mimetype", b"application/epub+zip"),
+            ("META-INF/container.xml", container_xml),
+            ("OEBPS/content.opf", opf_xml),
+            ("OEBPS/ch 1.xhtml", ch1),
+        ]);
+        let (epub_pdf, epub_warn) = epub::convert_epub_to_pdf_with_fonts(&epub, &[bundled_font]).unwrap();
+        assert!(epub_pdf.starts_with(b"%PDF-"));
+        assert_eq!(epub_warn.len(), 1, "Expected partial spine ParseSkipped warning");
     }
 }
