@@ -5,7 +5,7 @@
   import HubHeader from "../components/HubHeader.svelte";
   import { AI_OCR_HUB_TOOLS } from "../lib/studioHub";
   import { navigate } from "../router";
-  import { ocrStore, type OcrState, consumeStagedUniversalFile, currentRoute, stagedUniversalFile } from "../store";
+  import { ocrStore, type OcrState, consumeStagedUniversalFile, currentRoute, currentRouteUrl, stagedUniversalFile } from "../store";
   import {
     runPrintedOcr,
     TESSERACT_LANGUAGES,
@@ -163,8 +163,8 @@
     applyQueryParams();
     applyStagedFile();
 
-    const unsubRoute = currentRoute.subscribe((r) => {
-      if (r === "compress/ocr") {
+    const unsubRoute = currentRouteUrl.subscribe((r) => {
+      if (r === "compress/ocr" || r.startsWith("compress/ocr?")) {
         applyQueryParams(true);
         applyStagedFile();
       }

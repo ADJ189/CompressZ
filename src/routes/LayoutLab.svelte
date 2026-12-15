@@ -18,7 +18,7 @@
   import { computeDHash64Async, clusterDuplicates, type DuplicateCandidate, type DuplicateCluster } from "../lib/duplicateFinder";
   import { computeHashes } from "../lib/hashTools";
   import { formatBytes } from "../lib/types";
-  import { currentRoute } from "../store";
+  import { currentRouteUrl } from "../store";
   import { navigate } from "../router";
   import { toast } from "../toast";
 
@@ -95,8 +95,8 @@
 
   onMount(() => {
     syncTabFromUrl();
-    const unsub = currentRoute.subscribe((r) => {
-      if (r === "studio/batch") syncTabFromUrl();
+    const unsub = currentRouteUrl.subscribe((r) => {
+      if (r === "studio/batch" || r.startsWith("studio/batch?")) syncTabFromUrl();
     });
     return unsub;
   });
@@ -421,6 +421,31 @@
       {/if}
     </div>
   {/if}
+
+  {#snippet bottomDock()}
+    {#if activeTab === "collage"}
+      <button type="button" class="cz-btn cz-btn-primary cz-btn-sm" disabled={!files.length} onclick={renderCollage}>Build Collage</button>
+      {#if previewUrl}
+        <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" onclick={() => downloadBlobUrl(previewUrl, `layout-${activeTab}.png`)}>Save PNG</button>
+      {/if}
+    {:else if activeTab === "stitch"}
+      <button type="button" class="cz-btn cz-btn-primary cz-btn-sm" disabled={!files.length} onclick={renderStitch}>Join Images</button>
+      {#if previewUrl}
+        <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" onclick={() => downloadBlobUrl(previewUrl, `layout-${activeTab}.png`)}>Save PNG</button>
+      {/if}
+    {:else if activeTab === "code"}
+      <button type="button" class="cz-btn cz-btn-primary cz-btn-sm" onclick={downloadCodeSvg}>Save SVG Card</button>
+    {:else if activeTab === "presets"}
+      <button type="button" class="cz-btn cz-btn-primary cz-btn-sm" disabled={!files.length || filteredPresets.length === 0} onclick={renderSocialResize}>Apply Preset</button>
+      {#if previewUrl}
+        <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" onclick={() => downloadBlobUrl(previewUrl, `layout-${activeTab}.png`)}>Save PNG</button>
+      {/if}
+    {:else if activeTab === "duplicates"}
+      <button type="button" class="cz-btn cz-btn-primary cz-btn-sm" disabled={files.length < 2 || scanningDupes} onclick={scanDuplicates}>
+        {scanningDupes ? "Scanning..." : "Run Scan"}
+      </button>
+    {/if}
+  {/snippet}
 </StudioShell>
 
 <style>

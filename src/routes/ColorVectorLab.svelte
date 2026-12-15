@@ -23,7 +23,8 @@
   } from "../lib/color/colorStudio";
   import { traceRgbaToSvgAsync } from "../lib/vector/tracer";
   import { optimizeSvg } from "../lib/optimizeSvg";
-  import { currentRoute } from "../store";
+  import { runScheduled } from "../lib/resourceManager";
+  import { currentRoute, currentRouteUrl } from "../store";
   import { navigate } from "../router";
   import { toast } from "../toast";
 
@@ -69,6 +70,12 @@
       : `[Binary ${res.filename}: ${res.data.length} bytes ready to download]`;
   });
 
+  $effect(() => {
+    if (filteredFormats.length > 0 && !filteredFormats.some((f) => f.id === exportFormat)) {
+      exportFormat = filteredFormats[0].id;
+    }
+  });
+
   // Scopes & Fractals
   let lumaMean = $state(0);
   let clippedShadows = $state(0);
@@ -91,8 +98,10 @@
 
   // Raster -> SVG Tracer
   let sourcePreviewUrl = $state<string | null>(null);
+  let destroyed = false;
   let uploadGen = 0;
   let traceGen = 0;
+  let fractalGen = 0;
   let lastLoadedRgba = $state<Uint8ClampedArray | null>(null);
   let lastLoadedW = $state(0);
   let lastLoadedH = $state(0);
@@ -109,13 +118,16 @@
   }
 
   function syncRouteAndQuery(routeStr?: string) {
-    const r = routeStr ?? currentRoute.get();
+    const raw = routeStr ?? currentRoute.get();
+    const qIdx = raw.indexOf("?");
+    const r = qIdx >= 0 ? raw.slice(0, qIdx) : raw;
     if (r === "tools/vector") {
       activeTab = "tracer";
       return;
     }
-    if (typeof location === "undefined") return;
-    const t = new URLSearchParams(location.search).get("tab") as LabTab | null;
+    const qs = qIdx >= 0 ? raw.slice(qIdx + 1) : typeof location !== "undefined" ? location.search.slice(1) : "";
+    if (!qs) return;
+    const t = new URLSearchParams(qs).get("tab") as LabTab | null;
     if (t && LAB_TABS.some((tab) => tab.id === t)) {
       activeTab = t;
     }
@@ -123,13 +135,18 @@
 
   onMount(() => {
     syncRouteAndQuery();
-    const unsub = currentRoute.subscribe((r) => {
-      if (r === "tools/color" || r === "tools/vector") syncRouteAndQuery(r);
+    const unsub = currentRouteUrl.subscribe((r) => {
+      const base = r.split("?")[0];
+      if (base === "tools/color" || base === "tools/vector") syncRouteAndQuery(r);
     });
     return unsub;
   });
 
   onDestroy(() => {
+    destroyed = true;
+    uploadGen++;
+    traceGen++;
+    fractalGen++;
     revoke(fractalUrl);
     revoke(sourcePreviewUrl);
   });
@@ -154,7 +171,7 @@
       simplifyEpsilon: traceEpsilon,
       alphaThreshold: traceAlphaMin,
     });
-    if (myTraceGen !== traceGen) return;
+    if (destroyed || myTraceGen !== traceGen) return;
     if (expectedUploadGen !== undefined && expectedUploadGen !== uploadGen) return;
     tracedSvg = traced.svg;
     tracedStats = `${traced.pathCount} quantized color layers (${w}x${h} lattice)`;
@@ -162,70 +179,81 @@
 
   async function inspectImageUpload(files: FileList | File[] | null) {
     const f = files?.[0];
-    if (!f) return;
+    if (!f || destroyed) return;
     const myGen = ++uploadGen;
-    const bmp = await decodeImageBitmap(f);
-    try {
-      if (myGen !== uploadGen) return;
-      const w = Math.min(256, bmp.width);
-      const h = Math.max(1, Math.round((bmp.height / bmp.width) * w));
-      const c = makeCanvas(w, h);
-      try {
-        const ctx = get2D(c, "images");
-        ctx.drawImage(bmp, 0, 0, w, h);
-        const rgba = new Uint8ClampedArray(ctx.getImageData(0, 0, w, h).data);
-        const { blob } = await encodeCanvasBlob(c, "image/png");
-        const nextPreviewUrl = URL.createObjectURL(blob);
-        if (myGen !== uploadGen) {
-          revoke(nextPreviewUrl);
-          return;
-        }
-        const scopes = await computeImageScopesAsync(rgba);
-        if (myGen !== uploadGen) {
-          revoke(nextPreviewUrl);
-          return;
-        }
-        revoke(sourcePreviewUrl);
-        sourcePreviewUrl = nextPreviewUrl;
-        lastLoadedRgba = rgba;
-        lastLoadedW = w;
-        lastLoadedH = h;
+    await runScheduled(
+      { kind: "image", label: f.name, bytes: f.size },
+      async () => {
+        const bmp = await decodeImageBitmap(f);
+        try {
+          if (destroyed || myGen !== uploadGen) return;
+          const w = Math.min(256, bmp.width);
+          const h = Math.max(1, Math.round((bmp.height / bmp.width) * w));
+          const c = makeCanvas(w, h);
+          try {
+            const ctx = get2D(c, "images");
+            ctx.drawImage(bmp, 0, 0, w, h);
+            const rgba = new Uint8ClampedArray(ctx.getImageData(0, 0, w, h).data);
+            const { blob } = await encodeCanvasBlob(c, "image/png");
+            const nextPreviewUrl = URL.createObjectURL(blob);
+            if (destroyed || myGen !== uploadGen) {
+              revoke(nextPreviewUrl);
+              return;
+            }
+            const scopes = await computeImageScopesAsync(rgba);
+            if (destroyed || myGen !== uploadGen) {
+              revoke(nextPreviewUrl);
+              return;
+            }
+            revoke(sourcePreviewUrl);
+            sourcePreviewUrl = nextPreviewUrl;
+            lastLoadedRgba = rgba;
+            lastLoadedW = w;
+            lastLoadedH = h;
 
-        palette = extractPaletteRgba(rgba, swatchCount);
-        lumaMean = scopes.meanLuma;
-        const pxTotal = Math.max(1, scopes.pixelCount);
-        clippedShadows = Number(((scopes.histLuma[0] / pxTotal) * 100).toFixed(1));
-        clippedHighlights = Number(((scopes.histLuma[255] / pxTotal) * 100).toFixed(1));
-        histByChannel = {
-          luma: bucketHistogram(scopes.histLuma),
-          r: bucketHistogram(scopes.histR),
-          g: bucketHistogram(scopes.histG),
-          b: bucketHistogram(scopes.histB),
-        };
+            palette = extractPaletteRgba(rgba, swatchCount);
+            lumaMean = scopes.meanLuma;
+            const pxTotal = Math.max(1, scopes.pixelCount);
+            clippedShadows = Number(((scopes.histLuma[0] / pxTotal) * 100).toFixed(1));
+            clippedHighlights = Number(((scopes.histLuma[255] / pxTotal) * 100).toFixed(1));
+            histByChannel = {
+              luma: bucketHistogram(scopes.histLuma),
+              r: bucketHistogram(scopes.histR),
+              g: bucketHistogram(scopes.histG),
+              b: bucketHistogram(scopes.histB),
+            };
 
-        await runTraceOnBuffer(rgba, w, h, myGen);
-      } finally {
-        c.width = 0;
-        c.height = 0;
-      }
-    } finally {
-      bmp.close();
-    }
+            await runTraceOnBuffer(rgba, w, h, myGen);
+          } finally {
+            c.width = 0;
+            c.height = 0;
+          }
+        } finally {
+          bmp.close();
+        }
+      },
+    );
   }
 
   async function retraceCurrent() {
     if (!lastLoadedRgba || !lastLoadedW || !lastLoadedH) return;
-    await runTraceOnBuffer(lastLoadedRgba, lastLoadedW, lastLoadedH);
-    toast("Re-traced SVG layers", "success");
+    await runScheduled(
+      { kind: "image", label: "retrace-svg", pixels: lastLoadedW * lastLoadedH },
+      async () => {
+        await runTraceOnBuffer(lastLoadedRgba!, lastLoadedW, lastLoadedH);
+      },
+    );
+    if (!destroyed) toast("Re-traced SVG layers", "success");
   }
 
   function copyPaletteExport() {
-    if (typeof exportPreview !== "string") return;
+    if (filteredFormats.length === 0 || typeof exportPreview !== "string") return;
     void navigator.clipboard?.writeText(exportPreview);
     toast("Copied palette export", "success");
   }
 
   function downloadPaletteFile() {
+    if (filteredFormats.length === 0) return;
     const res = exportPalette(palette, exportFormat, "CompressZ Theme");
     const blobPart: BlobPart = typeof res.data === "string"
       ? res.data
@@ -240,24 +268,41 @@
   }
 
   async function generateFractal() {
+    if (destroyed) return;
+    const myGen = ++fractalGen;
     const [wStr, hStr] = fractalRes.split("x");
     const w = Number(wStr) || 720;
     const h = Number(hStr) || 480;
-    const rgba = await renderProceduralRgbaAsync(fractalKind, w, h, {
-      iterations: fractalIterations,
-      scale: fractalScale,
-      seed: fractalSeed,
-    });
-    const c = makeCanvas(w, h);
-    try {
-      get2D(c, "images").putImageData(new ImageData(new Uint8ClampedArray(rgba), w, h), 0, 0);
-      const { blob } = await encodeCanvasBlob(c, "image/png");
-      revoke(fractalUrl);
-      fractalUrl = URL.createObjectURL(blob);
-    } finally {
-      c.width = 0;
-      c.height = 0;
-    }
+    const kind = fractalKind;
+    const iterations = fractalIterations;
+    const scale = fractalScale;
+    const seed = fractalSeed;
+    await runScheduled(
+      { kind: "image", label: `fractal-${kind}`, pixels: w * h },
+      async () => {
+        const rgba = await renderProceduralRgbaAsync(kind, w, h, {
+          iterations,
+          scale,
+          seed,
+        });
+        if (destroyed || myGen !== fractalGen) return;
+        const c = makeCanvas(w, h);
+        try {
+          get2D(c, "images").putImageData(new ImageData(new Uint8ClampedArray(rgba), w, h), 0, 0);
+          const { blob } = await encodeCanvasBlob(c, "image/png");
+          const nextUrl = URL.createObjectURL(blob);
+          if (destroyed || myGen !== fractalGen) {
+            revoke(nextUrl);
+            return;
+          }
+          revoke(fractalUrl);
+          fractalUrl = nextUrl;
+        } finally {
+          c.width = 0;
+          c.height = 0;
+        }
+      },
+    );
   }
 
   function downloadFractalPng() {
@@ -321,11 +366,11 @@
 
   {#snippet toolbarActions()}
     {#if activeTab === "palette"}
-      <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" onclick={copyPaletteExport}>
+      <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" disabled={filteredFormats.length === 0} onclick={copyPaletteExport}>
         <MacIcon name="copy" size={14} />
         <span>Copy Code</span>
       </button>
-      <button type="button" class="cz-btn cz-btn-primary cz-btn-sm" onclick={downloadPaletteFile}>Download Palette</button>
+      <button type="button" class="cz-btn cz-btn-primary cz-btn-sm" disabled={filteredFormats.length === 0} onclick={downloadPaletteFile}>Download Palette</button>
     {:else if activeTab === "fractals" && fractalUrl}
       <button type="button" class="cz-btn cz-btn-primary cz-btn-sm" onclick={downloadFractalPng}>Download Texture PNG</button>
     {:else if activeTab === "tracer" && tracedSvg}
@@ -375,9 +420,12 @@
             {/each}
           </select>
         </label>
-        <button type="button" class="cz-btn cz-btn-ghost" onclick={copyPaletteExport}>Copy</button>
-        <button type="button" class="cz-btn cz-btn-primary" onclick={downloadPaletteFile}>Download Palette</button>
+        <button type="button" class="cz-btn cz-btn-ghost" disabled={filteredFormats.length === 0} onclick={copyPaletteExport}>Copy</button>
+        <button type="button" class="cz-btn cz-btn-primary" disabled={filteredFormats.length === 0} onclick={downloadPaletteFile}>Download Palette</button>
       </div>
+      {#if filteredFormats.length === 0}
+        <p class="cz-opt-label">No palette formats match "{formatSearch}". Clear the search to select an export target.</p>
+      {/if}
       <div class="cz-swatches">
         {#each palette as p}
           <div class="cz-swatch" style:background={p.hex}><span>{p.hex}</span></div>
@@ -473,6 +521,29 @@
       {/if}
     </div>
   {/if}
+
+  {#snippet bottomDock()}
+    {#if activeTab === "picker"}
+      <button type="button" class="cz-btn cz-btn-primary cz-btn-sm" onclick={() => { void navigator.clipboard?.writeText(colorInfo.hex); toast(`Copied ${colorInfo.hex}`, "success"); }}>Copy {colorInfo.hex}</button>
+    {:else if activeTab === "palette"}
+      <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" disabled={filteredFormats.length === 0} onclick={copyPaletteExport}>Copy</button>
+      <button type="button" class="cz-btn cz-btn-primary cz-btn-sm" disabled={filteredFormats.length === 0} onclick={downloadPaletteFile}>Download Palette</button>
+    {:else if activeTab === "scopes"}
+      <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" onclick={() => {
+        const order: Array<"luma" | "r" | "g" | "b"> = ["luma", "r", "g", "b"];
+        scopeChannel = order[(order.indexOf(scopeChannel) + 1) % order.length];
+      }}>Channel: {scopeChannel.toUpperCase()}</button>
+    {:else if activeTab === "fractals"}
+      <button type="button" class="cz-btn cz-btn-primary cz-btn-sm" onclick={generateFractal}>Generate</button>
+      {#if fractalUrl}
+        <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" onclick={downloadFractalPng}>Download PNG</button>
+      {/if}
+    {:else if activeTab === "tracer"}
+      <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" disabled={!lastLoadedRgba} onclick={retraceCurrent}>Re-Trace</button>
+      <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" disabled={!tracedSvg} onclick={optimizeTracedSvg}>Optimize</button>
+      <button type="button" class="cz-btn cz-btn-primary cz-btn-sm" disabled={!tracedSvg} onclick={downloadTracedSvg}>Download SVG</button>
+    {/if}
+  {/snippet}
 </StudioShell>
 
 <style>

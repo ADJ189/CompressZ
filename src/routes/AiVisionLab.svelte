@@ -23,7 +23,7 @@
     type CacheStats,
   } from "../lib/aiVision";
   import { formatBytes } from "../lib/types";
-  import { currentRoute } from "../store";
+  import { currentRouteUrl } from "../store";
   import { navigate } from "../router";
   import { toast } from "../toast";
 
@@ -49,6 +49,8 @@
   let baseRgba = $state<Uint8ClampedArray | null>(null);
   let statusMsg = $state("Ready. All ONNX models download on demand with explicit size notice.");
   let busy = $state(false);
+  let destroyed = false;
+  let fileGen = 0;
   let cacheInfo = $state<CacheStats>({ supported: false, entryCount: 0, totalBytes: 0 });
 
   // Zero-model Document Scan & Spot Heal state
@@ -78,8 +80,8 @@
   onMount(() => {
     syncTabFromUrl();
     void inspectTransformersCache().then((res) => (cacheInfo = res));
-    const unsub = currentRoute.subscribe((r) => {
-      if (r === "ai/images") syncTabFromUrl();
+    const unsub = currentRouteUrl.subscribe((r) => {
+      if (r === "ai/images" || r.startsWith("ai/images?")) syncTabFromUrl();
     });
     return unsub;
   });
@@ -102,17 +104,24 @@
   }
 
   onDestroy(() => {
+    destroyed = true;
+    fileGen++;
     revoke(srcUrl);
     revoke(outUrl);
   });
 
-  async function renderRgbaOut(rgba: Uint8ClampedArray, w: number, h: number) {
+  async function renderRgbaOut(rgba: Uint8ClampedArray, w: number, h: number, expectedGen = fileGen) {
     const c = makeCanvas(w, h);
     try {
       get2D(c, "images").putImageData(new ImageData(new Uint8ClampedArray(rgba), w, h), 0, 0);
       const { blob } = await encodeCanvasBlob(c, "image/png");
+      const nextOut = URL.createObjectURL(blob);
+      if (destroyed || expectedGen !== fileGen) {
+        revoke(nextOut);
+        return;
+      }
       revoke(outUrl);
-      outUrl = URL.createObjectURL(blob);
+      outUrl = nextOut;
     } finally {
       c.width = 0;
       c.height = 0;
@@ -121,14 +130,18 @@
 
   async function handleFile(files: FileList | File[] | null) {
     const f = files?.[0];
-    if (!f) return;
+    if (!f || destroyed) return;
+    const myGen = ++fileGen;
     const u = URL.createObjectURL(f);
     revoke(srcUrl);
+    revoke(outUrl);
+    outUrl = null;
     srcFile = f;
     srcUrl = u;
 
     const bmp = await decodeImageBitmap(f);
     try {
+      if (destroyed || myGen !== fileGen) return;
       const maxDim = 1024;
       const scale = Math.min(1, maxDim / Math.max(bmp.width, bmp.height, 1));
       const w = Math.max(1, Math.round(bmp.width * scale));
@@ -137,12 +150,14 @@
       try {
         const ctx = get2D(c, "images");
         ctx.drawImage(bmp, 0, 0, w, h);
-        baseRgba = new Uint8ClampedArray(ctx.getImageData(0, 0, w, h).data);
+        const nextBase = new Uint8ClampedArray(ctx.getImageData(0, 0, w, h).data);
+        const quad = await detectDocumentQuadAsync(nextBase, w, h);
+        if (destroyed || myGen !== fileGen) return;
+        baseRgba = nextBase;
         srcW = w;
         srcH = h;
-        const quad = await detectDocumentQuadAsync(baseRgba, w, h);
         detectedQuad = quad.corners;
-        await renderRgbaOut(baseRgba, w, h);
+        await renderRgbaOut(nextBase, w, h, myGen);
       } finally {
         c.width = 0;
         c.height = 0;
@@ -393,7 +408,8 @@
   {/snippet}
 
   {#snippet stage()}
-    {#if outUrl}
+    {@const activeStageUrl = stageView === "original" && srcUrl ? srcUrl : (outUrl ?? srcUrl)}
+    {#if activeStageUrl}
       {#if activeTab === "heal" || activeTab === "sam"}
         <button
           type="button"
@@ -402,8 +418,8 @@
           aria-label="Click image to set target point"
         >
           <img
-            src={stageView === "original" && srcUrl ? srcUrl : outUrl}
-            alt={stageView === "original" ? "Original image" : "AI Vision output"}
+            src={activeStageUrl}
+            alt={stageView === "original" || !outUrl ? "Original image" : "AI Vision output"}
           />
           {#if activeTab === "heal"}
             <div class="cz-ai-reticle" style="left: {healCenterX}%; top: {healCenterY}%;" aria-hidden="true"></div>
@@ -414,8 +430,8 @@
       {:else}
         <div class="cz-ai-stage-wrap">
           <img
-            src={stageView === "original" && srcUrl ? srcUrl : outUrl}
-            alt={stageView === "original" ? "Original image" : "AI Vision output"}
+            src={activeStageUrl}
+            alt={stageView === "original" || !outUrl ? "Original image" : "AI Vision output"}
           />
         </div>
       {/if}

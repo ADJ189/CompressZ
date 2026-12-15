@@ -15,7 +15,7 @@
   } from "../lib/structuredData";
   import { downloadBatch } from "../lib/batchDownload";
   import { extensionForMime, formatBytes } from "../lib/types";
-  import { currentRoute } from "../store";
+  import { currentRouteUrl } from "../store";
   import { navigate } from "../router";
   import { toast } from "../toast";
 
@@ -39,8 +39,8 @@
 
   onMount(() => {
     syncTabFromUrl();
-    return currentRoute.subscribe((r) => {
-      if (r === "tools/utilities") syncTabFromUrl();
+    return currentRouteUrl.subscribe((r) => {
+      if (r === "tools/utilities" || r.startsWith("tools/utilities?")) syncTabFromUrl();
     });
   });
 
@@ -538,6 +538,52 @@
       {/if}
     </div>
   {/if}
+
+  {#snippet bottomDock()}
+    {#if activeTab === "rename"}
+      <button type="button" class="cz-btn cz-btn-primary cz-btn-sm" disabled={!renameFiles.length} onclick={downloadRenamedZip}>Save Renamed ZIP</button>
+    {:else if activeTab === "hash"}
+      <button type="button" class="cz-btn cz-btn-primary cz-btn-sm" onclick={() => runHashBytes(new TextEncoder().encode(hashInputText), "Text input")}>Compute Hash</button>
+    {:else if activeTab === "base64"}
+      <button type="button" class="cz-btn cz-btn-primary cz-btn-sm" onclick={handleDecodeBase64}>Run Decode</button>
+      {#if decodedBytes}
+        <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" onclick={downloadDecodedBase64}>Save Decoded</button>
+      {/if}
+    {:else if activeTab === "data"}
+      {#if dataMode === "format"}
+        <button
+          type="button"
+          class="cz-btn cz-btn-ghost cz-btn-sm"
+          disabled={!formattedDataResult.valid}
+          onclick={async () => {
+            try {
+              if (!navigator.clipboard || typeof navigator.clipboard.writeText !== "function") {
+                toast("Clipboard API unavailable", "error");
+                return;
+              }
+              await navigator.clipboard.writeText(formattedDataResult.output);
+              toast("Copied formatted output", "success");
+            } catch {
+              toast("Failed to copy to clipboard", "error");
+            }
+          }}
+        >Copy Result</button>
+        <button
+          type="button"
+          class="cz-btn cz-btn-primary cz-btn-sm"
+          disabled={!formattedDataResult.valid}
+          onclick={() => {
+            const ext = dataOutFormat;
+            const blob = new Blob([formattedDataResult.output], { type: "text/plain;charset=utf-8" });
+            void downloadBatch([{ name: `formatted.${ext}`, blob }], `formatted.${ext}`);
+          }}
+        >Save .{dataOutFormat}</button>
+      {:else}
+        <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" onclick={() => (dataMode = "format")}>Format View</button>
+        <span class="cz-opt-label">+{diffReport.added} / -{diffReport.removed}</span>
+      {/if}
+    {/if}
+  {/snippet}
 </StudioShell>
 
 <style>

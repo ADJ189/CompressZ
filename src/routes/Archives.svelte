@@ -38,7 +38,7 @@
   import { entryError } from "../lib/engineError";
   import { formatBytes, type EngineWarning } from "../lib/types";
   import { ARCHIVE_HUB_TOOLS } from "../lib/studioHub";
-  import { consumeStagedUniversalFile, currentRoute, stagedUniversalFile } from "../store";
+  import { consumeStagedUniversalFile, currentRoute, currentRouteUrl, stagedUniversalFile } from "../store";
   import { navigate } from "../router";
   import { toast } from "../toast";
 
@@ -172,10 +172,11 @@
     applyStaged();
 
     let prevRoute = currentRoute.get();
-    const unsubRoute = currentRoute.subscribe((r) => {
-      const enteredRoute = r !== prevRoute;
-      prevRoute = r;
-      if (isArchivesRoute(r)) {
+    const unsubRoute = currentRouteUrl.subscribe((r) => {
+      const base = r.split("?")[0];
+      const enteredRoute = base !== prevRoute;
+      prevRoute = base;
+      if (isArchivesRoute(base)) {
         const currentSearch = typeof window !== "undefined" ? window.location.search : "";
         const searchChanged = currentSearch !== lastQuerySearch;
         if (enteredRoute || searchChanged) {

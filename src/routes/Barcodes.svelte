@@ -13,6 +13,7 @@
     type BarcodeScanResult,
   } from "../lib/barcodes";
   import { downloadBatch } from "../lib/batchDownload";
+  import { currentRouteUrl } from "../store";
   import { navigate } from "../router";
   import { toast } from "../toast";
 
@@ -128,10 +129,19 @@
     void downloadBatch([{ name: `barcode-${format.toLowerCase()}.svg`, blob }], `barcode.svg`);
   }
 
-  onMount(() => {
+  function syncTabFromUrl() {
     if (typeof location === "undefined") return;
     const t = new URLSearchParams(location.search).get("tab");
     if (t === "scan" || t === "generate") activeTab = t;
+  }
+
+  onMount(() => {
+    syncTabFromUrl();
+    return currentRouteUrl.subscribe((r) => {
+      if (r === "tools/barcodes" || r.startsWith("tools/barcodes?")) {
+        syncTabFromUrl();
+      }
+    });
   });
 
   function downloadPng() {
@@ -292,6 +302,34 @@
       </div>
     {/if}
   {/if}
+
+  {#snippet bottomDock()}
+    {#if activeTab === "generate"}
+      <button type="button" class="cz-btn cz-btn-primary cz-btn-sm" disabled={isWorking} onclick={handleGenerate}>
+        {isWorking ? "Generating…" : "Generate"}
+      </button>
+      {#if generatedSvg}
+        <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" onclick={downloadSvg}>SVG</button>
+      {/if}
+      {#if generatedPng}
+        <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" onclick={downloadPng}>PNG</button>
+      {/if}
+    {:else}
+      <button
+        type="button"
+        class="cz-btn cz-btn-primary cz-btn-sm"
+        disabled={scanResults.length === 0}
+        onclick={() => {
+          if (scanResults[0]) {
+            void navigator.clipboard?.writeText(scanResults[0].text);
+            toast("Copied decoded value", "success");
+          }
+        }}
+      >
+        {scanResults.length > 0 ? "Copy Decoded" : "Drop Image to Scan"}
+      </button>
+    {/if}
+  {/snippet}
 </StudioShell>
 
 <style>

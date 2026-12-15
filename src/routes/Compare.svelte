@@ -6,7 +6,7 @@
   import { decodeImageBitmap } from "../lib/imageDecode";
   import { computeComparisonMetricsAsync, renderPixelDiffRgbaAsync, type CompareMetrics } from "../lib/imageCompare";
   import { comparePdfPagePair, type PdfTextDiffLine } from "../lib/pdfTools/comparePdf";
-  import { consumeStagedUniversalFile, currentRoute, stagedUniversalFile } from "../store";
+  import { consumeStagedUniversalFile, currentRoute, currentRouteUrl, stagedUniversalFile } from "../store";
   import { makeCanvas, get2D } from "../lib/gpu";
   import { encodeCanvasBlob } from "../lib/canvasEncode";
   import { formatBytes } from "../lib/types";
@@ -68,12 +68,24 @@
   function syncCompareKindFromUrl() {
     if (typeof location === "undefined") return;
     const k = new URLSearchParams(location.search).get("kind");
-    if (k === "pdf" || k === "image") {
-      switchCompareKind(k);
+    if (k === "pdf") {
+      switchCompareKind("pdf", { updateUrl: false });
+    } else if (k === "image" || k === null) {
+      switchCompareKind("image", { updateUrl: false });
     }
   }
 
-  function switchCompareKind(next: CompareKind) {
+  function switchCompareKind(next: CompareKind, opts: { updateUrl?: boolean } = {}) {
+    if (opts.updateUrl !== false && typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      if (next === "pdf") url.searchParams.set("kind", "pdf");
+      else url.searchParams.delete("kind");
+      const nextSearch = url.search;
+      if (nextSearch !== window.location.search) {
+        history.replaceState({}, "", `${url.pathname}${nextSearch}${url.hash}`);
+        currentRouteUrl.set(nextSearch ? `tools/compare${nextSearch}` : "tools/compare");
+      }
+    }
     if (compareKind === next) return;
     compareGen++;
     compareKind = next;
@@ -98,8 +110,8 @@
   });
 
   $effect(() => {
-    const unsubRoute = currentRoute.subscribe((r) => {
-      if (r === "tools/compare") {
+    const unsubRoute = currentRouteUrl.subscribe((r) => {
+      if (r === "tools/compare" || r.startsWith("tools/compare?")) {
         syncCompareKindFromUrl();
         applyStagedFile();
       }
@@ -454,6 +466,22 @@
       </div>
     </div>
   {/if}
+
+  {#snippet bottomDock()}
+    {#if compareKind === "pdf" && fileA && fileB}
+      <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" disabled={busy || pdfPageNum <= 1} onclick={() => { pdfPageNum--; void computeDiff(); }}>← Prev</button>
+      <span class="cz-opt-label">Page {pdfPageNum}/{pdfMaxPages}</span>
+      <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" disabled={busy || pdfPageNum >= pdfMaxPages} onclick={() => { pdfPageNum++; void computeDiff(); }}>Next →</button>
+    {:else if urlA && urlB}
+      <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm {mode === 'slide' ? 'cz-btn-primary' : ''}" onclick={() => (mode = "slide")}>Slide</button>
+      <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm {mode === 'side' ? 'cz-btn-primary' : ''}" onclick={() => (mode = "side")}>Side</button>
+      <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm {mode === 'diff' ? 'cz-btn-primary' : ''}" onclick={() => (mode = "diff")}>Diff</button>
+    {:else}
+      <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" onclick={() => switchCompareKind(compareKind === "image" ? "pdf" : "image")}>
+        Switch to {compareKind === "image" ? "PDF Compare" : "Image Compare"}
+      </button>
+    {/if}
+  {/snippet}
 </StudioShell>
 
 <style>
