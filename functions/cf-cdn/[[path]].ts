@@ -149,6 +149,16 @@ function toProxyPath(rawUrl: string, defaultHost: string): string | null {
   return null;
 }
 
+const ROOT_RELATIVE_ASSET_PREFIXES = /^\/(?:@|v\d+\/|npm\/|gh\/|node\/|[a-z0-9._-]+@\d+\.\d+\.\d+)/;
+const ROOT_RELATIVE_SCRIPT_OR_WASM_EXT = /\.(?:wasm|mjs|js)(?:[?#].*)?$/;
+
+function isRootRelativeCdnAssetPath(path: string): boolean {
+  if (!path.startsWith("/") || path.startsWith("//") || path.startsWith("/cf-cdn/")) {
+    return false;
+  }
+  return ROOT_RELATIVE_ASSET_PREFIXES.test(path) || ROOT_RELATIVE_SCRIPT_OR_WASM_EXT.test(path);
+}
+
 function rewriteProxiedJsBody(code: string, upstreamUrl: URL): string {
   const host = upstreamUrl.hostname;
   return code
@@ -163,8 +173,9 @@ function rewriteProxiedJsBody(code: string, upstreamUrl: URL): string {
         `${prefix}${quote}/cf-cdn/${host}${path}${quote}`,
     )
     .replace(
-      /(['"])(\/(?!\/|cf-cdn\/)(?:@[^'"\s]+|v\d+\/[^'"\s]+|npm\/[^'"\s]+|gh\/[^'"\s]+|node\/[^'"\s]+|[a-z0-9._-]+@\d+\.\d+\.\d+[^'"\s]*|[^'"\s]+\.(?:wasm|mjs|js)(?:[?#][^'"\s]*)?))\1/g,
-      (_m, quote: string, path: string) => `${quote}/cf-cdn/${host}${path}${quote}`,
+      /(['"])(\/[^'"\s]+)\1/g,
+      (full, quote: string, path: string) =>
+        isRootRelativeCdnAssetPath(path) ? `${quote}/cf-cdn/${host}${path}${quote}` : full,
     )
     .replace(
       /(['"])(https:\/\/[a-z0-9.-]+\/[^'"\s]+)\1/g,
