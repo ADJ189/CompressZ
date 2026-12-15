@@ -62,13 +62,13 @@ test.describe("Phases 2-4 Offline Studio & Labs", () => {
     await expect(page.locator('img[alt="Studio canvas preview"]')).toBeVisible({ timeout: 10_000 });
 
     // Dither & ASCII tab
-    await page.getByRole("button", { name: "Dither & ASCII" }).click();
+    await page.getByRole("tab", { name: "Dither & ASCII" }).click();
     await page.getByRole("button", { name: "Apply Dither" }).click();
     await page.getByRole("button", { name: /Render ASCII Art/i }).click();
     await expect(page.locator(".cz-ascii-out")).toBeVisible();
 
     // LSB Steganography round-trip in browser canvas
-    await page.getByRole("button", { name: "LSB Steganography" }).click();
+    await page.getByRole("tab", { name: "LSB Steganography" }).click();
     await page.getByPlaceholder(/Secret message/i).fill("e2e-stego-check");
     await page.getByRole("button", { name: "Embed Secret in Pixels" }).click();
     await page.getByRole("button", { name: "Extract Secret from Image" }).click();
@@ -89,10 +89,10 @@ test.describe("Phases 2-4 Offline Studio & Labs", () => {
     await page.getByRole("button", { name: "Render Collage" }).click();
     await expect(page.locator('img[alt="Collage output"]')).toBeVisible({ timeout: 10_000 });
 
-    await page.getByRole("button", { name: "Code Card Generator" }).click();
+    await page.getByRole("tab", { name: "Code Card Generator" }).click();
     await expect(page.locator('img[alt="Rendered syntax highlighted code preview"]')).toBeVisible();
 
-    await page.getByRole("button", { name: /Duplicate Finder/i }).click();
+    await page.getByRole("tab", { name: /Duplicate Finder/i }).click();
     await page.getByRole("button", { name: /Scan Exact & Near Duplicates/i }).click();
     await expect(page.getByText(/Exact SHA-256 Match/i)).toBeVisible({ timeout: 10_000 });
   });
@@ -104,10 +104,10 @@ test.describe("Phases 2-4 Offline Studio & Labs", () => {
     await expect(page.getByRole("heading", { name: /Color & Vector Lab/i })).toBeVisible();
     await expect(page.getByText(/OKLCH:/i)).toBeVisible();
 
-    await page.getByRole("button", { name: /42-Format Palette Exporter/i }).click();
+    await page.getByRole("tab", { name: /42-Format Palette Exporter/i }).click();
     await expect(page.locator(".cz-code-preview")).toContainText("--color-");
 
-    await page.getByRole("button", { name: /Noise & Fractals/i }).click();
+    await page.getByRole("tab", { name: /Noise & Fractals/i }).click();
     await page.getByRole("button", { name: "Generate Procedural Texture" }).click();
     await expect(page.locator('img[alt="Generated fractal texture"]')).toBeVisible({ timeout: 10_000 });
 
@@ -116,7 +116,7 @@ test.describe("Phases 2-4 Offline Studio & Labs", () => {
       mimeType: "image/png",
       buffer: makeStudioPng(32, 32),
     });
-    await page.getByRole("button", { name: /Raster .* SVG Tracer/i }).click();
+    await page.getByRole("tab", { name: /Raster .* SVG Tracer/i }).click();
     await expect(page.locator('img[alt="Traced SVG vector result"]')).toBeVisible({ timeout: 10_000 });
   });
 
@@ -135,8 +135,42 @@ test.describe("Phases 2-4 Offline Studio & Labs", () => {
     await page.getByRole("button", { name: "Auto-Flatten Detected Document Quad" }).click();
     await expect(page.getByText(/Document flattened locally/i)).toBeVisible();
 
-    await page.getByRole("button", { name: /Spot-Heal Inpaint/i }).click();
+    await page.getByRole("tab", { name: /Spot-Heal Inpaint/i }).click();
     await page.getByRole("button", { name: "Heal Blemish / Spot" }).click();
     await expect(page.getByText(/Spot-healed region/i)).toBeVisible();
+  });
+
+  test("Studio & Labs unified hub, /tools/vector, /tools/compare?kind=pdf, and global Full-Screen/Zen toggles work", async ({ page }) => {
+    await page.route(/^https?:\/\/(?!localhost|127\.0\.0\.1)/, (r) => r.abort());
+    await page.goto("/");
+
+    // Home Studio & Labs category filter & global Full-Screen toggle
+    await page.getByRole("tab", { name: "Studio & Labs" }).click();
+    await expect(page.locator('#wb-all .cz-wb-all__card[data-nav="studio/image"]:not([hidden])')).toBeVisible();
+    await expect(page.locator('#wb-all .cz-wb-all__card[data-nav="tools/utilities"]:not([hidden])')).toBeVisible();
+
+    const isDesktop = (page.viewportSize()?.width ?? 1280) >= 900;
+    if (isDesktop) {
+      await page.locator("#fullscreen-btn").click();
+      await expect(page.locator("html")).toHaveAttribute("data-workspace-width", "fullscreen");
+    }
+
+    // Cross-lab navigation via unified HubHeader on Image Studio Pro -> EXIF -> Compare PDF -> Vector Tracer
+    await page.goto("/studio/image");
+    await expect(page.locator(".cz-studio-shell")).toBeVisible();
+    await page.getByRole("tab", { name: /EXIF & Metadata/i }).click();
+    await expect(page.getByRole("heading", { level: 1, name: /EXIF & Metadata Lab/i })).toBeVisible();
+
+    await page.goto("/tools/compare?kind=pdf");
+    await expect(page.getByRole("tab", { name: /PDF Compare/i })).toHaveAttribute("aria-selected", "true");
+
+    await page.goto("/tools/vector");
+    await expect(page.getByRole("tab", { name: /Raster .* SVG Tracer/i })).toHaveAttribute("aria-selected", "true");
+
+    if (isDesktop) {
+      // Restore standard width so subsequent specs see default state
+      await page.locator("#fullscreen-btn").click();
+      await expect(page.locator("html")).toHaveAttribute("data-workspace-width", "standard");
+    }
   });
 });

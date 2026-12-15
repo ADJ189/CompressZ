@@ -47,7 +47,7 @@ test.describe("Archives, Vault & Navigation discovery", () => {
     const damagedZip = Buffer.from(zipBytes);
     damagedZip[10] ^= 0xff;
 
-    await page.getByRole("tab", { name: /Verify & Repair/i }).click();
+    await page.getByRole("tab", { name: "Verify & Repair (.par2)", exact: true }).click();
     await page.locator('#dz-mount input[type="file"]').setInputFiles([
       { name: "archive.zip.par2", mimeType: "application/octet-stream", buffer: par2Bytes },
       { name: "archive.zip", mimeType: "application/octet-stream", buffer: damagedZip },

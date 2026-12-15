@@ -16,7 +16,12 @@ const ROUTE_CHECKS: Array<{ route: string; heading: RegExp }> = [
   { route: "/compress/video", heading: /Video Compressor|Compress Video/i },
   { route: "/compress/ocr", heading: /OCR/i },
   { route: "/studio/image", heading: /Image Studio/i },
+  { route: "/studio/batch", heading: /Collage, Stitch/i },
+  { route: "/tools/color", heading: /Color & Vector Lab/i },
+  { route: "/ai/images", heading: /AI Vision/i },
+  { route: "/image/exif", heading: /EXIF/i },
   { route: "/tools/compare", heading: /Compare/i },
+  { route: "/tools/barcodes", heading: /QR & Barcode/i },
   { route: "/tools/utilities", heading: /Utilities|Batch, Hash/i },
 ];
 
