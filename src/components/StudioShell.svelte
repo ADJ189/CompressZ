@@ -25,7 +25,7 @@
     tools: readonly HubToolItem[];
     activeToolId: string;
     onSelectTool: (toolId: string) => void;
-    capabilityTool?: "studio" | "ai";
+    capabilityTool?: "studio" | "ai" | "pdf";
     tabs?: readonly StudioTabItem[];
     activeTab?: string;
     onSelectTab?: (tabId: string) => void;
@@ -91,6 +91,27 @@
     updateSettings((s) => {
       s.appearance.zenCompactChrome = !s.appearance.zenCompactChrome;
     });
+  }
+
+  function handleTabKeydown(e: KeyboardEvent, index: number) {
+    if (tabs.length === 0) return;
+    let nextIndex = -1;
+    if (e.key === "ArrowRight" || e.key === "ArrowDown") {
+      nextIndex = (index + 1) % tabs.length;
+    } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
+      nextIndex = (index - 1 + tabs.length) % tabs.length;
+    } else if (e.key === "Home") {
+      nextIndex = 0;
+    } else if (e.key === "End") {
+      nextIndex = tabs.length - 1;
+    }
+    if (nextIndex < 0) return;
+    e.preventDefault();
+    const targetTab = tabs[nextIndex];
+    onSelectTab?.(targetTab.id);
+    const tablist = (e.currentTarget as HTMLElement | null)?.closest('[role="tablist"]');
+    const buttons = tablist?.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+    buttons?.[nextIndex]?.focus();
   }
 </script>
 
@@ -159,7 +180,7 @@
         type="button"
         class="cz-studio-icon-pill cz-desktop-only-btn {workspaceWidth === 'fullscreen' ? 'is-active' : ''}"
         aria-pressed={workspaceWidth === "fullscreen"}
-        title={workspaceWidth === "fullscreen" ? "Standard width (Alt+F)" : "Full-screen canvas (Alt+F)"}
+        title={workspaceWidth === "fullscreen" ? "Standard width (Alt+Shift+F)" : "Full-screen canvas (Alt+Shift+F)"}
         onclick={toggleFullscreenWorkspace}
       >
         <MacIcon name={workspaceWidth === "fullscreen" ? "minimize" : "expand"} size={14} />
@@ -169,16 +190,20 @@
   </div>
 
   {#if tabs.length > 0}
+    {@const activeIdx = Math.max(0, tabs.findIndex((t) => t.id === activeTab))}
     <div class="cz-studio-tabs-wrap">
       <div class="cz-tabs cz-studio-tabs" role="tablist" aria-label="{title} modes">
-        {#each tabs as tab (tab.id)}
+        {#each tabs as tab, idx (tab.id)}
+          {@const isSelected = idx === activeIdx}
           <button
             type="button"
             role="tab"
             aria-selected={activeTab === tab.id}
+            tabindex={isSelected ? 0 : -1}
             class="cz-tab cz-studio-tab"
             class:active={activeTab === tab.id}
             onclick={() => onSelectTab?.(tab.id)}
+            onkeydown={(e) => handleTabKeydown(e, idx)}
           >
             <span>{tab.label}</span>
             {#if tab.badge}

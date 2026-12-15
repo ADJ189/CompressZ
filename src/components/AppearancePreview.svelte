@@ -29,6 +29,14 @@
           ? "Lime"
           : "Soft Rose",
   );
+
+  const widthLabel = $derived(
+    workspaceWidth === "fullscreen"
+      ? "Full Screen"
+      : workspaceWidth === "wide"
+        ? "Wide"
+        : "Standard",
+  );
 </script>
 
 <div
@@ -81,7 +89,7 @@
 
   <div class="cz-pm-footer">
     <span>{theme === "dark" ? "Dark" : "Light"} · {schemeLabel}</span>
-    <span>{density === "compact" ? "Compact" : "Comfortable"} · {workspaceWidth}</span>
+    <span>{density === "compact" ? "Compact" : "Comfortable"} · {widthLabel}</span>
   </div>
 </div>
 
