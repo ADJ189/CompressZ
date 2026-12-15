@@ -770,18 +770,27 @@ test.describe("conversion matrix", () => {
     const odsPdf = await runConvertPipeline(page, "ODS", "PDF Document", fixtures.ods);
     expect(odsPdf.download.suggestedFilename()).toMatch(/\.pdf$/);
     expect(odsPdf.bytes.subarray(0, 5).toString("latin1")).toBe("%PDF-");
+    await expect(page.locator("#file-list .cz-card-format-note")).toContainText("Typst WASM");
+    await expect(page.locator(".cz-warn-banner")).toHaveCount(0);
+    await expect(page.locator("#file-list .cz-card-warn-box")).toHaveCount(0);
   });
 
   test("Convert: ODP → PDF (Typst Office WASM)", async ({ page }) => {
     const odpPdf = await runConvertPipeline(page, "ODP", "PDF Document", fixtures.odp);
     expect(odpPdf.download.suggestedFilename()).toMatch(/\.pdf$/);
     expect(odpPdf.bytes.subarray(0, 5).toString("latin1")).toBe("%PDF-");
+    await expect(page.locator("#file-list .cz-card-format-note")).toContainText("Typst WASM");
+    await expect(page.locator(".cz-warn-banner")).toHaveCount(0);
+    await expect(page.locator("#file-list .cz-card-warn-box")).toHaveCount(0);
   });
 
   test("Convert: RTF → PDF (Typst Office WASM)", async ({ page }) => {
     const rtfPdf = await runConvertPipeline(page, "RTF", "PDF Document", fixtures.rtf);
     expect(rtfPdf.download.suggestedFilename()).toMatch(/\.pdf$/);
     expect(rtfPdf.bytes.subarray(0, 5).toString("latin1")).toBe("%PDF-");
+    await expect(page.locator("#file-list .cz-card-format-note")).toContainText("Typst WASM");
+    await expect(page.locator(".cz-warn-banner")).toHaveCount(0);
+    await expect(page.locator("#file-list .cz-card-warn-box")).toHaveCount(0);
   });
 
   test("Convert: EPUB → Markdown", async ({ page }) => {
