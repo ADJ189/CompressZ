@@ -672,16 +672,17 @@
     const f = files?.[0];
     if (!f || !baseRgba) return;
     const myImgGen = imageGen;
+    const myResetGen = loadOrResetGen;
     try {
       const parsed = parseCubeLut(await f.text());
-      if (destroyed || myImgGen !== imageGen) return;
+      if (destroyed || myImgGen !== imageGen || myResetGen !== loadOrResetGen) return;
       const snap = captureSnapshot();
       lutInfo = parsed;
       commitUndoSnapshot(snap);
       toast(`Loaded LUT: ${parsed.title} (${parsed.size}x${parsed.size}x${parsed.size})`, "success");
       await runFilterAndShaderRender();
     } catch (err) {
-      if (!destroyed && myImgGen === imageGen) {
+      if (!destroyed && myImgGen === imageGen && myResetGen === loadOrResetGen) {
         toast(err instanceof Error ? err.message : "Invalid .cube LUT", "error");
       }
     }

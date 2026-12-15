@@ -24,6 +24,7 @@
   import { traceRgbaToSvgAsync } from "../lib/vector/tracer";
   import { optimizeSvg } from "../lib/optimizeSvg";
   import { runScheduled } from "../lib/resourceManager";
+  import { copyTextWithToast } from "../lib/clipboard";
   import { currentRoute, currentRouteUrl } from "../store";
   import { navigate } from "../router";
   import { toast } from "../toast";
@@ -246,10 +247,9 @@
     if (!destroyed) toast("Re-traced SVG layers", "success");
   }
 
-  function copyPaletteExport() {
+  async function copyPaletteExport() {
     if (filteredFormats.length === 0 || typeof exportPreview !== "string") return;
-    void navigator.clipboard?.writeText(exportPreview);
-    toast("Copied palette export", "success");
+    await copyTextWithToast(exportPreview, "Copied palette export");
   }
 
   function downloadPaletteFile() {
@@ -524,7 +524,7 @@
 
   {#snippet bottomDock()}
     {#if activeTab === "picker"}
-      <button type="button" class="cz-btn cz-btn-primary cz-btn-sm" onclick={() => { void navigator.clipboard?.writeText(colorInfo.hex); toast(`Copied ${colorInfo.hex}`, "success"); }}>Copy {colorInfo.hex}</button>
+      <button type="button" class="cz-btn cz-btn-primary cz-btn-sm" onclick={() => copyTextWithToast(colorInfo.hex, `Copied ${colorInfo.hex}`)}>Copy {colorInfo.hex}</button>
     {:else if activeTab === "palette"}
       <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" disabled={filteredFormats.length === 0} onclick={copyPaletteExport}>Copy</button>
       <button type="button" class="cz-btn cz-btn-primary cz-btn-sm" disabled={filteredFormats.length === 0} onclick={downloadPaletteFile}>Download Palette</button>

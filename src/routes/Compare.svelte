@@ -44,6 +44,7 @@
   let pdfRemoved = $state(0);
   let pdfUnchanged = $state(0);
   let compareGen = 0;
+  let stagedPdfActive = false;
 
   function revoke(u: string | null) {
     if (u) URL.revokeObjectURL(u);
@@ -56,26 +57,48 @@
     revoke(diffUrl);
   });
 
-  function applyStagedFile() {
+  function isPdfLikeFile(file: File): boolean {
+    return file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
+  }
+
+  function applyStagedFile(): boolean {
     const staged = consumeStagedUniversalFile("tools/compare");
-    if (!staged?.file) return;
-    if (staged.file.type === "application/pdf" || staged.file.name.toLowerCase().endsWith(".pdf")) {
+    if (!staged?.file) return false;
+    const isPdf = staged.actionId === "compare-pdf" || isPdfLikeFile(staged.file);
+    if (isPdf) {
+      stagedPdfActive = true;
       compareKind = "pdf";
     }
     void pickFile(!fileA ? "a" : "b", [staged.file]);
+    return isPdf;
   }
 
-  function syncCompareKindFromUrl() {
-    if (typeof location === "undefined") return;
-    const k = new URLSearchParams(location.search).get("kind");
+  function syncCompareKindFromUrl(routeUrl?: string) {
+    const raw = routeUrl ?? (typeof location !== "undefined" ? `tools/compare${location.search}` : "tools/compare");
+    const qIdx = raw.indexOf("?");
+    const search = qIdx >= 0 ? raw.slice(qIdx) : typeof location !== "undefined" ? location.search : "";
+    const k = new URLSearchParams(search).get("kind");
     if (k === "pdf") {
+      stagedPdfActive = false;
       switchCompareKind("pdf", { updateUrl: false });
-    } else if (k === "image" || k === null) {
+    } else if (k === "image") {
+      stagedPdfActive = false;
       switchCompareKind("image", { updateUrl: false });
+    } else if (k === null) {
+      // Preserve PDF mode if a staged PDF (e.g., from PdfSuite) activated "pdf" on bare /tools/compare
+      const staged = stagedUniversalFile.get();
+      const pendingStagedPdf =
+        staged?.targetRoute === "tools/compare" &&
+        staged.file &&
+        (staged.actionId === "compare-pdf" || isPdfLikeFile(staged.file));
+      if (!stagedPdfActive && !pendingStagedPdf) {
+        switchCompareKind("image", { updateUrl: false });
+      }
     }
   }
 
   function switchCompareKind(next: CompareKind, opts: { updateUrl?: boolean } = {}) {
+    if (next === "image") stagedPdfActive = false;
     if (opts.updateUrl !== false && typeof window !== "undefined") {
       const url = new URL(window.location.href);
       if (next === "pdf") url.searchParams.set("kind", "pdf");
@@ -105,16 +128,22 @@
   }
 
   onMount(() => {
-    syncCompareKindFromUrl();
-    applyStagedFile();
-  });
-
-  $effect(() => {
+    let lastHandledRouteUrl = "";
     const unsubRoute = currentRouteUrl.subscribe((r) => {
-      if (r === "tools/compare" || r.startsWith("tools/compare?")) {
-        syncCompareKindFromUrl();
-        applyStagedFile();
+      const effective =
+        r && (r === "tools/compare" || r.startsWith("tools/compare?"))
+          ? r
+          : typeof location !== "undefined" && currentRoute.get() === "tools/compare"
+            ? `tools/compare${location.search}`
+            : "";
+      if (!effective || effective === lastHandledRouteUrl) return;
+      const hadExplicitPdfQuery = lastHandledRouteUrl.includes("kind=pdf");
+      lastHandledRouteUrl = effective;
+      if (hadExplicitPdfQuery && !effective.includes("?")) {
+        stagedPdfActive = false;
       }
+      applyStagedFile();
+      syncCompareKindFromUrl(effective);
     });
     const unsubStaged = stagedUniversalFile.subscribe((item) => {
       if (item && currentRoute.get() === "tools/compare") applyStagedFile();
@@ -473,9 +502,9 @@
       <span class="cz-opt-label">Page {pdfPageNum}/{pdfMaxPages}</span>
       <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" disabled={busy || pdfPageNum >= pdfMaxPages} onclick={() => { pdfPageNum++; void computeDiff(); }}>Next →</button>
     {:else if urlA && urlB}
-      <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm {mode === 'slide' ? 'cz-btn-primary' : ''}" onclick={() => (mode = "slide")}>Slide</button>
-      <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm {mode === 'side' ? 'cz-btn-primary' : ''}" onclick={() => (mode = "side")}>Side</button>
-      <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm {mode === 'diff' ? 'cz-btn-primary' : ''}" onclick={() => (mode = "diff")}>Diff</button>
+      <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm {mode === 'slide' ? 'cz-btn-primary' : ''}" aria-pressed={mode === "slide"} onclick={() => (mode = "slide")}>Slide</button>
+      <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm {mode === 'side' ? 'cz-btn-primary' : ''}" aria-pressed={mode === "side"} onclick={() => (mode = "side")}>Side</button>
+      <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm {mode === 'diff' ? 'cz-btn-primary' : ''}" aria-pressed={mode === "diff"} onclick={() => (mode = "diff")}>Diff</button>
     {:else}
       <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" onclick={() => switchCompareKind(compareKind === "image" ? "pdf" : "image")}>
         Switch to {compareKind === "image" ? "PDF Compare" : "Image Compare"}

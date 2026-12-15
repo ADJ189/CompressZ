@@ -23,6 +23,7 @@
   import { toast } from "../toast";
 
   type BatchTab = "collage" | "stitch" | "code" | "presets" | "duplicates";
+  type PreviewTab = "collage" | "stitch" | "presets";
 
   const LAYOUT_TABS: readonly StudioTabItem[] = [
     { id: "collage", label: "Collage Maker" },
@@ -34,7 +35,18 @@
 
   let activeTab = $state<BatchTab>("collage");
   let files = $state<File[]>([]);
-  let previewUrl = $state<string | null>(null);
+  let tabPreviews = $state<Record<PreviewTab, string | null>>({
+    collage: null,
+    stitch: null,
+    presets: null,
+  });
+  let destroyed = false;
+  let renderGen: Record<PreviewTab, number> = { collage: 0, stitch: 0, presets: 0 };
+  let activePreviewUrl = $derived(
+    activeTab === "collage" || activeTab === "stitch" || activeTab === "presets"
+      ? tabPreviews[activeTab]
+      : null,
+  );
   let collageWidth = $state(1200);
   let collageHeight = $state(1200);
   let collageSpacing = $state(16);
@@ -101,15 +113,43 @@
     return unsub;
   });
 
-  onDestroy(() => revoke(previewUrl));
+  function clearTabPreviews() {
+    revoke(tabPreviews.collage);
+    revoke(tabPreviews.stitch);
+    revoke(tabPreviews.presets);
+    tabPreviews = { collage: null, stitch: null, presets: null };
+  }
+
+  function commitTabPreview(tab: PreviewTab, nextUrl: string, expectedGen: number) {
+    if (destroyed || expectedGen !== renderGen[tab]) {
+      revoke(nextUrl);
+      return;
+    }
+    revoke(tabPreviews[tab]);
+    tabPreviews = { ...tabPreviews, [tab]: nextUrl };
+  }
+
+  onDestroy(() => {
+    destroyed = true;
+    renderGen.collage++;
+    renderGen.stitch++;
+    renderGen.presets++;
+    clearTabPreviews();
+  });
 
   function handleFiles(list: FileList | File[] | null) {
     if (!list?.length) return;
+    renderGen.collage++;
+    renderGen.stitch++;
+    renderGen.presets++;
+    clearTabPreviews();
+    dupClusters = [];
     files = Array.from(list);
   }
 
   async function renderCollage() {
-    if (!files.length) return;
+    if (!files.length || destroyed) return;
+    const myGen = ++renderGen.collage;
     const c = makeCanvas(collageWidth, collageHeight);
     try {
       const ctx = get2D(c, "images");
@@ -128,6 +168,7 @@
         const s = slots[i];
         const bmp = await decodeImageBitmap(files[i]);
         try {
+          if (destroyed || myGen !== renderGen.collage) return;
           ctx.save();
           ctx.beginPath();
           ctx.roundRect(s.x, s.y, s.width, s.height, s.cornerRadius);
@@ -142,8 +183,7 @@
         }
       }
       const { blob } = await encodeCanvasBlob(c, "image/png");
-      revoke(previewUrl);
-      previewUrl = URL.createObjectURL(blob);
+      commitTabPreview("collage", URL.createObjectURL(blob), myGen);
     } finally {
       c.width = 0;
       c.height = 0;
@@ -151,9 +191,11 @@
   }
 
   async function renderStitch() {
-    if (!files.length) return;
+    if (!files.length || destroyed) return;
+    const myGen = ++renderGen.stitch;
     const bitmaps = await Promise.all(files.map((f) => decodeImageBitmap(f)));
     try {
+      if (destroyed || myGen !== renderGen.stitch) return;
       const plan = planStitchLayout(
         bitmaps.map((b) => ({ width: b.width, height: b.height })),
         stitchDir,
@@ -171,8 +213,7 @@
           ctx.drawImage(bitmaps[p.index], p.x * sx, p.y * sy, p.width * sx, p.height * sy);
         }
         const { blob } = await encodeCanvasBlob(c, "image/png");
-        revoke(previewUrl);
-        previewUrl = URL.createObjectURL(blob);
+        commitTabPreview("stitch", URL.createObjectURL(blob), myGen);
       } finally {
         c.width = 0;
         c.height = 0;
@@ -185,9 +226,11 @@
   async function renderSocialResize() {
     const file = files[0];
     const preset = SOCIAL_EXPORT_PRESETS.find((p) => p.id === selectedPresetId);
-    if (!file || !preset) return;
+    if (!file || !preset || destroyed) return;
+    const myGen = ++renderGen.presets;
     const bmp = await decodeImageBitmap(file);
     try {
+      if (destroyed || myGen !== renderGen.presets) return;
       const c = makeCanvas(preset.width, preset.height);
       try {
         const ctx = get2D(c, "images");
@@ -201,8 +244,7 @@
         const dh = bmp.height * scale;
         ctx.drawImage(bmp, (preset.width - dw) / 2, (preset.height - dh) / 2, dw, dh);
         const { blob } = await encodeCanvasBlob(c, "image/png");
-        revoke(previewUrl);
-        previewUrl = URL.createObjectURL(blob);
+        commitTabPreview("presets", URL.createObjectURL(blob), myGen);
       } finally {
         c.width = 0;
         c.height = 0;
@@ -299,8 +341,8 @@
           onFiles={(picked) => handleFiles(picked)}
         />
       </div>
-      {#if previewUrl}
-        <button type="button" class="cz-btn cz-btn-primary" onclick={() => downloadBlobUrl(previewUrl, `layout-${activeTab}.png`)}>Download Rendered PNG</button>
+      {#if activePreviewUrl}
+        <button type="button" class="cz-btn cz-btn-primary" onclick={() => downloadBlobUrl(activePreviewUrl, `layout-${activeTab}.png`)}>Download Rendered PNG</button>
       {/if}
     </div>
   {/snippet}
@@ -315,8 +357,8 @@
         <label>BG <input type="color" bind:value={collageBg} /></label>
         <button type="button" class="cz-btn cz-btn-primary" disabled={!files.length} onclick={renderCollage}>Render Collage</button>
       </div>
-      {#if previewUrl}
-        <img class="cz-out-img" src={previewUrl} alt="Collage output" />
+      {#if tabPreviews.collage}
+        <img class="cz-out-img" src={tabPreviews.collage} alt="Collage output" />
       {/if}
     </div>
   {:else if activeTab === "stitch"}
@@ -332,8 +374,8 @@
         <label>Gap <input type="number" min="0" max="200" bind:value={stitchGap} /></label>
         <button type="button" class="cz-btn cz-btn-primary" disabled={!files.length} onclick={renderStitch}>Stitch Images</button>
       </div>
-      {#if previewUrl}
-        <img class="cz-out-img" src={previewUrl} alt="Stitched output" />
+      {#if tabPreviews.stitch}
+        <img class="cz-out-img" src={tabPreviews.stitch} alt="Stitched output" />
       {/if}
     </div>
   {:else if activeTab === "code"}
@@ -388,8 +430,8 @@
         </select>
         <button type="button" class="cz-btn cz-btn-primary" disabled={!files.length || filteredPresets.length === 0} onclick={renderSocialResize}>Frame First Image</button>
       </div>
-      {#if previewUrl}
-        <img class="cz-out-img" src={previewUrl} alt="Framed social export" />
+      {#if tabPreviews.presets}
+        <img class="cz-out-img" src={tabPreviews.presets} alt="Framed social export" />
       {/if}
     </div>
   {:else if activeTab === "duplicates"}
@@ -425,20 +467,20 @@
   {#snippet bottomDock()}
     {#if activeTab === "collage"}
       <button type="button" class="cz-btn cz-btn-primary cz-btn-sm" disabled={!files.length} onclick={renderCollage}>Build Collage</button>
-      {#if previewUrl}
-        <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" onclick={() => downloadBlobUrl(previewUrl, `layout-${activeTab}.png`)}>Save PNG</button>
+      {#if tabPreviews.collage}
+        <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" onclick={() => downloadBlobUrl(tabPreviews.collage, "layout-collage.png")}>Save PNG</button>
       {/if}
     {:else if activeTab === "stitch"}
       <button type="button" class="cz-btn cz-btn-primary cz-btn-sm" disabled={!files.length} onclick={renderStitch}>Join Images</button>
-      {#if previewUrl}
-        <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" onclick={() => downloadBlobUrl(previewUrl, `layout-${activeTab}.png`)}>Save PNG</button>
+      {#if tabPreviews.stitch}
+        <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" onclick={() => downloadBlobUrl(tabPreviews.stitch, "layout-stitch.png")}>Save PNG</button>
       {/if}
     {:else if activeTab === "code"}
       <button type="button" class="cz-btn cz-btn-primary cz-btn-sm" onclick={downloadCodeSvg}>Save SVG Card</button>
     {:else if activeTab === "presets"}
       <button type="button" class="cz-btn cz-btn-primary cz-btn-sm" disabled={!files.length || filteredPresets.length === 0} onclick={renderSocialResize}>Apply Preset</button>
-      {#if previewUrl}
-        <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" onclick={() => downloadBlobUrl(previewUrl, `layout-${activeTab}.png`)}>Save PNG</button>
+      {#if tabPreviews.presets}
+        <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" onclick={() => downloadBlobUrl(tabPreviews.presets, "layout-presets.png")}>Save PNG</button>
       {/if}
     {:else if activeTab === "duplicates"}
       <button type="button" class="cz-btn cz-btn-primary cz-btn-sm" disabled={files.length < 2 || scanningDupes} onclick={scanDuplicates}>

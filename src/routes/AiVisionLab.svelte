@@ -51,6 +51,7 @@
   let busy = $state(false);
   let destroyed = false;
   let fileGen = 0;
+  let opGen = 0;
   let cacheInfo = $state<CacheStats>({ supported: false, entryCount: 0, totalBytes: 0 });
 
   // Zero-model Document Scan & Spot Heal state
@@ -87,7 +88,7 @@
   });
 
   function handleStagePointer(e: MouseEvent) {
-    if (e.detail === 0) return;
+    if (e.detail === 0 || !baseRgba) return;
     if (activeTab !== "heal" && activeTab !== "sam") return;
     const target = e.currentTarget as HTMLElement;
     const rect = target.getBoundingClientRect();
@@ -110,7 +111,8 @@
     revoke(outUrl);
   });
 
-  async function renderRgbaOut(rgba: Uint8ClampedArray, w: number, h: number, expectedGen = fileGen) {
+  async function renderRgbaOut(rgba: Uint8ClampedArray, w: number, h: number, expectedGen: number) {
+    if (destroyed || expectedGen !== fileGen) return;
     const c = makeCanvas(w, h);
     try {
       get2D(c, "images").putImageData(new ImageData(new Uint8ClampedArray(rgba), w, h), 0, 0);
@@ -132,15 +134,25 @@
     const f = files?.[0];
     if (!f || destroyed) return;
     const myGen = ++fileGen;
+    opGen++;
+    busy = false;
     const u = URL.createObjectURL(f);
     revoke(srcUrl);
     revoke(outUrl);
     outUrl = null;
+    baseRgba = null;
+    srcW = 0;
+    srcH = 0;
+    detectedQuad = null;
+    detectedCount = 0;
+    stageView = "result";
+    statusMsg = "Decoding and analyzing image…";
     srcFile = f;
     srcUrl = u;
 
-    const bmp = await decodeImageBitmap(f);
+    let bmp: ImageBitmap | null = null;
     try {
+      bmp = await decodeImageBitmap(f);
       if (destroyed || myGen !== fileGen) return;
       const maxDim = 1024;
       const scale = Math.min(1, maxDim / Math.max(bmp.width, bmp.height, 1));
@@ -157,54 +169,84 @@
         srcW = w;
         srcH = h;
         detectedQuad = quad.corners;
+        statusMsg = `Ready (${w}×${h}). Run 0 MB instant tools or download an ONNX model.`;
         await renderRgbaOut(nextBase, w, h, myGen);
       } finally {
         c.width = 0;
         c.height = 0;
       }
+    } catch (err) {
+      if (!destroyed && myGen === fileGen) {
+        statusMsg = err instanceof Error ? err.message : "Could not decode image";
+      }
     } finally {
-      bmp.close();
+      bmp?.close();
     }
   }
 
   async function runDocScanFlatten() {
-    if (!baseRgba || !detectedQuad) return;
-    if (srcW < 4 || srcH < 4) {
+    const snapBase = baseRgba;
+    const snapQuad = detectedQuad;
+    const snapW = srcW;
+    const snapH = srcH;
+    if (!snapBase || !snapQuad || destroyed) return;
+    if (snapW < 4 || snapH < 4) {
       statusMsg = "Image too small for perspective quad warp (minimum 4x4).";
       return;
     }
+    const myGen = fileGen;
     try {
-      const warped = await warpPerspectiveRgbaAsync(baseRgba, srcW, srcH, detectedQuad, srcW, srcH);
-      await renderRgbaOut(warped, srcW, srcH);
-      statusMsg = "Document flattened locally (0 MB instant geometric quad warp).";
+      const warped = await warpPerspectiveRgbaAsync(snapBase, snapW, snapH, snapQuad, snapW, snapH);
+      if (destroyed || myGen !== fileGen) return;
+      await renderRgbaOut(warped, snapW, snapH, myGen);
+      if (!destroyed && myGen === fileGen) {
+        statusMsg = "Document flattened locally (0 MB instant geometric quad warp).";
+      }
     } catch (err) {
-      statusMsg = err instanceof Error ? err.message : "Could not flatten quad";
+      if (!destroyed && myGen === fileGen) {
+        statusMsg = err instanceof Error ? err.message : "Could not flatten quad";
+      }
     }
   }
 
   async function runSpotHealCircle() {
-    if (!baseRgba) return;
-    const cx = Math.round((healCenterX / 100) * (srcW - 1));
-    const cy = Math.round((healCenterY / 100) * (srcH - 1));
+    const snapBase = baseRgba;
+    const snapW = srcW;
+    const snapH = srcH;
+    if (!snapBase || !snapW || !snapH || destroyed) return;
+    const myGen = fileGen;
+    const cx = Math.round((healCenterX / 100) * (snapW - 1));
+    const cy = Math.round((healCenterY / 100) * (snapH - 1));
     const r = Math.max(2, Math.round(healRadius));
-    const mask = new Uint8Array(srcW * srcH);
-    for (let y = Math.max(0, cy - r); y <= Math.min(srcH - 1, cy + r); y++) {
-      for (let x = Math.max(0, cx - r); x <= Math.min(srcW - 1, cx + r); x++) {
-        if ((x - cx) ** 2 + (y - cy) ** 2 <= r * r) mask[y * srcW + x] = 1;
+    const mask = new Uint8Array(snapW * snapH);
+    for (let y = Math.max(0, cy - r); y <= Math.min(snapH - 1, cy + r); y++) {
+      for (let x = Math.max(0, cx - r); x <= Math.min(snapW - 1, cx + r); x++) {
+        if ((x - cx) ** 2 + (y - cy) ** 2 <= r * r) mask[y * snapW + x] = 1;
       }
     }
-    const healed = await inpaintMaskRgbaAsync(baseRgba, mask, srcW, srcH, 24);
+    const healed = await inpaintMaskRgbaAsync(snapBase, mask, snapW, snapH, 24);
+    if (destroyed || myGen !== fileGen) return;
     baseRgba = healed;
-    void renderRgbaOut(healed, srcW, srcH);
+    void renderRgbaOut(healed, snapW, snapH, myGen);
     statusMsg = `Spot-healed region at (${cx}, ${cy}) radius ${r}px (0 MB Poisson fill).`;
   }
 
   async function executeVisionModel(kind: VisionToolTab) {
-    if (!srcUrl || !baseRgba) return;
+    const snapSrcUrl = srcUrl;
+    const snapBase = baseRgba;
+    const snapW = srcW;
+    const snapH = srcH;
+    if (!snapSrcUrl || !snapBase || !snapW || !snapH || destroyed) return;
+    const myGen = fileGen;
+    const myOpGen = ++opGen;
+    const updateModelStatus = (n: string) => {
+      if (!destroyed && myGen === fileGen) statusMsg = n;
+    };
     busy = true;
     try {
       if (kind === "rmbg") {
-        const res = await runBackgroundRemoval(srcUrl, (n) => (statusMsg = n));
+        const res = await runBackgroundRemoval(snapSrcUrl, updateModelStatus);
+        if (destroyed || myGen !== fileGen) return;
         const mask = res.mask;
         const rgba = new Uint8ClampedArray(mask.width * mask.height * 4);
         for (let i = 0; i < mask.width * mask.height; i++) {
@@ -212,29 +254,36 @@
             rgba.set(mask.data.subarray(i * 4, i * 4 + 4), i * 4);
           } else {
             const o = i * 4;
-            rgba[o] = baseRgba[o] ?? 255;
-            rgba[o + 1] = baseRgba[o + 1] ?? 255;
-            rgba[o + 2] = baseRgba[o + 2] ?? 255;
+            rgba[o] = snapBase[o] ?? 255;
+            rgba[o + 1] = snapBase[o + 1] ?? 255;
+            rgba[o + 2] = snapBase[o + 2] ?? 255;
             rgba[o + 3] = mask.data[i * mask.channels] ?? 255;
           }
         }
-        await renderRgbaOut(rgba, mask.width, mask.height);
-        statusMsg = `Background removed on ${res.meta.backend.toUpperCase()}.`;
+        await renderRgbaOut(rgba, mask.width, mask.height, myGen);
+        if (!destroyed && myGen === fileGen) {
+          statusMsg = `Background removed on ${res.meta.backend.toUpperCase()}.`;
+        }
       } else if (kind === "depth") {
-        const res = await runDepthEstimation(srcUrl, (n) => (statusMsg = n));
-        const gray = new Uint8Array(srcW * srcH);
-        for (let y = 0; y < srcH; y++) {
-          const sy = Math.min(res.depth.height - 1, Math.floor((y / srcH) * res.depth.height));
-          for (let x = 0; x < srcW; x++) {
-            const sx = Math.min(res.depth.width - 1, Math.floor((x / srcW) * res.depth.width));
-            gray[y * srcW + x] = res.depth.data[(sy * res.depth.width + sx) * res.depth.channels] ?? 128;
+        const res = await runDepthEstimation(snapSrcUrl, updateModelStatus);
+        if (destroyed || myGen !== fileGen) return;
+        const gray = new Uint8Array(snapW * snapH);
+        for (let y = 0; y < snapH; y++) {
+          const sy = Math.min(res.depth.height - 1, Math.floor((y / snapH) * res.depth.height));
+          for (let x = 0; x < snapW; x++) {
+            const sx = Math.min(res.depth.width - 1, Math.floor((x / snapW) * res.depth.width));
+            gray[y * snapW + x] = res.depth.data[(sy * res.depth.width + sx) * res.depth.channels] ?? 128;
           }
         }
-        const bokeh = await applyDepthBokehRgbaAsync(baseRgba, gray, srcW, srcH, depthFocal, 6);
-        await renderRgbaOut(bokeh, srcW, srcH);
-        statusMsg = `Depth bokeh composited via ${res.meta.backend.toUpperCase()}.`;
+        const bokeh = await applyDepthBokehRgbaAsync(snapBase, gray, snapW, snapH, depthFocal, 6);
+        if (destroyed || myGen !== fileGen) return;
+        await renderRgbaOut(bokeh, snapW, snapH, myGen);
+        if (!destroyed && myGen === fileGen) {
+          statusMsg = `Depth bokeh composited via ${res.meta.backend.toUpperCase()}.`;
+        }
       } else if (kind === "upscale") {
-        const res = await runSuperResolution2x(srcUrl, (n) => (statusMsg = n));
+        const res = await runSuperResolution2x(snapSrcUrl, updateModelStatus);
+        if (destroyed || myGen !== fileGen) return;
         const up = res.upscaled;
         const rgba = new Uint8ClampedArray(up.width * up.height * 4);
         for (let i = 0; i < up.width * up.height; i++) {
@@ -245,46 +294,52 @@
           rgba[o + 2] = up.data[si + 2] ?? rgba[o];
           rgba[o + 3] = 255;
         }
-        await renderRgbaOut(rgba, up.width, up.height);
-        statusMsg = `Upscaled to ${up.width}x${up.height} on ${res.meta.backend.toUpperCase()}.`;
+        await renderRgbaOut(rgba, up.width, up.height, myGen);
+        if (!destroyed && myGen === fileGen) {
+          statusMsg = `Upscaled to ${up.width}x${up.height} on ${res.meta.backend.toUpperCase()}.`;
+        }
       } else if (kind === "sam") {
-        const px = Math.round((samX / 100) * srcW);
-        const py = Math.round((samY / 100) * srcH);
+        const px = Math.round((samX / 100) * snapW);
+        const py = Math.round((samY / 100) * snapH);
         const res = await runPointSegmentationSam(
-          srcUrl,
+          snapSrcUrl,
           px,
           py,
-          (n) => (statusMsg = n),
-          { width: srcW, height: srcH },
+          updateModelStatus,
+          { width: snapW, height: snapH },
         );
-        const mask = resampleMaskNearest(res.mask, srcW, srcH);
-        const cut = new Uint8ClampedArray(baseRgba);
-        for (let i = 0; i < srcW * srcH; i++) {
+        if (destroyed || myGen !== fileGen) return;
+        const mask = resampleMaskNearest(res.mask, snapW, snapH);
+        const cut = new Uint8ClampedArray(snapBase);
+        for (let i = 0; i < snapW * snapH; i++) {
           cut[i * 4 + 3] = mask.data[i] ?? 255;
         }
-        await renderRgbaOut(cut, srcW, srcH);
-        statusMsg = `MobileSAM segmented object at (${px}, ${py}).`;
+        await renderRgbaOut(cut, snapW, snapH, myGen);
+        if (!destroyed && myGen === fileGen) {
+          statusMsg = `MobileSAM segmented object at (${px}, ${py}).`;
+        }
       } else if (kind === "privacy") {
         const res = await runPrivacyObjectDetection(
-          srcUrl,
+          snapSrcUrl,
           0.45,
-          (n) => (statusMsg = n),
-          { width: srcW, height: srcH },
+          updateModelStatus,
+          { width: snapW, height: snapH },
         );
-        detectedCount = res.boxes.length;
-        const out = new Uint8ClampedArray(baseRgba);
+        if (destroyed || myGen !== fileGen) return;
+        const boxCount = res.boxes.length;
+        const out = new Uint8ClampedArray(snapBase);
         for (const item of res.boxes) {
           const x0 = Math.max(0, Math.floor(item.box.xmin));
           const y0 = Math.max(0, Math.floor(item.box.ymin));
-          const x1 = Math.min(srcW, Math.ceil(item.box.xmax));
-          const y1 = Math.min(srcH, Math.ceil(item.box.ymax));
+          const x1 = Math.min(snapW, Math.ceil(item.box.xmax));
+          const y1 = Math.min(snapH, Math.ceil(item.box.ymax));
           const block = 14;
           for (let by = y0; by < y1; by += block) {
             for (let bx = x0; bx < x1; bx += block) {
-              const si = (by * srcW + bx) * 4;
+              const si = (by * snapW + bx) * 4;
               for (let y = by; y < Math.min(y1, by + block); y++) {
                 for (let x = bx; x < Math.min(x1, bx + block); x++) {
-                  const di = (y * srcW + x) * 4;
+                  const di = (y * snapW + x) * 4;
                   out[di] = out[si];
                   out[di + 1] = out[si + 1];
                   out[di + 2] = out[si + 2];
@@ -293,14 +348,22 @@
             }
           }
         }
-        await renderRgbaOut(out, srcW, srcH);
-        statusMsg = `Redacted ${detectedCount} detected subject boxes on ${res.meta.backend.toUpperCase()}.`;
+        detectedCount = boxCount;
+        await renderRgbaOut(out, snapW, snapH, myGen);
+        if (!destroyed && myGen === fileGen) {
+          statusMsg = `Redacted ${detectedCount} detected subject boxes on ${res.meta.backend.toUpperCase()}.`;
+        }
       }
-      cacheInfo = await inspectTransformersCache();
+      const stats = await inspectTransformersCache();
+      if (!destroyed) cacheInfo = stats;
     } catch (err) {
-      toast(err instanceof Error ? err.message : "AI model execution failed", "error");
+      if (!destroyed && myGen === fileGen) {
+        toast(err instanceof Error ? err.message : "AI model execution failed", "error");
+      }
     } finally {
-      busy = false;
+      if (!destroyed && myOpGen === opGen) {
+        busy = false;
+      }
     }
   }
 

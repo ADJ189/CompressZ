@@ -13,6 +13,7 @@
     type BarcodeScanResult,
   } from "../lib/barcodes";
   import { downloadBatch } from "../lib/batchDownload";
+  import { copyTextWithToast } from "../lib/clipboard";
   import { currentRouteUrl } from "../store";
   import { navigate } from "../router";
   import { toast } from "../toast";
@@ -290,10 +291,7 @@
             <button
               type="button"
               class="cz-btn cz-btn-ghost cz-btn-sm"
-              onclick={() => {
-                void navigator.clipboard?.writeText(res.text);
-                toast("Copied decoded value", "success");
-              }}
+              onclick={() => copyTextWithToast(res.text, "Copied decoded value")}
             >
               Copy Payload
             </button>
@@ -321,8 +319,7 @@
         disabled={scanResults.length === 0}
         onclick={() => {
           if (scanResults[0]) {
-            void navigator.clipboard?.writeText(scanResults[0].text);
-            toast("Copied decoded value", "success");
+            void copyTextWithToast(scanResults[0].text, "Copied decoded value");
           }
         }}
       >
