@@ -40,10 +40,14 @@ export interface EngineDefaults {
   ocr:    { engine: 'paddle' | 'tesseract'; lang: string; defaultDpi: 150 | 200 | 300 };
 }
 
+export type WorkspaceWidth = 'standard' | 'wide' | 'fullscreen';
+
 export interface AppearanceSettings {
   density: 'comfortable' | 'compact';
   reduceTransparency: boolean;
   highContrastAccents: boolean;
+  workspaceWidth: WorkspaceWidth;
+  zenCompactChrome: boolean;
 }
 
 export interface AiSettings {
@@ -131,6 +135,8 @@ function defaults(): AppSettings {
       density: 'comfortable',
       reduceTransparency: false,
       highContrastAccents: false,
+      workspaceWidth: 'standard',
+      zenCompactChrome: false,
     },
     performanceMode: 'auto',
     resourceMode: 'auto',
@@ -458,6 +464,7 @@ const IMAGE_KERNELS: readonly ImageDefaultKernel[] = ['lanczos3', 'mitchell', 'c
 const REDACT_DPIS = [150, 300, 600] as const;
 const OCR_DPIS = [150, 200, 300] as const;
 const APPEARANCE_DENSITIES: readonly AppearanceSettings['density'][] = ['comfortable', 'compact'];
+const WORKSPACE_WIDTHS: readonly WorkspaceWidth[] = ['standard', 'wide', 'fullscreen'];
 const FFMPEG_THREADS: readonly ResourceLimits['ffmpegThreads'][] = ['auto', 'single'];
 const BROWSER_PROFILE_SETTINGS: readonly BrowserProfileSetting[] = [
   'auto',
@@ -614,6 +621,15 @@ export function mergeSettings(base: AppSettings, raw: unknown): AppSettings {
         appearance.highContrastAccents,
         base.appearance.highContrastAccents,
       ),
+      workspaceWidth: asEnum(
+        appearance.workspaceWidth,
+        WORKSPACE_WIDTHS,
+        base.appearance.workspaceWidth,
+      ),
+      zenCompactChrome: asBoolean(
+        appearance.zenCompactChrome,
+        base.appearance.zenCompactChrome,
+      ),
     },
     performanceMode: asEnum(
       saved.performanceMode,
@@ -741,6 +757,22 @@ export function applyAppearanceSettingsDom(s: AppSettings = getSettings()): void
   } else {
     delete root.dataset.highContrast;
   }
+  const width = s.appearance.workspaceWidth ?? 'standard';
+  root.dataset.workspaceWidth = width;
+  if (s.appearance.zenCompactChrome) {
+    root.dataset.zenCompact = 'true';
+  } else {
+    delete root.dataset.zenCompact;
+  }
+  const workspaceMaxW =
+    width === 'fullscreen' ? '100%' : width === 'wide' ? '1480px' : '1180px';
+  const workbenchMaxW =
+    width === 'fullscreen' ? '100%' : width === 'wide' ? '1400px' : '1060px';
+  const proseMaxW =
+    width === 'fullscreen' ? '1200px' : width === 'wide' ? '1020px' : '840px';
+  root.style.setProperty('--cz-workspace-max-w', workspaceMaxW);
+  root.style.setProperty('--cz-workbench-max-w', workbenchMaxW);
+  root.style.setProperty('--cz-prose-max-w', proseMaxW);
 }
 
 // Lightweight pub/sub, same render()-on-change pattern every page already

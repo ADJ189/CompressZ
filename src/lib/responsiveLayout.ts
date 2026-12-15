@@ -60,6 +60,7 @@ export function initResponsiveLayoutEngine(onChange?: (metrics: ResponsiveMetric
     const root = document.documentElement;
     root.dataset.viewportTier = metrics.tier;
     root.dataset.pointerKind = metrics.pointer;
+    root.style.setProperty("--cz-thumb-cols", String(metrics.recommendedThumbColumns));
     onChange?.(metrics);
   };
   apply();

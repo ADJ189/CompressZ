@@ -70,6 +70,7 @@ export interface BrowserProfile {
     animateLayoutWidth: boolean;
     scrollbarStyle: "native" | "thin" | "overlay";
     motionScale: number;
+    preferBottomDock?: boolean;
   };
 }
 
@@ -586,6 +587,7 @@ export function getBrowserProfileCssVars(
       ? "220ms cubic-bezier(0.22, 1, 0.36, 1)"
       : "0ms",
     "--cz-motion-scale": String(profile.ui.motionScale),
+    "--cz-chrome-style": profile.ui.chromeStyle,
   };
 }
 
@@ -606,6 +608,8 @@ export function applyBrowserProfileDom(
   root.dataset.deviceClass = deviceClass ?? profile.deviceClass ?? profile.formFactor;
   root.dataset.animateWidth = profile.ui.animateLayoutWidth ? "true" : "false";
   root.dataset.scrollbarStyle = profile.ui.scrollbarStyle;
+  root.dataset.hoverMode = profile.ui.hoverMode;
+  root.dataset.chromeStyle = profile.ui.chromeStyle;
   for (const [prop, val] of Object.entries(getBrowserProfileCssVars(profile))) {
     root.style.setProperty(prop, val);
   }
