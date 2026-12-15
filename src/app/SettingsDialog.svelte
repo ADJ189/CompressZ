@@ -847,7 +847,7 @@
             <div class="cz-settings-row">
               <div>
                 <div class="cz-settings-label">Workspace Width</div>
-                <div class="cz-settings-desc">Expand tools across wide or full-screen desktop displays (Alt+F)</div>
+                <div class="cz-settings-desc">Expand tools across wide or full-screen desktop displays (Alt+Shift+F)</div>
               </div>
               <div class="cz-segmented-track" role="group" aria-label="Workspace width">
                 <button
@@ -885,6 +885,7 @@
               <button
                 type="button"
                 role="switch"
+                aria-label="Zen Compact Chrome"
                 class="cz-btn cz-btn-sm cz-btn-pill {settings.appearance.zenCompactChrome ? 'cz-btn-primary' : 'cz-btn-secondary'}"
                 aria-checked={settings.appearance.zenCompactChrome ? "true" : "false"}
                 onclick={() => saveChanges({ appearance: { ...settings.appearance, zenCompactChrome: !settings.appearance.zenCompactChrome } })}

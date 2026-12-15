@@ -83,7 +83,7 @@
       type="button"
       aria-label={workspaceWidth === "fullscreen" ? "Restore standard workspace width" : "Expand workspace to full screen"}
       aria-pressed={workspaceWidth === "fullscreen"}
-      title={workspaceWidth === "fullscreen" ? "Standard width (Alt+F)" : "Full-screen workspace (Alt+F)"}
+      title={workspaceWidth === "fullscreen" ? "Standard width (Alt+Shift+F)" : "Full-screen workspace (Alt+Shift+F)"}
       onclick={handleToggleFullscreenWidth}
     >
       {#if workspaceWidth === "fullscreen"}
@@ -209,7 +209,8 @@
     line-height: 1;
     white-space: nowrap;
   }
-  .cz-hdr-btn.is-active {
+  .cz-hdr-btn.is-active,
+  .cz-hdr-btn.is-active:hover {
     background: var(--accent-soft);
     border-color: color-mix(in oklab, var(--accent) 32%, transparent);
     color: var(--accent-ink, var(--accent));

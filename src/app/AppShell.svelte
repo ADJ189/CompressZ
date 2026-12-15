@@ -79,7 +79,14 @@
       });
       return;
     }
-    if (e.altKey && !e.metaKey && !e.ctrlKey && e.key.toLowerCase() === "f" && !isTypingTarget(e.target)) {
+    if (
+      e.altKey &&
+      e.shiftKey &&
+      !e.metaKey &&
+      !e.ctrlKey &&
+      (e.code === "KeyF" || e.key.toLowerCase() === "f") &&
+      !isTypingTarget(e.target)
+    ) {
       e.preventDefault();
       updateSettings((s) => {
         s.appearance.workspaceWidth = s.appearance.workspaceWidth === "fullscreen" ? "standard" : "fullscreen";
@@ -476,6 +483,18 @@
   :global(:root[data-zen-compact="true"] .cz-header),
   :global(:root[data-zen-compact="true"] #tabbar) {
     display: none;
+  }
+  :global(:root[data-zen-compact="true"]) .cz-main-outlet {
+    padding-top: 2.35rem;
+  }
+  @media (pointer: coarse) {
+    .cz-zen-pill-btn {
+      min-height: 44px;
+      padding: 0.45rem 0.85rem;
+    }
+    :global(:root[data-zen-compact="true"]) .cz-main-outlet {
+      padding-top: 3.35rem;
+    }
   }
   .cz-footer-left {
     display: flex;
