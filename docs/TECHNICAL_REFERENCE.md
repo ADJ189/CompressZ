@@ -25,7 +25,7 @@ Unified operational reference synthesized from `docs/` policies, implemented `do
 
 | Engine | Duties | Technologies | Isolation | Memory / Size Cap |
 | :--- | :--- | :--- | :--- | :--- |
-| **Image** | Compression, WebP/AVIF/JPEG/PNG/SVG conversion & fallback decoding | Canvas 2D, `OffscreenCanvas`, WebGL2 resize, `@jsquash/avif` ST WASM, `compressz_codecs.wasm` (`image-webp`, `zune-jpeg`, `gif`, `oxipng`, `tiff`) | `'self'` module worker (`avifWorker.ts`) / Main thread | Resource Guard admission |
+| **Image** | Compression, WebP/AVIF/JPEG/PNG/SVG conversion & fallback decoding | Canvas 2D, `OffscreenCanvas`, WebGL2 resize, `@jsquash/avif` ST WASM, `compressz_codecs.wasm` (`image-webp`, `zune-jpeg`, `gif`, `png`, `tiff`) | `'self'` module worker (`avifWorker.ts`) / Main thread | Resource Guard admission |
 | **Video** | Transcoding, bitrate budgeting, scaling | WebCodecs + Mediabunny, FFmpeg.wasm, MediaRecorder | Dedicated `blob:` Worker | 1.5 GiB / task |
 | **Audio** | Transcoding, sample-rate conversion, passthrough remux | FFmpeg.wasm (`compressAudio.ts`) | Dedicated `blob:` Worker | 256 MiB / task |
 | **PDF Suite** | Compress, split, merge, watermark, crop, forms, redact, protect, repair | QPDF WASM, `pdf-lib`, PDF.js (`blob:` worker) | Same-origin `blob:` Worker / Virtual FS | 1.0 GiB / task |
