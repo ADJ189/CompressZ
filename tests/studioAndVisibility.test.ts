@@ -46,7 +46,10 @@ Deno.test("visibility: all 8 Studio & Labs routes mount StudioShell with STUDIO_
   for (const rel of studioRoutes) {
     const src = await Deno.readTextFile(new URL(rel, import.meta.url));
     assert(src.includes("StudioShell"), `${rel} must use StudioShell`);
-    assert(src.includes("STUDIO_LABS_HUB_TOOLS"), `${rel} must pass STUDIO_LABS_HUB_TOOLS`);
+    assert(
+      /<StudioShell\b[\s\S]*?\btools=\{STUDIO_LABS_HUB_TOOLS\}/.test(src),
+      `${rel} must pass tools={STUDIO_LABS_HUB_TOOLS} to StudioShell`,
+    );
   }
 });
 
