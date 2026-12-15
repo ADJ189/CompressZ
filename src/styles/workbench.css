@@ -89,7 +89,8 @@
 
 /* ── Workbench shell ──────────────────────────────────────── */
 .cz-workbench {
-  max-width: 1060px;
+  width: 100%;
+  max-width: var(--cz-workbench-max-w, 1060px);
   margin: 0 auto;
   padding: 2rem 2rem 4rem;
   display: flex;
@@ -612,11 +613,16 @@
 /* ── Unified Studio/Lab Page Shell & Mobile Overflow Guards ── */
 .cz-page {
   width: 100%;
-  max-width: 1180px;
+  max-width: var(--cz-workspace-max-w, 1180px);
   margin: 0 auto;
   padding: 1.5rem 1.25rem 3rem;
   min-width: 0;
   box-sizing: border-box;
+}
+:root[data-workspace-width="fullscreen"] .cz-page,
+:root[data-workspace-width="fullscreen"] .cz-workbench {
+  padding-left: clamp(1rem, 2.2vw, 2.5rem);
+  padding-right: clamp(1rem, 2.2vw, 2.5rem);
 }
 .cz-page > * {
   min-width: 0;
@@ -1527,4 +1533,30 @@
     width: 18px;
     height: 18px;
   }
+}
+
+/* ── Profile, Pointer & Viewport-Tier Adaptations ─────────── */
+:root[data-pointer-kind="coarse"] .cz-btn,
+:root[data-pointer-kind="coarse"] .cz-chip-btn,
+:root[data-pointer-kind="coarse"] .cz-studio-tab,
+:root[data-pointer-kind="coarse"] .cz-studio-icon-pill {
+  min-height: 44px;
+}
+
+:root[data-viewport-tier="phone-compact"] .cz-page {
+  padding: 0.75rem 0.6rem 2rem;
+}
+:root[data-viewport-tier="phone-compact"] .cz-workbench {
+  padding: 0.9rem 0.65rem 2rem;
+  gap: 1.1rem;
+}
+
+:root[data-browser-engine="webkit"][data-device-form="mobile"] .cz-hub-banner,
+:root[data-browser-engine="webkit"][data-device-form="mobile"] .cz-studio-window-bar {
+  -webkit-overflow-scrolling: touch;
+}
+
+:root[data-browser-engine="gecko"] .cz-hub-banner,
+:root[data-browser-engine="gecko"] .cz-studio-window-bar {
+  background: color-mix(in oklab, var(--surface2) 86%, var(--accent) 4%);
 }
