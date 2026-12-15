@@ -7,7 +7,7 @@
  */
 
 import { fetchVerifiedBlobUrl } from "./cdnIntegrity";
-import { isPagesProxyActive, toPagesCdnUrl } from "./cfCdn";
+import { importCdnModule, isPagesProxyActive, toPagesCdnUrl } from "./cfCdn";
 
 export const ZXING_WASM_VERSION = "2.2.2";
 export const ZXING_WASM_ESM_URL =
@@ -228,9 +228,11 @@ let _zxingRetry = 0;
 
 async function getZXing(): Promise<ZXingWasmModule> {
   if (!_zxingPromise) {
-    const url = _zxingRetry === 0 ? ZXING_WASM_ESM_URL : `${ZXING_WASM_ESM_URL}?retry=${_zxingRetry}`;
     _zxingPromise = Promise.all([
-      import(/* @vite-ignore */ url) as Promise<ZXingWasmModule>,
+      importCdnModule<ZXingWasmModule>(ZXING_WASM_ESM_URL, {
+        probeUrl: ZXING_WASM_FULL_BIN_URL,
+        retryCount: _zxingRetry,
+      }),
       _zxingWasmBlobUrl
         ? Promise.resolve(_zxingWasmBlobUrl)
         : fetchVerifiedBlobUrl(ZXING_WASM_FULL_BIN_URL, "application/wasm").then((b) => {
