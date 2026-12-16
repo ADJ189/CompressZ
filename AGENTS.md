@@ -52,7 +52,7 @@ GitHub re-review and Cloudflare Pages deployment specification, see
 
 ### Verification checklist (run all before calling work done)
 
-1. `npm test` (or `deno test --allow-read --allow-env` locally) — runs all suites offline (71 test files, 482 tests — run `npm test` to see the exact current count).
+1. `npm test` (or `deno test --allow-read --allow-env` locally) — runs all suites offline (73 test files, 498 tests — run `npm test` to see the exact current count).
 2. `npm run typecheck` — must be clean. This runs `tsc --noEmit` **and**
    `svelte-check`; `tsc` alone never inspects `.svelte` files, so a clean
    `tsc` is not evidence that the UI type-checks.
@@ -105,6 +105,7 @@ src/app/                   application shell components (Svelte 5)
   Header.svelte           status, theme toggle, settings/tools triggers
   Navigation.svelte       vertical navigation with active route state
   ToolsDialog.svelte      compact modal selector for tools
+  ShortcutsDialog.svelte  accessible keyboard shortcuts reference sheet
   SettingsDialog.svelte   sectioned preferences modal
 src/routes/                route components (Svelte 5)
   Home.svelte             workbench: search, filter, pins, queue panel
@@ -141,7 +142,9 @@ src/components/            reusable UI atoms (Svelte 5)
   MacIcon.svelte          macOS-style vector icon glyphs & squircles
   ToolCard.svelte         rectangular interactive tool card with squircle icon
   ToolGrid.svelte         responsive CSS grid container for tool discovery
-  ActionPalette.svelte    CloudConvert-style universal upload modal with device acceleration & format matrix
+  ToolsMegaMenu.svelte    accessible desktop navigation mega menu
+  ToolLoadingView.svelte  adaptive skeleton loader for lazy tool routes
+  ActionPalette.svelte    CloudConvert-style universal upload modal with device acceleration & batch validation
   WarningBanner.svelte    accessible deduplicated EngineWarning banner with expandable details
 src/router.ts              History API router, dispatches to store
 src/store.ts               pure TypeScript reactive store (Svelte 5 contract)
@@ -163,6 +166,10 @@ src/lib/                   pure framework-independent TypeScript engines
   cfCdn.ts                 same-origin Cloudflare Pages `/cf-cdn/` proxy helper with direct CDN fallback
   cdnIntegrity.ts          SRI / SHA-256 asset pins (`CDN_ASSET_PINS`, `applyScriptSri`, `fetchVerifiedCdnBytes`)
   engineError.ts           typed EngineError diagnostic reports & bounded logging
+  engineWarmup.ts          concurrent per-engine CDN/WASM warmup progress tracker
+  clipboard.ts             DOM-free async clipboard helper with unavailable/failed discrimination
+  toolRegistry.ts          single catalog for Home cards, ToolsDialog, ToolsMegaMenu & loading skeletons
+  routePrefetch.ts         canonical lazy route loader table + intent/idle prefetcher
   warnings.ts              EngineWarning deduplication & merge helpers
   pdfToMarkdown.ts         column-aware PDF to Markdown + ZIP bundle
   markdownPreview.ts       safe Markdown & math preview renderer with XSS sanitization
@@ -233,6 +240,7 @@ tests/                     test suite (verified 100% passing)
   phase2Studio.test.ts     filters, .cube LUT, curves, dithers, homography, masks & steganography tests
   phase3Labs.test.ts       collage, stitch, code cards, 42 palette formats, scopes, SVG tracer & dHash tests
   aiVision.test.ts         document quad detector, spot-heal inpaint, depth bokeh & mocked ONNX pipeline tests
+  chaosResilience.test.ts  Chaos Monkey storage/capability/corrupt-header fault injection & batch validation tests
 ```
 
 ## UI → engine options
