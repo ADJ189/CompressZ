@@ -7,15 +7,20 @@ export type CopyTextResult =
  * Safe to invoke in headless, SSR, and unit-test environments.
  */
 export async function copyText(text: string): Promise<CopyTextResult> {
-  if (
-    typeof navigator === "undefined" ||
-    !navigator.clipboard ||
-    typeof navigator.clipboard.writeText !== "function"
-  ) {
+  let clip: Clipboard | undefined;
+  try {
+    if (typeof navigator === "undefined") {
+      return { ok: false, reason: "unavailable" };
+    }
+    clip = navigator.clipboard;
+  } catch {
+    return { ok: false, reason: "unavailable" };
+  }
+  if (!clip || typeof clip.writeText !== "function") {
     return { ok: false, reason: "unavailable" };
   }
   try {
-    await navigator.clipboard.writeText(text);
+    await clip.writeText(text);
     return { ok: true };
   } catch {
     return { ok: false, reason: "failed" };

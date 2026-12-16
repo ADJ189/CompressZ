@@ -14,10 +14,11 @@
  */
 
 import { EngineError, toErrorMessage } from "./engineError";
-import { beginEngineWarmup, endEngineWarmup } from "./engineWarmup";
+import { beginEngineWarmup, endEngineWarmup, updateEngineWarmup } from "./engineWarmup";
 import { applyScriptSri, fetchVerifiedBlobUrl } from "./cdnIntegrity";
 import { isPagesProxyActive, probePagesProxy, toPagesCdnUrl } from "./cfCdn";
 import { supportsWasmSimd } from "./browserProfile";
+import { resolveExecutionProfile } from "./settings";
 import { extractBoundedRgba, runAiWorkerRequest } from "./ai/aiWorkerClient";
 import type { EngineWarning } from "./types";
 
@@ -174,7 +175,7 @@ async function getTesseractWorkerInternal(
   onProgress?: (progress: number, status: string) => void,
 ): Promise<any> {
   activeTessProgress = onProgress;
-  beginEngineWarmup("tesseract", `Loading Tesseract OCR (${lang === "auto" ? "eng" : lang})…`);
+  beginEngineWarmup("tesseract", `Loading Tesseract OCR (${lang === "auto" ? "eng" : lang})…`, 15);
   try {
     const Tesseract = await loadTesseract();
     const targetLang = lang === "auto" ? "eng" : lang;
@@ -215,6 +216,7 @@ async function getTesseractWorkerInternal(
       let corePath = rawCoreUrl;
       const createdBlobUrls: string[] = [];
       if (typeof document !== "undefined" && typeof fetch === "function" && typeof Blob !== "undefined") {
+        updateEngineWarmup("tesseract", 38, `Fetching verified Tesseract WASM core…`);
         const [wkrRes, coreRes] = await Promise.allSettled([
           fetchVerifiedBlobUrl(TESS_WKR, "text/javascript"),
           fetchVerifiedBlobUrl(rawCoreUrl, "text/javascript"),
@@ -233,6 +235,7 @@ async function getTesseractWorkerInternal(
       }
       let worker: any;
       try {
+        updateEngineWarmup("tesseract", 70, `Initializing ${targetLang} LSTM language model…`);
         const langPath = isPagesProxyActive()
           ? (toPagesCdnUrl(TESS_LANGS) ?? TESS_LANGS)
           : TESS_LANGS;
@@ -387,8 +390,17 @@ function appendLowConfidenceWarning(
 
 async function extractBoundedOcrRgba(
   imageSource: HTMLCanvasElement | Blob | ImageData,
-  maxEdge = 2048,
+  requestedMaxEdge = 2048,
 ): Promise<{ rgba: Uint8ClampedArray; width: number; height: number; srcWidth: number; srcHeight: number }> {
+  let profileCap = requestedMaxEdge;
+  try {
+    const bp = resolveExecutionProfile().browserProfile;
+    const dpiScaledMax = Math.round((bp.wasm.ocrMaxRenderDpi / 300) * requestedMaxEdge);
+    profileCap = Math.max(1024, Math.min(requestedMaxEdge, dpiScaledMax, bp.canvas.maxCanvasDim));
+  } catch {
+    // Non-browser environment fallback
+  }
+  const maxEdge = profileCap;
   if (typeof ImageData !== "undefined" && imageSource instanceof ImageData) {
     const srcWidth = imageSource.width;
     const srcHeight = imageSource.height;

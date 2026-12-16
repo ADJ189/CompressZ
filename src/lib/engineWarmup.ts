@@ -1,8 +1,8 @@
 /**
- * engineWarmup.ts — Reactive warmup progress tracker for lazy CDN/WASM engines.
+ * engineWarmup.ts — Concurrent-safe reactive warmup progress tracker for lazy CDN/WASM engines.
  *
- * Allows heavy loaders (FFmpeg.wasm, PDF.js, Tesseract, 7z-wasm, QPDF) to
- * surface real-time initialization stages inside ProgressStatus and ToolLoadingView.
+ * Maintains active warmups per engine so overlapping initializations never overwrite
+ * or prematurely clear another engine's visible status inside ProgressStatus and ToolLoadingView.
  */
 
 export interface EngineWarmupState {
@@ -11,13 +11,22 @@ export interface EngineWarmupState {
   progress: number | null; // 0..100 or null for indeterminate
 }
 
-let activeWarmup: EngineWarmupState | null = null;
+const activeWarmups = new Map<string, EngineWarmupState>();
 const listeners = new Set<(state: EngineWarmupState | null) => void>();
 
+function currentWarmup(): EngineWarmupState | null {
+  let latest: EngineWarmupState | null = null;
+  for (const state of activeWarmups.values()) {
+    latest = state;
+  }
+  return latest;
+}
+
 function notify(): void {
+  const snapshot = currentWarmup();
   for (const fn of listeners) {
     try {
-      fn(activeWarmup);
+      fn(snapshot);
     } catch {
       /* ignore listener errors */
     }
@@ -25,39 +34,51 @@ function notify(): void {
 }
 
 export function getEngineWarmup(): EngineWarmupState | null {
-  return activeWarmup;
+  return currentWarmup();
 }
 
 export function subscribeEngineWarmup(fn: (state: EngineWarmupState | null) => void): () => void {
   listeners.add(fn);
-  fn(activeWarmup);
+  try {
+    fn(currentWarmup());
+  } catch {
+    /* ignore listener errors */
+  }
   return () => {
     listeners.delete(fn);
   };
 }
 
+function clampPct(progress: number | null): number | null {
+  if (progress === null) return null;
+  return Math.max(0, Math.min(100, Math.round(progress)));
+}
+
 export function beginEngineWarmup(engine: string, label: string, progress: number | null = null): void {
-  activeWarmup = { engine, label, progress };
+  activeWarmups.delete(engine);
+  activeWarmups.set(engine, { engine, label, progress: clampPct(progress) });
   notify();
 }
 
 export function updateEngineWarmup(engine: string, progress: number | null, label?: string): void {
-  if (!activeWarmup || activeWarmup.engine !== engine) {
-    activeWarmup = { engine, label: label ?? `Loading ${engine}…`, progress };
-  } else {
-    activeWarmup = {
-      engine,
-      label: label ?? activeWarmup.label,
-      progress: progress === null ? null : Math.max(0, Math.min(100, progress)),
-    };
-  }
+  const existing = activeWarmups.get(engine);
+  activeWarmups.delete(engine);
+  activeWarmups.set(engine, {
+    engine,
+    label: label ?? existing?.label ?? `Loading ${engine}…`,
+    progress: clampPct(progress),
+  });
   notify();
 }
 
 export function endEngineWarmup(engine?: string): void {
-  if (!activeWarmup) return;
-  if (!engine || activeWarmup.engine === engine) {
-    activeWarmup = null;
+  if (activeWarmups.size === 0) return;
+  if (!engine) {
+    activeWarmups.clear();
+    notify();
+    return;
+  }
+  if (activeWarmups.delete(engine)) {
     notify();
   }
 }

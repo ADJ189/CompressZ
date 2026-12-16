@@ -2,7 +2,7 @@
 // Uses multithreaded core when SharedArrayBuffer is available (requires COOP/COEP headers).
 
 import { EngineError, cleanLogLines, engineFailure, toErrorMessage } from "./engineError";
-import { beginEngineWarmup, endEngineWarmup } from "./engineWarmup";
+import { beginEngineWarmup, endEngineWarmup, updateEngineWarmup } from "./engineWarmup";
 import { resolveExecutionProfile } from "./settings";
 import { fetchViaPagesOrCdn, importCdnModule } from "./cfCdn";
 
@@ -120,13 +120,14 @@ export async function getFFmpeg(): Promise<unknown> {
   }
 
   _loading = (async () => {
-    beginEngineWarmup("ffmpeg", "Loading FFmpeg.wasm engine & core…");
+    beginEngineWarmup("ffmpeg", "Fetching FFmpeg.wasm controller…", 10);
     try {
       const [{ FFmpeg }] = await Promise.all([
         importCdnModule<any>(FFMPEG_PKG, { probeUrl: `${FFMPEG_CLASS_ESM}/worker.js` }),
       ]);
 
       let ff = new FFmpeg();
+      updateEngineWarmup("ffmpeg", 28, "Preparing FFmpeg worker script…");
       const workerBlob = await classWorkerURL();
 
       const tryLoadCore = async (
@@ -135,6 +136,11 @@ export async function getFFmpeg(): Promise<unknown> {
       ): Promise<boolean> => {
         const coreURLs: string[] = [];
         try {
+          updateEngineWarmup(
+            "ffmpeg",
+            52,
+            multiThread ? "Fetching FFmpeg multi-threaded WASM core…" : "Fetching FFmpeg WASM core…",
+          );
           const base = multiThread ? CORE_MT : CORE_ST;
           const fetches = [
             fetchBlobUrlViaPagesOrCdn(`${base}/ffmpeg-core.js`, "text/javascript"),
@@ -150,6 +156,7 @@ export async function getFFmpeg(): Promise<unknown> {
           for (const result of urls) {
             if (result.status === "rejected") throw result.reason;
           }
+          updateEngineWarmup("ffmpeg", 82, "Initializing FFmpeg WASM core…");
           let timer: ReturnType<typeof setTimeout> | undefined;
           try {
             await Promise.race([

@@ -57,10 +57,15 @@ export async function compressPdf(
   throwIfAborted(options.signal);
   onProgress?.(2);
 
+  const execProfile = resolveExecutionProfile();
   const level = (options.pdfCompressionLevel ?? "recommended") as PdfLevel;
   const preset = PRESETS[level];
   const jpegQuality = options.quality ?? preset.jpegQuality;
-  const renderScale = options.pdfRenderScale ?? preset.renderScale;
+  const rawRenderScale = options.pdfRenderScale ?? preset.renderScale;
+  const renderScale = Math.min(
+    rawRenderScale,
+    execProfile.browserProfile.wasm.pdfMaxRenderScale,
+  );
   const targetSizeKB = options.targetSizeKB ?? 0;
   // Metadata stripping used to be baked into the "extreme" preset only —
   // there was no way to strip title/author/producer tags while keeping

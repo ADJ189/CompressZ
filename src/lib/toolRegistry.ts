@@ -2,7 +2,7 @@
  * toolRegistry.ts — Single pure-TypeScript catalog of CompressZ tools.
  *
  * Shared by Home, ToolsDialog, ToolsMegaMenu, and ToolLoadingView so tool
- * metadata, distinct icons, and loading skeleton layouts never drift.
+ * descriptions, distinct icons, menu categories, and loading skeletons never drift.
  */
 
 export type ToolCategoryId =
@@ -27,6 +27,22 @@ export interface ToolRegistryEntry {
   keywords: string;
   badge?: string;
   loadingLayout: ToolLoadingLayout;
+}
+
+export interface ToolMenuItem {
+  id: string;
+  route: string;
+  name: string;
+  desc: string;
+  icon: string;
+  badge?: string;
+}
+
+export interface ToolMenuCategory {
+  id: ToolCategoryId;
+  title: string;
+  icon: string;
+  items: readonly ToolMenuItem[];
 }
 
 export const HOME_TOOL_ENTRIES: readonly ToolRegistryEntry[] = [
@@ -359,87 +375,148 @@ export const HOME_TOOL_ENTRIES: readonly ToolRegistryEntry[] = [
   },
 ];
 
+export const TOOL_MENU_CATEGORIES: readonly ToolMenuCategory[] = [
+  {
+    id: "pdf",
+    title: "PDF Suite & Studio",
+    icon: "pdf",
+    items: [
+      { id: "pdf-split", route: "pdf/split", name: "Split PDF", desc: "Extract page ranges, chunk into N-parts, or burst to ZIP", icon: "split", badge: "Studio" },
+      { id: "pdf-remove", route: "pdf/remove-pages", name: "Remove Pages", desc: "Delete unwanted pages or ranges with instant preview", icon: "remove-pages", badge: "Fast" },
+      { id: "pdf-numbers", route: "pdf/page-numbers", name: "Page Numbers & Bates", desc: "Add page numbers, header/footer, or Bates legal numbering", icon: "page-numbers", badge: "Bates" },
+      { id: "pdf-nup", route: "pdf/nup", name: "Multi-Page (N-Up)", desc: "Combine 2, 4, or 9 pages per sheet for compact printing", icon: "nup", badge: "Layout" },
+      { id: "pdf-metadata", route: "pdf/metadata", name: "Edit & Strip Metadata", desc: "Inspect, update, or erase document metadata and dates for privacy", icon: "metadata", badge: "Privacy" },
+      { id: "pdf-organize", route: "pdf/organize", name: "Organize Pages", desc: "Drag-drop visual reorder, rotate, duplicate, and delete pages", icon: "organize", badge: "Studio" },
+      { id: "pdf-merge", route: "compress/merge-pdf", name: "Merge PDFs", desc: "Combine multiple PDF documents without rasterisation", icon: "merge" },
+      { id: "pdf-studio", route: "pdf/edit", name: "Edit & Annotate", desc: "FreeText annotations, ink drawing, highlighting, and stamps", icon: "annotate", badge: "New" },
+      { id: "pdf-sign", route: "pdf/sign", name: "Fill & Sign", desc: "Vector signature pad, cursive typography, and stamp placement", icon: "sign", badge: "New" },
+      { id: "pdf-watermark", route: "pdf/watermark", name: "Add Watermark", desc: "Apply dynamic text, angle, opacity, or image stamp overlay", icon: "watermark" },
+      { id: "pdf-crop", route: "pdf/crop", name: "Crop Pages", desc: "Per-page visual cropper with auto whitespace trim & page reattachment", icon: "crop" },
+      { id: "pdf-forms", route: "pdf/forms", name: "Fill Forms", desc: "Fill AcroForm fields and flatten to immutable vectors", icon: "forms" },
+      { id: "pdf-redact", route: "pdf/redact", name: "Redact Content", desc: "Purge text streams and burn-in permanent redaction blocks", icon: "redact", badge: "Security" },
+      { id: "pdf-security", route: "pdf/protect", name: "Password Protect", desc: "PDF 2.0 AES-256 encryption with user/owner permissions & legacy decrypt", icon: "security" },
+      { id: "pdf-repair", route: "pdf/repair", name: "Repair File", desc: "Rebuild corrupted PDF xref tables and inspect/salvage MP4 headers", icon: "repair" },
+      { id: "pdf-compare", route: "tools/compare?kind=pdf", name: "Compare PDFs", desc: "Visual page-by-page diff heatmap and line-by-line text comparison", icon: "compare", badge: "Diff" },
+      { id: "pdf-markdown", route: "convert/pdf-markdown", name: "Extract to Markdown", desc: "Extract structured text, tables, and math equations", icon: "markdown", badge: "Advanced" },
+    ],
+  },
+  {
+    id: "compress",
+    title: "Media Compression",
+    icon: "compress",
+    items: [
+      { id: "cmp-images", route: "compress/images", name: "Compress Images", desc: "Compress WebP, JPEG, PNG, AVIF with SSIM quality guard", icon: "image" },
+      { id: "cmp-svg", route: "compress/images?mode=svg", name: "Optimize SVG", desc: "Minify inline SVG vectors, strip scripts, and compact paths", icon: "svg", badge: "Vector" },
+      { id: "cmp-pdf", route: "compress/pdf", name: "Compress PDF", desc: "Reduce document size via downsampling and deduplication", icon: "pdf" },
+      { id: "cmp-video", route: "compress/video", name: "Compress & Trim Video", desc: "WebCodecs + Mediabunny fast path, clip trim, mute, AV1/HEVC/H.264/VP9 & FFmpeg", icon: "video" },
+      { id: "cmp-audio", route: "compress/audio", name: "Compress Audio", desc: "Optimize MP3, AAC, OGG, Opus, FLAC, and WAV", icon: "audio" },
+      { id: "cmp-gif", route: "compress/gif", name: "Compress GIF", desc: "FFmpeg two-pass palettegen optimization and GIF-to-WebM export", icon: "gif" },
+    ],
+  },
+  {
+    id: "convert",
+    title: "Format Conversions",
+    icon: "convert",
+    items: [
+      { id: "conv-hub", route: "convert", name: "Universal Converter", desc: "Video (H.264, H.265, VP9), audio, images, office, and PDF cross-format", icon: "convert" },
+      { id: "conv-md", route: "convert/pdf-markdown", name: "Extract to Markdown", desc: "High-fidelity text, table, and LaTeX math preservation", icon: "markdown", badge: "Advanced" },
+      { id: "conv-word", route: "convert?type=pdf-word", name: "PDF to Word (DOCX)", desc: "Export PDF layout directly into formatted Word document", icon: "word", badge: "Office" },
+      { id: "conv-excel", route: "convert?type=pdf-excel", name: "PDF to Excel (XLSX)", desc: "Extract tabular coordinates into editable spreadsheet sheets", icon: "excel", badge: "Office" },
+      { id: "conv-ppt", route: "convert?type=pdf-ppt", name: "PDF to PowerPoint (PPTX)", desc: "Render slide decks with vector text and visual assets", icon: "ppt", badge: "Office" },
+      { id: "conv-office-pdf", route: "convert?type=office-pdf", name: "Office, ODF, RTF & EPUB", desc: "Convert DOCX, PPTX, XLSX, LibreOffice ODT/ODS/ODP, RTF, and EPUB locally", icon: "office", badge: "Rust WASM" },
+      { id: "conv-html-pdf", route: "convert?cat=html", name: "HTML to PDF", desc: "Render clean web markup and styled HTML documents to PDF pages", icon: "html", badge: "Web" },
+      { id: "conv-img-pdf", route: "compress/images-to-pdf", name: "Images to PDF", desc: "Compile image sequence into clean multi-page PDF", icon: "images-to-pdf" },
+    ],
+  },
+  {
+    id: "studio",
+    title: "Studio & Labs",
+    icon: "studio",
+    items: [
+      { id: "util-studio", route: "studio/image", name: "Image Studio Pro", desc: "Interactive Crop & aspect ratios, 50 GPU filters, .cube LUTs, RGB Tone Curves, shaders, dithers & LSB stego", icon: "studio", badge: "WebGL2" },
+      { id: "util-layout", route: "studio/batch", name: "Collage, Stitch & Layout Lab", desc: "Collages, H/V/Grid stitch, 61 social presets, code cards & perceptual duplicate finder", icon: "collage", badge: "61 Presets" },
+      { id: "util-color", route: "tools/color", name: "Color, Palettes & SVG Tracer", desc: "OKLCH/WCAG/APCA picker, 42 palette exports (.ase/.aco/CSS/Swift/Kotlin), RGB scopes & fractals", icon: "palette", badge: "42 Formats" },
+      { id: "util-vector", route: "tools/vector", name: "Raster to SVG Tracer", desc: "Trace raster logos and artwork into clean quantized SVG vector paths", icon: "vector-trace", badge: "Vector" },
+      { id: "util-exif", route: "image/exif", name: "EXIF & Metadata Lab", desc: "Losslessly inspect, edit JPEG EXIF, or strip GPS metadata", icon: "metadata", badge: "Lossless" },
+      { id: "util-compare", route: "tools/compare", name: "Image & PDF Compare Pro", desc: "Compare images or PDF pages side-by-side with SSIM/PSNR visual heatmap & text diff", icon: "compare", badge: "Visual + Text" },
+      { id: "util-barcodes", route: "tools/barcodes", name: "QR & Barcode Studio", desc: "Scan image barcodes or generate 13 formats as SVG/PNG", icon: "qr", badge: "13 Codes" },
+      { id: "util-batch", route: "tools/utilities", name: "Data, Diff, Rename & Hash", desc: "JSON/CSV/YAML/XML formatter, side-by-side line diff, batch rename, BLAKE3/SHA-256 & Base64", icon: "utilities", badge: "Suite" },
+    ],
+  },
+  {
+    id: "archives",
+    title: "Archives & Vault",
+    icon: "archive",
+    items: [
+      { id: "arch-pack", route: "tools/archives", name: "Archives & 7-Zip", desc: "Pack, SHA-256 verify & PAR2 repair for ZIP (Zip64), .7z (AES-256), TAR, TAR.GZ & GZ", icon: "archive", badge: "New" },
+      { id: "arch-par2", route: "tools/archives?mode=recover", name: "PAR2 Verify & Repair", desc: "Verify Reed-Solomon parity slices and reconstruct damaged archive files", icon: "repair", badge: "PAR2" },
+      { id: "arch-vault", route: "tools/vault", name: "Encrypted Vault", desc: "Zero-knowledge Argon2id + AES-256-GCM / XChaCha20-Poly1305 CZ26 vault with optional Reed-Solomon recovery", icon: "vault", badge: "AES-256 / XChaCha20" },
+    ],
+  },
+  {
+    id: "ai",
+    title: "AI & Neural OCR",
+    icon: "ocr",
+    items: [
+      { id: "ai-vision-lab", route: "ai/images", name: "AI Vision, Doc Scan & Heal", desc: "0 MB Document flatten & spot-heal inpainting + on-device RMBG, Depth Bokeh, 2x SR & MobileSAM", icon: "ai-vision", badge: "WebGPU" },
+      { id: "ocr-printed", route: "compress/ocr", name: "Searchable PDF OCR", desc: "Generate searchable PDFs or plain text via Tesseract.js", icon: "ocr", badge: "AI" },
+      { id: "ocr-handwriting", route: "compress/ocr?profile=handwriting", name: "Handwriting Recognition", desc: "TrOCR English neural line recognition for handwriting", icon: "handwriting", badge: "TrOCR" },
+    ],
+  },
+  {
+    id: "resources",
+    title: "Resources & System",
+    icon: "docs",
+    items: [
+      { id: "res-docs", route: "docs", name: "Documentation", desc: "Engine specifications, limits, and technical guides", icon: "docs" },
+      { id: "res-privacy", route: "privacy", name: "Privacy Guarantee", desc: "Local-only document processing & privacy guarantee", icon: "security" },
+      { id: "res-about", route: "about", name: "About CompressZ", desc: "Architecture, mission, and offline privacy model", icon: "home" },
+    ],
+  },
+];
+
 export interface RouteLoadingMeta {
   name: string;
   iconName: string;
   layout: ToolLoadingLayout;
 }
 
+const EXACT_ROUTE_META: Record<string, RouteLoadingMeta> = {
+  "tools/vector": { name: "Raster to SVG Tracer", iconName: "vector-trace", layout: "studio-split" },
+  "ai/images": { name: "AI Vision, Doc Scan & Heal", iconName: "ai-vision", layout: "studio-split" },
+  archives: { name: "Archives & 7-Zip", iconName: "archive", layout: "workbench" },
+  vault: { name: "Encrypted Vault (.cz26)", iconName: "vault", layout: "workbench" },
+  "compress/ocr": { name: "Searchable PDF OCR", iconName: "ocr", layout: "workbench" },
+  docs: { name: "Documentation", iconName: "docs", layout: "workbench" },
+  privacy: { name: "Privacy Guarantee", iconName: "security", layout: "workbench" },
+  about: { name: "About CompressZ", iconName: "home", layout: "workbench" },
+};
+
+const ROUTE_META_BY_PATH = new Map<string, RouteLoadingMeta>();
+for (const entry of HOME_TOOL_ENTRIES) {
+  const path = entry.route.split("?")[0];
+  if (!ROUTE_META_BY_PATH.has(path)) {
+    ROUTE_META_BY_PATH.set(path, {
+      name: entry.name,
+      iconName: entry.iconName,
+      layout: entry.loadingLayout,
+    });
+  }
+}
+
 export function getRouteLoadingMeta(route: string): RouteLoadingMeta {
-  const clean = route.replace(/^\/+/, "").split("?")[0];
+  const raw = route.replace(/^\/+/, "");
+  const clean = raw.split("?")[0].replace(/\/$/, "");
+  if (raw) {
+    const exactHome = HOME_TOOL_ENTRIES.find((t) => t.route === raw);
+    if (exactHome) {
+      return { name: exactHome.name, iconName: exactHome.iconName, layout: exactHome.loadingLayout };
+    }
+  }
+  const explicit = EXACT_ROUTE_META[clean];
+  if (explicit) return explicit;
   if (clean === "pdf" || clean.startsWith("pdf/") || clean.startsWith("pdf-suite")) {
     return { name: "PDF Suite & Studio", iconName: "pdf", layout: "hub-grid" };
   }
-  if (clean === "convert") {
-    return { name: "Universal Converter", iconName: "convert", layout: "hub-grid" };
-  }
-  if (clean === "convert/pdf-markdown") {
-    return { name: "PDF to Markdown", iconName: "markdown", layout: "workbench" };
-  }
-  if (clean === "studio/image") {
-    return { name: "Image Studio Pro", iconName: "studio", layout: "studio-split" };
-  }
-  if (clean === "studio/batch") {
-    return { name: "Collage & Layout Lab", iconName: "collage", layout: "studio-split" };
-  }
-  if (clean === "tools/color") {
-    return { name: "Color & Palettes Lab", iconName: "palette", layout: "studio-split" };
-  }
-  if (clean === "tools/vector") {
-    return { name: "Raster to SVG Tracer", iconName: "vector-trace", layout: "studio-split" };
-  }
-  if (clean === "ai/images") {
-    return { name: "AI Vision Lab", iconName: "ai-vision", layout: "studio-split" };
-  }
-  if (clean === "image/exif") {
-    return { name: "EXIF & Metadata Lab", iconName: "metadata", layout: "studio-split" };
-  }
-  if (clean === "tools/compare") {
-    return { name: "Compare Pro", iconName: "compare", layout: "studio-split" };
-  }
-  if (clean === "tools/barcodes") {
-    return { name: "QR & Barcode Studio", iconName: "qr", layout: "studio-split" };
-  }
-  if (clean === "tools/utilities") {
-    return { name: "Data, Diff, Rename & Hash", iconName: "utilities", layout: "studio-split" };
-  }
-  if (clean === "tools/archives" || clean === "archives") {
-    return { name: "Archives & 7-Zip", iconName: "archive", layout: "workbench" };
-  }
-  if (clean === "tools/vault" || clean === "vault") {
-    return { name: "Encrypted Vault", iconName: "vault", layout: "workbench" };
-  }
-  if (clean === "compress/images") {
-    return { name: "Compress Images", iconName: "image", layout: "workbench" };
-  }
-  if (clean === "compress/pdf") {
-    return { name: "Compress PDF", iconName: "pdf", layout: "workbench" };
-  }
-  if (clean === "compress/video") {
-    return { name: "Compress Video", iconName: "video", layout: "workbench" };
-  }
-  if (clean === "compress/audio") {
-    return { name: "Compress Audio", iconName: "audio", layout: "workbench" };
-  }
-  if (clean === "compress/gif") {
-    return { name: "Compress GIF", iconName: "gif", layout: "workbench" };
-  }
-  if (clean === "compress/ocr") {
-    return { name: "AI & Neural OCR", iconName: "ocr", layout: "workbench" };
-  }
-  if (clean === "compress/merge-pdf") {
-    return { name: "Merge PDF", iconName: "merge", layout: "workbench" };
-  }
-  if (clean === "compress/images-to-pdf") {
-    return { name: "Images to PDF", iconName: "images-to-pdf", layout: "workbench" };
-  }
-  if (clean === "docs") return { name: "Documentation", iconName: "docs", layout: "workbench" };
-  if (clean === "privacy") return { name: "Privacy Policy", iconName: "security", layout: "workbench" };
-  if (clean === "about") return { name: "About CompressZ", iconName: "home", layout: "workbench" };
-
-  const match = HOME_TOOL_ENTRIES.find((t) => t.route.split("?")[0] === clean);
-  if (match) {
-    return { name: match.name, iconName: match.iconName, layout: match.loadingLayout };
-  }
-  return { name: "Tool", iconName: "tools", layout: "workbench" };
+  return ROUTE_META_BY_PATH.get(clean) ?? { name: "Tool", iconName: "tools", layout: "workbench" };
 }

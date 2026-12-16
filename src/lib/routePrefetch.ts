@@ -1,15 +1,43 @@
 /**
- * routePrefetch.ts — Intent-based & idle route module prefetcher.
+ * routePrefetch.ts — Canonical lazy route loader registry + intent prefetcher.
  *
- * Preloads lazy Svelte route chunks on pointer hover / keyboard focus and
- * warms top routes during browser idle time (honoring Save-Data).
+ * Centralizes Svelte route chunk imports for AppShell and preloads chunks on
+ * pointer hover, keyboard focus, or idle time (honoring Save-Data).
  */
 
-type RouteModuleLoader = () => Promise<unknown>;
+export type RouteModuleLoader = () => Promise<{ default: any }>;
 
 const prefetchedKeys = new Set<string>();
 
-function resolveLoaderKey(route: string): string {
+const ROUTE_LOADERS: Record<string, RouteModuleLoader> = {
+  "compress/images": () => import("../routes/Images.svelte"),
+  "compress/pdf": () => import("../routes/Pdf.svelte"),
+  "compress/video": () => import("../routes/Video.svelte"),
+  "compress/audio": () => import("../routes/Audio.svelte"),
+  "compress/gif": () => import("../routes/Gif.svelte"),
+  "compress/ocr": () => import("../routes/Ocr.svelte"),
+  "compress/merge-pdf": () => import("../routes/MergePdf.svelte"),
+  "compress/images-to-pdf": () => import("../routes/ImagesToPdf.svelte"),
+  convert: () => import("../routes/Convert.svelte"),
+  "convert/pdf-markdown": () => import("../routes/PdfMarkdown.svelte"),
+  "tools/archives": () => import("../routes/Archives.svelte"),
+  "tools/vault": () => import("../routes/Vault.svelte"),
+  "image/exif": () => import("../routes/ExifEditor.svelte"),
+  "tools/compare": () => import("../routes/Compare.svelte"),
+  "tools/barcodes": () => import("../routes/Barcodes.svelte"),
+  "tools/utilities": () => import("../routes/Utilities.svelte"),
+  "studio/image": () => import("../routes/ImageStudio.svelte"),
+  "studio/batch": () => import("../routes/LayoutLab.svelte"),
+  "tools/color": () => import("../routes/ColorVectorLab.svelte"),
+  "ai/images": () => import("../routes/AiVisionLab.svelte"),
+  pdf: () => import("../routes/PdfSuite.svelte"),
+  about: () => import("../routes/About.svelte"),
+  docs: () => import("../routes/Docs.svelte"),
+  privacy: () => import("../routes/Privacy.svelte"),
+  settings: () => import("../routes/Settings.svelte"),
+};
+
+export function resolveRouteLoaderKey(route: string): string {
   const clean = route.replace(/^\/+/, "").split("?")[0].replace(/\/$/, "");
   if (
     clean === "pdf" ||
@@ -25,61 +53,8 @@ function resolveLoaderKey(route: string): string {
   return clean;
 }
 
-function loadRouteKey(key: string): RouteModuleLoader | null {
-  switch (key) {
-    case "compress/images":
-      return () => import("../routes/Images.svelte");
-    case "compress/pdf":
-      return () => import("../routes/Pdf.svelte");
-    case "compress/video":
-      return () => import("../routes/Video.svelte");
-    case "compress/audio":
-      return () => import("../routes/Audio.svelte");
-    case "compress/gif":
-      return () => import("../routes/Gif.svelte");
-    case "compress/ocr":
-      return () => import("../routes/Ocr.svelte");
-    case "compress/merge-pdf":
-      return () => import("../routes/MergePdf.svelte");
-    case "compress/images-to-pdf":
-      return () => import("../routes/ImagesToPdf.svelte");
-    case "convert":
-      return () => import("../routes/Convert.svelte");
-    case "convert/pdf-markdown":
-      return () => import("../routes/PdfMarkdown.svelte");
-    case "tools/archives":
-      return () => import("../routes/Archives.svelte");
-    case "tools/vault":
-      return () => import("../routes/Vault.svelte");
-    case "image/exif":
-      return () => import("../routes/ExifEditor.svelte");
-    case "tools/compare":
-      return () => import("../routes/Compare.svelte");
-    case "tools/barcodes":
-      return () => import("../routes/Barcodes.svelte");
-    case "tools/utilities":
-      return () => import("../routes/Utilities.svelte");
-    case "studio/image":
-      return () => import("../routes/ImageStudio.svelte");
-    case "studio/batch":
-      return () => import("../routes/LayoutLab.svelte");
-    case "tools/color":
-      return () => import("../routes/ColorVectorLab.svelte");
-    case "ai/images":
-      return () => import("../routes/AiVisionLab.svelte");
-    case "pdf":
-      return () => import("../routes/PdfSuite.svelte");
-    case "about":
-      return () => import("../routes/About.svelte");
-    case "docs":
-      return () => import("../routes/Docs.svelte");
-    case "privacy":
-      return () => import("../routes/Privacy.svelte");
-    case "settings":
-      return () => import("../app/SettingsDialog.svelte");
-    default:
-      return null;
-  }
+export function getRouteLoader(route: string): RouteModuleLoader | null {
+  return ROUTE_LOADERS[resolveRouteLoaderKey(route)] ?? null;
 }
 
 function shouldRespectSaveData(): boolean {
@@ -91,14 +66,20 @@ function shouldRespectSaveData(): boolean {
 /** Prefetch a route chunk once on hover/focus intent. */
 export function prefetchRoute(route: string): void {
   if (shouldRespectSaveData()) return;
-  const key = resolveLoaderKey(route);
+  const key = resolveRouteLoaderKey(route);
   if (!key || prefetchedKeys.has(key)) return;
-  const loader = loadRouteKey(key);
+  const loader = ROUTE_LOADERS[key];
   if (!loader) return;
   prefetchedKeys.add(key);
   void loader().catch(() => {
     prefetchedKeys.delete(key);
   });
+}
+
+/** Preload any lazy component/dialog without risking an unhandled rejection. */
+export function preloadModule(loader: () => Promise<unknown>): void {
+  if (shouldRespectSaveData()) return;
+  void loader().catch(() => {});
 }
 
 /** Warm up high-frequency routes during idle time after initial mount. */
@@ -109,7 +90,11 @@ export function scheduleIdlePrefetch(routes: readonly string[]): void {
       prefetchRoute(r);
     }
   };
-  const ric = (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback;
+  const ric = (
+    window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+    }
+  ).requestIdleCallback;
   if (typeof ric === "function") {
     ric(run, { timeout: 2200 });
   } else {

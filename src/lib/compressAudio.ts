@@ -1,6 +1,7 @@
 import type { CompressOptions, CompressResult, AudioFormat } from "./types";
 import { getFFmpeg, ffMountInput, ffHasMT, ffJob, setProgressHandler, ffExec } from "./ffmpeg";
 import { acquireWakeLock } from "./wakeLock";
+import { resolveExecutionProfile } from "./settings";
 
 const DEFAULT_BITRATE: Record<AudioFormat, number> = {
   mp3: 192,
@@ -43,17 +44,28 @@ async function runCompressAudio(
       onProgress?.(6 + Math.round(progress * 88)),
     );
 
+    const profile = resolveExecutionProfile();
+    const isConstrained =
+      profile.mode === "efficient" ||
+      profile.resourceMode === "memory-saver" ||
+      profile.browserProfile.formFactor === "mobile";
+    const memfsThreshold = isConstrained ? 12 * 1024 * 1024 : undefined;
+
     if (options.audioPassthrough) {
-      return await passthroughAudio(file, ff, options.stripMetadata, onProgress);
+      return await passthroughAudio(file, ff, options.stripMetadata, onProgress, memfsThreshold);
     }
 
     const fmt = (options.audioFormat ?? "mp3") as AudioFormat;
     const br = options.audioBitrate ?? DEFAULT_BITRATE[fmt];
     const outN = `output.${fmt === "aac" ? "m4a" : fmt}`;
 
-    const mounted = await ffMountInput(ff, file, "audin");
+    const mounted = await ffMountInput(ff, file, "audin", memfsThreshold);
     try {
-      const args: string[] = ["-i", mounted.inputPath];
+      const args: string[] = [
+        ...(isConstrained ? ["-threads", "1"] : []),
+        "-i",
+        mounted.inputPath,
+      ];
 
       switch (fmt) {
         case "mp3":
@@ -90,12 +102,15 @@ async function runCompressAudio(
       if (options.stripMetadata) args.push("-map_metadata", "-1");
       args.push("-vn", "-y", outN);
 
-      await ffExec(ff, args, "compress the audio");
+      let data: Uint8Array;
+      try {
+        await ffExec(ff, args, "compress the audio");
+        data = await ff.readFile(outN);
+      } finally {
+        await ff.deleteFile(outN).catch(() => {});
+      }
 
-      const data = await ff.readFile(outN);
-      await ff.deleteFile(outN).catch(() => {});
-
-      const blob = new Blob([data], { type: MIME_TYPE[fmt] });
+      const blob = new Blob([data as BlobPart], { type: MIME_TYPE[fmt] });
       onProgress?.(100);
 
       return {
@@ -119,22 +134,26 @@ async function passthroughAudio(
   ff: any,
   stripMetadata: boolean | undefined,
   onProgress?: (pct: number) => void,
+  memfsThreshold?: number,
 ): Promise<CompressResult> {
   const ext = file.name.match(/\.[^.]+$/)?.[0] ?? ".audio";
   const containerSafe = /\.(mkv|mka|m4a|mp4|mov|wav|flac|ogg|opus)$/i.test(ext);
   const outExt = containerSafe ? ext : ".mka";
   const outN = `output${outExt}`;
 
-  const mounted = await ffMountInput(ff, file, "audpass");
+  const mounted = await ffMountInput(ff, file, "audpass", memfsThreshold);
   try {
     const args: string[] = ["-i", mounted.inputPath, "-map", "0:a", "-c:a", "copy"];
     if (stripMetadata) args.push("-map_metadata", "-1");
     args.push("-vn", "-y", outN);
 
-    await ffExec(ff, args, "repackage the audio stream");
-
-    const data = await ff.readFile(outN);
-    await ff.deleteFile(outN).catch(() => {});
+    let data: Uint8Array;
+    try {
+      await ffExec(ff, args, "repackage the audio stream");
+      data = await ff.readFile(outN);
+    } finally {
+      await ff.deleteFile(outN).catch(() => {});
+    }
 
     const PASSTHROUGH_MIME: Record<string, string> = {
       ".mka": "audio/x-matroska",
@@ -148,7 +167,7 @@ async function passthroughAudio(
       ".opus": "audio/ogg; codecs=opus",
     };
     const mime = PASSTHROUGH_MIME[outExt.toLowerCase()] ?? "audio/x-matroska";
-    const blob = new Blob([data], { type: mime });
+    const blob = new Blob([data as BlobPart], { type: mime });
     onProgress?.(100);
 
     return {

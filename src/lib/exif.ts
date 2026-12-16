@@ -40,7 +40,7 @@ export interface ExifTagPatch {
   orientation?: number;
 }
 
-const MAX_EXIF_BYTES = 200 * 1024 * 1024;
+export const MAX_EXIF_BYTES = 200 * 1024 * 1024;
 
 function readAscii(bytes: Uint8Array, start: number, len: number): string {
   const end = Math.min(bytes.length, start + len);
@@ -294,7 +294,10 @@ function isExifApp1(payload: Uint8Array): boolean {
 }
 
 function isXmpApp1(payload: Uint8Array): boolean {
-  return matchesAsciiSig(payload, "http://ns.adobe.com/xap/1.0/\0");
+  return (
+    matchesAsciiSig(payload, "http://ns.adobe.com/xap/1.0/\0") ||
+    matchesAsciiSig(payload, "http://ns.adobe.com/xmp/extension/\0")
+  );
 }
 
 function isIccApp2(payload: Uint8Array): boolean {
@@ -446,6 +449,9 @@ export function stripImageMetadataLossless(
   mime?: string,
   options: { stripIcc?: boolean } = {},
 ): { bytes: Uint8Array; strippedSegments: string[] } {
+  if (bytes.byteLength > MAX_EXIF_BYTES) {
+    throw new Error(`Input file exceeds ${Math.round(MAX_EXIF_BYTES / (1024 * 1024))} MiB metadata limit.`);
+  }
   const format = detectContainerFormat(bytes, mime);
   if (format !== "unknown") {
     const wasmRes = stripContainerMetadataCoreWasmSync(bytes, Boolean(options.stripIcc));
