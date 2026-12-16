@@ -1,16 +1,18 @@
 <script lang="ts">
-  import { tick } from "svelte";
+  import { onDestroy, tick } from "svelte";
   import MacIcon from "../components/MacIcon.svelte";
 
   interface Props {
     open: boolean;
     onClose: () => void;
+    returnFocusTo?: HTMLElement | null;
   }
 
-  let { open, onClose }: Props = $props();
+  let { open, onClose, returnFocusTo }: Props = $props();
   let dialogEl: HTMLElement | undefined = $state();
   let closeBtnEl: HTMLButtonElement | undefined = $state();
   let previousFocusEl: HTMLElement | null = null;
+  let focusRestored = false;
 
   const SHORTCUT_GROUPS = [
     {
@@ -18,8 +20,8 @@
       items: [
         { keys: ["⌘ / Ctrl", "K"], desc: "Open Spotlight Tools Palette" },
         { keys: ["⌘ / Ctrl", "U"], desc: "Open Universal File Drop & Action Router" },
-        { keys: ["⌘ / Ctrl", "\\"], desc: "Toggle sidebar navigation rail" },
-        { keys: ["Alt + Shift", "F"], desc: "Toggle Zen / Fullscreen workspace" },
+        { keys: ["⌘ / Ctrl", "\\"], desc: "Toggle Zen Compact Chrome (hide top bar)" },
+        { keys: ["Alt + Shift", "F"], desc: "Toggle fullscreen workspace width" },
         { keys: ["?"], desc: "Show or hide this keyboard shortcuts sheet" },
         { keys: ["Esc"], desc: "Close open dialog, mega menu, or viewer" },
       ],
@@ -42,27 +44,49 @@
     },
   ] as const;
 
+  function restoreFocus() {
+    if (focusRestored) return;
+    const target = returnFocusTo ?? previousFocusEl;
+    previousFocusEl = null;
+    if (target && target.isConnected) {
+      focusRestored = true;
+      void tick().then(() => target.focus?.());
+    }
+  }
+
+  function closeDialog() {
+    onClose();
+    restoreFocus();
+  }
+
+  onDestroy(() => {
+    restoreFocus();
+  });
+
   $effect(() => {
     if (open) {
+      focusRestored = false;
       previousFocusEl =
         document.activeElement instanceof HTMLElement ? document.activeElement : null;
       void tick().then(() => {
         closeBtnEl?.focus();
       });
-    } else if (previousFocusEl) {
-      const target = previousFocusEl;
-      previousFocusEl = null;
-      if (target.isConnected) {
-        void tick().then(() => target.focus?.());
-      }
+    } else {
+      restoreFocus();
     }
   });
 
+  function isVisibleFocusable(el: HTMLElement): boolean {
+    if (el.closest('[aria-hidden="true"]')) return false;
+    if (el.getClientRects().length === 0) return false;
+    return getComputedStyle(el).visibility !== "hidden";
+  }
+
   function handleKeydown(e: KeyboardEvent) {
-    if (!open) return;
+    if (!open || e.isComposing || e.keyCode === 229) return;
     if (e.key === "Escape") {
       e.preventDefault();
-      onClose();
+      closeDialog();
       return;
     }
     if (e.key === "Tab" && dialogEl) {
@@ -70,7 +94,7 @@
         dialogEl.querySelectorAll<HTMLElement>(
           "button:not([disabled]), [href], input:not([disabled]), [tabindex]:not([tabindex='-1'])",
         ),
-      );
+      ).filter(isVisibleFocusable);
       if (focusables.length === 0) return;
       const first = focusables[0];
       const last = focusables[focusables.length - 1];
@@ -78,6 +102,9 @@
         e.preventDefault();
         last.focus();
       } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      } else if (!dialogEl.contains(document.activeElement)) {
         e.preventDefault();
         first.focus();
       }
@@ -88,7 +115,7 @@
 <svelte:window onkeydown={handleKeydown} />
 
 {#if open}
-  <div class="cz-sc-backdrop" onclick={onClose} role="presentation"></div>
+  <div class="cz-sc-backdrop" onclick={closeDialog} role="presentation"></div>
   <div
     bind:this={dialogEl}
     class="cz-sc-dialog"
@@ -99,12 +126,7 @@
   >
     <div class="cz-sc-header">
       <div class="cz-sc-traffic" aria-hidden="true">
-        <button
-          type="button"
-          class="cz-sc-dot cz-sc-dot-close"
-          onclick={onClose}
-          aria-label="Close shortcuts dialog"
-        ></button>
+        <span class="cz-sc-dot cz-sc-dot-close"></span>
         <span class="cz-sc-dot cz-sc-dot-min"></span>
         <span class="cz-sc-dot cz-sc-dot-zoom"></span>
       </div>
@@ -117,7 +139,7 @@
         type="button"
         class="cz-sc-close"
         aria-label="Close shortcuts dialog"
-        onclick={onClose}
+        onclick={closeDialog}
       >
         <MacIcon name="close" size={13} strokeWidth={2.4} />
       </button>
@@ -149,7 +171,7 @@
   .cz-sc-backdrop {
     position: fixed;
     inset: 0;
-    background: rgba(0, 0, 0, 0.45);
+    background: rgba(0, 0, 0, 0.5);
     backdrop-filter: blur(8px);
     -webkit-backdrop-filter: blur(8px);
     z-index: 1200;
@@ -164,11 +186,11 @@
     max-height: min(82dvh, 640px);
     display: flex;
     flex-direction: column;
-    background: var(--bg-card, #ffffff);
-    color: var(--text, #111827);
-    border: 1px solid var(--border, #e5e7eb);
+    background: var(--surface);
+    color: var(--text);
+    border: 1px solid var(--border);
     border-radius: 16px;
-    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.28);
+    box-shadow: var(--shadow-xl, 0 24px 64px rgba(0, 0, 0, 0.32));
     overflow: hidden;
     z-index: 1201;
   }
@@ -179,8 +201,8 @@
     justify-content: space-between;
     gap: 0.75rem;
     padding: 0.85rem 1.1rem;
-    border-bottom: 1px solid var(--border, #e5e7eb);
-    background: var(--bg-soft, #f9fafb);
+    border-bottom: 1px solid var(--border);
+    background: var(--surface2);
   }
 
   .cz-sc-traffic {
@@ -193,11 +215,9 @@
     width: 12px;
     height: 12px;
     border-radius: 999px;
-    border: none;
-    padding: 0;
     display: inline-block;
   }
-  .cz-sc-dot-close { background: #ff5f57; cursor: pointer; }
+  .cz-sc-dot-close { background: #ff5f57; }
   .cz-sc-dot-min { background: #febc2e; }
   .cz-sc-dot-zoom { background: #28c840; }
 
@@ -214,33 +234,41 @@
     font-size: 0.96rem;
     font-weight: 700;
     letter-spacing: -0.015em;
+    color: var(--text);
   }
 
   .cz-sc-badge {
-    font-size: 0.7rem;
+    font-size: 0.72rem;
     font-weight: 600;
-    padding: 0.14rem 0.45rem;
+    padding: 0.14rem 0.48rem;
     border-radius: 999px;
-    background: var(--bg-tint, #eff6ff);
-    color: var(--accent, #0071e3);
-    border: 1px solid var(--border, #e5e7eb);
+    background: var(--accent-soft);
+    color: var(--accent-ink, var(--accent));
+    border: 1px solid var(--border);
   }
 
   .cz-sc-close {
-    width: 30px;
-    height: 30px;
+    width: 32px;
+    height: 32px;
     border-radius: 8px;
-    border: 1px solid var(--border, #e5e7eb);
-    background: var(--bg-card, #ffffff);
-    color: var(--text-2, #4b5563);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text-2);
     display: inline-flex;
     align-items: center;
     justify-content: center;
     cursor: pointer;
   }
   .cz-sc-close:focus-visible {
-    outline: 2px solid var(--accent, #0071e3);
+    outline: 2px solid var(--focus-ring, var(--accent));
     outline-offset: 2px;
+  }
+
+  @media (pointer: coarse) {
+    .cz-sc-close {
+      min-width: 44px;
+      min-height: 44px;
+    }
   }
 
   .cz-sc-body {
@@ -257,13 +285,13 @@
     font-weight: 700;
     letter-spacing: 0.05em;
     text-transform: uppercase;
-    color: var(--text-3, #6b7280);
+    color: var(--text-3);
   }
 
   .cz-sc-list {
     display: flex;
     flex-direction: column;
-    border: 1px solid var(--border, #e5e7eb);
+    border: 1px solid var(--border);
     border-radius: 12px;
     overflow: hidden;
   }
@@ -273,9 +301,9 @@
     align-items: center;
     justify-content: space-between;
     gap: 0.75rem;
-    padding: 0.6rem 0.85rem;
-    border-bottom: 1px solid var(--border, #e5e7eb);
-    background: var(--bg-card, #ffffff);
+    padding: 0.62rem 0.85rem;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface);
   }
   .cz-sc-row:last-child {
     border-bottom: none;
@@ -283,7 +311,7 @@
 
   .cz-sc-desc {
     font-size: 0.84rem;
-    color: var(--text, #111827);
+    color: var(--text);
     overflow-wrap: break-word;
   }
 
@@ -295,15 +323,15 @@
   }
 
   .cz-sc-kbd {
-    font-family: var(--font-mono, monospace);
+    font-family: var(--mono, monospace);
     font-size: 0.72rem;
     font-weight: 600;
-    padding: 0.16rem 0.42rem;
+    padding: 0.18rem 0.45rem;
     border-radius: 6px;
-    border: 1px solid var(--border, #d1d5db);
-    background: var(--bg-soft, #f3f4f6);
-    color: var(--text, #111827);
-    box-shadow: 0 1px 0 rgba(0, 0, 0, 0.08);
+    border: 1px solid var(--border-mid, var(--border));
+    background: var(--surface2);
+    color: var(--text);
+    box-shadow: 0 1px 0 rgba(0, 0, 0, 0.14);
   }
 
   @media (max-width: 520px) {

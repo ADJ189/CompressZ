@@ -3,7 +3,7 @@
   import { navigate } from "../router";
   import { onMount, tick } from "svelte";
   import MacIcon from "../components/MacIcon.svelte";
-  import { prefetchRoute } from "../lib/routePrefetch";
+  import { prefetchRoute, preloadModule } from "../lib/routePrefetch";
 
   const loadToolsMegaMenu = () => import("../components/ToolsMegaMenu.svelte");
 
@@ -189,8 +189,8 @@
             aria-label="All features & tools"
             aria-expanded={megaMenuOpen}
             aria-haspopup="dialog"
-            onpointerenter={() => void loadToolsMegaMenu()}
-            onfocusin={() => void loadToolsMegaMenu()}
+            onpointerenter={() => preloadModule(loadToolsMegaMenu)}
+            onfocusin={() => preloadModule(loadToolsMegaMenu)}
             onclick={(e) => handleTabClick(tab, e)}
           >
             <span class="cz-tab-icon"><MacIcon name={tab.icon} size={15} /></span>
@@ -399,7 +399,7 @@
   }
   @media (pointer: coarse) {
     .cz-tab {
-      min-height: 38px;
+      min-height: 44px;
     }
   }
 </style>

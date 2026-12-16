@@ -6,9 +6,9 @@
   import { onMount } from "svelte";
 
   interface Props {
-    onOpenTools: () => void;
+    onOpenTools: (opener?: HTMLElement | null) => void;
     onOpenSettings: (opener?: HTMLElement | null) => void;
-    onOpenShortcuts?: () => void;
+    onOpenShortcuts?: (opener?: HTMLElement | null) => void;
     onPrefetchTools?: () => void;
     onPrefetchSettings?: () => void;
   }
@@ -82,7 +82,7 @@
       title="All tools (⌘K / Ctrl+K)"
       onpointerenter={() => onPrefetchTools?.()}
       onfocusin={() => onPrefetchTools?.()}
-      onclick={onOpenTools}
+      onclick={(e) => onOpenTools(e.currentTarget)}
     >
       <MacIcon name="tools" size={16} />
       <span class="cz-hdr-btn-label">Tools</span>
@@ -126,7 +126,7 @@
         type="button"
         aria-label="Keyboard shortcuts"
         title="Keyboard shortcuts (?)"
-        onclick={onOpenShortcuts}
+        onclick={(e) => onOpenShortcuts(e.currentTarget)}
       >
         <span aria-hidden="true" style="font-weight:700;font-size:0.85rem;line-height:1;">?</span>
       </button>
@@ -362,6 +362,25 @@
     }
     .cz-hdr-btn-label {
       font-size: 0.75rem;
+    }
+  }
+  @media (pointer: coarse) {
+    .cz-hdr-btn,
+    .cz-hdr-upload :global(.cz-universal-upload-btn.is-compact) {
+      min-width: 44px;
+      min-height: 44px;
+    }
+  }
+  @media (pointer: coarse) and (max-width: 350px) {
+    .cz-hdr-btn,
+    .cz-hdr-upload :global(.cz-universal-upload-btn.is-compact) {
+      position: relative;
+    }
+    .cz-hdr-btn::after,
+    .cz-hdr-upload :global(.cz-universal-upload-btn.is-compact)::after {
+      content: "";
+      position: absolute;
+      inset: -4px;
     }
   }
 </style>

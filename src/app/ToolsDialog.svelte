@@ -1,16 +1,18 @@
 <script lang="ts">
-  import { tick } from "svelte";
+  import { onDestroy, tick } from "svelte";
   import { navigate } from "../router";
   import { prefetchRoute } from "../lib/routePrefetch";
+  import { TOOL_MENU_CATEGORIES } from "../lib/toolRegistry";
   import UniversalUpload from "../components/UniversalUpload.svelte";
   import MacIcon from "../components/MacIcon.svelte";
 
   interface Props {
     open: boolean;
     onClose: () => void;
+    returnFocusTo?: HTMLElement | null;
   }
 
-  let { open, onClose }: Props = $props();
+  let { open, onClose, returnFocusTo }: Props = $props();
 
   let searchQuery = $state("");
   let selectedCategory = $state("all");
@@ -18,9 +20,30 @@
   let searchInputEl = $state<HTMLInputElement | undefined>(undefined);
   let dialogEl = $state<HTMLElement | undefined>(undefined);
   let previousFocusEl: HTMLElement | null = null;
+  let focusRestored = false;
+
+  function restorePreviousFocus() {
+    if (focusRestored) return;
+    const target = returnFocusTo ?? previousFocusEl;
+    previousFocusEl = null;
+    if (target && target.isConnected) {
+      focusRestored = true;
+      void tick().then(() => target.focus?.());
+    }
+  }
+
+  function closeDialog() {
+    onClose();
+    restorePreviousFocus();
+  }
+
+  onDestroy(() => {
+    restorePreviousFocus();
+  });
 
   $effect(() => {
     if (open) {
+      focusRestored = false;
       previousFocusEl =
         document.activeElement instanceof HTMLElement ? document.activeElement : null;
       void tick().then(() => {
@@ -30,136 +53,18 @@
           dialogEl?.focus?.();
         }
       });
-    } else if (previousFocusEl) {
-      const target = previousFocusEl;
-      previousFocusEl = null;
-      if (target.isConnected) {
-        void tick().then(() => target.focus?.());
-      }
+    } else {
+      restorePreviousFocus();
     }
   });
 
-  interface ToolItem {
-    route: string;
-    name: string;
-    desc: string;
-    icon: string;
-    badge?: string;
-  }
-
-  interface ToolCategory {
-    id: string;
-    title: string;
-    icon: string;
-    items: ToolItem[];
-  }
-
-  const TOOL_CATEGORIES: ToolCategory[] = [
-    {
-      id: "pdf",
-      title: "PDF Suite & Studio",
-      icon: "pdf",
-      items: [
-        { route: "pdf/split", name: "Split PDF", desc: "Extract page ranges, chunk into N-parts, or burst to ZIP", icon: "split", badge: "Studio" },
-        { route: "pdf/remove-pages", name: "Remove Pages", desc: "Delete unwanted pages or ranges with instant preview", icon: "remove-pages", badge: "Fast" },
-        { route: "pdf/page-numbers", name: "Page Numbers & Bates", desc: "Add custom page numbers, header/footer, or Bates legal numbering", icon: "page-numbers", badge: "Bates" },
-        { route: "pdf/nup", name: "Multi-Page (N-Up)", desc: "Combine 2, 4, or 9 pages per sheet for compact printing", icon: "nup", badge: "Layout" },
-        { route: "pdf/metadata", name: "Edit & Strip Metadata", desc: "Inspect, update, or erase document metadata and dates for privacy", icon: "metadata", badge: "Privacy" },
-        { route: "pdf/organize", name: "Organize Pages", desc: "Drag-drop visual reorder, rotate, duplicate, and delete pages", icon: "organize", badge: "Studio" },
-        { route: "compress/merge-pdf", name: "Merge PDFs", desc: "Combine multiple PDF documents without rasterisation", icon: "merge" },
-        { route: "pdf/edit", name: "Edit & Annotate", desc: "FreeText annotations, ink drawing, highlighting, and stamps", icon: "annotate", badge: "New" },
-        { route: "pdf/sign", name: "Fill & Sign", desc: "Vector signature pad, cursive typography, and stamp placement", icon: "sign", badge: "New" },
-        { route: "pdf/watermark", name: "Add Watermark", desc: "Apply dynamic text, angle, opacity, or image stamp overlay", icon: "watermark" },
-        { route: "pdf/crop", name: "Crop Pages", desc: "Per-page visual cropper with auto whitespace trim & page reattachment", icon: "crop" },
-        { route: "pdf/forms", name: "Fill Forms", desc: "Fill AcroForm fields and flatten to immutable vectors", icon: "forms" },
-        { route: "pdf/redact", name: "Redact Content", desc: "Purge text streams and burn-in permanent redaction blocks", icon: "redact", badge: "Security" },
-        { route: "pdf/protect", name: "Password Protect", desc: "PDF 2.0 AES-256 encryption with user/owner permissions & legacy decrypt", icon: "security" },
-        { route: "pdf/repair", name: "Repair File (PDF & MP4)", desc: "Rebuild corrupted PDF xref tables and inspect/salvage MP4 headers", icon: "repair" },
-        { route: "tools/compare?kind=pdf", name: "Compare PDFs", desc: "Visual page-by-page diff heatmap and line-by-line text comparison", icon: "compare", badge: "Diff" },
-      ],
-    },
-    {
-      id: "compress",
-      title: "Media Compression",
-      icon: "compress",
-      items: [
-        { route: "compress/images", name: "Compress Images", desc: "Compress WebP, JPEG, PNG, AVIF with SSIM quality guard", icon: "image" },
-        { route: "compress/images?mode=svg", name: "Optimize SVG", desc: "Minify inline SVG vectors, strip scripts, and compact paths", icon: "svg", badge: "Vector" },
-        { route: "compress/pdf", name: "Compress PDF", desc: "Reduce document size via downsampling and deduplication", icon: "pdf" },
-        { route: "compress/video", name: "Compress & Trim Video", desc: "WebCodecs + Mediabunny fast path, clip trim, mute, AV1/HEVC/H.264/VP9 & FFmpeg", icon: "video" },
-        { route: "compress/audio", name: "Compress Audio", desc: "Optimize MP3, AAC, OGG, Opus, FLAC, and WAV", icon: "audio" },
-        { route: "compress/gif", name: "Compress GIF", desc: "FFmpeg two-pass palettegen optimization and GIF-to-WebM export", icon: "gif" },
-      ],
-    },
-    {
-      id: "convert",
-      title: "Format Conversions",
-      icon: "convert",
-      items: [
-        { route: "convert", name: "Universal Converter", desc: "Video (H.264, H.265, VP9), audio, images, office, and PDF cross-format", icon: "convert" },
-        { route: "convert/pdf-markdown", name: "Extract to Markdown", desc: "High-fidelity text, table, and LaTeX math preservation", icon: "markdown", badge: "Advanced" },
-        { route: "convert?type=pdf-word", name: "PDF to Word (DOCX)", desc: "Export PDF layout directly into formatted Word document", icon: "word", badge: "Office" },
-        { route: "convert?type=pdf-excel", name: "PDF to Excel (XLSX)", desc: "Extract tabular coordinates into editable spreadsheet sheets", icon: "excel", badge: "Office" },
-        { route: "convert?type=pdf-ppt", name: "PDF to PowerPoint (PPTX)", desc: "Render slide decks with vector text and visual assets", icon: "ppt", badge: "Office" },
-        { route: "convert?type=office-pdf", name: "Office, ODF, RTF & EPUB", desc: "Convert DOCX, PPTX, XLSX, LibreOffice ODT/ODS/ODP, RTF, and EPUB locally", icon: "office", badge: "Rust WASM" },
-        { route: "convert?cat=html", name: "HTML to PDF", desc: "Render clean web markup and styled HTML documents to PDF pages", icon: "html", badge: "Web" },
-        { route: "compress/images-to-pdf", name: "Images to PDF", desc: "Compile image sequence into clean multi-page PDF", icon: "images-to-pdf" },
-      ],
-    },
-    {
-      id: "studio",
-      title: "Studio & Labs",
-      icon: "studio",
-      items: [
-        { route: "studio/image", name: "Image Studio Pro", desc: "Interactive Crop & aspect ratios, 50 GPU filters, .cube LUTs, RGB Tone Curves, shaders, dithers & LSB stego", icon: "studio", badge: "WebGL2" },
-        { route: "studio/batch", name: "Collage, Stitch & Layout Lab", desc: "Collages, H/V/Grid stitch, 61 social presets, code cards & perceptual duplicate finder", icon: "collage", badge: "61 Presets" },
-        { route: "tools/color", name: "Color, Palettes & SVG Tracer", desc: "OKLCH/WCAG/APCA picker, 42 palette exports (.ase/.aco/CSS/Swift/Kotlin), RGB scopes & fractals", icon: "palette", badge: "42 Formats" },
-        { route: "tools/vector", name: "Raster to SVG Tracer", desc: "Trace raster logos and artwork into clean quantized SVG vector paths", icon: "vector-trace", badge: "Vector" },
-        { route: "image/exif", name: "EXIF & Metadata Lab", desc: "Losslessly inspect, edit JPEG EXIF, or strip GPS metadata", icon: "metadata", badge: "Lossless" },
-        { route: "tools/compare", name: "Image & PDF Compare Pro", desc: "Compare images or PDF pages side-by-side with SSIM/PSNR visual heatmap & text diff", icon: "compare", badge: "Visual + Text" },
-        { route: "tools/barcodes", name: "QR & Barcode Studio", desc: "Scan image barcodes or generate 13 formats as SVG/PNG", icon: "qr", badge: "13 Codes" },
-        { route: "tools/utilities", name: "Data, Diff, Rename & Hash", desc: "JSON/CSV/YAML/XML formatter, side-by-side line diff, batch rename, BLAKE3/SHA-256 & Base64", icon: "utilities", badge: "Suite" },
-      ],
-    },
-    {
-      id: "archives",
-      title: "Archives & Vault",
-      icon: "archive",
-      items: [
-        { route: "tools/archives", name: "Archives & 7-Zip", desc: "Pack, SHA-256 verify & PAR2 repair for ZIP (Zip64), .7z (AES-256), TAR, TAR.GZ & GZ", icon: "archive", badge: "New" },
-        { route: "tools/archives?mode=recover", name: "PAR2 Verify & Repair", desc: "Verify Reed-Solomon parity slices and reconstruct damaged archive files", icon: "repair", badge: "PAR2" },
-        { route: "tools/vault", name: "Encrypted Vault", desc: "Zero-knowledge Argon2id + AES-256-GCM / XChaCha20-Poly1305 CZ26 vault with optional Reed-Solomon recovery", icon: "vault", badge: "AES-256 / XChaCha20" },
-      ],
-    },
-    {
-      id: "ai",
-      title: "AI & Neural OCR",
-      icon: "ocr",
-      items: [
-        { route: "ai/images", name: "AI Vision, Doc Scan & Heal", desc: "0 MB Document flatten & spot-heal inpainting + on-device RMBG, Depth Bokeh, 2x SR & MobileSAM", icon: "ai-vision", badge: "WebGPU" },
-        { route: "compress/ocr", name: "Searchable PDF OCR", desc: "Generate searchable PDFs or plain text via Tesseract.js", icon: "ocr", badge: "AI" },
-        { route: "compress/ocr?profile=handwriting", name: "Handwriting Recognition", desc: "TrOCR English neural line recognition for handwriting", icon: "handwriting", badge: "TrOCR" },
-      ],
-    },
-    {
-      id: "resources",
-      title: "Resources & System",
-      icon: "docs",
-      items: [
-        { route: "docs", name: "Documentation", desc: "Engine specifications, limits, and technical guides", icon: "docs" },
-        { route: "privacy", name: "Privacy Guarantee", desc: "Local-only document processing & privacy guarantee", icon: "security" },
-        { route: "about", name: "About CompressZ", desc: "Architecture, mission, and offline privacy model", icon: "home" },
-      ],
-    },
-  ];
-
   const totalToolCount = $derived(
-    TOOL_CATEGORIES.reduce((acc, cat) => acc + cat.items.length, 0),
+    TOOL_MENU_CATEGORIES.reduce((acc, cat) => acc + cat.items.length, 0),
   );
 
   const filteredCategories = $derived.by(() => {
     const q = searchQuery.toLowerCase().trim();
-    return TOOL_CATEGORIES
+    return TOOL_MENU_CATEGORIES
       .filter((cat) => selectedCategory === "all" || cat.id === selectedCategory)
       .map((cat) => ({
         ...cat,
@@ -177,6 +82,14 @@
 
   const flatFilteredTools = $derived(
     filteredCategories.flatMap((cat) => cat.items),
+  );
+
+  function toOptionDomId(route: string): string {
+    return `cz-spotlight-${route.replace(/[^a-z0-9]/gi, "-")}`;
+  }
+
+  const highlightedOptionId = $derived(
+    highlightedRoute ? toOptionDomId(highlightedRoute) : undefined,
   );
 
   $effect(() => {
@@ -201,6 +114,12 @@
     });
   }
 
+  function isVisibleFocusable(el: HTMLElement): boolean {
+    if (el.closest('[aria-hidden="true"]')) return false;
+    if (el.getClientRects().length === 0) return false;
+    return getComputedStyle(el).visibility !== "hidden";
+  }
+
   function moveSpotlightHighlight(delta: number) {
     const items = flatFilteredTools;
     if (items.length === 0) return;
@@ -214,18 +133,50 @@
     const nextTool = items[nextIdx];
     highlightedRoute = nextTool.route;
     prefetchRoute(nextTool.route);
-    scrollHighlightedIntoView(nextTool.route);
+    void tick().then(() => {
+      const card = dialogEl?.querySelector<HTMLElement>(
+        `[data-spotlight-route="${CSS.escape(nextTool.route)}"]`,
+      );
+      card?.scrollIntoView({ block: "nearest" });
+      if (document.activeElement !== searchInputEl) {
+        card?.focus({ preventScroll: true });
+      }
+    });
   }
 
   function selectTool(route: string) {
+    previousFocusEl = null;
     onClose();
     navigate(route);
   }
 
   function handleKeydown(e: KeyboardEvent) {
     if (!open) return;
+    if (e.isComposing || e.keyCode === 229) return;
     if (e.key === "Escape") {
-      onClose();
+      e.preventDefault();
+      closeDialog();
+      return;
+    }
+    if (e.key === "Tab" && dialogEl) {
+      const focusables = Array.from(
+        dialogEl.querySelectorAll<HTMLElement>(
+          "button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])",
+        ),
+      ).filter(isVisibleFocusable);
+      if (focusables.length === 0) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      } else if (!dialogEl.contains(document.activeElement)) {
+        e.preventDefault();
+        first.focus();
+      }
       return;
     }
     if (e.key === "ArrowDown") {
@@ -241,7 +192,7 @@
     if (
       e.key === "Enter" &&
       highlightedRoute &&
-      document.activeElement === searchInputEl
+      (document.activeElement === searchInputEl || document.activeElement === dialogEl)
     ) {
       e.preventDefault();
       selectTool(highlightedRoute);
@@ -252,7 +203,7 @@
 <svelte:window onkeydown={handleKeydown} />
 
 {#if open}
-  <div class="cz-dialog-backdrop" onclick={onClose} role="presentation"></div>
+  <div class="cz-dialog-backdrop" onclick={closeDialog} role="presentation"></div>
   <div
     bind:this={dialogEl}
     class="cz-dialog"
@@ -267,7 +218,7 @@
         <button
           type="button"
           class="cz-mac-dot cz-mac-dot-close"
-          onclick={onClose}
+          onclick={closeDialog}
           aria-label="Close window (Escape)"
           title="Close (ESC)"
         ></button>
@@ -285,7 +236,7 @@
         class="cz-mac-close-btn"
         aria-label="Close dialog (Escape)"
         title="Close (ESC)"
-        onclick={onClose}
+        onclick={closeDialog}
       >
         <MacIcon name="close" size={12} strokeWidth={2.4} />
       </button>
@@ -313,7 +264,7 @@
           <span class="cz-seg-icon"><MacIcon name="tools" size={13} /></span>
           <span>All</span>
         </button>
-        {#each TOOL_CATEGORIES as cat}
+        {#each TOOL_MENU_CATEGORIES as cat}
           <button
             type="button"
             class="cz-mac-seg-btn {selectedCategory === cat.id ? 'is-active' : ''}"
@@ -335,6 +286,7 @@
           bind:this={searchInputEl}
           type="search"
           aria-label="Search tools"
+          aria-activedescendant={highlightedOptionId}
           placeholder="Search tools..."
           bind:value={searchQuery}
           class="cz-dialog-input"
@@ -382,6 +334,7 @@
             <div class="cz-tools-grid">
               {#each group.items as tool}
                 <button
+                  id={toOptionDomId(tool.route)}
                   type="button"
                   class="cz-tool-card {highlightedRoute === tool.route ? 'is-highlighted' : ''}"
                   data-spotlight-route={tool.route}
@@ -799,33 +752,74 @@
   }
 
   .cz-badge-studio {
-    background: rgba(255, 69, 58, 0.12);
-    color: #ff453a;
+    background: rgba(196, 40, 31, 0.12);
+    color: #b42318;
   }
 
   .cz-badge-new {
-    background: rgba(10, 132, 255, 0.12);
-    color: #0a84ff;
+    background: rgba(0, 96, 199, 0.12);
+    color: #0056b3;
   }
 
   .cz-badge-office {
-    background: rgba(48, 209, 88, 0.12);
-    color: #30d158;
+    background: rgba(12, 124, 52, 0.12);
+    color: #0a6c2d;
   }
 
   .cz-badge-advanced {
-    background: rgba(191, 90, 242, 0.12);
-    color: #bf5af2;
+    background: rgba(124, 42, 232, 0.12);
+    color: #6921c7;
   }
 
   .cz-badge-security {
-    background: rgba(48, 209, 88, 0.12);
-    color: #30d158;
+    background: rgba(12, 124, 52, 0.12);
+    color: #0a6c2d;
   }
 
   .cz-badge-ai, .cz-badge-trocr {
-    background: rgba(191, 90, 242, 0.12);
-    color: #bf5af2;
+    background: rgba(124, 42, 232, 0.12);
+    color: #6921c7;
+  }
+
+  :global(:root[data-theme="dark"]) .cz-badge-studio {
+    background: rgba(255, 107, 96, 0.16);
+    color: #ff7a70;
+  }
+  :global(:root[data-theme="dark"]) .cz-badge-new {
+    background: rgba(90, 168, 255, 0.16);
+    color: #6bb3ff;
+  }
+  :global(:root[data-theme="dark"]) .cz-badge-office,
+  :global(:root[data-theme="dark"]) .cz-badge-security {
+    background: rgba(74, 222, 128, 0.16);
+    color: #5ee694;
+  }
+  :global(:root[data-theme="dark"]) .cz-badge-advanced,
+  :global(:root[data-theme="dark"]) .cz-badge-ai,
+  :global(:root[data-theme="dark"]) .cz-badge-trocr {
+    background: rgba(216, 150, 255, 0.16);
+    color: #dc9eff;
+  }
+  @media (prefers-color-scheme: dark) {
+    :global(:root:not([data-theme="light"])) .cz-badge-studio {
+      background: rgba(255, 107, 96, 0.16);
+      color: #ff7a70;
+    }
+    :global(:root:not([data-theme="light"])) .cz-badge-new {
+      background: rgba(90, 168, 255, 0.16);
+      color: #6bb3ff;
+    }
+    :global(:root:not([data-theme="light"])) .cz-badge-office,
+    :global(:root:not([data-theme="light"])) .cz-badge-security {
+      background: rgba(74, 222, 128, 0.16);
+      color: #5ee694;
+    }
+    :global(:root:not([data-theme="light"])) .cz-badge-advanced,
+    :global(:root:not([data-theme="light"])) .cz-badge-ai,
+    :global(:root:not([data-theme="light"])) .cz-badge-trocr {
+      background: rgba(216, 150, 255, 0.16);
+      color: #dc9eff;
+    }
   }
 
   .cz-tool-desc {

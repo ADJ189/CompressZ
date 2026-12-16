@@ -56,7 +56,7 @@
     isTelemetryLocallySuppressed,
     setTelemetryOptOut,
     disableTelemetry,
-    enableTelemetry,
+    enableTelemetryAsync,
     clearStoragePreservingTelemetry,
   } from "../lib/telemetry";
 
@@ -228,11 +228,12 @@
     }
   }
 
-  function handleEnableTelemetry() {
-    telemetryTransitionId++;
+  async function handleEnableTelemetry() {
+    const currentId = ++telemetryTransitionId;
     optOutArmed = false;
     const saved = setTelemetryOptOut(false);
-    const active = enableTelemetry();
+    const active = await enableTelemetryAsync();
+    if (currentId !== telemetryTransitionId) return;
     telemetrySuppressed = isTelemetryLocallySuppressed();
     telemetryEnabled = active || isTelemetryActive();
     if (telemetrySuppressed) {
