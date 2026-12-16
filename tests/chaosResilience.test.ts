@@ -61,6 +61,44 @@ function buildTarHeader(name: string, size: number, typeflag: string): Uint8Arra
   return blk;
 }
 
+function crc32(bytes: Uint8Array): number {
+  let c = ~0;
+  for (let i = 0; i < bytes.length; i++) {
+    c ^= bytes[i];
+    for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1));
+  }
+  return ~c >>> 0;
+}
+
+function pngChunk(type: string, data: Uint8Array): Uint8Array {
+  const out = new Uint8Array(12 + data.length);
+  const dv = new DataView(out.buffer);
+  dv.setUint32(0, data.length, false);
+  for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i);
+  out.set(data, 8);
+  dv.setUint32(8 + data.length, crc32(out.subarray(4, 8 + data.length)), false);
+  return out;
+}
+
+function webpChunk(fourcc: string, data: Uint8Array): Uint8Array {
+  const pad = data.length & 1;
+  const out = new Uint8Array(8 + data.length + pad);
+  for (let i = 0; i < 4; i++) out[i] = fourcc.charCodeAt(i);
+  new DataView(out.buffer).setUint32(4, data.length, true);
+  out.set(data, 8);
+  return out;
+}
+
+function concatBytes(parts: Uint8Array[]): Uint8Array {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let off = 0;
+  for (const part of parts) {
+    out.set(part, off);
+    off += part.length;
+  }
+  return out;
+}
+
 Deno.test("chaos: settings & theme survive throwing localStorage", () => {
   const origDesc = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   try {
@@ -204,12 +242,74 @@ Deno.test("chaos: TAR parser preserves UStar name when GNU 'L' override is white
   assertEquals(entries[0].name, "preserved-fallback.txt");
 });
 
+Deno.test("chaos: PNG metadata chunks are stripped losslessly and truncated or oversized chunks throw", () => {
+  const enc = new TextEncoder();
+  const sig = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const ihdr = pngChunk("IHDR", new Uint8Array([0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0]));
+  const text = pngChunk("tEXt", enc.encode("Comment\0chaos"));
+  const exif = pngChunk("eXIf", new Uint8Array([0x4d, 0x4d, 0x00, 0x2a, 0x00, 0x00, 0x00, 0x08]));
+  const idat = pngChunk("IDAT", new Uint8Array([0x78, 0x9c, 0x63, 0x00, 0x00, 0x00, 0x02, 0x00, 0x01]));
+  const iend = pngChunk("IEND", new Uint8Array(0));
+  const png = concatBytes([sig, ihdr, text, exif, idat, iend]);
+
+  const stripped = stripImageMetadataLossless(png, "image/png");
+  assertEquals(stripped.strippedSegments.includes("tEXt"), true);
+  assertEquals(stripped.strippedSegments.includes("eXIf"), true);
+  assertEquals(stripped.bytes.length, png.length - text.length - exif.length);
+  assertEquals(stripped.bytes.subarray(0, 8), sig);
+
+  assertThrows(() => stripImageMetadataLossless(sig.subarray(0, 4), "image/png"), "Truncated");
+
+  const lying = concatBytes([sig, ihdr, new Uint8Array([0xff, 0xff, 0xff, 0xf0, 0x74, 0x45, 0x58, 0x74, 0, 0, 0, 0])]);
+  assertThrows(() => stripImageMetadataLossless(lying, "image/png"), "Invalid PNG chunk");
+});
+
+Deno.test("chaos: WebP EXIF/XMP chunks are stripped losslessly and truncated or oversized chunks throw", () => {
+  const enc = new TextEncoder();
+  const vp8x = webpChunk("VP8X", new Uint8Array([0x0c, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
+  const image = webpChunk("VP8L", new Uint8Array([0x2f, 0x00, 0x00, 0x00, 0x00]));
+  const exif = webpChunk("EXIF", enc.encode("Exif\0\0chaos"));
+  const xmp = webpChunk("XMP ", enc.encode("<x:xmpmeta/>"));
+  const body = concatBytes([enc.encode("WEBP"), vp8x, image, exif, xmp]);
+  const header = new Uint8Array(8);
+  header.set(enc.encode("RIFF"), 0);
+  new DataView(header.buffer).setUint32(4, body.length, true);
+  const webp = concatBytes([header, body]);
+
+  const stripped = stripImageMetadataLossless(webp, "image/webp");
+  assertEquals(stripped.strippedSegments.includes("EXIF"), true);
+  assertEquals(stripped.strippedSegments.includes("XMP"), true);
+  const decoded = new TextDecoder("latin1").decode(stripped.bytes);
+  assert(!decoded.includes("EXIF") && !decoded.includes("XMP "));
+  assertEquals(stripped.bytes[20] & (0x08 | 0x04), 0);
+
+  assertThrows(() => stripImageMetadataLossless(webp.subarray(0, 8), "image/webp"), "Truncated");
+
+  const lying = concatBytes([webp.subarray(0, 12), new Uint8Array([0x45, 0x58, 0x49, 0x46, 0xff, 0xff, 0xff, 0x7f])]);
+  assertThrows(() => stripImageMetadataLossless(lying, "image/webp"), "Invalid WebP chunk");
+});
+
 Deno.test("chaos: WASM TAR scanner rejects invalid caps cleanly without wrapping uint32", () => {
   const smallTar = new Uint8Array(1024);
   assertEquals(scanTarEntriesCoreWasmSync(smallTar, -1, 1000), null);
   assertEquals(scanTarEntriesCoreWasmSync(smallTar, 100, -5), null);
   assertEquals(scanTarEntriesCoreWasmSync(smallTar, Number.NaN, 100), null);
   assertEquals(scanTarEntriesCoreWasmSync(smallTar, 0xffff_ffff + 1, 100), null);
+});
+
+Deno.test("chaos: TAR larger than the 64 MiB WASM scan cap is declined by the scanner and still parsed by the TS reader", () => {
+  const payloadLen = 64 * 1024 * 1024 + 1024;
+  const hdr = buildTarHeader("oversized.bin", payloadLen, "0");
+  const paddedLen = Math.ceil(payloadLen / 512) * 512;
+  const tar = new Uint8Array(512 + paddedLen + 1024);
+  tar.set(hdr, 0);
+  tar.fill(0x5a, 512, 512 + payloadLen);
+
+  assertEquals(scanTarEntriesCoreWasmSync(tar, 100, 0xffff_ffff), null);
+  const entries = readTar(tar);
+  assertEquals(entries.length, 1);
+  assertEquals(entries[0].name, "oversized.bin");
+  assertEquals(entries[0].data.length, payloadLen);
 });
 
 Deno.test("chaos: mixed batch Universal Drop filters incompatible files per destination", () => {
