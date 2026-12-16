@@ -258,6 +258,9 @@ if (!isMainThread) {
     }
 
     testSuites.sort((a, b) => a.name.localeCompare(b.name));
+    if (testSuites.length === 0) {
+      console.log("\nTest results: 0 passed, 0 failed (0ms).\n");
+    } else {
     const sequential = process.argv.includes("--sequential");
     const workerCount = sequential
       ? 1
@@ -325,6 +328,7 @@ if (!isMainThread) {
 
     if (failed > 0) {
       process.exit(1);
+    }
     }
   } finally {
     await rm(CACHE_DIR, { recursive: true, force: true });
