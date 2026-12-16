@@ -183,6 +183,9 @@ Audited across 10 core modules (`docs/security/AUDIT-REPORT.md`) using the Cloud
 | **BUG-SET-009** | `src/lib/settings.ts` | Validate and clamp all persisted/migrated fields in `mergeSettings()`. | `tests/settings.test.ts`, `tests/chaos.test.ts` |
 | **BUG-RES-010** | `src/lib/resourceManager.ts` | Resize existing semaphores via `setCapacity()` and clamp queued weights. | `tests/resourceManager.test.ts`, `tests/chaos.test.ts` |
 | **BUG-ARC-011** | `src/lib/archives.ts` | Settle `writer.write()` promise on error in `streamCompressBytes()`. | `tests/chaos.test.ts` |
+| **BUG-BAT-012** | `src/lib/fileRouter.ts`, `ActionPalette.svelte`, `Archives.svelte`, `Convert.svelte`, `Ocr.svelte` | Validate mixed multi-file Universal Drops per destination, enforce single/dual-file caps, and honor `extract-archive` regardless of selection count. | `tests/chaosResilience.test.ts` |
+| **BUG-EXIF-013** | `crates/compressz-core/src/exif_strip.rs`, `src/lib/exif.ts`, `coreWasm.ts` | Match Extended-XMP (`xmp/extension`) APP1 packets, guard `200 MiB` / `isize::MAX` / uint32 bounds, and cap WASM TAR scan copy at `64 MiB`. | `tests/chaosResilience.test.ts` |
+| **BUG-A11Y-014** | `ShortcutsDialog.svelte`, `ToolsDialog.svelte`, `ToolsMegaMenu.svelte`, `style.css`, `workbench.css` | Fix dark/high-contrast tokens, `Tab` focus traps, `>= 44px` coarse-pointer targets, and viewport-anchored overlays. | `e2e/theme-contrast.spec.ts` |
 
 *(Additional audited modules passing without confirmed vulnerabilities: `src/lib/fileEncryption.ts`, `src/lib/conversions/`, `src/lib/telemetry.ts`.)*
 
@@ -196,4 +199,5 @@ npm run typecheck   # tsc --noEmit + svelte-check (covers .svelte files)
 npm run lint        # ESLint (0 errors required)
 npm run build       # Vite production build + strip assets >= 24 MiB
 npm run test:e2e    # Playwright across Chromium, WebKit, Firefox (desktop & mobile)
+npm run test:rust   # Cargo test workspace + wasm32-unknown-unknown clippy -D warnings
 ```
