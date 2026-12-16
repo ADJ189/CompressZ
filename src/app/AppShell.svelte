@@ -298,7 +298,7 @@
             s.appearance.workspaceWidth = workspaceWidth === "fullscreen" ? "standard" : "fullscreen";
           });
         }}
-        title="Toggle full-screen width (Alt + F)"
+        title="Toggle full-screen width (Alt+Shift+F)"
       >
         <MacIcon name={workspaceWidth === "fullscreen" ? "minimize" : "expand"} size={14} />
         <span>{workspaceWidth === "fullscreen" ? "Standard" : "Full Screen"}</span>
