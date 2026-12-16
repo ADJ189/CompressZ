@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { onMount } from "svelte";
+  import { subscribeEngineWarmup, type EngineWarmupState } from "../lib/engineWarmup";
+
   interface Props {
     progress: number; // 0 to 1
     statusMessage: string;
@@ -7,14 +10,25 @@
 
   let { progress, statusMessage, onCancel }: Props = $props();
 
-  const pct = $derived(Math.max(0, Math.min(100, Math.round(progress * 100))));
+  let warmup = $state<EngineWarmupState | null>(null);
+  onMount(() => subscribeEngineWarmup((next) => { warmup = next; }));
+
+  const effectiveProgress = $derived(
+    warmup?.progress !== null && warmup?.progress !== undefined && progress === 0
+      ? warmup.progress / 100
+      : progress,
+  );
+  const effectiveMessage = $derived(
+    warmup && (!statusMessage || progress === 0) ? warmup.label : statusMessage,
+  );
+  const pct = $derived(Math.max(0, Math.min(100, Math.round(effectiveProgress * 100))));
 </script>
 
 <div class="cz-progress-wrap" role="status" aria-live="polite">
   <div class="cz-progress-bar-track">
     <div
-      class="cz-progress-bar-fill"
-      style="width: {pct}%"
+      class="cz-progress-bar-fill {warmup && warmup.progress === null && progress === 0 ? 'is-indeterminate' : ''}"
+      style="width: {warmup && warmup.progress === null && progress === 0 ? 40 : pct}%"
       aria-valuenow={pct}
       aria-valuemin="0"
       aria-valuemax="100"
@@ -22,8 +36,8 @@
   </div>
 
   <div class="cz-progress-info">
-    <span class="cz-progress-status">{statusMessage || "Processing..."}</span>
-    <span class="cz-progress-pct">{pct}%</span>
+    <span class="cz-progress-status">{effectiveMessage || "Processing..."}</span>
+    <span class="cz-progress-pct">{warmup && warmup.progress === null && progress === 0 ? "Warming up…" : `${pct}%`}</span>
   </div>
 
   {#if onCancel}
@@ -61,6 +75,16 @@
     background: var(--accent);
     border-radius: 3px;
     transition: width 240ms cubic-bezier(0.2, 0, 0, 1);
+  }
+  .cz-progress-bar-fill.is-indeterminate {
+    animation: czProgressIndeterminate 1.3s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  }
+  @keyframes czProgressIndeterminate {
+    0% { transform: translateX(-110%); }
+    100% { transform: translateX(260%); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .cz-progress-bar-fill.is-indeterminate { animation: none; }
   }
   .cz-progress-info {
     display: flex;

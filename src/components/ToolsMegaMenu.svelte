@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick } from "svelte";
   import { navigate } from "../router";
+  import { prefetchRoute } from "../lib/routePrefetch";
   import MacIcon from "./MacIcon.svelte";
 
   interface Props {
@@ -63,7 +64,7 @@
         { id: "pdf-metadata", route: "pdf/metadata", name: "Edit & Strip Metadata", desc: "Inspect, update, or strip PDF metadata for privacy", icon: "metadata", badge: "Privacy" },
         { id: "pdf-organize", route: "pdf/organize", name: "Organize Pages", desc: "Reorder, rotate, duplicate, and delete pages visually", icon: "organize", badge: "Studio" },
         { id: "pdf-merge", route: "compress/merge-pdf", name: "Merge PDFs", desc: "Combine multiple PDFs without rasterisation", icon: "merge" },
-        { id: "pdf-studio", route: "pdf/edit", name: "Edit & Annotate", desc: "FreeText annotations, ink drawing, and stamps", icon: "studio", badge: "New" },
+        { id: "pdf-studio", route: "pdf/edit", name: "Edit & Annotate", desc: "FreeText annotations, ink drawing, and stamps", icon: "annotate", badge: "New" },
         { id: "pdf-sign", route: "pdf/sign", name: "Fill & Sign", desc: "Vector signature pad, cursive typography, and stamps", icon: "sign", badge: "New" },
         { id: "pdf-watermark", route: "pdf/watermark", name: "Add Watermark", desc: "Custom dynamic text, angle, opacity, or image stamp", icon: "watermark" },
         { id: "pdf-crop", route: "pdf/crop", name: "Crop Pages", desc: "Trim document margins and adjust cropbox bounds", icon: "crop" },
@@ -97,9 +98,9 @@
         { id: "conv-word", route: "convert?type=pdf-word", name: "PDF to Word (DOCX)", desc: "Export formatted Word document from PDF layout", icon: "word", badge: "Office" },
         { id: "conv-excel", route: "convert?type=pdf-excel", name: "PDF to Excel (XLSX)", desc: "Extract tabular coordinates into editable spreadsheet", icon: "excel", badge: "Office" },
         { id: "conv-ppt", route: "convert?type=pdf-ppt", name: "PDF to PowerPoint (PPTX)", desc: "Vector slides and layout deck generation", icon: "ppt", badge: "Office" },
-        { id: "conv-office-pdf", route: "convert?type=office-pdf", name: "Office & ODF to PDF", desc: "Convert DOCX, XLSX, PPTX, ODT, ODS, ODP, RTF, and EPUB locally", icon: "pdf", badge: "Rust WASM" },
-        { id: "conv-html-pdf", route: "convert?cat=html", name: "HTML to PDF", desc: "Render HTML documents cleanly to paginated PDF", icon: "docs" },
-        { id: "conv-img-pdf", route: "compress/images-to-pdf", name: "Images to PDF", desc: "Compile image sequence into clean multi-page PDF", icon: "image" },
+        { id: "conv-office-pdf", route: "convert?type=office-pdf", name: "Office & ODF to PDF", desc: "Convert DOCX, XLSX, PPTX, ODT, ODS, ODP, RTF, and EPUB locally", icon: "office", badge: "Rust WASM" },
+        { id: "conv-html-pdf", route: "convert?cat=html", name: "HTML to PDF", desc: "Render HTML documents cleanly to paginated PDF", icon: "html" },
+        { id: "conv-img-pdf", route: "compress/images-to-pdf", name: "Images to PDF", desc: "Compile image sequence into clean multi-page PDF", icon: "images-to-pdf" },
       ],
     },
     {
@@ -108,7 +109,7 @@
       items: [
         { id: "arch-pack", route: "tools/archives", name: "Archives & 7-Zip", desc: "Pack, extract & PAR2 recover ZIP, .7z (AES-256), TAR & GZIP locally", icon: "archive", badge: "New" },
         { id: "arch-par2", route: "tools/archives?mode=recover", name: "PAR2 Verify & Repair", desc: "Verify parity slices and reconstruct damaged files locally", icon: "repair", badge: "PAR2" },
-        { id: "arch-vault", route: "tools/vault", name: "Encrypted Vault", desc: "Argon2id + AES-256-GCM / XChaCha20 CZ26 vault & legacy CZ25 decrypt", icon: "security", badge: "256-bit" },
+        { id: "arch-vault", route: "tools/vault", name: "Encrypted Vault", desc: "Argon2id + AES-256-GCM / XChaCha20 CZ26 vault & legacy CZ25 decrypt", icon: "vault", badge: "256-bit" },
       ],
     },
     {
@@ -116,8 +117,8 @@
       icon: "ocr",
       items: [
         { id: "ocr-printed", route: "compress/ocr", name: "Searchable PDF OCR", desc: "Add a selectable text layer to scanned PDFs and images (Tesseract.js)", icon: "ocr", badge: "AI" },
-        { id: "ocr-handwriting", route: "compress/ocr?profile=handwriting", name: "Handwriting Recognition", desc: "TrOCR English line recognition for handwriting", icon: "studio", badge: "TrOCR" },
-        { id: "ai-vision-lab", route: "ai/images", name: "AI Vision, Doc Scan & Heal", desc: "Background removal, depth bokeh, 2x upscale, MobileSAM & spot heal", icon: "ocr", badge: "WebGPU" },
+        { id: "ocr-handwriting", route: "compress/ocr?profile=handwriting", name: "Handwriting Recognition", desc: "TrOCR English line recognition for handwriting", icon: "handwriting", badge: "TrOCR" },
+        { id: "ai-vision-lab", route: "ai/images", name: "AI Vision, Doc Scan & Heal", desc: "Background removal, depth bokeh, 2x upscale, MobileSAM & spot heal", icon: "ai-vision", badge: "WebGPU" },
       ],
     },
     {
@@ -125,13 +126,13 @@
       icon: "studio",
       items: [
         { id: "util-studio", route: "studio/image", name: "Image Studio Pro", desc: "50 GPU filters, .cube LUTs, RGB Tone Curves, GLSL shaders, Dither & Stego", icon: "studio", badge: "WebGL2" },
-        { id: "util-layout", route: "studio/batch", name: "Collage, Stitch & Layout Lab", desc: "Collages, stitch grids, 61 social presets, code cards & duplicates", icon: "tools", badge: "61 Presets" },
-        { id: "util-color", route: "tools/color", name: "Color, Palettes & SVG Tracer", desc: "OKLCH converter, 42 palette exports, RGB scopes, fractals & vector tracer", icon: "svg", badge: "42 Formats" },
-        { id: "util-vector", route: "tools/vector", name: "Raster to SVG Tracer", desc: "Quantize and trace raster images directly into clean vector SVG", icon: "svg", badge: "Vector" },
+        { id: "util-layout", route: "studio/batch", name: "Collage, Stitch & Layout Lab", desc: "Collages, stitch grids, 61 social presets, code cards & duplicates", icon: "collage", badge: "61 Presets" },
+        { id: "util-color", route: "tools/color", name: "Color, Palettes & SVG Tracer", desc: "OKLCH converter, 42 palette exports, RGB scopes, fractals & vector tracer", icon: "palette", badge: "42 Formats" },
+        { id: "util-vector", route: "tools/vector", name: "Raster to SVG Tracer", desc: "Quantize and trace raster images directly into clean vector SVG", icon: "vector-trace", badge: "Vector" },
         { id: "util-exif", route: "image/exif", name: "EXIF & Metadata Lab", desc: "Losslessly inspect, edit JPEG EXIF, or strip GPS/camera metadata", icon: "metadata", badge: "New" },
         { id: "util-compare", route: "tools/compare", name: "Image Compare Pro", desc: "Split, toggle, onion-skin, side-by-side & pixel diff with SSIM/PSNR", icon: "compare", badge: "Metrics" },
         { id: "util-barcodes", route: "tools/barcodes", name: "QR & Barcode Studio", desc: "Scan offline images or generate 13 barcode formats in SVG & PNG", icon: "qr", badge: "13 Codes" },
-        { id: "util-batch", route: "tools/utilities", name: "Data, Diff, Rename & Hash", desc: "JSON/CSV/YAML/XML formatter, line diff, pattern rename, BLAKE3/SHA-256 & Base64", icon: "tools", badge: "Suite" },
+        { id: "util-batch", route: "tools/utilities", name: "Data, Diff, Rename & Hash", desc: "JSON/CSV/YAML/XML formatter, line diff, pattern rename, BLAKE3/SHA-256 & Base64", icon: "utilities", badge: "Suite" },
       ],
     },
   ];
@@ -251,6 +252,8 @@
               <button
                 type="button"
                 class="cz-tool-box"
+                onpointerenter={() => prefetchRoute(item.route)}
+                onfocusin={() => prefetchRoute(item.route)}
                 onclick={() => selectTool(item.route)}
               >
                 <div class="cz-tool-box-icon">

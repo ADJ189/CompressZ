@@ -25,7 +25,7 @@
     { id: "compress/video", name: "Compress Video", icon: "video", desc: "WebCodecs & FFmpeg" },
     { id: "compress/audio", name: "Compress Audio", icon: "audio", desc: "MP3, AAC, Opus, FLAC" },
     { id: "compress/gif", name: "Compress GIF", icon: "gif", desc: "Bayer & WebM export" },
-    { id: "compress/images-to-pdf", name: "Images to PDF", icon: "merge", desc: "Compile & AI sort" },
+    { id: "compress/images-to-pdf", name: "Images to PDF", icon: "images-to-pdf", desc: "Compile & AI sort" },
   ];
 </script>
 

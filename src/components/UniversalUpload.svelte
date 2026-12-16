@@ -4,8 +4,9 @@
 
 <script lang="ts">
   import { onMount } from "svelte";
-  import ActionPalette from "./ActionPalette.svelte";
   import MacIcon from "./MacIcon.svelte";
+
+  const loadActionPalette = () => import("./ActionPalette.svelte");
 
   interface Props {
     compact?: boolean;
@@ -22,7 +23,7 @@
   }: Props = $props();
 
   let fileInput: HTMLInputElement;
-  let activeFile = $state<File | null>(null);
+  let activeFiles = $state<File[]>([]);
   let paletteOpen = $state(false);
   let isDraggingOver = $state(false);
 
@@ -52,7 +53,7 @@
   function handleFileChange(e: Event) {
     const input = e.target as HTMLInputElement;
     if (input.files && input.files.length > 0) {
-      activeFile = input.files[0];
+      activeFiles = Array.from(input.files);
       paletteOpen = true;
       input.value = "";
     }
@@ -71,14 +72,14 @@
     e.preventDefault();
     isDraggingOver = false;
     if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
-      activeFile = e.dataTransfer.files[0];
+      activeFiles = Array.from(e.dataTransfer.files);
       paletteOpen = true;
     }
   }
 
   function handlePaletteClose() {
     paletteOpen = false;
-    activeFile = null;
+    activeFiles = [];
   }
 </script>
 
@@ -87,6 +88,7 @@
 <input
   bind:this={fileInput}
   type="file"
+  multiple
   class="cz-hidden-input"
   onchange={handleFileChange}
   aria-hidden="true"
@@ -97,6 +99,8 @@
   type="button"
   class="cz-universal-upload-btn {compact ? 'is-compact' : ''} {variant === 'pill' ? 'is-pill' : ''} {isDraggingOver ? 'is-drag-over' : ''}"
   onclick={triggerPicker}
+  onpointerenter={() => void loadActionPalette()}
+  onfocusin={() => void loadActionPalette()}
   ondragover={handleDragOver}
   ondragleave={handleDragLeave}
   ondrop={handleDrop}
@@ -125,16 +129,21 @@
   {/if}
 </button>
 
-<ActionPalette
-  file={activeFile}
-  open={paletteOpen}
-  onClose={handlePaletteClose}
-  onActionSelected={() => {
-    paletteOpen = false;
-    activeFile = null;
-    onActionSelected?.();
-  }}
-/>
+{#if paletteOpen && activeFiles.length > 0}
+  {#await loadActionPalette() then PaletteMod}
+    <PaletteMod.default
+      file={activeFiles[0] ?? null}
+      files={activeFiles}
+      open={paletteOpen}
+      onClose={handlePaletteClose}
+      onActionSelected={() => {
+        paletteOpen = false;
+        activeFiles = [];
+        onActionSelected?.();
+      }}
+    />
+  {/await}
+{/if}
 
 <style>
   .cz-hidden-input {
