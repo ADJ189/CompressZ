@@ -261,74 +261,74 @@ if (!isMainThread) {
     if (testSuites.length === 0) {
       console.log("\nTest results: 0 passed, 0 failed (0ms).\n");
     } else {
-    const sequential = process.argv.includes("--sequential");
-    const workerCount = sequential
-      ? 1
-      : Math.min(Math.max(2, availableParallelism() - 1), 6, testSuites.length);
+      const sequential = process.argv.includes("--sequential");
+      const workerCount = sequential
+        ? 1
+        : Math.min(Math.max(2, availableParallelism() - 1), 6, testSuites.length);
 
-    console.log(
-      `\nRunning ${testSuites.length} test suites across ${workerCount} worker${workerCount === 1 ? "" : "s"}...\n`,
-    );
+      console.log(
+        `\nRunning ${testSuites.length} test suites across ${workerCount} worker${workerCount === 1 ? "" : "s"}...\n`,
+      );
 
-    const startTime = Date.now();
-    const results = new Array(testSuites.length);
-    let nextIdx = 0;
-    let completed = 0;
-    const selfUrl = pathToFileURL(fileURLToPath(import.meta.url));
+      const startTime = Date.now();
+      const results = new Array(testSuites.length);
+      let nextIdx = 0;
+      let completed = 0;
+      const selfUrl = pathToFileURL(fileURLToPath(import.meta.url));
 
-    await new Promise((resolveAll, rejectAll) => {
-      const workers = [];
-      for (let w = 0; w < workerCount; w++) {
-        const worker = new Worker(selfUrl, { workerData: { workerId: w } });
-        workers.push(worker);
+      await new Promise((resolveAll, rejectAll) => {
+        const workers = [];
+        for (let w = 0; w < workerCount; w++) {
+          const worker = new Worker(selfUrl, { workerData: { workerId: w } });
+          workers.push(worker);
 
-        const dispatchNext = () => {
-          if (nextIdx < testSuites.length) {
-            const idx = nextIdx++;
-            worker.postMessage({ type: "run", index: idx, suite: testSuites[idx] });
-          } else {
-            worker.postMessage({ type: "exit" });
-          }
-        };
-
-        worker.on("message", (msg) => {
-          if (msg.type === "ready") {
-            dispatchNext();
-          } else if (msg.type === "done") {
-            results[msg.index] = msg.res;
-            completed++;
-            if (completed === testSuites.length) {
-              for (const wk of workers) wk.postMessage({ type: "exit" });
-              resolveAll();
+          const dispatchNext = () => {
+            if (nextIdx < testSuites.length) {
+              const idx = nextIdx++;
+              worker.postMessage({ type: "run", index: idx, suite: testSuites[idx] });
             } else {
-              dispatchNext();
+              worker.postMessage({ type: "exit" });
             }
-          }
-        });
+          };
 
-        worker.on("error", rejectAll);
+          worker.on("message", (msg) => {
+            if (msg.type === "ready") {
+              dispatchNext();
+            } else if (msg.type === "done") {
+              results[msg.index] = msg.res;
+              completed++;
+              if (completed === testSuites.length) {
+                for (const wk of workers) wk.postMessage({ type: "exit" });
+                resolveAll();
+              } else {
+                dispatchNext();
+              }
+            }
+          });
+
+          worker.on("error", rejectAll);
+        }
+      });
+
+      let passed = 0;
+      let failed = 0;
+      let skipped = 0;
+      for (const res of results) {
+        for (const line of res.lines) console.log(line);
+        passed += res.passed;
+        failed += res.failed;
+        skipped += res.skipped;
       }
-    });
 
-    let passed = 0;
-    let failed = 0;
-    let skipped = 0;
-    for (const res of results) {
-      for (const line of res.lines) console.log(line);
-      passed += res.passed;
-      failed += res.failed;
-      skipped += res.skipped;
-    }
+      const duration = Date.now() - startTime;
+      const skippedSummary = skipped > 0 ? `, ${skipped} skipped` : "";
+      console.log(
+        `\nTest results: ${passed} passed, ${failed} failed${skippedSummary} (${duration}ms).\n`,
+      );
 
-    const duration = Date.now() - startTime;
-    const skippedSummary = skipped > 0 ? `, ${skipped} skipped` : "";
-    console.log(
-      `\nTest results: ${passed} passed, ${failed} failed${skippedSummary} (${duration}ms).\n`,
-    );
-
-    if (failed > 0) {
-      process.exit(1);
-    }
+      if (failed > 0) {
+        process.exit(1);
+      }
     }
   } finally {
     await rm(CACHE_DIR, { recursive: true, force: true });
