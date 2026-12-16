@@ -10,6 +10,9 @@ import {
   optimizeSvgCoreWasm,
   inspectPdfSummaryWasm,
   diffLinesCoreWasm,
+  stripContainerMetadataCoreWasmSync,
+  detectMagicCategoryCoreWasmSync,
+  scanTarEntriesCoreWasmSync,
 } from "../src/lib/wasm/coreWasm.ts";
 import { initCryptoWasmFromBytes, argon2idWasm } from "../src/lib/wasm/cryptoWasm.ts";
 import {
@@ -111,6 +114,17 @@ Deno.test("wasmCore: compressz_core (baseline + SIMD) CRC-32, MD5, GF(2^8)/GF(2^
 
     const ops = await diffLinesCoreWasm("alpha\nbeta\ngamma", "alpha\nBETA\ngamma\ndelta");
     assert(ops !== null && ops.some((o) => o.op === "del") && ops.some((o) => o.op === "add"));
+
+    // 7. Magic sniffer, lossless JPEG strip, and TAR scanner parity
+    assertEquals(detectMagicCategoryCoreWasmSync(pdfBytes), "pdf");
+    const jpegProbe = new Uint8Array([0xff, 0xd8, 0xff, 0xe1, 0x00, 0x08, 0x45, 0x78, 0x69, 0x66, 0x00, 0x00, 0xff, 0xda, 0x00, 0x02, 0xff, 0xd9]);
+    const stripped = stripContainerMetadataCoreWasmSync(jpegProbe, false);
+    assert(stripped !== null && stripped.strippedSegments.includes("APP1 (EXIF)") && stripped.bytes.length === 8);
+    const badTar = new Uint8Array(1024);
+    badTar[0] = 0x61;
+    badTar[148] = 0x39;
+    const tarScan = scanTarEntriesCoreWasmSync(badTar, 100, 1024 * 1024);
+    assert(tarScan !== null && !tarScan.ok);
   }
 });
 

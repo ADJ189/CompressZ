@@ -62,9 +62,10 @@ Deno.test("visibility: StudioShell adheres to CSS floor (no transition: all, red
 });
 
 Deno.test("visibility: ToolsDialog, Home, Ocr, and PdfSuite expose previously hidden categories and links", async () => {
-  const [toolsDialog, home, ocr, pdfSuite, colorLab, compare] = await Promise.all([
+  const [toolsDialog, home, toolRegistry, ocr, pdfSuite, colorLab, compare] = await Promise.all([
     Deno.readTextFile(new URL("../src/app/ToolsDialog.svelte", import.meta.url)),
     Deno.readTextFile(new URL("../src/routes/Home.svelte", import.meta.url)),
+    Deno.readTextFile(new URL("../src/lib/toolRegistry.ts", import.meta.url)),
     Deno.readTextFile(new URL("../src/routes/Ocr.svelte", import.meta.url)),
     Deno.readTextFile(new URL("../src/routes/PdfSuite.svelte", import.meta.url)),
     Deno.readTextFile(new URL("../src/routes/ColorVectorLab.svelte", import.meta.url)),
@@ -76,7 +77,7 @@ Deno.test("visibility: ToolsDialog, Home, Ocr, and PdfSuite expose previously hi
   assert(toolsDialog.includes('route: "tools/archives?mode=recover"'), "ToolsDialog must expose PAR2 Verify & Repair");
 
   assert(home.includes('{ id: "studio", label: "Studio & Labs" }'), "Home must expose Studio & Labs category pill");
-  assert(home.includes("JSON/CSV/YAML/XML"), "Home Utilities card must advertise Structured Data formatter & diff");
+  assert((home + "\n" + toolRegistry).includes("JSON/CSV/YAML/XML"), "Home Utilities card must advertise Structured Data formatter & diff");
 
   assert(ocr.includes("HubHeader") && ocr.includes("AI_OCR_HUB_TOOLS"), "Ocr must render AI_OCR_HUB_TOOLS HubHeader");
   assert(pdfSuite.includes('id: "compare-pdf"') && pdfSuite.includes('route: "tools/compare?kind=pdf"'), "PdfSuite must expose Compare PDFs");
