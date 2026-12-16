@@ -1,5 +1,6 @@
 export interface UniversalStagedItem {
   file: File;
+  files?: File[];
   actionId?: string;
   sourceHub?: string;
   targetRoute?: string;

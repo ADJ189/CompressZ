@@ -1,27 +1,23 @@
-import { toast } from "../toast";
+export type CopyTextResult =
+  | { ok: true }
+  | { ok: false; reason: "unavailable" | "failed" };
 
 /**
- * Copy text to the system clipboard and display a confirmation toast only
- * after `navigator.clipboard.writeText()` resolves.
+ * Copy text to the system clipboard without touching DOM globals.
+ * Safe to invoke in headless, SSR, and unit-test environments.
  */
-export async function copyTextWithToast(
-  text: string,
-  successMessage: string,
-): Promise<boolean> {
+export async function copyText(text: string): Promise<CopyTextResult> {
   if (
     typeof navigator === "undefined" ||
     !navigator.clipboard ||
     typeof navigator.clipboard.writeText !== "function"
   ) {
-    toast("Clipboard API unavailable", "error");
-    return false;
+    return { ok: false, reason: "unavailable" };
   }
   try {
     await navigator.clipboard.writeText(text);
-    toast(successMessage, "success");
-    return true;
+    return { ok: true };
   } catch {
-    toast("Failed to copy to clipboard", "error");
-    return false;
+    return { ok: false, reason: "failed" };
   }
 }

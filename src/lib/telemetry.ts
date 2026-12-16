@@ -10,7 +10,23 @@
  * - All localStorage reads/writes are wrapped in try/catch to protect startup in restricted browser environments.
  */
 
-import * as Sentry from "@sentry/svelte";
+import type * as Sentry from "@sentry/svelte";
+
+let _sentryMod: typeof Sentry | null = null;
+let _sentryLoadPromise: Promise<typeof Sentry | null> | null = null;
+
+async function loadSentry(): Promise<typeof Sentry | null> {
+  if (_sentryMod) return _sentryMod;
+  if (!_sentryLoadPromise) {
+    _sentryLoadPromise = import("@sentry/svelte")
+      .then((m) => {
+        _sentryMod = m;
+        return m;
+      })
+      .catch(() => null);
+  }
+  return _sentryLoadPromise;
+}
 
 export const TELEMETRY_STORAGE_KEY = "cz-telemetry-opt-out";
 
@@ -266,8 +282,7 @@ export function initTelemetry(dsnOverride?: string): boolean {
     return false;
   }
 
-  // If already active with usable transport, return true
-  const existingClient = Sentry.getClient();
+  const existingClient = _sentryMod?.getClient();
   if (isInitialized && existingClient && typeof (existingClient as any).getTransport === "function" && (existingClient as any).getTransport()) {
     return true;
   }
@@ -278,28 +293,36 @@ export function initTelemetry(dsnOverride?: string): boolean {
       ? (import.meta as any).env.MODE || ((import.meta as any).env.DEV ? "development" : "production")
       : "production";
 
-  Sentry.init({
-    dsn,
-    sendDefaultPii: false,
-    sendClientReports: false,
-    release: `compressz@${appVersion}`,
-    environment: envMode,
-    // Drop session tracking, breadcrumb scraping, and console interceptors so zero telemetry is sent during normal usage
-    integrations: (defaultIntegrations: any[]) =>
-      defaultIntegrations.filter(
-        (i) => i.name !== "BrowserSession" && i.name !== "Breadcrumbs" && i.name !== "Console",
-      ),
-    beforeBreadcrumb: () => null,
-    beforeSend: sanitizeSentryEvent,
-  } as any);
-
-  const client = Sentry.getClient();
-  if (client && typeof (client as any).getTransport === "function" && (client as any).getTransport()) {
-    isInitialized = true;
-    return true;
-  }
-  isInitialized = false;
-  return false;
+  isInitialized = true;
+  void loadSentry().then((SentryMod) => {
+    if (!SentryMod || isTelemetryOptedOut() || !isInitialized) {
+      isInitialized = false;
+      return;
+    }
+    const existing = SentryMod.getClient();
+    if (existing && typeof (existing as any).getTransport === "function" && (existing as any).getTransport()) {
+      return;
+    }
+    SentryMod.init({
+      dsn,
+      sendDefaultPii: false,
+      sendClientReports: false,
+      release: `compressz@${appVersion}`,
+      environment: envMode,
+      // Drop session tracking, breadcrumb scraping, and console interceptors so zero telemetry is sent during normal usage
+      integrations: (defaultIntegrations: any[]) =>
+        defaultIntegrations.filter(
+          (i) => i.name !== "BrowserSession" && i.name !== "Breadcrumbs" && i.name !== "Console",
+        ),
+      beforeBreadcrumb: () => null,
+      beforeSend: sanitizeSentryEvent,
+    } as any);
+    const client = SentryMod.getClient();
+    if (!client || typeof (client as any).getTransport !== "function" || !(client as any).getTransport()) {
+      isInitialized = false;
+    }
+  });
+  return true;
 }
 
 /**
@@ -309,16 +332,18 @@ export async function disableTelemetry(): Promise<void> {
   isInitialized = false;
   setTelemetryOptOut(true);
   try {
-    const client = Sentry.getClient();
+    const SentryMod = _sentryMod;
+    if (!SentryMod) return;
+    const client = SentryMod.getClient();
     if (client && typeof (client as any).getTransport === "function") {
       const transport = (client as any).getTransport();
       if (typeof transport?.abort === "function") {
         transport.abort();
       }
     }
-    if (typeof Sentry.close === "function") {
+    if (typeof SentryMod.close === "function") {
       await Promise.race([
-        Sentry.close(500),
+        SentryMod.close(500),
         new Promise((resolve) => setTimeout(resolve, 500)),
       ]);
     }

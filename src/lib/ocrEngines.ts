@@ -14,6 +14,7 @@
  */
 
 import { EngineError, toErrorMessage } from "./engineError";
+import { beginEngineWarmup, endEngineWarmup } from "./engineWarmup";
 import { applyScriptSri, fetchVerifiedBlobUrl } from "./cdnIntegrity";
 import { isPagesProxyActive, probePagesProxy, toPagesCdnUrl } from "./cfCdn";
 import { supportsWasmSimd } from "./browserProfile";
@@ -173,101 +174,106 @@ async function getTesseractWorkerInternal(
   onProgress?: (progress: number, status: string) => void,
 ): Promise<any> {
   activeTessProgress = onProgress;
-  const Tesseract = await loadTesseract();
-  const targetLang = lang === "auto" ? "eng" : lang;
-
-  if (activeTessWorker && activeTessLang === targetLang) {
-    return activeTessWorker;
-  }
-
-  if (activeTessPromise && activeTessLang === targetLang) {
-    return activeTessPromise;
-  }
-
-  const prevPromise = activeTessPromise;
-  const initPromise = (async () => {
-    if (prevPromise) {
-      await prevPromise.catch(() => {});
-    }
+  beginEngineWarmup("tesseract", `Loading Tesseract OCR (${lang === "auto" ? "eng" : lang})…`);
+  try {
+    const Tesseract = await loadTesseract();
+    const targetLang = lang === "auto" ? "eng" : lang;
 
     if (activeTessWorker && activeTessLang === targetLang) {
       return activeTessWorker;
     }
 
-    if (activeTessWorker) {
+    if (activeTessPromise && activeTessLang === targetLang) {
+      return activeTessPromise;
+    }
+
+    const prevPromise = activeTessPromise;
+    const initPromise = (async () => {
+      if (prevPromise) {
+        await prevPromise.catch(() => {});
+      }
+
+      if (activeTessWorker && activeTessLang === targetLang) {
+        return activeTessWorker;
+      }
+
+      if (activeTessWorker) {
+        try {
+          await activeTessWorker.terminate();
+        } catch {
+          // Ignored
+        }
+        revokeBlobUrls(activeTessBlobUrls);
+        activeTessBlobUrls = [];
+        activeTessWorker = null;
+        activeTessLang = null;
+      }
+
+      activeTessLang = targetLang;
+      const rawCoreUrl = supportsWasmSimd() ? TESS_CORE : TESS_CORE_NOSIMD;
+      let workerPath = TESS_WKR;
+      let corePath = rawCoreUrl;
+      const createdBlobUrls: string[] = [];
+      if (typeof document !== "undefined" && typeof fetch === "function" && typeof Blob !== "undefined") {
+        const [wkrRes, coreRes] = await Promise.allSettled([
+          fetchVerifiedBlobUrl(TESS_WKR, "text/javascript"),
+          fetchVerifiedBlobUrl(rawCoreUrl, "text/javascript"),
+        ]);
+        if (wkrRes.status === "fulfilled") createdBlobUrls.push(wkrRes.value);
+        if (coreRes.status === "fulfilled") createdBlobUrls.push(coreRes.value);
+        if (wkrRes.status === "rejected" || coreRes.status === "rejected") {
+          revokeBlobUrls(createdBlobUrls);
+          throw wkrRes.status === "rejected"
+            ? wkrRes.reason
+            : (coreRes as PromiseRejectedResult).reason;
+        }
+        workerPath = wkrRes.value;
+        // Tesseract's getCore checks `corePath.slice(-2) === 'js'` before loading the single core file.
+        corePath = coreRes.value.endsWith(".js") ? coreRes.value : `${coreRes.value}#.js`;
+      }
+      let worker: any;
       try {
-        await activeTessWorker.terminate();
-      } catch {
-        // Ignored
-      }
-      revokeBlobUrls(activeTessBlobUrls);
-      activeTessBlobUrls = [];
-      activeTessWorker = null;
-      activeTessLang = null;
-    }
-
-    activeTessLang = targetLang;
-    const rawCoreUrl = supportsWasmSimd() ? TESS_CORE : TESS_CORE_NOSIMD;
-    let workerPath = TESS_WKR;
-    let corePath = rawCoreUrl;
-    const createdBlobUrls: string[] = [];
-    if (typeof document !== "undefined" && typeof fetch === "function" && typeof Blob !== "undefined") {
-      const [wkrRes, coreRes] = await Promise.allSettled([
-        fetchVerifiedBlobUrl(TESS_WKR, "text/javascript"),
-        fetchVerifiedBlobUrl(rawCoreUrl, "text/javascript"),
-      ]);
-      if (wkrRes.status === "fulfilled") createdBlobUrls.push(wkrRes.value);
-      if (coreRes.status === "fulfilled") createdBlobUrls.push(coreRes.value);
-      if (wkrRes.status === "rejected" || coreRes.status === "rejected") {
+        const langPath = isPagesProxyActive()
+          ? (toPagesCdnUrl(TESS_LANGS) ?? TESS_LANGS)
+          : TESS_LANGS;
+        worker = await Tesseract.createWorker(targetLang, 1, {
+          workerPath,
+          corePath,
+          workerBlobURL: false,
+          langPath,
+          logger: (m: any) => {
+            if (m.status === "recognizing text" && typeof m.progress === "number") {
+              activeTessProgress?.(m.progress, "Recognising printed text...");
+            } else if (typeof m.status === "string") {
+              activeTessProgress?.(0, m.status);
+            }
+          },
+        });
+      } catch (err) {
         revokeBlobUrls(createdBlobUrls);
-        throw wkrRes.status === "rejected"
-          ? wkrRes.reason
-          : (coreRes as PromiseRejectedResult).reason;
+        throw err;
       }
-      workerPath = wkrRes.value;
-      // Tesseract's getCore checks `corePath.slice(-2) === 'js'` before loading the single core file.
-      corePath = coreRes.value.endsWith(".js") ? coreRes.value : `${coreRes.value}#.js`;
-    }
-    let worker: any;
+
+      activeTessBlobUrls = createdBlobUrls;
+      activeTessWorker = worker;
+      return worker;
+    })();
+
+    activeTessPromise = initPromise;
     try {
-      const langPath = isPagesProxyActive()
-        ? (toPagesCdnUrl(TESS_LANGS) ?? TESS_LANGS)
-        : TESS_LANGS;
-      worker = await Tesseract.createWorker(targetLang, 1, {
-        workerPath,
-        corePath,
-        workerBlobURL: false,
-        langPath,
-        logger: (m: any) => {
-          if (m.status === "recognizing text" && typeof m.progress === "number") {
-            activeTessProgress?.(m.progress, "Recognising printed text...");
-          } else if (typeof m.status === "string") {
-            activeTessProgress?.(0, m.status);
-          }
-        },
-      });
+      return await initPromise;
     } catch (err) {
-      revokeBlobUrls(createdBlobUrls);
+      if (activeTessPromise === initPromise) {
+        activeTessLang = null;
+      }
       throw err;
+    } finally {
+      if (activeTessPromise === initPromise) {
+        activeTessPromise = null;
+      }
     }
-
-    activeTessBlobUrls = createdBlobUrls;
-    activeTessWorker = worker;
-    return worker;
-  })();
-
-  activeTessPromise = initPromise;
-  try {
-    return await initPromise;
-  } catch (err) {
-    if (activeTessPromise === initPromise) {
-      activeTessLang = null;
-    }
-    throw err;
   } finally {
-    if (activeTessPromise === initPromise) {
-      activeTessPromise = null;
-    }
+    endEngineWarmup("tesseract");
   }
 }
 

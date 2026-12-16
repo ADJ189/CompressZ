@@ -2,6 +2,7 @@
 // Uses multithreaded core when SharedArrayBuffer is available (requires COOP/COEP headers).
 
 import { EngineError, cleanLogLines, engineFailure, toErrorMessage } from "./engineError";
+import { beginEngineWarmup, endEngineWarmup } from "./engineWarmup";
 import { resolveExecutionProfile } from "./settings";
 import { fetchViaPagesOrCdn, importCdnModule } from "./cfCdn";
 
@@ -119,6 +120,7 @@ export async function getFFmpeg(): Promise<unknown> {
   }
 
   _loading = (async () => {
+    beginEngineWarmup("ffmpeg", "Loading FFmpeg.wasm engine & core…");
     try {
       const [{ FFmpeg }] = await Promise.all([
         importCdnModule<any>(FFMPEG_PKG, { probeUrl: `${FFMPEG_CLASS_ESM}/worker.js` }),
@@ -211,6 +213,7 @@ export async function getFFmpeg(): Promise<unknown> {
       _instance = ff;
       return ff;
     } finally {
+      endEngineWarmup("ffmpeg");
       _loading = null;
     }
   })();

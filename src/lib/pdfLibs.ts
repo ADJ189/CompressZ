@@ -13,6 +13,7 @@
 import { blobUrlFromVerifiedBytes, fetchVerifiedCdnBytes } from "./cdnIntegrity";
 import { importCdnModule, isPagesProxyActive, toPagesCdnUrl } from "./cfCdn";
 import { EngineError, toErrorMessage } from "./engineError";
+import { beginEngineWarmup, endEngineWarmup } from "./engineWarmup";
 import type { EngineWarning } from "./types";
 
 export const PDFJS_VERSION = "4.4.168";
@@ -60,6 +61,7 @@ export async function getPdfJs(): Promise<any> {
   if (_pdfjsLib) return _pdfjsLib;
   if (_pdfjsPromise) return _pdfjsPromise;
   _pdfjsPromise = (async () => {
+    beginEngineWarmup("pdfjs", "Loading PDF.js engine & worker…");
     try {
       const cdnWorkerUrl = `${PDFJS_BASE}/build/pdf.worker.mjs`;
       const [lib, workerSrc] = await Promise.all([
@@ -75,6 +77,7 @@ export async function getPdfJs(): Promise<any> {
         "pdfjs",
       );
     } finally {
+      endEngineWarmup("pdfjs");
       _pdfjsPromise = null;
     }
   })();
@@ -95,6 +98,7 @@ export async function getPdfLib(): Promise<any> {
   if (_pdfLib) return _pdfLib;
   if (_pdfLibPromise) return _pdfLibPromise;
   _pdfLibPromise = (async () => {
+    beginEngineWarmup("pdflib", "Loading PDF-lib writer…");
     try {
       const lib = await importCdnModule<any>(PDFLIB_ESM);
       _pdfLib = lib;
@@ -105,6 +109,7 @@ export async function getPdfLib(): Promise<any> {
         "pdflib",
       );
     } finally {
+      endEngineWarmup("pdflib");
       _pdfLibPromise = null;
     }
   })();

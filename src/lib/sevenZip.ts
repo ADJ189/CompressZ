@@ -7,6 +7,7 @@
  */
 
 import { EngineError, cleanLogLines } from "./engineError";
+import { beginEngineWarmup, endEngineWarmup } from "./engineWarmup";
 import { resolveExecutionProfile } from "./settings";
 import { sanitizeZipPath, resolveUniqueZipPath } from "./zip";
 import type { ArchiveFile, ArchiveResult } from "./archives";
@@ -144,8 +145,13 @@ function runInWorkerOrDirect(
       return await executeSevenZipRequest(_moduleOverrideForTesting, payload);
     }
     if (typeof Worker === "undefined") {
-      const mod = await getSevenZipModule();
-      return await executeSevenZipRequest(mod, payload);
+      beginEngineWarmup("7z", "Loading 7-Zip WASM engine…");
+      try {
+        const mod = await getSevenZipModule();
+        return await executeSevenZipRequest(mod, payload);
+      } finally {
+        endEngineWarmup("7z");
+      }
     }
     const worker = getOrCreateWorker();
     const id = _nextJobId++;
@@ -155,12 +161,17 @@ function runInWorkerOrDirect(
     } else {
       transfers.push(payload.archiveBytes);
     }
-    return await new Promise<Awaited<ReturnType<typeof executeSevenZipRequest>>>(
-      (resolve, reject) => {
-        _pending.set(id, { resolve, reject });
-        worker.postMessage({ id, payload }, transfers);
-      },
-    );
+    beginEngineWarmup("7z", "Running 7-Zip worker…");
+    try {
+      return await new Promise<Awaited<ReturnType<typeof executeSevenZipRequest>>>(
+        (resolve, reject) => {
+          _pending.set(id, { resolve, reject });
+          worker.postMessage({ id, payload }, transfers);
+        },
+      );
+    } finally {
+      endEngineWarmup("7z");
+    }
   });
   _queue = job.then(
     () => undefined,

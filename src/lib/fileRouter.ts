@@ -6,6 +6,8 @@
  * 100% offline, zero network requests, zero telemetry.
  */
 
+import { detectMagicCategoryCoreWasmSync } from "./wasm/coreWasm";
+
 export interface FileAction {
   id: string;
   name: string;
@@ -139,6 +141,9 @@ function sniffZipMimeHeader(bytes: Uint8Array): DetectedCategory | null {
  */
 export function identifyHeader(bytes: Uint8Array): DetectedCategory {
   if (!bytes || bytes.length < 4) return "unknown";
+
+  const wasmCat = detectMagicCategoryCoreWasmSync(bytes);
+  if (wasmCat && wasmCat !== "unknown") return wasmCat;
 
   const odfOrEpub = sniffZipMimeHeader(bytes);
   if (odfOrEpub) return odfOrEpub;

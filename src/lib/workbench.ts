@@ -22,6 +22,7 @@ interface ToolMeta {
   route: string;
   category: string;
   icon: string;
+  iconName: string;
   name: string;
   keywords: string;
   el: HTMLElement;
@@ -49,6 +50,7 @@ function readTools(root: HTMLElement): ToolMeta[] {
     route: el.dataset.nav ?? '',
     category: el.dataset.category ?? '',
     icon: el.dataset.icon ?? '•',
+    iconName: el.dataset.iconName ?? 'tools',
     name: el.dataset.label ?? el.textContent?.trim() ?? '',
     keywords: (el.dataset.keywords ?? '').toLowerCase(),
     el,
@@ -155,6 +157,52 @@ export function mountWorkbench(root: HTMLElement): () => void {
   }
 
   // ── Pinned + recent ──────────────────────────────────────────
+  function createChipVectorIcon(iconName: string): SVGSVGElement {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('width', '13');
+    svg.setAttribute('height', '13');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '2.1');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+
+    const path = document.createElementNS(ns, 'path');
+    const D_MAP: Record<string, string> = {
+      image: 'M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5zm4.5 4.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM21 15l-5-5L5 21',
+      svg: 'M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5',
+      pdf: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M9 15h6',
+      video: 'M23 7l-7 5 7 5V7zM1 5h15a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H1V5z',
+      audio: 'M12 2v20M17 5v14M7 8v8M2 11v2M22 11v2',
+      gif: 'M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z',
+      annotate: 'M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z',
+      split: 'M6 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM20 4L8.12 15.88M14.47 14.48L20 20',
+      merge: 'M8 7v10a4 4 0 0 0 8 0V5a2.5 2.5 0 0 0-5 0v11a1 1 0 0 0 2 0V7',
+      security: 'M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2zm2 0V7a5 5 0 0 1 10 0v4',
+      vault: 'M12 2l8 4v6c0 5-3.5 9.5-8 10-4.5-.5-8-5-8-10V6l8-4zm0 7a2 2 0 1 0 0 4 2 2 0 0 0 0-4z',
+      repair: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 5v10M7 12h10',
+      convert: 'M21 7H7a4 4 0 0 0-4 4v1M18 4l3 3-3 3M3 17h14a4 4 0 0 0 4-4v-1M6 20l-3-3 3-3',
+      archive: 'M21 8v13H3V8M1 3h22v5H1V3zm9 9h4',
+      ocr: 'M4 7V4h3M17 4h3v3M4 17v3h3M20 17v3h-3M9 12h6M12 9v6',
+      handwriting: 'M12 19l7-7 3 3-7 7-3 0 0-3zM18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z',
+      'ai-vision': 'M12 3l1.8 4.2L18 9l-4.2 1.8L12 15l-1.8-4.2L6 9l4.2-1.8L12 3z',
+      studio: 'M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z',
+      collage: 'M3 3h8v10H3V3zm10 0h8v6h-8V3zm0 8h8v10h-8V11zM3 15h8v6H3v-6z',
+      palette: 'M12 2a10 10 0 1 0 0 20c1.5 0 2-1 2-2 0-.6-.2-1-.5-1.4-.3-.4-.5-.8-.5-1.4 0-1.1.9-2 2-2h2.3A4.7 4.7 0 0 0 22 10.5C22 5.8 17.5 2 12 2z',
+      utilities: 'M8 9l-4 3 4 3M16 9l4 3-4 3M13 6l-2 12',
+      qr: 'M3 3h7v7H3V3zm11 0h7v7h-7V3zM3 14h7v7H3v-7zm11 0h3v3h-3v-3zm4 4h3v3h-3v-3z',
+      compare: 'M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zm8-2v20',
+      metadata: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 10v4m0-8h.01',
+      markdown: 'M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zm3 11V9l2.5 3L12 9v6',
+    };
+    path.setAttribute('d', D_MAP[iconName] ?? 'M4 4h6v6H4V4zm10 0h6v6h-6V4zM4 14h6v6H4v-6zm10 0h6v6h-6v-6z');
+    svg.appendChild(path);
+    return svg;
+  }
+
   function chip(route: string, kind: 'fav' | 'recent'): HTMLElement | null {
     const tool = byRoute.get(route);
     if (!tool) return null;
@@ -165,7 +213,7 @@ export function mountWorkbench(root: HTMLElement): () => void {
     const iconSpan = document.createElement('span');
     iconSpan.className = 'cz-wb-chip__icon';
     iconSpan.setAttribute('aria-hidden', 'true');
-    iconSpan.textContent = tool.icon;
+    iconSpan.appendChild(createChipVectorIcon(tool.iconName));
     const nameSpan = document.createElement('span');
     nameSpan.textContent = tool.name;
     el.append(iconSpan, nameSpan);

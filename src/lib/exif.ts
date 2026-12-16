@@ -13,6 +13,7 @@ import {
   makePngChunk,
   readFourCC,
 } from "./bytes";
+import { stripContainerMetadataCoreWasmSync } from "./wasm/coreWasm";
 
 export type MetadataContainerFormat = "jpeg" | "png" | "webp" | "unknown";
 
@@ -446,6 +447,10 @@ export function stripImageMetadataLossless(
   options: { stripIcc?: boolean } = {},
 ): { bytes: Uint8Array; strippedSegments: string[] } {
   const format = detectContainerFormat(bytes, mime);
+  if (format !== "unknown") {
+    const wasmRes = stripContainerMetadataCoreWasmSync(bytes, Boolean(options.stripIcc));
+    if (wasmRes) return wasmRes;
+  }
   const strippedSegments: string[] = [];
 
   if (format === "jpeg") {
