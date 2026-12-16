@@ -88,3 +88,28 @@ Deno.test("visibility: ToolsDialog, Home, Ocr, and PdfSuite expose previously hi
   assert(compare.includes("syncCompareKindFromUrl"), "Compare must sync ?kind=pdf query parameter");
   assertEquals(STUDIO_LABS_HUB_TOOLS.length, 9);
 });
+
+Deno.test("shortcuts: full-screen width chord requires Shift and no Alt+F hint remains", async () => {
+  const files = [
+    "../src/app/AppShell.svelte",
+    "../src/app/Header.svelte",
+    "../src/app/SettingsDialog.svelte",
+    "../src/components/StudioShell.svelte",
+    "../src/routes/Docs.svelte",
+    "../README.md",
+    "../CHANGELOG.md",
+  ];
+  const sources = await Promise.all(
+    files.map((rel) => Deno.readTextFile(new URL(rel, import.meta.url))),
+  );
+  const appShell = sources[0];
+  const handler = appShell.slice(appShell.indexOf("function handleWindowKeydown"));
+  const chord = handler.slice(handler.indexOf("e.altKey &&"), handler.indexOf("workspaceWidth ="));
+  assert(chord.includes("e.shiftKey"), "Alt+F must not be the full-screen chord: the handler has to require Shift");
+  for (let i = 0; i < files.length; i++) {
+    assert(
+      !/Alt ?\+ ?F\b/.test(sources[i]),
+      `${files[i]} must reference Alt+Shift+F, not plain Alt+F`,
+    );
+  }
+});
