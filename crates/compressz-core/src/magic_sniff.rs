@@ -115,7 +115,7 @@ pub fn detect_magic_category_code(bytes: &[u8]) -> u32 {
 /// `bytes_ptr` must cover `len` readable bytes when `len > 0`.
 #[no_mangle]
 pub unsafe extern "C" fn cz_detect_magic_category(bytes_ptr: *const u8, len: usize) -> u32 {
-    if bytes_ptr.is_null() || len < 4 {
+    if bytes_ptr.is_null() || len < 4 || len > isize::MAX as usize {
         return MAGIC_UNKNOWN;
     }
     let slice_bytes = unsafe { slice::from_raw_parts(bytes_ptr, len) };

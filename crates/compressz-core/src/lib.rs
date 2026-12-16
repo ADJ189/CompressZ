@@ -14,7 +14,7 @@ compressz_ffi::export_cz_allocator!();
 mod tests {
     use crate::diff_text::diff_lines_slice;
     use crate::exif_strip::{
-        strip_container_metadata_slice, SEG_APP1_EXIF, SEG_PNG_TEXT, SEG_WEBP_EXIF,
+        strip_container_metadata_slice, SEG_APP1_EXIF, SEG_APP1_XMP, SEG_PNG_TEXT, SEG_WEBP_EXIF,
     };
     use crate::gf_rs::{gf16_mul_add_slice, gf8_mul_add_slice};
     use crate::hash::{crc32_slice, md5_slice};
@@ -142,6 +142,17 @@ mod tests {
         let jres = strip_container_metadata_slice(&jpeg, false).unwrap();
         assert_eq!(jres.stripped_mask & SEG_APP1_EXIF, SEG_APP1_EXIF);
         assert_eq!(jres.bytes, vec![0xff, 0xd8, 0xff, 0xda, 0x00, 0x02, 0xff, 0xd9]);
+
+        // JPEG Extended-XMP APP1 must also be stripped cleanly
+        let mut ext_xmp_jpeg = vec![0xff, 0xd8, 0xff, 0xe1];
+        let ext_payload = b"http://ns.adobe.com/xmp/extension/\0GUID123";
+        let ext_len = (2 + ext_payload.len()) as u16;
+        ext_xmp_jpeg.extend_from_slice(&ext_len.to_be_bytes());
+        ext_xmp_jpeg.extend_from_slice(ext_payload);
+        ext_xmp_jpeg.extend_from_slice(&[0xff, 0xda, 0x00, 0x02, 0xff, 0xd9]);
+        let ext_res = strip_container_metadata_slice(&ext_xmp_jpeg, false).unwrap();
+        assert_eq!(ext_res.stripped_mask & SEG_APP1_XMP, SEG_APP1_XMP);
+        assert_eq!(ext_res.bytes, vec![0xff, 0xd8, 0xff, 0xda, 0x00, 0x02, 0xff, 0xd9]);
 
         // Minimal PNG: sig + tEXt + IEND
         let mut png = vec![0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];

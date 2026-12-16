@@ -152,7 +152,25 @@ pub fn scan_tar_entries_slice(
         }
 
         if typeflag == b'0' || typeflag == 0 {
-            if let Some((ov_off, ov_len, is_pax)) = pending_override.take() {
+            let valid_override = match pending_override.take() {
+                Some((ov_off, ov_len, is_pax)) => {
+                    if is_pax {
+                        Some((ov_off, ov_len, true))
+                    } else {
+                        let raw_long = &bytes[ov_off..ov_off + ov_len];
+                        let (_, trimmed_nul_len) = trim_nul_only(raw_long);
+                        let trimmed_ws = trim_nul_space(&raw_long[..trimmed_nul_len]);
+                        if trimmed_ws.is_empty() {
+                            None
+                        } else {
+                            Some((ov_off, ov_len, false))
+                        }
+                    }
+                }
+                None => None,
+            };
+
+            if let Some((ov_off, ov_len, is_pax)) = valid_override {
                 if records.len() >= max_entries {
                     return Err(TAR_ERR_MAX_ENTRIES);
                 }
@@ -239,7 +257,7 @@ pub unsafe extern "C" fn cz_scan_tar_entries(
         *out_meta_ptr = TAR_ERR_BOUNDS;
         *out_meta_ptr.add(1) = 0;
     }
-    if bytes_ptr.is_null() {
+    if bytes_ptr.is_null() || len > isize::MAX as usize {
         return core::ptr::null_mut();
     }
     let raw = unsafe { slice::from_raw_parts(bytes_ptr, len) };

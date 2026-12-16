@@ -1,6 +1,7 @@
 use core::slice;
 
 const PNG_SIG: [u8; 8] = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+const MAX_EXIF_CHUNK_BYTES: usize = 200 * 1024 * 1024;
 
 pub const SEG_APP1_EXIF: u32 = 1 << 0;
 pub const SEG_APP1_XMP: u32 = 1 << 1;
@@ -24,15 +25,16 @@ pub struct StripResult {
 }
 
 fn is_icc_app2(payload: &[u8]) -> bool {
-    payload.len() >= 12 && &payload[..12] == b"ICC_PROFILE\0"
+    payload.starts_with(b"ICC_PROFILE\0")
 }
 
 fn is_exif_app1(payload: &[u8]) -> bool {
-    payload.len() >= 6 && &payload[..6] == b"Exif\0\0"
+    payload.starts_with(b"Exif\0\0")
 }
 
 fn is_xmp_app1(payload: &[u8]) -> bool {
-    payload.len() >= 29 && &payload[..29] == b"http://ns.adobe.com/xap/1.0/\0"
+    payload.starts_with(b"http://ns.adobe.com/xap/1.0/\0")
+        || payload.starts_with(b"http://ns.adobe.com/xmp/extension/\0")
 }
 
 fn strip_jpeg(bytes: &[u8], strip_icc: bool) -> Option<StripResult> {
@@ -124,6 +126,9 @@ fn strip_png(bytes: &[u8], strip_icc: bool) -> Option<StripResult> {
     while pos + 12 <= bytes.len() {
         let len = u32::from_be_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]])
             as usize;
+        if len > MAX_EXIF_CHUNK_BYTES {
+            return None;
+        }
         let total = len.checked_add(12)?;
         let end = pos.checked_add(total)?;
         if end > bytes.len() {
@@ -169,6 +174,9 @@ fn strip_webp(bytes: &[u8], strip_icc: bool) -> Option<StripResult> {
         let size =
             u32::from_le_bytes([bytes[pos + 4], bytes[pos + 5], bytes[pos + 6], bytes[pos + 7]])
                 as usize;
+        if size > MAX_EXIF_CHUNK_BYTES {
+            return None;
+        }
         let data_start = pos + 8;
         let data_end = data_start.checked_add(size)?;
         if data_end > bytes.len() {
@@ -249,7 +257,7 @@ pub unsafe extern "C" fn cz_strip_container_metadata(
         *out_meta_ptr = 0;
         *out_meta_ptr.add(1) = 0;
     }
-    if bytes_ptr.is_null() || len < 4 {
+    if bytes_ptr.is_null() || !(4..=MAX_EXIF_CHUNK_BYTES).contains(&len) || len > isize::MAX as usize {
         return core::ptr::null_mut();
     }
     let raw = unsafe { slice::from_raw_parts(bytes_ptr, len) };
