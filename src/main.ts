@@ -4,7 +4,7 @@ import { mount } from "svelte";
 import App from "./App.svelte";
 import { init as initRouter, navigate } from "./router";
 import { initTheme } from "./lib/theme";
-import { initTelemetry } from "./lib/telemetry";
+import { captureStartupError, initTelemetry, installEarlyErrorCapture } from "./lib/telemetry";
 import {
   applyAppearanceSettingsDom,
   getSettings,
@@ -38,10 +38,19 @@ initRouter();
 // Export navigate for any global callers or inline references
 (window as any).navigate = navigate;
 
+// Capture synchronous startup/mount exceptions before mount runs
+installEarlyErrorCapture();
+
 // Mount Svelte 5 application shell
 const appTarget = document.getElementById("app");
 if (appTarget) {
-  mount(App, { target: appTarget });
+  try {
+    mount(App, { target: appTarget });
+  } catch (err) {
+    captureStartupError(err);
+    initTelemetry();
+    throw err;
+  }
 }
 
 // Defer Sentry telemetry initialization until after first paint
