@@ -18,8 +18,9 @@
 
   function applyStagedFile() {
     const staged = consumeStagedUniversalFile("compress/merge-pdf");
-    if (staged?.file) {
-      handleFilesAdded([staged.file]);
+    const stagedList = staged?.files?.length ? staged.files : staged?.file ? [staged.file] : [];
+    if (stagedList.length > 0) {
+      handleFilesAdded(stagedList);
     }
   }
 
@@ -308,7 +309,8 @@
 
 <style>
   .cz-tool-view {
-    max-width: 1060px;
+    width: 100%;
+    max-width: var(--cz-workbench-max-w, 1060px);
     margin: 0 auto;
     padding: 2rem 1.5rem 4rem;
     display: flex;

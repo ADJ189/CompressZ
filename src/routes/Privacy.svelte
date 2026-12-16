@@ -83,7 +83,8 @@
 
 <style>
   .cz-content-page {
-    max-width: 840px;
+    width: 100%;
+    max-width: var(--cz-prose-max-w, 840px);
     margin: 0 auto;
     padding: 2.5rem 1.5rem 4rem;
     display: flex;

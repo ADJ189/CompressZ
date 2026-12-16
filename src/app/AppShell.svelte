@@ -1,45 +1,36 @@
 <script lang="ts">
   import Header from "./Header.svelte";
   import Navigation from "./Navigation.svelte";
-  import ToolsDialog from "./ToolsDialog.svelte";
-  import SettingsDialog from "./SettingsDialog.svelte";
-  import ActionPalette from "../components/ActionPalette.svelte";
   import MacIcon from "../components/MacIcon.svelte";
+  import ToolLoadingView from "../components/ToolLoadingView.svelte";
   import { currentRoute } from "../store";
   import { navigate } from "../router";
+  import { onMount } from "svelte";
+  import { getSettings, onSettingsChange, updateSettings } from "../lib/settings";
+  import { getRouteLoader, prefetchRoute, preloadModule, scheduleIdlePrefetch } from "../lib/routePrefetch";
   import Home from "../routes/Home.svelte";
 
-  const lazyImages = () => import("../routes/Images.svelte");
-  const lazyPdf = () => import("../routes/Pdf.svelte");
-  const lazyVideo = () => import("../routes/Video.svelte");
-  const lazyAudio = () => import("../routes/Audio.svelte");
-  const lazyGif = () => import("../routes/Gif.svelte");
-  const lazyOcr = () => import("../routes/Ocr.svelte");
-  const lazyMergePdf = () => import("../routes/MergePdf.svelte");
-  const lazyImagesToPdf = () => import("../routes/ImagesToPdf.svelte");
-  const lazyConvert = () => import("../routes/Convert.svelte");
-  const lazyPdfMarkdown = () => import("../routes/PdfMarkdown.svelte");
-  const lazyAbout = () => import("../routes/About.svelte");
-  const lazyDocs = () => import("../routes/Docs.svelte");
-  const lazyPrivacy = () => import("../routes/Privacy.svelte");
-  const lazySettings = () => import("../routes/Settings.svelte");
-  const lazyPdfSuite = () => import("../routes/PdfSuite.svelte");
-  const lazyArchives = () => import("../routes/Archives.svelte");
-  const lazyVault = () => import("../routes/Vault.svelte");
-  const lazyExif = () => import("../routes/ExifEditor.svelte");
-  const lazyCompare = () => import("../routes/Compare.svelte");
-  const lazyBarcodes = () => import("../routes/Barcodes.svelte");
-  const lazyUtilities = () => import("../routes/Utilities.svelte");
-  const lazyImageStudio = () => import("../routes/ImageStudio.svelte");
-  const lazyLayoutLab = () => import("../routes/LayoutLab.svelte");
-  const lazyColorVector = () => import("../routes/ColorVectorLab.svelte");
-  const lazyAiVision = () => import("../routes/AiVisionLab.svelte");
+  const loadToolsDialog = () => import("./ToolsDialog.svelte");
+  const loadSettingsDialog = () => import("./SettingsDialog.svelte");
+  const loadActionPalette = () => import("../components/ActionPalette.svelte");
+  const loadShortcutsDialog = () => import("./ShortcutsDialog.svelte");
 
   let activeRoute = $state("");
   let toolsOpen = $state(false);
   let settingsOpen = $state(false);
+  let shortcutsOpen = $state(false);
+  let toolsReturnFocusEl = $state<HTMLElement | null>(null);
   let settingsReturnFocusEl = $state<HTMLElement | null>(null);
-  let globalDropFile = $state<File | null>(null);
+  let shortcutsReturnFocusEl = $state<HTMLElement | null>(null);
+  let paletteReturnFocusEl = $state<HTMLElement | null>(null);
+  let routeLoadNonce = $state(0);
+  let toolsLoadNonce = $state(0);
+  let settingsLoadNonce = $state(0);
+  let shortcutsLoadNonce = $state(0);
+  let paletteLoadNonce = $state(0);
+  let zenCompact = $state(getSettings().appearance.zenCompactChrome);
+  let workspaceWidth = $state(getSettings().appearance.workspaceWidth);
+  let globalDropFiles = $state<File[]>([]);
   let globalDropPaletteOpen = $state(false);
   let globalDragActive = $state(false);
   let dragEnterDepth = 0;
@@ -56,11 +47,74 @@
     return Boolean(types && Array.from(types).includes("Files"));
   }
 
+  function isTypingTarget(target: EventTarget | null): boolean {
+    if (!(target instanceof HTMLElement)) return false;
+    const tag = target.tagName;
+    return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
+  }
+
+  function openTools(opener?: HTMLElement | null) {
+    settingsOpen = false;
+    shortcutsOpen = false;
+    toolsReturnFocusEl =
+      opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    toolsOpen = true;
+  }
+
+  function openShortcuts(opener?: HTMLElement | null) {
+    toolsOpen = false;
+    settingsOpen = false;
+    shortcutsReturnFocusEl =
+      opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    shortcutsOpen = true;
+  }
+
   function handleWindowKeydown(e: KeyboardEvent) {
     if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "k") {
       e.preventDefault();
-      settingsOpen = false;
-      toolsOpen = !toolsOpen;
+      if (toolsOpen) {
+        toolsOpen = false;
+        toolsReturnFocusEl?.focus?.();
+      } else {
+        openTools();
+      }
+      return;
+    }
+    if (
+      e.key === "?" &&
+      !e.metaKey &&
+      !e.ctrlKey &&
+      !e.altKey &&
+      !isTypingTarget(e.target)
+    ) {
+      e.preventDefault();
+      if (shortcutsOpen) {
+        shortcutsOpen = false;
+        shortcutsReturnFocusEl?.focus?.();
+      } else {
+        openShortcuts();
+      }
+      return;
+    }
+    if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key === "\\") {
+      e.preventDefault();
+      updateSettings((s) => {
+        s.appearance.zenCompactChrome = !s.appearance.zenCompactChrome;
+      });
+      return;
+    }
+    if (
+      e.altKey &&
+      e.shiftKey &&
+      !e.metaKey &&
+      !e.ctrlKey &&
+      (e.code === "KeyF" || e.key.toLowerCase() === "f") &&
+      !isTypingTarget(e.target)
+    ) {
+      e.preventDefault();
+      updateSettings((s) => {
+        s.appearance.workspaceWidth = s.appearance.workspaceWidth === "fullscreen" ? "standard" : "fullscreen";
+      });
     }
   }
 
@@ -96,70 +150,85 @@
     globalDragActive = false;
     if (!hasFilePayload(e) || isLocalDropTarget(e.target)) return;
     if (!hadOverlay && !e.dataTransfer?.files?.length) return;
-    const file = e.dataTransfer?.files?.[0];
-    if (!file) return;
+    const dropped = Array.from(e.dataTransfer?.files ?? []);
+    if (dropped.length === 0) return;
     e.preventDefault();
-    globalDropFile = file;
+    paletteReturnFocusEl =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    globalDropFiles = dropped;
     globalDropPaletteOpen = true;
   }
 
-  type LazyRouteLoader = () => Promise<{ default: any }>;
-
-  function getLazyRouteLoader(current: string): LazyRouteLoader | null {
-    if (current === "compress/images") return lazyImages;
-    if (current === "compress/pdf") return lazyPdf;
-    if (current === "compress/video") return lazyVideo;
-    if (current === "compress/audio") return lazyAudio;
-    if (current === "compress/gif") return lazyGif;
-    if (current === "compress/ocr") return lazyOcr;
-    if (current === "compress/merge-pdf") return lazyMergePdf;
-    if (current === "compress/images-to-pdf") return lazyImagesToPdf;
-    if (current === "convert") return lazyConvert;
-    if (current === "convert/pdf-markdown") return lazyPdfMarkdown;
-    if (current === "tools/archives" || current === "archives") return lazyArchives;
-    if (current === "tools/vault" || current === "vault") return lazyVault;
-    if (current === "image/exif") return lazyExif;
-    if (current === "tools/compare") return lazyCompare;
-    if (current === "tools/barcodes") return lazyBarcodes;
-    if (current === "tools/utilities") return lazyUtilities;
-    if (current === "studio/image") return lazyImageStudio;
-    if (current === "studio/batch") return lazyLayoutLab;
-    if (current === "tools/color" || current === "tools/vector") return lazyColorVector;
-    if (current === "ai/images") return lazyAiVision;
-    if (current === "about") return lazyAbout;
-    if (current === "docs") return lazyDocs;
-    if (current === "privacy") return lazyPrivacy;
-    if (current === "settings") return lazySettings;
-    if (
-      current === "pdf" ||
-      current.startsWith("pdf/") ||
-      current.startsWith("pdf-suite/") ||
-      current === "pdf-suite"
-    ) {
-      return lazyPdfSuite;
-    }
-    return null;
-  }
-
   const activeLazyPromise = $derived.by(() => {
+    void routeLoadNonce;
     // Keep explicit route checks legible for static route-exposure assertions
     const loader =
       activeRoute === "tools/archives"
-        ? lazyArchives
+        ? getRouteLoader("tools/archives")
         : activeRoute === "tools/vault"
-          ? lazyVault
-          : getLazyRouteLoader(activeRoute);
+          ? getRouteLoader("tools/vault")
+          : getRouteLoader(activeRoute);
     return loader ? loader() : null;
+  });
+
+  const palettePromise = $derived.by(() => {
+    void paletteLoadNonce;
+    return globalDropPaletteOpen && globalDropFiles.length > 0 ? loadActionPalette() : null;
+  });
+
+  const toolsPromise = $derived.by(() => {
+    void toolsLoadNonce;
+    return toolsOpen ? loadToolsDialog() : null;
+  });
+
+  const settingsPromise = $derived.by(() => {
+    void settingsLoadNonce;
+    return settingsOpen ? loadSettingsDialog() : null;
+  });
+
+  const shortcutsPromise = $derived.by(() => {
+    void shortcutsLoadNonce;
+    return shortcutsOpen ? loadShortcutsDialog() : null;
   });
 
   function openSettings(opener?: HTMLElement | null) {
     toolsOpen = false;
+    shortcutsOpen = false;
     settingsReturnFocusEl =
       opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     settingsOpen = true;
   }
 
+  onMount(() => {
+    scheduleIdlePrefetch([
+      "compress/images",
+      "compress/pdf",
+      "pdf",
+      "convert",
+    ]);
+
+    const handleNavHoverOrFocus = (e: Event) => {
+      const target = e.target;
+      if (!(target instanceof Element)) return;
+      const navEl = target.closest("[data-nav]");
+      const route = navEl?.getAttribute("data-nav");
+      if (route) prefetchRoute(route);
+    };
+
+    document.addEventListener("pointerenter", handleNavHoverOrFocus, true);
+    document.addEventListener("focusin", handleNavHoverOrFocus, true);
+    return () => {
+      document.removeEventListener("pointerenter", handleNavHoverOrFocus, true);
+      document.removeEventListener("focusin", handleNavHoverOrFocus, true);
+    };
+  });
+
   $effect(() => {
+    const unsubSettings = onSettingsChange(() => {
+      const next = getSettings();
+      zenCompact = next.appearance.zenCompactChrome;
+      workspaceWidth = next.appearance.workspaceWidth;
+    });
     const unsub = currentRoute.subscribe((r) => {
       if (r === "settings") {
         openSettings();
@@ -170,7 +239,10 @@
       activeRoute = r;
       window.scrollTo(0, 0);
     });
-    return unsub;
+    return () => {
+      unsubSettings();
+      unsub();
+    };
   });
 </script>
 
@@ -185,20 +257,65 @@
 <div class="cz-shell">
   <a class="cz-skip-link" href="#page-view">Skip to content</a>
   <Header
-    onOpenTools={() => (toolsOpen = true)}
+    onOpenTools={openTools}
     onOpenSettings={openSettings}
+    onOpenShortcuts={openShortcuts}
+    onPrefetchTools={() => preloadModule(loadToolsDialog)}
+    onPrefetchSettings={() => preloadModule(loadSettingsDialog)}
   />
 
   <Navigation />
+
+  {#if zenCompact}
+    <div class="cz-zen-float-bar" role="region" aria-label="Zen compact workspace controls">
+      <button
+        type="button"
+        class="cz-zen-pill-btn"
+        onclick={() => {
+          updateSettings((s) => {
+            s.appearance.zenCompactChrome = false;
+          });
+        }}
+        title="Restore top bar (Ctrl/Cmd + \)"
+      >
+        <MacIcon name="sidebar" size={14} />
+        <span>Show Bar</span>
+      </button>
+      <button
+        type="button"
+        class="cz-zen-pill-btn"
+        onclick={() => (toolsOpen = true)}
+        title="Tools Palette (Ctrl/Cmd + K)"
+      >
+        <MacIcon name="tools" size={14} />
+        <span>Tools</span>
+      </button>
+      <button
+        type="button"
+        class="cz-zen-pill-btn"
+        onclick={() => {
+          updateSettings((s) => {
+            s.appearance.workspaceWidth = workspaceWidth === "fullscreen" ? "standard" : "fullscreen";
+          });
+        }}
+        title="Toggle full-screen width (Alt+Shift+F)"
+      >
+        <MacIcon name={workspaceWidth === "fullscreen" ? "minimize" : "expand"} size={14} />
+        <span>{workspaceWidth === "fullscreen" ? "Standard" : "Full Screen"}</span>
+      </button>
+    </div>
+  {/if}
 
   <main id="page-view" class="cz-main-outlet">
     {#if activeRoute === "" || activeRoute === "home"}
       <Home />
     {:else if activeLazyPromise}
       {#await activeLazyPromise}
-        <div class="cz-route-loading" role="status" aria-live="polite">Loading tool…</div>
+        <ToolLoadingView route={activeRoute} />
       {:then mod}
-        <mod.default />
+        <div class="cz-route-enter">
+          <mod.default />
+        </div>
       {:catch err}
         <div class="cz-route-error" role="alert">
           <h2>Failed to load tool</h2>
@@ -207,7 +324,7 @@
             <button
               type="button"
               class="cz-btn cz-btn-primary cz-btn-sm cz-btn-pill"
-              onclick={() => window.location.reload()}
+              onclick={() => (routeLoadNonce += 1)}
             >
               Retry
             </button>
@@ -262,21 +379,159 @@
     </div>
   {/if}
 
-  <ActionPalette
-    file={globalDropFile}
-    open={globalDropPaletteOpen}
-    onClose={() => {
-      globalDropPaletteOpen = false;
-      globalDropFile = null;
-    }}
-  />
+  {#snippet lazyModalFallback(title: string, err: unknown, onRetry: () => void, onDismiss: () => void)}
+    <div
+      class="cz-modal-fallback-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label={title}
+      tabindex="-1"
+      onkeydown={(e) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          onDismiss();
+        }
+      }}
+    >
+      <div class="cz-modal-fallback-card" role="alert">
+        <h2>{title}</h2>
+        <p>{err instanceof Error ? err.message : "Could not load this panel module. Check your connection and try again."}</p>
+        <div class="cz-route-error-actions">
+          <button type="button" class="cz-btn cz-btn-primary cz-btn-sm cz-btn-pill" onclick={onRetry}>
+            Retry
+          </button>
+          <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm cz-btn-pill" onclick={onDismiss}>
+            Close
+          </button>
+        </div>
+      </div>
+    </div>
+  {/snippet}
 
-  <ToolsDialog open={toolsOpen} onClose={() => (toolsOpen = false)} />
-  <SettingsDialog
-    open={settingsOpen}
-    returnFocusTo={settingsReturnFocusEl}
-    onClose={() => (settingsOpen = false)}
-  />
+  {#snippet lazyModalLoading(label: string, onDismiss: () => void)}
+    <div class="cz-modal-fallback-backdrop" role="status" aria-live="polite" aria-label={label}>
+      <div class="cz-modal-fallback-card cz-modal-fallback-card--pending">
+        <span class="cz-spinner" aria-hidden="true"></span>
+        <span>{label}</span>
+        <button type="button" class="cz-btn cz-btn-ghost cz-btn-xs cz-btn-pill" onclick={onDismiss}>
+          Cancel
+        </button>
+      </div>
+    </div>
+  {/snippet}
+
+  {#if palettePromise}
+    {#await palettePromise}
+      {@render lazyModalLoading("Opening file router…", () => {
+        globalDropPaletteOpen = false;
+        globalDropFiles = [];
+        paletteReturnFocusEl?.focus?.();
+      })}
+    {:then PaletteMod}
+      <PaletteMod.default
+        file={globalDropFiles[0]}
+        files={globalDropFiles}
+        open={globalDropPaletteOpen}
+        onClose={() => {
+          globalDropPaletteOpen = false;
+          globalDropFiles = [];
+          paletteReturnFocusEl?.focus?.();
+        }}
+      />
+    {:catch err}
+      {@render lazyModalFallback(
+        "Failed to load file router",
+        err,
+        () => (paletteLoadNonce += 1),
+        () => {
+          globalDropPaletteOpen = false;
+          globalDropFiles = [];
+          paletteReturnFocusEl?.focus?.();
+        },
+      )}
+    {/await}
+  {/if}
+
+  {#if toolsPromise}
+    {#await toolsPromise}
+      {@render lazyModalLoading("Opening tools palette…", () => {
+        toolsOpen = false;
+        toolsReturnFocusEl?.focus?.();
+      })}
+    {:then ToolsMod}
+      <ToolsMod.default
+        open={toolsOpen}
+        returnFocusTo={toolsReturnFocusEl}
+        onClose={() => {
+          toolsOpen = false;
+          toolsReturnFocusEl?.focus?.();
+        }}
+      />
+    {:catch err}
+      {@render lazyModalFallback(
+        "Failed to load tools palette",
+        err,
+        () => (toolsLoadNonce += 1),
+        () => {
+          toolsOpen = false;
+          toolsReturnFocusEl?.focus?.();
+        },
+      )}
+    {/await}
+  {/if}
+
+  {#if settingsPromise}
+    {#await settingsPromise}
+      {@render lazyModalLoading("Opening settings…", () => {
+        settingsOpen = false;
+        settingsReturnFocusEl?.focus?.();
+      })}
+    {:then SettingsMod}
+      <SettingsMod.default
+        open={settingsOpen}
+        returnFocusTo={settingsReturnFocusEl}
+        onClose={() => (settingsOpen = false)}
+      />
+    {:catch err}
+      {@render lazyModalFallback(
+        "Failed to load settings",
+        err,
+        () => (settingsLoadNonce += 1),
+        () => {
+          settingsOpen = false;
+          settingsReturnFocusEl?.focus?.();
+        },
+      )}
+    {/await}
+  {/if}
+
+  {#if shortcutsPromise}
+    {#await shortcutsPromise}
+      {@render lazyModalLoading("Opening keyboard shortcuts…", () => {
+        shortcutsOpen = false;
+        shortcutsReturnFocusEl?.focus?.();
+      })}
+    {:then ShortcutsMod}
+      <ShortcutsMod.default
+        open={shortcutsOpen}
+        returnFocusTo={shortcutsReturnFocusEl}
+        onClose={() => {
+          shortcutsOpen = false;
+          shortcutsReturnFocusEl?.focus?.();
+        }}
+      />
+    {:catch err}
+      {@render lazyModalFallback(
+        "Failed to load keyboard shortcuts",
+        err,
+        () => (shortcutsLoadNonce += 1),
+        () => {
+          shortcutsOpen = false;
+          shortcutsReturnFocusEl?.focus?.();
+        },
+      )}
+    {/await}
+  {/if}
 
   <!-- Global toast notifications host -->
   <div id="toast" class="cz-toast-container" aria-live="polite"></div>
@@ -310,14 +565,6 @@
   .cz-main-outlet {
     flex: 1;
     min-height: 0;
-  }
-  .cz-route-loading {
-    max-width: 640px;
-    margin: 3rem auto;
-    padding: 1.25rem;
-    text-align: center;
-    color: var(--text-3);
-    font-size: 0.9rem;
   }
   .cz-route-error {
     max-width: 520px;
@@ -354,7 +601,7 @@
     margin-top: auto;
   }
   .cz-footer-inner {
-    max-width: 1060px;
+    max-width: var(--cz-workbench-max-w, 1060px);
     margin: 0 auto;
     display: flex;
     align-items: center;
@@ -362,6 +609,61 @@
     flex-wrap: wrap;
     gap: 1rem;
     font-size: 0.84rem;
+  }
+  .cz-zen-float-bar {
+    position: fixed;
+    top: 0.55rem;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 140;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.28rem 0.45rem;
+    border-radius: 9999px;
+    background: var(--material-elevated, var(--surface));
+    backdrop-filter: blur(var(--chrome-blur, 20px)) saturate(180%);
+    -webkit-backdrop-filter: blur(var(--chrome-blur, 20px)) saturate(180%);
+    border: 1px solid var(--border-mid);
+    box-shadow: var(--hairline), var(--shadow-md);
+    opacity: 0.76;
+    transition: opacity var(--t), transform var(--t);
+  }
+  .cz-zen-float-bar:hover,
+  .cz-zen-float-bar:focus-within {
+    opacity: 1;
+  }
+  .cz-zen-pill-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.32rem 0.68rem;
+    border-radius: 9999px;
+    font-size: 0.76rem;
+    font-weight: 600;
+    color: var(--text-2);
+    background: transparent;
+    transition: background var(--t), color var(--t);
+  }
+  .cz-zen-pill-btn:hover {
+    background: var(--accent-soft);
+    color: var(--accent-ink, var(--accent));
+  }
+  :global(:root[data-zen-compact="true"] .cz-header),
+  :global(:root[data-zen-compact="true"] #tabbar) {
+    display: none;
+  }
+  :global(:root[data-zen-compact="true"]) .cz-main-outlet {
+    padding-top: 2.35rem;
+  }
+  @media (pointer: coarse) {
+    .cz-zen-pill-btn {
+      min-height: 44px;
+      padding: 0.45rem 0.85rem;
+    }
+    :global(:root[data-zen-compact="true"]) .cz-main-outlet {
+      padding-top: 3.35rem;
+    }
   }
   .cz-footer-left {
     display: flex;
@@ -452,6 +754,70 @@
   }
   :global(.cz-toast-container > *) {
     pointer-events: auto;
+  }
+  .cz-modal-fallback-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 1200;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1rem;
+    background: var(--modal-backdrop, rgba(0, 0, 0, 0.45));
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+  }
+  .cz-modal-fallback-card {
+    width: min(440px, 100%);
+    padding: 1.35rem;
+    border-radius: var(--r-lg, 14px);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: var(--shadow-xl);
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+  }
+  .cz-modal-fallback-card h2 {
+    margin: 0;
+    font-size: 1rem;
+    color: var(--text);
+  }
+  .cz-modal-fallback-card p {
+    margin: 0;
+    font-size: 0.85rem;
+    color: var(--text-2);
+    line-height: 1.5;
+  }
+  .cz-modal-fallback-card--pending {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    width: min(360px, 100%);
+    padding: 1rem 1.25rem;
+    font-size: 0.875rem;
+    font-weight: 500;
+  }
+  .cz-spinner {
+    width: 18px;
+    height: 18px;
+    flex-shrink: 0;
+    border-radius: 999px;
+    border: 2px solid var(--border-strong);
+    border-top-color: var(--accent);
+    animation: cz-spin 0.8s linear infinite;
+  }
+  @keyframes cz-spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .cz-spinner {
+      animation: none;
+    }
   }
   @media (max-width: 768px) {
     .cz-footer {

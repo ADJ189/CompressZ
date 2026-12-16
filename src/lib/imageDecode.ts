@@ -23,6 +23,7 @@ import { decodeBmp, decodeQoiAsync, isBmpBytes, isQoiBytes } from "./codecs/bmpI
 import { decodeJxlWasm } from "./codecs/jxlCodec";
 import { decodeTiffBytes } from "./codecs/tiffApngCodec";
 import type { EngineWarning } from "./types";
+import { importCdnModule } from "./cfCdn";
 import {
   decodeGifFirstFrameRustWasm,
   decodeJpegRustWasm,
@@ -117,7 +118,7 @@ async function heicToPngBlob(file: File): Promise<Blob> {
   let pending = heicPngCache.get(file);
   if (!pending) {
     pending = (async () => {
-      const mod: any = await import(/* @vite-ignore */ HEIC2ANY_CDN);
+      const mod: any = await importCdnModule<any>(HEIC2ANY_CDN);
       const heic2any = mod.default ?? mod;
       const out = await heic2any({
         blob: file,

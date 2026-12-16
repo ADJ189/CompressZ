@@ -1,20 +1,30 @@
 pub mod diff_text;
+pub mod exif_strip;
 pub mod gf_rs;
 pub mod hash;
+pub mod magic_sniff;
 pub mod pdf_inspect;
 pub mod pdf_salvage;
 pub mod svg_opt;
+pub mod tar_core;
 
 compressz_ffi::export_cz_allocator!();
 
 #[cfg(test)]
 mod tests {
     use crate::diff_text::diff_lines_slice;
+    use crate::exif_strip::{
+        strip_container_metadata_slice, SEG_APP1_EXIF, SEG_APP1_XMP, SEG_PNG_TEXT, SEG_WEBP_EXIF,
+    };
     use crate::gf_rs::{gf16_mul_add_slice, gf8_mul_add_slice};
     use crate::hash::{crc32_slice, md5_slice};
+    use crate::magic_sniff::{
+        detect_magic_category_code, MAGIC_ARCHIVE, MAGIC_IMAGE, MAGIC_ODT, MAGIC_PDF, MAGIC_VAULT,
+    };
     use crate::pdf_inspect::inspect_pdf_summary_slice;
     use crate::pdf_salvage::salvage_pdf_objects_slice;
     use crate::svg_opt::compact_sanitized_svg;
+    use crate::tar_core::{scan_tar_entries_slice, TAR_ERR_CHECKSUM};
 
     #[test]
     fn test_crc32_and_md5_vectors() {
@@ -106,5 +116,102 @@ mod tests {
         assert_eq!(equal_count, 2);
         assert_eq!(del_count, 1);
         assert_eq!(add_count, 2);
+    }
+
+    #[test]
+    fn test_magic_sniff_signatures() {
+        assert_eq!(detect_magic_category_code(b"%PDF-1.7"), MAGIC_PDF);
+        assert_eq!(detect_magic_category_code(b"CZ26\x00\x00"), MAGIC_VAULT);
+        assert_eq!(detect_magic_category_code(b"PAR2\0PKT"), MAGIC_ARCHIVE);
+        assert_eq!(
+            detect_magic_category_code(b"\x89PNG\r\n\x1a\n"),
+            MAGIC_IMAGE
+        );
+        let mut odt = vec![0x50, 0x4b, 0x03, 0x04];
+        odt.extend_from_slice(&[0u8; 26]);
+        odt.extend_from_slice(b"mimetypeapplication/vnd.oasis.opendocument.text");
+        assert_eq!(detect_magic_category_code(&odt), MAGIC_ODT);
+    }
+
+    #[test]
+    fn test_exif_strip_containers() {
+        // Minimal JPEG: SOI + APP1(Exif) + SOS + EOI
+        let mut jpeg = vec![0xff, 0xd8, 0xff, 0xe1, 0x00, 0x08];
+        jpeg.extend_from_slice(b"Exif\0\0");
+        jpeg.extend_from_slice(&[0xff, 0xda, 0x00, 0x02, 0xff, 0xd9]);
+        let jres = strip_container_metadata_slice(&jpeg, false).unwrap();
+        assert_eq!(jres.stripped_mask & SEG_APP1_EXIF, SEG_APP1_EXIF);
+        assert_eq!(jres.bytes, vec![0xff, 0xd8, 0xff, 0xda, 0x00, 0x02, 0xff, 0xd9]);
+
+        // JPEG Extended-XMP APP1 must also be stripped cleanly
+        let mut ext_xmp_jpeg = vec![0xff, 0xd8, 0xff, 0xe1];
+        let ext_payload = b"http://ns.adobe.com/xmp/extension/\0GUID123";
+        let ext_len = (2 + ext_payload.len()) as u16;
+        ext_xmp_jpeg.extend_from_slice(&ext_len.to_be_bytes());
+        ext_xmp_jpeg.extend_from_slice(ext_payload);
+        ext_xmp_jpeg.extend_from_slice(&[0xff, 0xda, 0x00, 0x02, 0xff, 0xd9]);
+        let ext_res = strip_container_metadata_slice(&ext_xmp_jpeg, false).unwrap();
+        assert_eq!(ext_res.stripped_mask & SEG_APP1_XMP, SEG_APP1_XMP);
+        assert_eq!(ext_res.bytes, vec![0xff, 0xd8, 0xff, 0xda, 0x00, 0x02, 0xff, 0xd9]);
+
+        // Minimal PNG: sig + tEXt + IEND
+        let mut png = vec![0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+        png.extend_from_slice(&2u32.to_be_bytes());
+        png.extend_from_slice(b"tEXt");
+        png.extend_from_slice(b"a\0");
+        png.extend_from_slice(&[0, 0, 0, 0]); // dummy crc
+        png.extend_from_slice(&0u32.to_be_bytes());
+        png.extend_from_slice(b"IEND");
+        png.extend_from_slice(&[0xae, 0x42, 0x60, 0x82]);
+        let pres = strip_container_metadata_slice(&png, false).unwrap();
+        assert_eq!(pres.stripped_mask & SEG_PNG_TEXT, SEG_PNG_TEXT);
+        assert_eq!(pres.bytes.len(), 8 + 12);
+
+        // Minimal WebP: RIFF + WEBP + EXIF + VP8 (4 bytes)
+        let mut webp = Vec::new();
+        webp.extend_from_slice(b"RIFF");
+        webp.extend_from_slice(&28u32.to_le_bytes());
+        webp.extend_from_slice(b"WEBP");
+        webp.extend_from_slice(b"EXIF");
+        webp.extend_from_slice(&4u32.to_le_bytes());
+        webp.extend_from_slice(b"Exif");
+        webp.extend_from_slice(b"VP8 ");
+        webp.extend_from_slice(&4u32.to_le_bytes());
+        webp.extend_from_slice(&[1, 2, 3, 4]);
+        let wres = strip_container_metadata_slice(&webp, false).unwrap();
+        assert_eq!(wres.stripped_mask & SEG_WEBP_EXIF, SEG_WEBP_EXIF);
+        assert_eq!(&wres.bytes[0..4], b"RIFF");
+        assert_eq!(
+            u32::from_le_bytes([wres.bytes[4], wres.bytes[5], wres.bytes[6], wres.bytes[7]]),
+            16
+        );
+    }
+
+    #[test]
+    fn test_tar_core_validates_and_rejects_bad_checksum() {
+        let mut tar = vec![0u8; 2048];
+        tar[0..8].copy_from_slice(b"note.txt");
+        tar[124..136].copy_from_slice(b"00000000003\0");
+        tar[156] = b'0';
+        tar[257..263].copy_from_slice(b"ustar\0");
+        for b in &mut tar[148..156] {
+            *b = b' ';
+        }
+        let sum: u32 = tar[0..512].iter().map(|&b| u32::from(b)).sum();
+        let chk = format!("{sum:06o}\0 ");
+        tar[148..156].copy_from_slice(chk.as_bytes());
+        tar[512..515].copy_from_slice(b"hi!");
+
+        let recs = scan_tar_entries_slice(&tar, 100, 1024 * 1024).unwrap();
+        assert_eq!(recs.len(), 1);
+        assert_eq!(recs[0].data_off, 512);
+        assert_eq!(recs[0].data_len, 3);
+
+        // Corrupt checksum
+        tar[148] = b'9';
+        assert_eq!(
+            scan_tar_entries_slice(&tar, 100, 1024 * 1024),
+            Err(TAR_ERR_CHECKSUM)
+        );
     }
 }

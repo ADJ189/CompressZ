@@ -18,7 +18,7 @@
  */
 import type { OcrWordBox } from "./ocrEngines";
 import { FONTKIT_ESM, NOTO_SANS_UNICODE_FONT, PDFLIB_ESM } from "./pdfLibs";
-import { fetchViaPagesOrCdn } from "./cfCdn";
+import { fetchViaPagesOrCdn, importCdnModule } from "./cfCdn";
 
 export interface OcrPdfPageInput {
   /** Page raster, encoded as JPEG or PNG. */
@@ -121,8 +121,8 @@ export async function createSearchablePdfBuilder(
 ): Promise<SearchablePdfBuilder> {
   const { title, minConfidence = 30 } = options;
 
-  const { PDFDocument } = (await import(/* @vite-ignore */ PDFLIB_ESM)) as any;
-  const fontkitMod = (await import(/* @vite-ignore */ FONTKIT_ESM)) as any;
+  const { PDFDocument } = await importCdnModule<any>(PDFLIB_ESM);
+  const fontkitMod = await importCdnModule<any>(FONTKIT_ESM);
   const fontkit = fontkitMod.default ?? fontkitMod;
 
   const doc = await PDFDocument.create();

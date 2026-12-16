@@ -5,6 +5,8 @@
  * Designed to pipe directly into native CompressionStream('gzip') for .tar.gz / .tgz bundles.
  */
 
+import { scanTarEntriesCoreWasmSync } from "./wasm/coreWasm";
+
 export interface TarEntry {
   name: string;
   data: Uint8Array;
@@ -246,6 +248,33 @@ export async function streamTar(
  */
 export function readTar(tarBytes: Uint8Array, options: ReadTarOptions = {}): TarEntry[] {
   const { maxEntries = 10_000, maxTotalBytes = 512 * 1024 * 1024 } = options;
+  const wasmScan = scanTarEntriesCoreWasmSync(tarBytes, maxEntries, maxTotalBytes);
+  if (wasmScan?.ok && !wasmScan.records.some((r) => r.paxMode)) {
+    const dec = new TextDecoder();
+    const out: TarEntry[] = [];
+    for (const rec of wasmScan.records) {
+      let rawName: string;
+      if (rec.useLongName) {
+        const rawLongName = dec.decode(tarBytes.subarray(rec.nameOff, rec.nameOff + rec.nameLen));
+        const nul = rawLongName.indexOf("\0");
+        rawName = (nul === -1 ? rawLongName : rawLongName.slice(0, nul)).trim();
+      } else {
+        const name = dec.decode(tarBytes.subarray(rec.nameOff, rec.nameOff + rec.nameLen)).trim();
+        const prefix =
+          rec.prefixLen > 0
+            ? dec.decode(tarBytes.subarray(rec.prefixOff, rec.prefixOff + rec.prefixLen)).trim()
+            : "";
+        rawName = prefix && name ? `${prefix}/${name}` : name;
+      }
+      if (rawName) {
+        out.push({
+          name: sanitizeTarPath(rawName),
+          data: tarBytes.slice(rec.dataOff, rec.dataOff + rec.dataLen),
+        });
+      }
+    }
+    return out;
+  }
   const entries: TarEntry[] = [];
   let offset = 0;
   let headerCount = 0;

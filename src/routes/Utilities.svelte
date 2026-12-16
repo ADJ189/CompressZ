@@ -1,8 +1,9 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import HubHeader from "../components/HubHeader.svelte";
+  import StudioShell, { type StudioTabItem } from "../components/StudioShell.svelte";
   import FileDropzone from "../components/FileDropzone.svelte";
   import MacIcon from "../components/MacIcon.svelte";
+  import { STUDIO_LABS_HUB_TOOLS } from "../lib/studioHub";
   import { previewBatchRename, type RenameCaseTransform } from "../lib/batchRename";
   import { computeHashes, compareHash, HASH_ALGO_LABELS, type HashAlgoId } from "../lib/hashTools";
   import { bytesToDataUri, decodeBase64Payload } from "../lib/base64Tools";
@@ -14,15 +15,15 @@
   } from "../lib/structuredData";
   import { downloadBatch } from "../lib/batchDownload";
   import { extensionForMime, formatBytes } from "../lib/types";
+  import { currentRouteUrl } from "../store";
   import { navigate } from "../router";
-  import { toast } from "../toast";
+  import { copyTextWithToast, toast } from "../toast";
 
-  const TOOLS = [
-    { id: "compress/images", name: "Compress Images", icon: "image", desc: "WebP, AVIF, JXL & more" },
-    { id: "image/exif", name: "EXIF & Metadata", icon: "metadata", desc: "Lossless inspect & strip" },
-    { id: "tools/compare", name: "Compare Pro", icon: "compare", desc: "SSIM, PSNR & Pixel Diff" },
-    { id: "tools/barcodes", name: "QR & Barcodes", icon: "qr", desc: "Scan & generate 13 codes" },
-    { id: "tools/utilities", name: "Batch & Hash Tools", icon: "tools", desc: "Rename, Hashes, Base64" },
+  const UTIL_TABS: readonly StudioTabItem[] = [
+    { id: "rename", label: "Batch Rename" },
+    { id: "hash", label: "Checksums & Hashes" },
+    { id: "base64", label: "Base64 / Data URI" },
+    { id: "data", label: "Data Format & Diff" },
   ];
 
   type UtilityTab = "rename" | "hash" | "base64" | "data";
@@ -36,7 +37,12 @@
     }
   }
 
-  onMount(syncTabFromUrl);
+  onMount(() => {
+    syncTabFromUrl();
+    return currentRouteUrl.subscribe((r) => {
+      if (r === "tools/utilities" || r.startsWith("tools/utilities?")) syncTabFromUrl();
+    });
+  });
 
   // ── Batch Rename ───────────────────────────────────────────────────
   let renameFiles = $state<File[]>([]);
@@ -232,56 +238,19 @@
   }
 </script>
 
-<div class="cz-page">
-  <HubHeader
-    title="Batch, Hash, Data & Diff Utilities"
-    description="Pattern-based batch file renamer, BLAKE3/SHA-256 checksum verifier, Base64 codec, and JSON/CSV/YAML/XML formatter + diff."
-    icon="tools"
-    tools={TOOLS}
-    activeToolId="tools/utilities"
-    onSelectTool={(id) => navigate(id)}
-  />
-
-  <div class="cz-options-pill-bar">
-    <div class="cz-segmented-track" role="tablist" aria-label="Utility tool">
-      <button
-        type="button"
-        role="tab"
-        aria-selected={activeTab === "rename"}
-        class="cz-segmented-item {activeTab === 'rename' ? 'is-active' : ''}"
-        onclick={() => (activeTab = "rename")}
-      >
-        Batch Rename
-      </button>
-      <button
-        type="button"
-        role="tab"
-        aria-selected={activeTab === "hash"}
-        class="cz-segmented-item {activeTab === 'hash' ? 'is-active' : ''}"
-        onclick={() => (activeTab = "hash")}
-      >
-        Checksums & Hashes
-      </button>
-      <button
-        type="button"
-        role="tab"
-        aria-selected={activeTab === "base64"}
-        class="cz-segmented-item {activeTab === 'base64' ? 'is-active' : ''}"
-        onclick={() => (activeTab = "base64")}
-      >
-        Base64 / Data URI
-      </button>
-      <button
-        type="button"
-        role="tab"
-        aria-selected={activeTab === "data"}
-        class="cz-segmented-item {activeTab === 'data' ? 'is-active' : ''}"
-        onclick={() => (activeTab = "data")}
-      >
-        Data Format & Diff
-      </button>
-    </div>
-  </div>
+<StudioShell
+  title="Batch, Hash, Data & Diff Utilities"
+  description="Pattern-based batch file renamer, BLAKE3/SHA-256 checksum verifier, Base64 codec, and JSON/CSV/YAML/XML formatter + diff."
+  icon="tools"
+  tools={STUDIO_LABS_HUB_TOOLS}
+  activeToolId="tools/utilities"
+  onSelectTool={(id) => navigate(id)}
+  tabs={UTIL_TABS}
+  {activeTab}
+  onSelectTab={(id) => (activeTab = id as UtilityTab)}
+  statusText={activeTab === "rename" ? `${renameFiles.length} file(s)` : activeTab === "hash" ? (hashFileName ?? "Ready") : activeTab === "data" ? `Format: ${dataOutFormat.toUpperCase()}` : "Base64 / Data URI"}
+  layout="single"
+>
 
   {#if activeTab === "rename"}
     <div class="cz-card cz-util-card">
@@ -417,10 +386,7 @@
           <button
             type="button"
             class="cz-btn cz-btn-ghost cz-btn-sm cz-btn-pill"
-            onclick={() => {
-              void navigator.clipboard?.writeText(base64Text);
-              toast("Copied Base64 to clipboard", "success");
-            }}
+            onclick={() => copyTextWithToast(base64Text, "Copied Base64 to clipboard")}
           >
             Copy Base64
           </button>
@@ -516,18 +482,7 @@
             type="button"
             class="cz-btn cz-btn-primary cz-btn-sm cz-btn-pill"
             disabled={!formattedDataResult.valid}
-            onclick={async () => {
-              try {
-                if (!navigator.clipboard || typeof navigator.clipboard.writeText !== "function") {
-                  toast("Clipboard API unavailable", "error");
-                  return;
-                }
-                await navigator.clipboard.writeText(formattedDataResult.output);
-                toast("Copied formatted output", "success");
-              } catch {
-                toast("Failed to copy to clipboard", "error");
-              }
-            }}
+            onclick={() => copyTextWithToast(formattedDataResult.output, "Copied formatted output")}
           >
             Copy Output
           </button>
@@ -569,7 +524,42 @@
       {/if}
     </div>
   {/if}
-</div>
+
+  {#snippet bottomDock()}
+    {#if activeTab === "rename"}
+      <button type="button" class="cz-btn cz-btn-primary cz-btn-sm" disabled={!renameFiles.length} onclick={downloadRenamedZip}>Save Renamed ZIP</button>
+    {:else if activeTab === "hash"}
+      <button type="button" class="cz-btn cz-btn-primary cz-btn-sm" onclick={() => runHashBytes(new TextEncoder().encode(hashInputText), "Text input")}>Compute Hash</button>
+    {:else if activeTab === "base64"}
+      <button type="button" class="cz-btn cz-btn-primary cz-btn-sm" onclick={handleDecodeBase64}>Run Decode</button>
+      {#if decodedBytes}
+        <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" onclick={downloadDecodedBase64}>Save Decoded</button>
+      {/if}
+    {:else if activeTab === "data"}
+      {#if dataMode === "format"}
+        <button
+          type="button"
+          class="cz-btn cz-btn-ghost cz-btn-sm"
+          disabled={!formattedDataResult.valid}
+          onclick={() => copyTextWithToast(formattedDataResult.output, "Copied formatted output")}
+        >Copy Result</button>
+        <button
+          type="button"
+          class="cz-btn cz-btn-primary cz-btn-sm"
+          disabled={!formattedDataResult.valid}
+          onclick={() => {
+            const ext = dataOutFormat;
+            const blob = new Blob([formattedDataResult.output], { type: "text/plain;charset=utf-8" });
+            void downloadBatch([{ name: `formatted.${ext}`, blob }], `formatted.${ext}`);
+          }}
+        >Save .{dataOutFormat}</button>
+      {:else}
+        <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" onclick={() => (dataMode = "format")}>Format View</button>
+        <span class="cz-opt-label">+{diffReport.added} / -{diffReport.removed}</span>
+      {/if}
+    {/if}
+  {/snippet}
+</StudioShell>
 
 <style>
   .cz-util-card {

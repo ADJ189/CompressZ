@@ -21,6 +21,8 @@ Deno.test("settings: defaultSettings contains valid engine defaults", () => {
   assertEquals(s.appearance.density, "comfortable");
   assertEquals(s.appearance.reduceTransparency, false);
   assertEquals(s.appearance.highContrastAccents, false);
+  assertEquals(s.appearance.workspaceWidth, "standard");
+  assertEquals(s.appearance.zenCompactChrome, false);
   assertEquals(s.ai.trackWorkflowHabits, true);
   assertEquals(s.ai.showFileAnalysisTips, true);
   assertEquals(s.resourceLimits.ffmpegThreads, "auto");

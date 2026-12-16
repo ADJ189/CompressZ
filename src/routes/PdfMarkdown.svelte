@@ -17,7 +17,7 @@
   import type { OcrLanguage } from "../lib/ocrEngines";
   import { runScheduled } from "../lib/resourceManager";
   import { acquireWakeLock } from "../lib/wakeLock";
-  import { toast } from "../toast";
+  import { copyTextWithToast, toast } from "../toast";
   import { formatBytes } from "../lib/types";
 
   let selectedFile = $state<File | null>(null);
@@ -69,8 +69,12 @@
 
   function applyStagedFile() {
     const staged = consumeStagedUniversalFile("convert/pdf-markdown");
-    if (staged?.file) {
-      handleFileSelected([staged.file]);
+    const stagedList = staged?.files?.length ? staged.files : staged?.file ? [staged.file] : [];
+    const pdfs = stagedList.filter(
+      (f) => f.type === "application/pdf" || /\.pdf$/i.test(f.name),
+    );
+    if (pdfs.length > 0) {
+      handleFileSelected([pdfs[0]]);
     }
   }
 
@@ -206,12 +210,7 @@
 
   async function handleCopyMarkdown() {
     if (!editableMarkdown) return;
-    try {
-      await navigator.clipboard.writeText(editableMarkdown);
-      toast("Markdown copied to clipboard", "success");
-    } catch {
-      toast("Failed to copy to clipboard", "error");
-    }
+    await copyTextWithToast(editableMarkdown, "Markdown copied to clipboard");
   }
 
   let activePageAsset = $state<string | null>(null);
@@ -613,7 +612,8 @@
 
 <style>
   .cz-tool-view {
-    max-width: 1120px;
+    width: 100%;
+    max-width: var(--cz-workspace-max-w, 1120px);
     margin: 0 auto;
     padding: 2rem 1.5rem 4rem;
     display: flex;

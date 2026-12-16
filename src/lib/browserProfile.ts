@@ -606,6 +606,8 @@ export function applyBrowserProfileDom(
   root.dataset.deviceClass = deviceClass ?? profile.deviceClass ?? profile.formFactor;
   root.dataset.animateWidth = profile.ui.animateLayoutWidth ? "true" : "false";
   root.dataset.scrollbarStyle = profile.ui.scrollbarStyle;
+  root.dataset.hoverMode = profile.ui.hoverMode;
+  root.dataset.chromeStyle = profile.ui.chromeStyle;
   for (const [prop, val] of Object.entries(getBrowserProfileCssVars(profile))) {
     root.style.setProperty(prop, val);
   }

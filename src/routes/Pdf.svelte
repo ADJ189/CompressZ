@@ -52,8 +52,19 @@ import { entryError } from "../lib/engineError";
 
   function applyStagedFile() {
     const staged = consumeStagedUniversalFile("compress/pdf");
-    if (staged?.file) {
-      handleFilesAdded([staged.file]);
+    const stagedList = staged?.files?.length ? staged.files : staged?.file ? [staged.file] : [];
+    if (stagedList.length === 0) return;
+    const pdfs = stagedList.filter(
+      (f) => f.type === "application/pdf" || /\.pdf$/i.test(f.name),
+    );
+    if (pdfs.length < stagedList.length) {
+      toast(
+        `Skipped ${stagedList.length - pdfs.length} non-PDF file(s).`,
+        pdfs.length > 0 ? "warn" : "error",
+      );
+    }
+    if (pdfs.length > 0) {
+      handleFilesAdded(pdfs);
     }
   }
 
@@ -347,7 +358,8 @@ import { entryError } from "../lib/engineError";
 
 <style>
   .cz-tool-view {
-    max-width: 1060px;
+    width: 100%;
+    max-width: var(--cz-workbench-max-w, 1060px);
     margin: 0 auto;
     padding: 2rem 1.5rem 4rem;
     display: flex;

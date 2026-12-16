@@ -53,7 +53,7 @@ CompressF is still maintained as its own project.
 Settings is a dialog split into nine sections: **General**, **Appearance**, **Performance**, **AI engine**,
 **Suggestions**, **Compression**, **Privacy &amp; data**, **Diagnostics**, and **Support**.
 
-- **Appearance** — `Light`, `Dark`, or `System` (follow the operating system) theme mode, alongside four distinct Color Schemes: `Polished` (emerald/mint, default), `Origin` (classic indigo-blue), `Lime` (OKLCH lime), and `Soft Rose` (warm rose-coral; legacy `blood-moon` migrates automatically) with calibrated high-contrast status messages and WCAG-compliant readability. The header button remains a quick
+- **Appearance & Workspace Layout** — `Light`, `Dark`, or `System` (follow the operating system) theme mode, alongside four distinct Color Schemes: `Polished` (emerald/mint, default), `Origin` (classic indigo-blue), `Lime` (OKLCH lime), and `Soft Rose` (warm rose-coral; legacy `blood-moon` migrates automatically) with calibrated high-contrast status messages and WCAG-compliant readability. Includes **Workspace Width** (`Standard`, `Wide`, `Full Screen` via header toggle or `Alt+Shift+F`) and **Zen Compact Chrome** (`Ctrl/Cmd+\`) to maximize canvas/grid real estate on desktop across all routes, plus responsive `BrowserProfile` & coarse-touch bottom-dock ergonomics on mobile. The header button remains a quick
   light/dark flip; picking a side there opts out of `System`. The resolved value is always written to
   `data-theme` and `data-color-scheme`, so the whole stylesheet keeps working seamlessly without flicker.
 - **Universal Upload Hub** — Clicking or dropping any file in the universal upload opens a CloudConvert-style conversion modal showing file metadata, detected device capability hints (WebCodecs, WebGL2 resize, WASM SIMD, worker count), target format matrices, and direct 1-click tools.
@@ -236,7 +236,7 @@ compressz/
 ├── functions/
 │   └── cf-cdn/[[path]].ts # Cloudflare Pages same-origin CDN/WASM proxy (`/cf-cdn/<host>/<path>`)
 ├── e2e/                  # 16 Playwright + pure Node specs (smoke, rules, engines, pdf-suite, studios, bench, webcodecs, …)
-├── tests/                # Offline unit, security, chaos & compliance suite (68 suites, 463 tests)
+├── tests/                # Offline unit, security, chaos & compliance suite (73 suites, 498 tests)
 ├── public/
 │   ├── _headers          # CSP + Trusted Types + COOP/COEP + WASM cache headers
 │   ├── _redirects
@@ -255,7 +255,7 @@ compressz/
 │   ├── toast.ts          # Toasts
 │   ├── style.css         # Design tokens + 4 color schemes + CSS floor rules
 │   ├── styles/workbench.css # `.cz-*` scoped utility classes
-│   ├── app/              # Svelte 5 Application Shell (AppShell, Header, Navigation, ToolsDialog, SettingsDialog)
+├── ACCESSIBILITY.md      # WCAG 2.2 AA standards, dark/high-contrast & focus trap guarantees
 │   ├── routes/           # 26 Svelte 5 Page Routes (Compression, PDF Suite, Convert, OCR, Studios, Labs, Vault, Archives, Info)
 │   ├── components/       # 23 Reusable Svelte 5 UI components (FileDropzone, FileCard, ActionPalette, WarningBanner, …)
 │   └── lib/              # Pure framework-independent TypeScript engines (zero Svelte imports)

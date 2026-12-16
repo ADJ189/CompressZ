@@ -64,6 +64,7 @@ const engineDefaults = getSettings().engines;
 
 // ── Active Route Store ─────────────────────────────────────────
 export const currentRoute = createStore<string>("");
+export const currentRouteUrl = createStore<string>("");
 
 // ── Images Store ──────────────────────────────────────────────
 export interface ImageState {
@@ -285,6 +286,7 @@ if (typeof window !== "undefined") {
       const base = metaEnv?.BASE_URL ?? "/";
       const baseNorm = base.endsWith("/") ? base : base + "/";
       history.pushState({}, "", baseNorm + target);
+      currentRouteUrl.set(target.split("#")[0]);
       currentRoute.set(target.split("?")[0]);
       stagedUniversalFile.set(detail);
     }

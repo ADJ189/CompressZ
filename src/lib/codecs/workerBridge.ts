@@ -3,6 +3,8 @@
  * used across image codecs (`avifEncode.ts`, `jxlCodec.ts`, `oxipngCodec.ts`, etc.).
  */
 
+import { importCdnModule } from "../cfCdn";
+
 export interface WorkerReply {
   id: number;
   ok: boolean;
@@ -129,8 +131,7 @@ export function createCdnModuleLoader<T>(
 
   return (): Promise<T> => {
     if (!promise) {
-      const url = retryCount === 0 ? baseUrl : `${baseUrl}?retry=${retryCount}`;
-      promise = (import(/* @vite-ignore */ url) as Promise<Record<string, unknown>>)
+      promise = importCdnModule<Record<string, unknown>>(baseUrl, { retryCount })
         .then((m) => (unwrap ? unwrap(m) : (m as unknown as T)))
         .catch((err) => {
           promise = null;

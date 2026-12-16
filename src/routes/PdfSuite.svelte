@@ -2,11 +2,11 @@
   import FileDropzone from "../components/FileDropzone.svelte";
   import HubHeader from "../components/HubHeader.svelte";
   import PageGrid from "../components/PageGrid.svelte";
-  import PdfCanvasEditor from "../components/PdfCanvasEditor.svelte";
-  import PdfCropEditor from "../components/PdfCropEditor.svelte";
-  import PdfDocumentReviewer from "../components/PdfDocumentReviewer.svelte";
   import BrowserCapabilityNotice from "../components/BrowserCapabilityNotice.svelte";
-  import SignaturePad from "../components/SignaturePad.svelte";
+
+  const loadPdfCanvasEditor = () => import("../components/PdfCanvasEditor.svelte");
+  const loadPdfCropEditor = () => import("../components/PdfCropEditor.svelte");
+  const loadPdfDocumentReviewer = () => import("../components/PdfDocumentReviewer.svelte");
   import { parsePageRanges, splitPdf, type SplitResult } from "../lib/pdfTools/splitPdf";
   import {
     removePagesFromPdf,
@@ -23,29 +23,19 @@
     type PageNumberPosition,
     type PageNumberFormat,
   } from "../lib/pdfTools/pageNumbersPdf";
-  import {
-    createNupPdf,
-    type NupPagesPerSheet,
-  } from "../lib/pdfTools/nupPdf";
+  import type { NupPagesPerSheet } from "../lib/pdfTools/nupPdf";
   import {
     readPdfMetadata,
     updatePdfMetadata,
     parseMetadataKeywords,
     type PdfMetadataInfo,
   } from "../lib/pdfTools/metadataPdf";
-  import { reorganizePdf, type PageSpec } from "../lib/pdfTools/organizePdf";
-  import {
-    applyPdfCrop,
-    applyPerPagePdfCrop,
-    type PageCropSpec,
-  } from "../lib/pdfTools/cropPdf";
-  import { applyPdfWatermark } from "../lib/pdfTools/watermarkPdf";
-  import { inspectPdfForm, fillPdfForm, type FormFieldInfo } from "../lib/pdfTools/formPdf";
-  import { applyTrueRedaction, type RedactionRegion } from "../lib/pdfTools/redactPdf";
-  import { protectPdf, unlockPdf, type PdfEncryptionStandard } from "../lib/pdfTools/securityPdf";
-  import { createPar2Async } from "../lib/recoveryWorker";
+  import type { PageSpec } from "../lib/pdfTools/organizePdf";
+  import type { PageCropSpec } from "../lib/pdfTools/cropPdf";
+  import type { FormFieldInfo } from "../lib/pdfTools/formPdf";
+  import type { RedactionRegion } from "../lib/pdfTools/redactPdf";
+  import type { PdfEncryptionStandard } from "../lib/pdfTools/securityPdf";
   import type { Par2RedundancyPct } from "../lib/par2";
-  import { repairCorruptPdf, inspectAndRepairMp4Moov } from "../lib/pdfTools/repairPdf";
   import PassphraseMeter from "../components/PassphraseMeter.svelte";
   import { openPdfDocument, getPdfLib } from "../lib/pdfLibs";
   import { runScheduled } from "../lib/resourceManager";
@@ -77,7 +67,7 @@
     | "security"
     | "repair";
 
-  function subToolFromPath(path: string): { tool: SubTool; nup?: 2 | 4 } | null {
+  function subToolFromPath(path: string): { tool: SubTool; nup?: 2 | 4; studioTool?: "select" | "text" | "ink" | "highlighter" | "stamp" | "redact" } | null {
     const parts = path.split("/").filter(Boolean);
     const sub = parts[parts.length - 1];
     if (sub === "split") return { tool: "split" };
@@ -94,7 +84,8 @@
     if (sub === "redact") return { tool: "redact" };
     if (sub === "protect" || sub === "security") return { tool: "security" };
     if (sub === "repair") return { tool: "repair" };
-    if (sub === "edit" || sub === "studio" || sub === "sign") return { tool: "studio" };
+    if (sub === "sign") return { tool: "studio", studioTool: "stamp" };
+    if (sub === "edit" || sub === "studio") return { tool: "studio", studioTool: "select" };
     return null;
   }
 
@@ -114,7 +105,9 @@
   let splitMode = $state<"ranges" | "chunk" | "burst">("ranges");
   let splitRanges = $state<string>("1-2, 3");
   let splitChunkSize = $state<number>(2);
-  let studioInitialTool = $state<"select" | "text" | "ink" | "highlighter" | "stamp" | "redact">("select");
+  let studioInitialTool = $state<"select" | "text" | "ink" | "highlighter" | "stamp" | "redact">(
+    initialRouteTool?.studioTool ?? "select",
+  );
 
   // Remove Pages tool state
   let removePagesInput = $state<string>("");
@@ -539,9 +532,9 @@
     },
     {
       id: "studio",
-      name: "Edit & Annotate",
+      name: "Edit, Sign & Annotate",
       description: "Annotate directly, draw freehand, add text notes, and stamp digital signatures.",
-      icon: "studio",
+      icon: "annotate",
       badge: "Studio",
     },
     {
@@ -558,8 +551,8 @@
     },
     {
       id: "forms",
-      name: "Fill & Sign",
-      description: "Complete interactive PDF form fields and flatten them into permanent vectors.",
+      name: "Fill Forms",
+      description: "Complete interactive PDF AcroForm fields and flatten them into permanent vectors.",
       icon: "forms",
     },
     {
@@ -596,6 +589,14 @@
       icon: "markdown",
       badge: "New",
       route: "convert/pdf-markdown",
+    },
+    {
+      id: "compare-pdf",
+      name: "Compare PDFs",
+      description: "Compare two PDFs side-by-side with page visual diff heatmap and line-by-line text diff.",
+      icon: "compare",
+      badge: "Diff",
+      route: "tools/compare?kind=pdf",
     },
   ];
 
@@ -744,6 +745,7 @@
 
   async function inspectFormFields(bytes: Uint8Array, mySeq: number) {
     try {
+      const { inspectPdfForm } = await import("../lib/pdfTools/formPdf");
       const formInfo = await inspectPdfForm(bytes);
       if (mySeq !== loadSeq) return;
       formFields = formInfo.fields;
@@ -1136,6 +1138,7 @@
           );
           toast("Page numbers applied successfully", "success");
         } else if (snapTool === "nup") {
+          const { createNupPdf } = await import("../lib/pdfTools/nupPdf");
           const out = await createNupPdf(
             snapBytes!,
             {
@@ -1167,6 +1170,7 @@
             "success",
           );
         } else if (snapTool === "organize") {
+          const { reorganizePdf } = await import("../lib/pdfTools/organizePdf");
           const out = await reorganizePdf(snapBytes!, snapOrganizeSpecs, (p) => (progressPct = p));
           recordPdfOutput(out, `${snapBaseName}-organized.pdf`, "Pages Reorganized");
           downloadBlob(
@@ -1175,6 +1179,7 @@
           );
           toast("Pages reorganized successfully", "success");
         } else if (snapTool === "watermark") {
+          const { applyPdfWatermark } = await import("../lib/pdfTools/watermarkPdf");
           const out = await applyPdfWatermark(
             snapBytes!,
             {
@@ -1191,6 +1196,7 @@
           toast("Watermark applied successfully", "success");
         } else if (snapTool === "crop") {
           if (!snapCropManual && snapPerPageSpecs.length > 0) {
+            const { applyPerPagePdfCrop } = await import("../lib/pdfTools/cropPdf");
             const res = await applyPerPagePdfCrop(
               snapBytes!,
               {
@@ -1213,6 +1219,7 @@
               "success",
             );
           } else {
+            const { applyPdfCrop } = await import("../lib/pdfTools/cropPdf");
             const out = await applyPdfCrop(
               snapBytes!,
               snapCrop,
@@ -1226,6 +1233,7 @@
             toast("PDF cropped successfully", "success");
           }
         } else if (snapTool === "forms") {
+          const { fillPdfForm } = await import("../lib/pdfTools/formPdf");
           const { bytes: out, failed } = await fillPdfForm(
             snapBytes!,
             snapFormUpdates,
@@ -1247,6 +1255,7 @@
             toast("Form filled and saved successfully", "success");
           }
         } else if (snapTool === "security") {
+          const { protectPdf, unlockPdf } = await import("../lib/pdfTools/securityPdf");
           if (snapSecurity.mode === "protect") {
             const out = await protectPdf(snapBytes!, {
               userPassword: snapSecurity.userPassword,
@@ -1262,6 +1271,7 @@
               protectedName,
             );
             if (snapSecurity.par2Redundancy === 5 || snapSecurity.par2Redundancy === 10 || snapSecurity.par2Redundancy === 20) {
+              const { createPar2Async } = await import("../lib/recoveryWorker");
               const par2 = await createPar2Async(
                 [{ name: protectedName, data: out }],
                 {
@@ -1294,6 +1304,7 @@
             snapFileType.startsWith("video/") ||
             /\.(mp4|mov|m4v)$/i.test(snapFileName);
           if (isVideo) {
+            const { inspectAndRepairMp4Moov } = await import("../lib/pdfTools/repairPdf");
             const rep = inspectAndRepairMp4Moov(bytes);
             if (!rep.ok) {
               toast(rep.reason, rep.alreadyValid ? "info" : "error");
@@ -1305,6 +1316,7 @@
             );
             toast(rep.message, "success");
           } else {
+            const { repairCorruptPdf } = await import("../lib/pdfTools/repairPdf");
             const rep = await repairCorruptPdf(bytes, (p) => (progressPct = p));
             suiteWarnings = rep.warnings ?? [];
             downloadBlob(
@@ -1314,6 +1326,7 @@
             toast(rep.message, suiteWarnings.length > 0 ? "warn" : "success");
           }
         } else if (snapTool === "redact") {
+          const { applyTrueRedaction } = await import("../lib/pdfTools/redactPdf");
           const out = await applyTrueRedaction(snapBytes!, {
             regions: snapRedactRegions,
             renderDpi: snapRenderDpi,
@@ -1344,6 +1357,7 @@
     isReviewingOutput = false;
     activeTool = match.tool;
     if (match.nup) nupPagesPerSheet = match.nup;
+    if (match.studioTool) studioInitialTool = match.studioTool;
   }
 
   function applyStagedFile() {
@@ -1417,6 +1431,8 @@
         navigate("compress/merge-pdf");
       } else if (id === "markdown") {
         navigate("convert/pdf-markdown");
+      } else if (id === "compare-pdf") {
+        navigate("tools/compare?kind=pdf");
       } else {
         isReviewingOutput = false;
         activeTool = id as SubTool;
@@ -1593,40 +1609,44 @@
 
         <!-- Stirling-style Live Visual Document Reviewer for visual editing suites -->
         {#if pdfBytes && totalPages > 0 && (isReviewingOutput || activeTool === "split" || activeTool === "page-numbers" || activeTool === "nup" || activeTool === "watermark" || activeTool === "forms" || activeTool === "redact")}
-          <PdfDocumentReviewer
-            {pdfBytes}
-            {totalPages}
-            mode={reviewerMode}
-            thumbnails={pageThumbnails}
-            splitCutAfterPages={syncedSplitCuts}
-            splitPartLabels={syncedSplitPartLabels}
-            watermark={{
-              text: watermarkText,
-              opacity: watermarkOpacity,
-              fontSize: 44,
-              rotation: watermarkRotation,
-              colorHex: watermarkColor,
-              tiled: watermarkTiled,
-            }}
-            pageNumbers={{
-              position: pageNumPosition,
-              format: pageNumFormat,
-              customPattern: pageNumCustomPattern,
-              startNumber: pageNumStart,
-              targetPages: pageNumTargetPages,
-              batesPrefix,
-              batesDigits,
-              batesSuffix,
-            }}
-            redactions={redactionList}
-            {nupPagesPerSheet}
-            onNeedThumbnail={(idx) => requestPageThumbnail(idx)}
-            onToggleSplitCut={toggleSplitCut}
-            onAddRedaction={(reg) => {
-              redactionList = [...redactionList, reg];
-              toast(`Added redaction on page ${reg.pageIndex + 1}`, "info");
-            }}
-          />
+          {#await loadPdfDocumentReviewer()}
+            <div class="cz-panel-section" role="status" aria-live="polite">Loading visual document reviewer…</div>
+          {:then ReviewerMod}
+            <ReviewerMod.default
+              {pdfBytes}
+              {totalPages}
+              mode={reviewerMode}
+              thumbnails={pageThumbnails}
+              splitCutAfterPages={syncedSplitCuts}
+              splitPartLabels={syncedSplitPartLabels}
+              watermark={{
+                text: watermarkText,
+                opacity: watermarkOpacity,
+                fontSize: 44,
+                rotation: watermarkRotation,
+                colorHex: watermarkColor,
+                tiled: watermarkTiled,
+              }}
+              pageNumbers={{
+                position: pageNumPosition,
+                format: pageNumFormat,
+                customPattern: pageNumCustomPattern,
+                startNumber: pageNumStart,
+                targetPages: pageNumTargetPages,
+                batesPrefix,
+                batesDigits,
+                batesSuffix,
+              }}
+              redactions={redactionList}
+              {nupPagesPerSheet}
+              onNeedThumbnail={(idx) => requestPageThumbnail(idx)}
+              onToggleSplitCut={toggleSplitCut}
+              onAddRedaction={(reg) => {
+                redactionList = [...redactionList, reg];
+                toast(`Added redaction on page ${reg.pageIndex + 1}`, "info");
+              }}
+            />
+          {/await}
         {/if}
 
         <!-- Tool Workspace -->
@@ -1650,14 +1670,18 @@
           {:else if activeTool === "studio"}
             {#if pdfBytes}
               {#key selectedFile ? `${selectedFile.name}-${selectedFile.size}-${selectedFile.lastModified}` : "studio-editor"}
-                <PdfCanvasEditor
-                  pdfBytes={pdfBytes}
-                  initialTool={studioInitialTool}
-                  onRedactionAdded={(reg) => {
-                    redactionList = [...redactionList, reg];
-                  }}
-                  onExport={(mod) => downloadBlob(bytesBlob(mod, "application/pdf"), `${selectedFile?.name.replace(/\.pdf$/i, "")}-annotated.pdf`)}
-                />
+                {#await loadPdfCanvasEditor()}
+                  <div class="cz-panel-section" role="status" aria-live="polite">Loading annotation studio…</div>
+                {:then EditorMod}
+                  <EditorMod.default
+                    pdfBytes={pdfBytes}
+                    initialTool={studioInitialTool}
+                    onRedactionAdded={(reg) => {
+                      redactionList = [...redactionList, reg];
+                    }}
+                    onExport={(mod) => downloadBlob(bytesBlob(mod, "application/pdf"), `${selectedFile?.name.replace(/\.pdf$/i, "")}-annotated.pdf`)}
+                  />
+                {/await}
               {/key}
             {/if}
           {:else if activeTool === "organize"}
@@ -2490,19 +2514,23 @@
               </div>
 
               {#if !cropManualMode && pdfBytes && totalPages > 0}
-                <PdfCropEditor
-                  {pdfBytes}
-                  {totalPages}
-                  thumbnails={pageThumbnails}
-                  specs={pageCropSpecs}
-                  bind:hardTrimMediaBox={cropHardTrimMediaBox}
-                  bind:outputScope={cropOutputScope}
-                  isLoading={isFileLoading}
-                  {isProcessing}
-                  onNeedThumbnail={(idx) => requestPageThumbnail(idx)}
-                  onSpecsChange={(next) => (pageCropSpecs = next)}
-                  onExecute={handleExecuteTool}
-                />
+                {#await loadPdfCropEditor()}
+                  <div class="cz-panel-section" role="status" aria-live="polite">Loading visual page cropper…</div>
+                {:then CropMod}
+                  <CropMod.default
+                    {pdfBytes}
+                    {totalPages}
+                    thumbnails={pageThumbnails}
+                    specs={pageCropSpecs}
+                    bind:hardTrimMediaBox={cropHardTrimMediaBox}
+                    bind:outputScope={cropOutputScope}
+                    isLoading={isFileLoading}
+                    {isProcessing}
+                    onNeedThumbnail={(idx) => requestPageThumbnail(idx)}
+                    onSpecsChange={(next) => (pageCropSpecs = next)}
+                    onExecute={handleExecuteTool}
+                  />
+                {/await}
               {:else}
                 <div class="cz-crop-inputs-grid">
                   <div class="cz-crop-input-card">
@@ -2913,7 +2941,8 @@
 
 <style>
   .cz-pdf-suite-page {
-    max-width: 1200px;
+    width: 100%;
+    max-width: var(--cz-workspace-max-w, 1200px);
     margin: 0 auto;
     padding: 1.5rem 1rem 4rem;
     display: flex;
@@ -3540,7 +3569,7 @@
   }
   .cz-remove-page-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+    grid-template-columns: repeat(var(--cz-thumb-cols, 4), minmax(0, 1fr));
     gap: 1rem;
     margin: 1.25rem 0;
     max-height: 480px;

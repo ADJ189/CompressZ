@@ -3,7 +3,9 @@
   import { navigate } from "../router";
   import { onMount, tick } from "svelte";
   import MacIcon from "../components/MacIcon.svelte";
-  import ToolsMegaMenu from "../components/ToolsMegaMenu.svelte";
+  import { prefetchRoute, preloadModule } from "../lib/routePrefetch";
+
+  const loadToolsMegaMenu = () => import("../components/ToolsMegaMenu.svelte");
 
   let activeRoute = $state("");
   let scrollContainer: HTMLElement;
@@ -187,6 +189,8 @@
             aria-label="All features & tools"
             aria-expanded={megaMenuOpen}
             aria-haspopup="dialog"
+            onpointerenter={() => preloadModule(loadToolsMegaMenu)}
+            onfocusin={() => preloadModule(loadToolsMegaMenu)}
             onclick={(e) => handleTabClick(tab, e)}
           >
             <span class="cz-tab-icon"><MacIcon name={tab.icon} size={15} /></span>
@@ -203,6 +207,8 @@
             data-nav={tab.route}
             aria-label={tab.label}
             aria-current={active ? "page" : undefined}
+            onpointerenter={() => prefetchRoute(tab.route)}
+            onfocusin={() => prefetchRoute(tab.route)}
             onclick={(e) => handleTabClick(tab, e)}
           >
             <span class="cz-tab-icon"><MacIcon name={tab.icon} size={15} /></span>
@@ -217,7 +223,11 @@
   </div>
 </nav>
 
-<ToolsMegaMenu open={megaMenuOpen} onClose={() => { megaMenuOpen = false; tick().then(updateThumb); }} />
+{#if megaMenuOpen}
+  {#await loadToolsMegaMenu() then MegaMod}
+    <MegaMod.default open={megaMenuOpen} onClose={() => { megaMenuOpen = false; tick().then(updateThumb); }} />
+  {/await}
+{/if}
 
 <style>
   .cz-tabbar {
@@ -237,10 +247,11 @@
   }
   .cz-tabbar-center {
     width: 100%;
-    max-width: 1040px;
+    max-width: var(--cz-workbench-max-w, 1040px);
     display: flex;
     justify-content: center;
     padding: 0 0.75rem;
+    transition: max-width var(--t2);
   }
   .cz-tabbar-scroll {
     position: relative;
@@ -388,7 +399,7 @@
   }
   @media (pointer: coarse) {
     .cz-tab {
-      min-height: 38px;
+      min-height: 44px;
     }
   }
 </style>

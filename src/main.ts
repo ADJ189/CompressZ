@@ -4,7 +4,7 @@ import { mount } from "svelte";
 import App from "./App.svelte";
 import { init as initRouter, navigate } from "./router";
 import { initTheme } from "./lib/theme";
-import { initTelemetry } from "./lib/telemetry";
+import { initTelemetry, installEarlyErrorCapture } from "./lib/telemetry";
 import {
   applyAppearanceSettingsDom,
   getSettings,
@@ -14,9 +14,7 @@ import {
 import { applyBrowserProfileDom } from "./lib/browserProfile";
 import { initResponsiveLayoutEngine } from "./lib/responsiveLayout";
 
-// Anonymous error diagnostics are enabled by default to detect software crashes and issues,
-// with safe storage checks and a live opt-out mechanism in Settings.
-initTelemetry();
+const startupStartMs = typeof performance !== "undefined" ? performance.now() : Date.now();
 
 // Initialize theme preference from localStorage/system
 initTheme();
@@ -40,14 +38,40 @@ initRouter();
 // Export navigate for any global callers or inline references
 (window as any).navigate = navigate;
 
+// Capture synchronous startup/mount exceptions before mount runs
+installEarlyErrorCapture();
+
 // Mount Svelte 5 application shell
 const appTarget = document.getElementById("app");
 if (appTarget) {
-  mount(App, { target: appTarget });
+  try {
+    mount(App, { target: appTarget });
+  } catch (err) {
+    // The rethrown error reaches the early window "error" listener, which queues it once.
+    initTelemetry();
+    throw err;
+  }
 }
 
-// Fade out and remove initial splash screen if present
+// Defer Sentry telemetry initialization until after first paint
+const scheduleTelemetry = () => {
+  initTelemetry();
+};
+if (typeof window !== "undefined" && "requestIdleCallback" in window) {
+  (window as Window & { requestIdleCallback: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback(
+    scheduleTelemetry,
+    { timeout: 1500 },
+  );
+} else {
+  setTimeout(scheduleTelemetry, 1);
+}
+
+// Dismiss initial splash after a crisp Apple-calibrated 250ms minimum beat
 const splash = document.getElementById("splash");
 if (splash) {
-  setTimeout(() => splash.classList.add("done"), 600);
+  const elapsed = (typeof performance !== "undefined" ? performance.now() : Date.now()) - startupStartMs;
+  const remaining = Math.max(0, 250 - elapsed);
+  setTimeout(() => {
+    requestAnimationFrame(() => splash.classList.add("done"));
+  }, remaining);
 }

@@ -222,3 +222,39 @@ export async function fetchViaPagesOrCdn(
     throw directErr;
   }
 }
+
+/**
+ * Dynamically imports an allowlisted CDN ES module, transparently routing via
+ * Cloudflare Pages `/cf-cdn/` when active on Pages or falling back to `/cf-cdn/`
+ * if the direct CDN import fails.
+ */
+export async function importCdnModule<T = Record<string, unknown>>(
+  url: string,
+  opts: { probeUrl?: string; retryCount?: number } = {},
+): Promise<T> {
+  const retryCount = opts.retryCount ?? 0;
+  const targetUrl =
+    retryCount > 0 ? `${url}${url.includes("?") ? "&" : "?"}retry=${retryCount}` : url;
+  const proxyUrl = toPagesCdnUrl(targetUrl);
+
+  if (proxyUrl && !isLocalDevHost() && _proxyAvailable === null) {
+    await probePagesProxy(opts.probeUrl ?? url).catch(() => false);
+  }
+
+  if (proxyUrl && !isLocalDevHost() && isPagesProxyActive()) {
+    try {
+      return (await import(/* @vite-ignore */ proxyUrl)) as T;
+    } catch {
+      return (await import(/* @vite-ignore */ targetUrl)) as T;
+    }
+  }
+
+  try {
+    return (await import(/* @vite-ignore */ targetUrl)) as T;
+  } catch (err) {
+    if (proxyUrl && (await probePagesProxy(opts.probeUrl ?? url).catch(() => false))) {
+      return (await import(/* @vite-ignore */ proxyUrl)) as T;
+    }
+    throw err;
+  }
+}

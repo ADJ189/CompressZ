@@ -92,7 +92,8 @@ function isSafePassthroughMime(mime: string): boolean {
     mime === "text/plain" ||
     mime.startsWith("font/") ||
     mime === "application/font-woff" ||
-    mime === "application/font-woff2"
+    mime === "application/font-woff2" ||
+    mime === "application/font-sfnt"
   );
 }
 
@@ -103,12 +104,19 @@ function inferContentType(pathname: string, upstreamType: string | null): string
     return "application/javascript; charset=utf-8";
   }
   if (lower.endsWith(".json")) return "application/json; charset=utf-8";
+  if (lower.endsWith(".txt")) return "text/plain; charset=utf-8";
   if (lower.endsWith(".ttf")) return "font/ttf";
+  if (lower.endsWith(".otf")) return "font/otf";
+  if (lower.endsWith(".woff")) return "font/woff";
+  if (lower.endsWith(".woff2")) return "font/woff2";
   if (
     lower.endsWith(".wasm.gz") ||
     lower.endsWith(".traineddata") ||
+    lower.endsWith(".traineddata.gz") ||
     lower.endsWith(".onnx") ||
-    lower.endsWith(".safetensors")
+    lower.endsWith(".safetensors") ||
+    lower.endsWith(".bcmap") ||
+    lower.endsWith(".pfb")
   ) {
     return "application/octet-stream";
   }
@@ -141,6 +149,16 @@ function toProxyPath(rawUrl: string, defaultHost: string): string | null {
   return null;
 }
 
+const ROOT_RELATIVE_ASSET_PREFIXES = /^\/(?:@|v\d+\/|npm\/|gh\/|node\/|[a-z0-9._-]+@\d+\.\d+\.\d+)/;
+const ROOT_RELATIVE_SCRIPT_OR_WASM_EXT = /\.(?:wasm|mjs|js)(?:[?#].*)?$/;
+
+function isRootRelativeCdnAssetPath(path: string): boolean {
+  if (!path.startsWith("/") || path.startsWith("//") || path.startsWith("/cf-cdn/")) {
+    return false;
+  }
+  return ROOT_RELATIVE_ASSET_PREFIXES.test(path) || ROOT_RELATIVE_SCRIPT_OR_WASM_EXT.test(path);
+}
+
 function rewriteProxiedJsBody(code: string, upstreamUrl: URL): string {
   const host = upstreamUrl.hostname;
   return code
@@ -150,13 +168,14 @@ function rewriteProxiedJsBody(code: string, upstreamUrl: URL): string {
         `${prefix}${quote}/cf-cdn/${host}${path}${quote}`,
     )
     .replace(
-      /(\b(?:new\s+URL|fetch|new\s+Worker)\s*\(\s*)(['"])(\/(?!\/|cf-cdn\/)[^'"\s]+)\2/g,
+      /(\b(?:new\s+URL|fetch|new\s+Worker|importScripts)\s*\(\s*)(['"])(\/(?!\/|cf-cdn\/)[^'"\s]+)\2/g,
       (_m, prefix: string, quote: string, path: string) =>
         `${prefix}${quote}/cf-cdn/${host}${path}${quote}`,
     )
     .replace(
-      /(['"])(\/(?!\/|cf-cdn\/)(?:@[^'"\s]+|v\d+\/[^'"\s]+|npm\/[^'"\s]+|gh\/[^'"\s]+|node\/[^'"\s]+|[^'"\s]+\.(?:wasm|mjs|js)(?:[?#][^'"\s]*)?))\1/g,
-      (_m, quote: string, path: string) => `${quote}/cf-cdn/${host}${path}${quote}`,
+      /(['"])(\/[^'"\s]+)\1/g,
+      (full, quote: string, path: string) =>
+        isRootRelativeCdnAssetPath(path) ? `${quote}/cf-cdn/${host}${path}${quote}` : full,
     )
     .replace(
       /(['"])(https:\/\/[a-z0-9.-]+\/[^'"\s]+)\1/g,
@@ -250,16 +269,34 @@ export async function handleCfCdnRequest(
 
   let upstreamResp: Response | null = null;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
-    const init: RequestInit & { cf?: { cacheEverything?: boolean; cacheTtl?: number } } = {
+    const okTtl = isVersionPinnedPath(currentUrl.pathname) ? 31_536_000 : 86_400;
+    const isHfRedirectOrigin =
+      currentUrl.hostname.toLowerCase() === "huggingface.co" &&
+      /\/resolve\//.test(currentUrl.pathname);
+    const init: RequestInit & {
+      cf?: {
+        cacheEverything?: boolean;
+        cacheTtl?: number;
+        cacheTtlByStatus?: Record<string, number>;
+      };
+    } = {
       method,
       redirect: "manual",
       headers: {
         Accept: request.headers.get("Accept") || "*/*",
       },
-      cf: {
-        cacheEverything: true,
-        cacheTtl: isVersionPinnedPath(currentUrl.pathname) ? 31_536_000 : 86_400,
-      },
+      // Never cache Hugging Face `/resolve/` 302 redirects (they carry expiring signed LFS URLs)
+      // or non-2xx error responses at Cloudflare's edge.
+      cf: isHfRedirectOrigin
+        ? {
+            cacheEverything: false,
+            cacheTtlByStatus: { "200-299": okTtl, "300-399": 0, "400-599": 0 },
+          }
+        : {
+            cacheEverything: true,
+            cacheTtl: okTtl,
+            cacheTtlByStatus: { "200-299": okTtl, "300-399": 0, "400-599": 0 },
+          },
     };
     const res = await fetchImpl(currentUrl.toString(), init);
 
@@ -321,7 +358,8 @@ export async function handleCfCdnRequest(
   const outHeaders = corsHeaders();
   outHeaders.set("Content-Type", resolvedContentType);
   const contentLength = upstreamResp.headers.get("Content-Length");
-  if (contentLength) outHeaders.set("Content-Length", contentLength);
+  const contentEncoding = upstreamResp.headers.get("Content-Encoding");
+  if (contentLength && !contentEncoding) outHeaders.set("Content-Length", contentLength);
   const etag = upstreamResp.headers.get("ETag");
   if (etag) outHeaders.set("ETag", etag);
 

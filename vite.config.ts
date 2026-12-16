@@ -56,6 +56,13 @@ export default defineConfig(({ mode }) => ({
       input: {
         main: "index.html",
       },
+      output: {
+        manualChunks(id) {
+          if (id.includes("node_modules/svelte/")) return "svelte-vendor";
+          if (id.includes("node_modules/@noble/")) return "crypto-vendor";
+          return undefined;
+        },
+      },
     },
   },
   server: {

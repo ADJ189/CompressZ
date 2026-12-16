@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { onDestroy } from "svelte";
-  import HubHeader from "../components/HubHeader.svelte";
+  import { onDestroy, onMount } from "svelte";
+  import StudioShell, { type StudioTabItem } from "../components/StudioShell.svelte";
   import FileDropzone from "../components/FileDropzone.svelte";
-  import BrowserCapabilityNotice from "../components/BrowserCapabilityNotice.svelte";
+  import MacIcon from "../components/MacIcon.svelte";
+  import { STUDIO_LABS_HUB_TOOLS } from "../lib/studioHub";
   import { decodeImageBitmap } from "../lib/imageDecode";
   import { makeCanvas, get2D } from "../lib/gpu";
   import { encodeCanvasBlob } from "../lib/canvasEncode";
@@ -12,6 +13,7 @@
     parseCubeLut,
     type CubeLut,
     type CurvePoint,
+    type FilterPresetMeta,
     type FilterStep,
   } from "../lib/filters/filterCatalog";
   import { ShaderPipeline, SHADER_PRESETS } from "../lib/filters/shaderPipeline";
@@ -26,18 +28,44 @@
     type ShapeMaskId,
   } from "../lib/imageEdit/geometry";
   import { embedLsbMessage, extractLsbMessage, maxStegoCapacityBytes } from "../lib/imageEdit/watermarkStego";
+  import {
+    DEFAULT_DESKTOP_UNDO_MAX_BYTES,
+    DEFAULT_MOBILE_UNDO_MAX_BYTES,
+    DEFAULT_UNDO_MAX_ENTRIES,
+    cloneCurveState,
+    createStudioSnapshot,
+    pushBoundedUndoSnapshot,
+    type StudioCurveChannel,
+    type StudioCurveState,
+    type StudioSnapshot,
+  } from "../lib/imageEdit/studioHistory";
   import { downloadBatch } from "../lib/batchDownload";
+  import { runScheduled } from "../lib/resourceManager";
+  import { getSettings, resolveExecutionProfile } from "../lib/settings";
+  import { currentRouteUrl } from "../store";
   import { toast } from "../toast";
   import { navigate } from "../router";
 
   type StudioTab = "crop" | "filters" | "shader" | "dither" | "transform" | "draw" | "stego";
 
-  const HUB_TOOLS = [
-    { id: "studio/image", name: "Image Studio Pro", icon: "studio", desc: "Filters, LUTs, Shaders & Stego" },
-    { id: "studio/batch", name: "Collage & Layout Lab", icon: "tools", desc: "Collages, Stitch, Code & Dupes" },
-    { id: "tools/color", name: "Color & Vector Lab", icon: "svg", desc: "42 Palettes, Tracer, Fractals" },
-    { id: "ai/images", name: "AI Vision Lab", icon: "ocr", desc: "BG Remove, Depth, Doc Scan, Heal" },
-    { id: "compress/images", name: "Compress Images", icon: "image", desc: "JXL, AVIF, WebP & Guard" },
+  const STUDIO_TABS: readonly StudioTabItem[] = [
+    { id: "filters", label: "Filters, Curves & LUT", badge: String(FILTER_CATALOG.length) },
+    { id: "crop", label: "Crop & Aspect" },
+    { id: "shader", label: "GLSL Shader Studio" },
+    { id: "dither", label: "Dither & ASCII", badge: "14" },
+    { id: "transform", label: "Warp, Masks & Split" },
+    { id: "draw", label: "Watermark" },
+    { id: "stego", label: "LSB Steganography" },
+  ];
+
+  const FILTER_CATEGORIES: Array<"All" | FilterPresetMeta["category"]> = [
+    "All",
+    "Tone & Color",
+    "Film & Stylize",
+    "Blur & Sharpen",
+    "Edge & Artistic",
+    "Retro & Glitch",
+    "Accessibility",
   ];
 
   let activeTab = $state<StudioTab>("filters");
@@ -46,16 +74,54 @@
   let srcHeight = $state(0);
   let baseRgba = $state<Uint8ClampedArray | null>(null);
   let workingRgba = $state<Uint8ClampedArray | null>(null);
+  let origUrl = $state<string | null>(null);
   let previewUrl = $state<string | null>(null);
   let usedWebGL2 = $state(false);
   let busy = $state(false);
+  let destroyed = false;
   let imageGen = 0;
+  let loadOrResetGen = 0;
+  let editGen = 0;
+  let renderGen = 0;
+  let editQueue: Promise<void> = Promise.resolve();
+
+  // Stage inspection & Undo stack
+  type CurveChannel = StudioCurveChannel;
+  function defaultCurveState(): StudioCurveState {
+    return {
+      master: { shadows: 0, mid: 0.5, highlights: 1 },
+      red: { shadows: 0, mid: 0.5, highlights: 1 },
+      green: { shadows: 0, mid: 0.5, highlights: 1 },
+      blue: { shadows: 0, mid: 0.5, highlights: 1 },
+    };
+  }
+  let undoStack = $state<StudioSnapshot[]>([]);
+  let pendingSliderSnapshot: StudioSnapshot | null = null;
+  let previewGen = 0;
+  let compareSplit = $state(false);
+  let comparePct = $state(50);
+  let stageZoom = $state<"fit" | "actual">("fit");
+  let exportFormat = $state<"image/png" | "image/webp" | "image/jpeg" | "image/avif">("image/png");
+  let exportQuality = $state(90);
 
   // Filters, Curves & LUT
+  let filterCat = $state<"All" | FilterPresetMeta["category"]>("All");
+  let filterSearch = $state("");
   let activeFilters = $state<FilterStep[]>([]);
   let lutInfo = $state<CubeLut | null>(null);
   let lutStrength = $state(1.0);
-  let curveMidLift = $state(0.5); // interactive midtone (0.5 = linear)
+
+  let curveChannel = $state<CurveChannel>("master");
+  let curveState = $state<StudioCurveState>(defaultCurveState());
+
+  const filteredCatalog = $derived.by(() => {
+    const q = filterSearch.trim().toLowerCase();
+    return FILTER_CATALOG.filter((f) => {
+      if (filterCat !== "All" && f.category !== filterCat) return false;
+      if (!q) return true;
+      return f.label.toLowerCase().includes(q) || f.category.toLowerCase().includes(q);
+    });
+  });
 
   // Shader Studio
   let shaderSource = $state(SHADER_PRESETS[0].fragmentSource);
@@ -106,70 +172,261 @@
   }
 
   onDestroy(() => {
+    destroyed = true;
+    imageGen++;
+    loadOrResetGen++;
+    editGen++;
+    renderGen++;
+    previewGen++;
+    pendingSliderSnapshot = null;
+    revoke(origUrl);
     revoke(previewUrl);
     pipeline.dispose();
   });
 
-  async function renderBufferToPreview(rgba: Uint8ClampedArray, w: number, h: number) {
+  function syncTabFromUrl() {
+    if (typeof location === "undefined") return;
+    const t = new URLSearchParams(location.search).get("tab") as StudioTab | null;
+    if (t && STUDIO_TABS.some((tab) => tab.id === t)) {
+      activeTab = t;
+    }
+  }
+
+  onMount(() => {
+    syncTabFromUrl();
+    const unsub = currentRouteUrl.subscribe((r) => {
+      if (r === "studio/image" || r.startsWith("studio/image?")) syncTabFromUrl();
+    });
+    return unsub;
+  });
+
+  function getUndoLimits() {
+    const profile = resolveExecutionProfile();
+    const isConstrained =
+      profile.browserProfile.formFactor === "mobile" ||
+      getSettings().resourceMode === "memory-saver";
+    return {
+      maxEntries: DEFAULT_UNDO_MAX_ENTRIES,
+      maxBytes: isConstrained
+        ? DEFAULT_MOBILE_UNDO_MAX_BYTES
+        : DEFAULT_DESKTOP_UNDO_MAX_BYTES,
+    };
+  }
+
+  function captureSnapshot(): StudioSnapshot | null {
+    if (!baseRgba || !srcWidth || !srcHeight) return null;
+    return createStudioSnapshot(
+      {
+        baseRgba,
+        workingRgba,
+        width: srcWidth,
+        height: srcHeight,
+        activeFilters,
+        lutInfo,
+        lutStrength,
+        curveState,
+        rotateSteps,
+        flipH,
+        flipV,
+        shaderSource,
+        shaderIntensity,
+      },
+      undoStack[undoStack.length - 1],
+    );
+  }
+
+  function commitUndoSnapshot(snap: StudioSnapshot | null) {
+    if (!snap) return;
+    undoStack = pushBoundedUndoSnapshot(undoStack, snap, getUndoLimits());
+  }
+
+  function beginSliderGesture() {
+    if (!pendingSliderSnapshot) {
+      pendingSliderSnapshot = captureSnapshot();
+    }
+  }
+
+  function enqueueStudioEdit(
+    task: (myImgGen: number, myResetGen: number, myEditGen: number) => Promise<void>,
+  ): Promise<void> {
+    const myImgGen = imageGen;
+    const myResetGen = loadOrResetGen;
+    const myEditGen = ++editGen;
+    const next = editQueue.then(async () => {
+      if (destroyed || myImgGen !== imageGen || myResetGen !== loadOrResetGen) return;
+      busy = true;
+      try {
+        await task(myImgGen, myResetGen, myEditGen);
+      } finally {
+        if (!destroyed && myImgGen === imageGen) {
+          busy = false;
+        }
+      }
+    });
+    editQueue = next.catch(() => {});
+    return next;
+  }
+
+  async function undoLastStep() {
+    if (undoStack.length === 0) return;
+    const last = undoStack[undoStack.length - 1];
+    if (!last) return;
+    pendingSliderSnapshot = null;
+    loadOrResetGen++;
+    renderGen++;
+    const myImgGen = imageGen;
+    const myResetGen = loadOrResetGen;
+    busy = true;
+    try {
+      undoStack = undoStack.slice(0, -1);
+      srcWidth = last.width;
+      srcHeight = last.height;
+      baseRgba = last.baseRgba;
+      workingRgba = last.workingRgba;
+      activeFilters = last.activeFilters.map((f) => ({ ...f }));
+      lutInfo = last.lutInfo;
+      lutStrength = last.lutStrength;
+      curveState = cloneCurveState(last.curveState);
+      rotateSteps = last.rotateSteps;
+      flipH = last.flipH;
+      flipV = last.flipV;
+      shaderSource = last.shaderSource;
+      shaderIntensity = last.shaderIntensity;
+      await renderBufferToPreview(workingRgba, srcWidth, srcHeight, myImgGen);
+      if (!destroyed && myImgGen === imageGen && myResetGen === loadOrResetGen) {
+        toast("Reverted last edit", "info");
+      }
+    } finally {
+      if (!destroyed && myImgGen === imageGen) {
+        busy = false;
+      }
+    }
+  }
+
+  async function renderBufferToBlob(rgba: Uint8ClampedArray, w: number, h: number): Promise<Blob> {
     const c = makeCanvas(w, h);
     try {
       const ctx = get2D(c, "images");
       ctx.putImageData(new ImageData(new Uint8ClampedArray(rgba), w, h), 0, 0);
       const { blob } = await encodeCanvasBlob(c, "image/png");
-      revoke(previewUrl);
-      previewUrl = URL.createObjectURL(blob);
+      return blob;
     } finally {
       c.width = 0;
       c.height = 0;
     }
   }
 
+  async function renderBufferToUrl(rgba: Uint8ClampedArray, w: number, h: number): Promise<string> {
+    const blob = await renderBufferToBlob(rgba, w, h);
+    return URL.createObjectURL(blob);
+  }
+
+  async function renderBufferToPreview(
+    rgba: Uint8ClampedArray,
+    w: number,
+    h: number,
+    expectedImageGen = imageGen,
+  ) {
+    const gen = ++previewGen;
+    const nextUrl = await renderBufferToUrl(rgba, w, h);
+    if (destroyed || gen !== previewGen || expectedImageGen !== imageGen) {
+      revoke(nextUrl);
+      return;
+    }
+    revoke(previewUrl);
+    previewUrl = nextUrl;
+  }
+
   async function loadSourceFile(files: FileList | File[] | null) {
     const file = files?.[0];
-    if (!file) return;
+    if (!file || destroyed) return;
     const myGen = ++imageGen;
+    loadOrResetGen++;
+    editGen++;
+    renderGen++;
+    previewGen++;
+    pendingSliderSnapshot = null;
     busy = true;
+    let initialUrl: string | null = null;
+    let initialPreviewUrl: string | null = null;
     try {
-      const bmp = await decodeImageBitmap(file);
-      if (myGen !== imageGen) {
-        bmp.close();
-        return;
-      }
-      const maxDim = 1400;
-      const scale = Math.min(1, maxDim / Math.max(bmp.width, bmp.height, 1));
-      const w = Math.max(1, Math.round(bmp.width * scale));
-      const h = Math.max(1, Math.round(bmp.height * scale));
-      const c = makeCanvas(w, h);
-      try {
-        const ctx = get2D(c, "images");
-        ctx.drawImage(bmp, 0, 0, w, h);
-        const px = ctx.getImageData(0, 0, w, h).data;
-        if (myGen !== imageGen) return;
-        srcFile = file;
-        srcWidth = w;
-        srcHeight = h;
-        baseRgba = new Uint8ClampedArray(px);
-        workingRgba = new Uint8ClampedArray(px);
-        cropAspect = "free";
-        cropX = 5;
-        cropY = 5;
-        cropW = 90;
-        cropH = 90;
-        activeFilters = [];
-        asciiOutput = "";
-        stegoDecoded = "";
-        await renderBufferToPreview(workingRgba, w, h);
-      } finally {
-        c.width = 0;
-        c.height = 0;
-        bmp.close();
-      }
+      await runScheduled(
+        { kind: "image", label: file.name, bytes: file.size },
+        async () => {
+          const bmp = await decodeImageBitmap(file);
+          try {
+            if (destroyed || myGen !== imageGen) return;
+            const maxDim = 1400;
+            const scale = Math.min(1, maxDim / Math.max(bmp.width, bmp.height, 1));
+            const w = Math.max(1, Math.round(bmp.width * scale));
+            const h = Math.max(1, Math.round(bmp.height * scale));
+            let nextBase: Uint8ClampedArray;
+            const c = makeCanvas(w, h);
+            try {
+              const ctx = get2D(c, "images");
+              ctx.drawImage(bmp, 0, 0, w, h);
+              const px = ctx.getImageData(0, 0, w, h).data;
+              if (destroyed || myGen !== imageGen) return;
+              nextBase = new Uint8ClampedArray(px);
+            } finally {
+              c.width = 0;
+              c.height = 0;
+            }
+
+            const previewBlob = await renderBufferToBlob(nextBase, w, h);
+            if (destroyed || myGen !== imageGen) return;
+            initialUrl = URL.createObjectURL(previewBlob);
+            initialPreviewUrl = URL.createObjectURL(previewBlob);
+            if (destroyed || myGen !== imageGen) {
+              revoke(initialUrl);
+              revoke(initialPreviewUrl);
+              initialUrl = null;
+              initialPreviewUrl = null;
+              return;
+            }
+
+            ++previewGen;
+            revoke(origUrl);
+            revoke(previewUrl);
+            origUrl = initialUrl;
+            previewUrl = initialPreviewUrl;
+            initialUrl = null;
+            initialPreviewUrl = null;
+
+            srcFile = file;
+            srcWidth = w;
+            srcHeight = h;
+            baseRgba = nextBase;
+            workingRgba = nextBase;
+            undoStack = [];
+            cropAspect = "free";
+            cropX = 5;
+            cropY = 5;
+            cropW = 90;
+            cropH = 90;
+            rotateSteps = 0;
+            flipH = false;
+            flipV = false;
+            activeFilters = [];
+            lutInfo = null;
+            lutStrength = 1.0;
+            shaderError = null;
+            curveState = defaultCurveState();
+            asciiOutput = "";
+            stegoDecoded = "";
+          } finally {
+            bmp.close();
+          }
+        },
+      );
     } catch (err) {
-      if (myGen === imageGen) {
+      revoke(initialUrl);
+      revoke(initialPreviewUrl);
+      if (!destroyed && myGen === imageGen) {
         toast(err instanceof Error ? err.message : "Failed to load image", "error");
       }
     } finally {
-      if (myGen === imageGen) {
+      if (!destroyed && myGen === imageGen) {
         busy = false;
       }
     }
@@ -232,123 +489,225 @@
   }
 
   async function applyInteractiveCrop() {
-    const source = workingRgba ?? baseRgba;
-    if (!source || !srcWidth || !srcHeight) return;
-    const x = Math.max(0, Math.min(srcWidth - 1, Math.round((cropX / 100) * srcWidth)));
-    const y = Math.max(0, Math.min(srcHeight - 1, Math.round((cropY / 100) * srcHeight)));
-    const right = Math.max(
-      x + 1,
-      Math.min(srcWidth, Math.round(((cropX + cropW) / 100) * srcWidth)),
-    );
-    const bottom = Math.max(
-      y + 1,
-      Math.min(srcHeight, Math.round(((cropY + cropH) / 100) * srcHeight)),
-    );
-    const cw = right - x;
-    const ch = bottom - y;
-    const cropped = cropRgba(source, srcWidth, x, y, cw, ch);
-    srcWidth = cw;
-    srcHeight = ch;
-    baseRgba = new Uint8ClampedArray(cropped);
-    workingRgba = new Uint8ClampedArray(cropped);
-    // Displayed effects (filters, LUT, tone curve, Sauvola, dither, warp, mask, watermark, shader)
-    // are now baked into the cropped pixels; reset the live effect stack so rerenders don't reapply them.
-    activeFilters = [];
-    lutInfo = null;
-    curveMidLift = 0.5;
-    cropX = 0;
-    cropY = 0;
-    cropW = 100;
-    cropH = 100;
-    await renderBufferToPreview(workingRgba, srcWidth, srcHeight);
-    toast(`Cropped image to ${cw}×${ch}`, "success");
+    if (!workingRgba && !baseRgba) return;
+    await enqueueStudioEdit(async (myImgGen, myResetGen) => {
+      const source = workingRgba ?? baseRgba;
+      if (!source || !srcWidth || !srcHeight) return;
+      const snap = captureSnapshot();
+      const x = Math.max(0, Math.min(srcWidth - 1, Math.round((cropX / 100) * srcWidth)));
+      const y = Math.max(0, Math.min(srcHeight - 1, Math.round((cropY / 100) * srcHeight)));
+      const right = Math.max(
+        x + 1,
+        Math.min(srcWidth, Math.round(((cropX + cropW) / 100) * srcWidth)),
+      );
+      const bottom = Math.max(
+        y + 1,
+        Math.min(srcHeight, Math.round(((cropY + cropH) / 100) * srcHeight)),
+      );
+      const cw = right - x;
+      const ch = bottom - y;
+      const cropped = cropRgba(source, srcWidth, x, y, cw, ch);
+      const nextBuf = new Uint8ClampedArray(cropped);
+      if (destroyed || myImgGen !== imageGen || myResetGen !== loadOrResetGen) return;
+      commitUndoSnapshot(snap);
+      srcWidth = cw;
+      srcHeight = ch;
+      baseRgba = nextBuf;
+      workingRgba = nextBuf;
+      // Displayed effects (filters, LUT, tone curve, Sauvola, dither, warp, mask, watermark, shader)
+      // are now baked into the cropped pixels; reset the live effect stack so rerenders don't reapply them.
+      activeFilters = [];
+      lutInfo = null;
+      lutStrength = 1.0;
+      rotateSteps = 0;
+      flipH = false;
+      flipV = false;
+      curveState = defaultCurveState();
+      cropX = 0;
+      cropY = 0;
+      cropW = 100;
+      cropH = 100;
+      await renderBufferToPreview(nextBuf, cw, ch, myImgGen);
+      if (!destroyed && myImgGen === imageGen && myResetGen === loadOrResetGen) {
+        toast(`Cropped image to ${cw}×${ch}`, "success");
+      }
+    });
   }
 
   async function runSauvolaCleanFilter() {
-    const target = workingRgba ?? baseRgba;
-    if (!target || !srcWidth || !srcHeight) return;
-    const myGen = imageGen;
-    busy = true;
-    try {
-      const bin = await sauvolaBinarizeWasm(target, srcWidth, srcHeight, 12, 0.22);
-      if (myGen !== imageGen) return;
+    if ((!workingRgba && !baseRgba) || !srcWidth || !srcHeight) return;
+    await enqueueStudioEdit(async (myImgGen, myResetGen) => {
+      const target = workingRgba ?? baseRgba;
+      if (!target || !srcWidth || !srcHeight) return;
+      const snap = captureSnapshot();
+      const w = srcWidth;
+      const h = srcHeight;
+      const bin = await runScheduled(
+        { kind: "image", label: "sauvola-clean", pixels: w * h },
+        () => sauvolaBinarizeWasm(target, w, h, 12, 0.22),
+      );
+      if (destroyed || myImgGen !== imageGen || myResetGen !== loadOrResetGen) return;
       if (bin) {
-        workingRgba = new Uint8ClampedArray(bin);
-        await renderBufferToPreview(workingRgba, srcWidth, srcHeight);
-        toast("Applied Rust Sauvola adaptive scan cleanup", "success");
+        const nextWorking = new Uint8ClampedArray(bin);
+        commitUndoSnapshot(snap);
+        workingRgba = nextWorking;
+        await renderBufferToPreview(nextWorking, w, h, myImgGen);
+        if (!destroyed && myImgGen === imageGen && myResetGen === loadOrResetGen) {
+          toast("Applied Rust Sauvola adaptive scan cleanup", "success");
+        }
       }
-    } finally {
-      if (myGen === imageGen) {
-        busy = false;
-      }
-    }
+    });
   }
 
-  async function runFilterAndShaderRender() {
+  function channelCurvePoints(c: { shadows: number; mid: number; highlights: number }): CurvePoint[] | undefined {
+    if (Math.abs(c.shadows) < 0.01 && Math.abs(c.mid - 0.5) < 0.01 && Math.abs(c.highlights - 1) < 0.01) {
+      return undefined;
+    }
+    return [
+      { x: 0, y: c.shadows },
+      { x: 0.5, y: c.mid },
+      { x: 1, y: c.highlights },
+    ];
+  }
+
+  function applyPipelineToBase(base: Uint8ClampedArray, w: number, h: number, includeShader: boolean) {
+    const master = channelCurvePoints(curveState.master);
+    const red = channelCurvePoints(curveState.red);
+    const green = channelCurvePoints(curveState.green);
+    const blue = channelCurvePoints(curveState.blue);
+    const hasCurves = Boolean(master || red || green || blue);
+    return pipeline.processRgba(
+      base,
+      w,
+      h,
+      {
+        filters: activeFilters,
+        curves: hasCurves ? { master, red, green, blue } : undefined,
+        cubeLut: lutInfo,
+        lutStrength,
+      },
+      includeShader ? { fragmentSource: shaderSource, intensity: shaderIntensity, time: 0.5 } : null,
+    );
+  }
+
+  async function runFilterAndShaderRender(
+    includeShader = activeTab === "shader",
+    pendingSnap: StudioSnapshot | null = null,
+  ) {
     if (!baseRgba || !srcWidth || !srcHeight) return;
-    busy = true;
-    shaderError = null;
-    try {
-      const masterCurve: CurvePoint[] | undefined =
-        Math.abs(curveMidLift - 0.5) > 0.01
-          ? [{ x: 0, y: 0 }, { x: 0.5, y: curveMidLift }, { x: 1, y: 1 }]
-          : undefined;
-      const res = pipeline.processRgba(
-        baseRgba,
-        srcWidth,
-        srcHeight,
-        {
-          filters: activeFilters,
-          curves: masterCurve ? { master: masterCurve } : undefined,
-          cubeLut: lutInfo,
-          lutStrength,
-        },
-        activeTab === "shader" ? { fragmentSource: shaderSource, intensity: shaderIntensity, time: 0.5 } : null,
-      );
+    const myRenderGen = ++renderGen;
+    await enqueueStudioEdit(async (myImgGen, myResetGen) => {
+      if (destroyed || myImgGen !== imageGen || myResetGen !== loadOrResetGen || myRenderGen !== renderGen) {
+        return;
+      }
+      if (!baseRgba || !srcWidth || !srcHeight) return;
+      shaderError = null;
+      const res = applyPipelineToBase(baseRgba, srcWidth, srcHeight, includeShader);
       if (res.shaderError) shaderError = res.shaderError;
       usedWebGL2 = res.usedWebGL2;
+      if (pendingSnap) {
+        commitUndoSnapshot(pendingSnap);
+      }
       workingRgba = res.rgba;
-      await renderBufferToPreview(res.rgba, srcWidth, srcHeight);
-    } finally {
-      busy = false;
-    }
+      await renderBufferToPreview(res.rgba, srcWidth, srcHeight, myImgGen);
+    });
   }
 
   function addFilter(kind: FilterStep["kind"]) {
+    if (!baseRgba || busy) return;
+    const snap = captureSnapshot();
     const meta = FILTER_CATALOG.find((m) => m.kind === kind);
     activeFilters = [
       ...activeFilters,
       { id: `${kind}-${Date.now()}`, kind, intensity: meta?.defaultIntensity ?? 0.5, enabled: true },
     ];
+    commitUndoSnapshot(snap);
     void runFilterAndShaderRender();
   }
 
   function removeFilter(id: string) {
+    if (!baseRgba || busy) return;
+    const snap = captureSnapshot();
     activeFilters = activeFilters.filter((f) => f.id !== id);
+    commitUndoSnapshot(snap);
     void runFilterAndShaderRender();
+  }
+
+  function toggleFilterEnabled(id: string, enabled: boolean) {
+    if (!baseRgba || busy) return;
+    const snap = captureSnapshot();
+    activeFilters = activeFilters.map((f) => (f.id === id ? { ...f, enabled } : f));
+    commitUndoSnapshot(snap);
+    void runFilterAndShaderRender();
+  }
+
+  function updateFilterIntensity(id: string, intensity: number) {
+    beginSliderGesture();
+    activeFilters = activeFilters.map((f) => (f.id === id ? { ...f, intensity } : f));
+  }
+
+  function updateCurveField(ch: CurveChannel, field: "shadows" | "mid" | "highlights", value: number) {
+    beginSliderGesture();
+    curveState = {
+      ...curveState,
+      [ch]: { ...curveState[ch], [field]: value },
+    };
+  }
+
+  function commitSliderGesture() {
+    const snap = pendingSliderSnapshot;
+    pendingSliderSnapshot = null;
+    if (snap) commitUndoSnapshot(snap);
+    void runFilterAndShaderRender();
+  }
+
+  function runShaderPass() {
+    if (!baseRgba || busy) return;
+    const snap = captureSnapshot();
+    commitUndoSnapshot(snap);
+    void runFilterAndShaderRender(true);
   }
 
   async function loadCubeFile(files: FileList | null) {
     const f = files?.[0];
-    if (!f) return;
+    if (!f || !baseRgba) return;
+    const myImgGen = imageGen;
+    const myResetGen = loadOrResetGen;
     try {
-      lutInfo = parseCubeLut(await f.text());
-      toast(`Loaded LUT: ${lutInfo.title} (${lutInfo.size}x${lutInfo.size}x${lutInfo.size})`, "success");
+      const parsed = parseCubeLut(await f.text());
+      if (destroyed || myImgGen !== imageGen || myResetGen !== loadOrResetGen) return;
+      const snap = captureSnapshot();
+      lutInfo = parsed;
+      commitUndoSnapshot(snap);
+      toast(`Loaded LUT: ${parsed.title} (${parsed.size}x${parsed.size}x${parsed.size})`, "success");
       await runFilterAndShaderRender();
     } catch (err) {
-      toast(err instanceof Error ? err.message : "Invalid .cube LUT", "error");
+      if (!destroyed && myImgGen === imageGen && myResetGen === loadOrResetGen) {
+        toast(err instanceof Error ? err.message : "Invalid .cube LUT", "error");
+      }
     }
   }
 
   async function applyDitherPass() {
     if (!baseRgba) return;
-    const out = await applyDitherRgbaAsync(baseRgba, srcWidth, srcHeight, {
-      algorithm: ditherAlgo,
-      levels: ditherLevels,
-      grayscale: ditherGray,
+    const algo = ditherAlgo;
+    const levels = ditherLevels;
+    const grayscale = ditherGray;
+    await enqueueStudioEdit(async (myImgGen, myResetGen) => {
+      const src = workingRgba ?? baseRgba;
+      if (!src || !srcWidth || !srcHeight) return;
+      const snap = captureSnapshot();
+      const w = srcWidth;
+      const h = srcHeight;
+      const out = await runScheduled(
+        { kind: "image", label: `dither-${algo}`, pixels: w * h },
+        () => applyDitherRgbaAsync(src, w, h, { algorithm: algo, levels, grayscale }),
+      );
+      if (destroyed || myImgGen !== imageGen || myResetGen !== loadOrResetGen) return;
+      commitUndoSnapshot(snap);
+      workingRgba = out;
+      await renderBufferToPreview(out, w, h, myImgGen);
     });
-    workingRgba = out;
-    await renderBufferToPreview(out, srcWidth, srcHeight);
   }
 
   function generateAscii() {
@@ -357,127 +716,219 @@
     asciiOutput = rgbaToAscii(target, srcWidth, srcHeight, { columns: asciiCols, charset: "dense" });
   }
 
-  async function applyRotationFlip() {
+  async function applyRotationFlip(
+    deltaRotate: 0 | 1 | 2 | 3,
+    toggleFlipH: boolean,
+    toggleFlipV: boolean,
+  ) {
     if (!baseRgba) return;
-    const res = rotateFlipRgba(baseRgba, srcWidth, srcHeight, rotateSteps, flipH, flipV);
-    srcWidth = res.width;
-    srcHeight = res.height;
-    baseRgba = res.rgba;
-    workingRgba = res.rgba;
-    await renderBufferToPreview(res.rgba, res.width, res.height);
+    await enqueueStudioEdit(async (myImgGen, myResetGen) => {
+      if (!baseRgba || !srcWidth || !srcHeight) return;
+      const snap = captureSnapshot();
+      const res = rotateFlipRgba(
+        baseRgba,
+        srcWidth,
+        srcHeight,
+        deltaRotate,
+        toggleFlipH,
+        toggleFlipV,
+      );
+      if (destroyed || myImgGen !== imageGen || myResetGen !== loadOrResetGen) return;
+      commitUndoSnapshot(snap);
+      rotateSteps = ((rotateSteps + deltaRotate) % 4) as 0 | 1 | 2 | 3;
+      if (toggleFlipH) flipH = !flipH;
+      if (toggleFlipV) flipV = !flipV;
+      srcWidth = res.width;
+      srcHeight = res.height;
+      baseRgba = res.rgba;
+      const hasLiveEffects =
+        activeFilters.length > 0 ||
+        lutInfo !== null ||
+        Boolean(
+          channelCurvePoints(curveState.master) ||
+            channelCurvePoints(curveState.red) ||
+            channelCurvePoints(curveState.green) ||
+            channelCurvePoints(curveState.blue),
+        );
+      if (hasLiveEffects) {
+        const graded = applyPipelineToBase(res.rgba, res.width, res.height, false);
+        usedWebGL2 = graded.usedWebGL2;
+        workingRgba = graded.rgba;
+      } else {
+        workingRgba = res.rgba;
+      }
+      await renderBufferToPreview(workingRgba, res.width, res.height, myImgGen);
+    });
   }
 
   async function applyPerspectiveWarp() {
     if (!baseRgba) return;
-    const pts: [{ x: number; y: number }, { x: number; y: number }, { x: number; y: number }, { x: number; y: number }] = [
-      { x: (tlX / 100) * (srcWidth - 1), y: (tlY / 100) * (srcHeight - 1) },
-      { x: (trX / 100) * (srcWidth - 1), y: (trY / 100) * (srcHeight - 1) },
-      { x: (brX / 100) * (srcWidth - 1), y: (brY / 100) * (srcHeight - 1) },
-      { x: (blX / 100) * (srcWidth - 1), y: (blY / 100) * (srcHeight - 1) },
-    ];
-    const warped = await warpPerspectiveRgbaAsync(baseRgba, srcWidth, srcHeight, pts, srcWidth, srcHeight);
-    workingRgba = warped;
-    await renderBufferToPreview(warped, srcWidth, srcHeight);
+    const snapCoords = { tlX, tlY, trX, trY, brX, brY, blX, blY };
+    await enqueueStudioEdit(async (myImgGen, myResetGen) => {
+      const src = workingRgba ?? baseRgba;
+      if (!src || !srcWidth || !srcHeight) return;
+      const snap = captureSnapshot();
+      const w = srcWidth;
+      const h = srcHeight;
+      const pts: [{ x: number; y: number }, { x: number; y: number }, { x: number; y: number }, { x: number; y: number }] = [
+        { x: (snapCoords.tlX / 100) * (w - 1), y: (snapCoords.tlY / 100) * (h - 1) },
+        { x: (snapCoords.trX / 100) * (w - 1), y: (snapCoords.trY / 100) * (h - 1) },
+        { x: (snapCoords.brX / 100) * (w - 1), y: (snapCoords.brY / 100) * (h - 1) },
+        { x: (snapCoords.blX / 100) * (w - 1), y: (snapCoords.blY / 100) * (h - 1) },
+      ];
+      const warped = await runScheduled(
+        { kind: "image", label: "perspective-warp", pixels: w * h },
+        () => warpPerspectiveRgbaAsync(src, w, h, pts, w, h),
+      );
+      if (destroyed || myImgGen !== imageGen || myResetGen !== loadOrResetGen) return;
+      commitUndoSnapshot(snap);
+      workingRgba = warped;
+      await renderBufferToPreview(warped, w, h, myImgGen);
+    });
   }
 
   async function applyShapeMaskExport() {
     if (!workingRgba || (shapeMask as string) === "none") return;
-    const c = makeCanvas(srcWidth, srcHeight);
-    try {
-      const ctx = get2D(c, "images");
-      const srcC = makeCanvas(srcWidth, srcHeight);
+    const selectedMask = shapeMask;
+    await enqueueStudioEdit(async (myImgGen, myResetGen) => {
+      if (!workingRgba || !srcWidth || !srcHeight) return;
+      const snap = captureSnapshot();
+      const w = srcWidth;
+      const h = srcHeight;
+      const c = makeCanvas(w, h);
       try {
-        get2D(srcC, "images").putImageData(new ImageData(new Uint8ClampedArray(workingRgba), srcWidth, srcHeight), 0, 0);
-        const path = new Path2D(getShapeMaskPath(shapeMask, srcWidth, srcHeight));
-        ctx.clearRect(0, 0, srcWidth, srcHeight);
-        ctx.save();
-        ctx.clip(path);
-        ctx.drawImage(srcC, 0, 0);
-        ctx.restore();
-        const clipped = ctx.getImageData(0, 0, srcWidth, srcHeight).data;
-        workingRgba = new Uint8ClampedArray(clipped);
-        await renderBufferToPreview(workingRgba, srcWidth, srcHeight);
-      } finally {
-        srcC.width = 0;
-        srcC.height = 0;
-      }
-    } finally {
-      c.width = 0;
-      c.height = 0;
-    }
-  }
-
-  async function exportGridSplitZip() {
-    const target = workingRgba ?? baseRgba;
-    if (!target) return;
-    const tiles = planImageGridSplit(srcWidth, srcHeight, splitRows, splitCols, "slice");
-    const items: Array<{ name: string; blob: Blob }> = [];
-    for (const tile of tiles) {
-      const rgba = cropRgba(target, srcWidth, tile.x, tile.y, tile.width, tile.height);
-      const c = makeCanvas(tile.width, tile.height);
-      try {
-        get2D(c, "images").putImageData(new ImageData(new Uint8ClampedArray(rgba), tile.width, tile.height), 0, 0);
-        const { blob } = await encodeCanvasBlob(c, "image/png");
-        items.push({ name: tile.filename, blob });
+        const ctx = get2D(c, "images");
+        const srcC = makeCanvas(w, h);
+        try {
+          get2D(srcC, "images").putImageData(new ImageData(new Uint8ClampedArray(workingRgba), w, h), 0, 0);
+          const path = new Path2D(getShapeMaskPath(selectedMask, w, h));
+          ctx.clearRect(0, 0, w, h);
+          ctx.save();
+          ctx.clip(path);
+          ctx.drawImage(srcC, 0, 0);
+          ctx.restore();
+          const clipped = new Uint8ClampedArray(ctx.getImageData(0, 0, w, h).data);
+          if (destroyed || myImgGen !== imageGen || myResetGen !== loadOrResetGen) return;
+          commitUndoSnapshot(snap);
+          workingRgba = clipped;
+          await renderBufferToPreview(clipped, w, h, myImgGen);
+        } finally {
+          srcC.width = 0;
+          srcC.height = 0;
+        }
       } finally {
         c.width = 0;
         c.height = 0;
       }
-    }
-    await downloadBatch(items, "image-grid-slices.zip");
-    toast(`Exported ${items.length} tiles`, "success");
+    });
+  }
+
+  async function exportGridSplitZip() {
+    const target = workingRgba ?? baseRgba;
+    if (!target || !srcWidth || !srcHeight) return;
+    const snapPixels = new Uint8ClampedArray(target);
+    const snapW = srcWidth;
+    const snapH = srcHeight;
+    const rows = splitRows;
+    const cols = splitCols;
+    await runScheduled(
+      { kind: "image", label: "grid-split", pixels: snapW * snapH },
+      async () => {
+        const tiles = planImageGridSplit(snapW, snapH, rows, cols, "slice");
+        const items: Array<{ name: string; blob: Blob }> = [];
+        for (const tile of tiles) {
+          const rgba = cropRgba(snapPixels, snapW, tile.x, tile.y, tile.width, tile.height);
+          const c = makeCanvas(tile.width, tile.height);
+          try {
+            get2D(c, "images").putImageData(new ImageData(new Uint8ClampedArray(rgba), tile.width, tile.height), 0, 0);
+            const { blob } = await encodeCanvasBlob(c, "image/png");
+            items.push({ name: tile.filename, blob });
+          } finally {
+            c.width = 0;
+            c.height = 0;
+          }
+        }
+        await downloadBatch(items, "image-grid-slices.zip");
+        if (!destroyed) toast(`Exported ${items.length} tiles`, "success");
+      },
+    );
   }
 
   async function applyWatermarkOverlay() {
-    const target = workingRgba ?? baseRgba;
-    if (!target || !wmText.trim()) return;
-    const c = makeCanvas(srcWidth, srcHeight);
-    try {
-      const ctx = get2D(c, "images");
-      ctx.putImageData(new ImageData(new Uint8ClampedArray(target), srcWidth, srcHeight), 0, 0);
-      ctx.save();
-      ctx.globalAlpha = wmOpacity;
-      ctx.fillStyle = wmColor;
-      const fontSize = Math.max(16, Math.round(Math.min(srcWidth, srcHeight) * 0.06));
-      ctx.font = `600 ${fontSize}px system-ui, sans-serif`;
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      if (wmTiled) {
-        const stepX = Math.max(140, fontSize * wmText.length * 0.9);
-        const stepY = Math.max(100, fontSize * 3);
-        for (let y = stepY / 2; y < srcHeight + stepY; y += stepY) {
-          for (let x = stepX / 2; x < srcWidth + stepX; x += stepX) {
-            ctx.save();
-            ctx.translate(x, y);
-            ctx.rotate(-0.45);
-            ctx.fillText(wmText, 0, 0);
-            ctx.restore();
+    if ((!workingRgba && !baseRgba) || !wmText.trim()) return;
+    const text = wmText;
+    const opacity = wmOpacity;
+    const tiled = wmTiled;
+    const color = wmColor;
+    await enqueueStudioEdit(async (myImgGen, myResetGen) => {
+      const target = workingRgba ?? baseRgba;
+      if (!target || !srcWidth || !srcHeight) return;
+      const snap = captureSnapshot();
+      const w = srcWidth;
+      const h = srcHeight;
+      const c = makeCanvas(w, h);
+      try {
+        const ctx = get2D(c, "images");
+        ctx.putImageData(new ImageData(new Uint8ClampedArray(target), w, h), 0, 0);
+        ctx.save();
+        ctx.globalAlpha = opacity;
+        ctx.fillStyle = color;
+        const fontSize = Math.max(16, Math.round(Math.min(w, h) * 0.06));
+        ctx.font = `600 ${fontSize}px system-ui, sans-serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        if (tiled) {
+          const stepX = Math.max(140, fontSize * text.length * 0.9);
+          const stepY = Math.max(100, fontSize * 3);
+          for (let y = stepY / 2; y < h + stepY; y += stepY) {
+            for (let x = stepX / 2; x < w + stepX; x += stepX) {
+              ctx.save();
+              ctx.translate(x, y);
+              ctx.rotate(-0.45);
+              ctx.fillText(text, 0, 0);
+              ctx.restore();
+            }
           }
+        } else {
+          ctx.fillText(text, w / 2, h / 2);
         }
-      } else {
-        ctx.fillText(wmText, srcWidth / 2, srcHeight / 2);
+        ctx.restore();
+        const px = new Uint8ClampedArray(ctx.getImageData(0, 0, w, h).data);
+        if (destroyed || myImgGen !== imageGen || myResetGen !== loadOrResetGen) return;
+        commitUndoSnapshot(snap);
+        workingRgba = px;
+        await renderBufferToPreview(px, w, h, myImgGen);
+      } finally {
+        c.width = 0;
+        c.height = 0;
       }
-      ctx.restore();
-      const px = ctx.getImageData(0, 0, srcWidth, srcHeight).data;
-      workingRgba = new Uint8ClampedArray(px);
-      await renderBufferToPreview(workingRgba, srcWidth, srcHeight);
-    } finally {
-      c.width = 0;
-      c.height = 0;
-    }
+    });
   }
 
   async function encodeStego() {
-    const target = workingRgba ?? baseRgba;
-    if (!target || !stegoMessage.trim()) return;
-    try {
-      const encoded = embedLsbMessage(target, srcWidth, srcHeight, stegoMessage);
-      workingRgba = encoded;
-      await renderBufferToPreview(encoded, srcWidth, srcHeight);
-      toast("Hidden message embedded in PNG LSB channels", "success");
-    } catch (err) {
-      toast(err instanceof Error ? err.message : "Stego encode failed", "error");
-    }
+    if ((!workingRgba && !baseRgba) || !stegoMessage.trim()) return;
+    const message = stegoMessage;
+    await enqueueStudioEdit(async (myImgGen, myResetGen) => {
+      const target = workingRgba ?? baseRgba;
+      if (!target || !srcWidth || !srcHeight) return;
+      try {
+        const snap = captureSnapshot();
+        const w = srcWidth;
+        const h = srcHeight;
+        const encoded = embedLsbMessage(target, w, h, message);
+        if (destroyed || myImgGen !== imageGen || myResetGen !== loadOrResetGen) return;
+        commitUndoSnapshot(snap);
+        workingRgba = encoded;
+        await renderBufferToPreview(encoded, w, h, myImgGen);
+        if (!destroyed && myImgGen === imageGen && myResetGen === loadOrResetGen) {
+          toast("Hidden message embedded in PNG LSB channels", "success");
+        }
+      } catch (err) {
+        if (!destroyed && myImgGen === imageGen) {
+          toast(err instanceof Error ? err.message : "Stego encode failed", "error");
+        }
+      }
+    });
   }
 
   function decodeStego() {
@@ -490,295 +941,473 @@
   }
 
   function resetAll() {
-    if (!baseRgba) return;
+    if (!baseRgba || busy) return;
+    pendingSliderSnapshot = null;
+    const snap = captureSnapshot();
+    commitUndoSnapshot(snap);
+    loadOrResetGen++;
+    renderGen++;
     activeFilters = [];
     lutInfo = null;
-    curveMidLift = 0.5;
-    workingRgba = new Uint8ClampedArray(baseRgba);
-    void renderBufferToPreview(workingRgba, srcWidth, srcHeight);
+    lutStrength = 1.0;
+    shaderError = null;
+    curveState = defaultCurveState();
+    workingRgba = baseRgba;
+    void renderBufferToPreview(baseRgba, srcWidth, srcHeight, imageGen);
   }
 
-  async function downloadPng() {
+  async function downloadExport() {
     const target = workingRgba ?? baseRgba;
-    if (!target) return;
-    const c = makeCanvas(srcWidth, srcHeight);
-    try {
-      get2D(c, "images").putImageData(new ImageData(new Uint8ClampedArray(target), srcWidth, srcHeight), 0, 0);
-      const { blob } = await encodeCanvasBlob(c, "image/png");
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      const stem = (srcFile?.name || "studio-output").replace(/\.[^.]+$/, "");
-      a.download = `${stem}-studio.png`;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-    } finally {
-      c.width = 0;
-      c.height = 0;
-    }
+    if (!target || !srcWidth || !srcHeight) return;
+    const snapPixels = new Uint8ClampedArray(target);
+    const snapW = srcWidth;
+    const snapH = srcHeight;
+    const snapFileName = srcFile?.name || "studio-output";
+    const snapFormat = exportFormat;
+    const snapQuality = exportQuality;
+    await runScheduled(
+      { kind: "image", label: `export-${snapFileName}`, pixels: snapW * snapH },
+      async () => {
+        const c = makeCanvas(snapW, snapH);
+        try {
+          get2D(c, "images").putImageData(new ImageData(snapPixels, snapW, snapH), 0, 0);
+          const { blob } = await encodeCanvasBlob(c, snapFormat, snapQuality / 100);
+          const actualType = blob.type || snapFormat;
+          const extMap: Record<string, string> = {
+            "image/png": "png",
+            "image/webp": "webp",
+            "image/jpeg": "jpg",
+            "image/avif": "avif",
+          };
+          const ext = extMap[actualType] ?? "png";
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          const stem = snapFileName.replace(/\.[^.]+$/, "");
+          a.download = `${stem}-studio.${ext}`;
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+          if (!destroyed) toast(`Exported ${ext.toUpperCase()} (${snapW}×${snapH})`, "success");
+        } finally {
+          c.width = 0;
+          c.height = 0;
+        }
+      },
+    );
   }
 </script>
 
-<div class="cz-page">
-  <HubHeader
-    title="Image Studio Pro"
-    description="Non-destructive GPU filters, .cube 3D LUTs, Tone Curves, custom GLSL ES 3.00 shaders, 14 dithering modes, perspective warp, watermarks & LSB steganography."
-    icon="studio"
-    tools={HUB_TOOLS}
-    activeToolId="studio/image"
-    onSelectTool={(id) => navigate(id)}
-  />
-
-  <BrowserCapabilityNotice tool="studio" />
-
-  <div class="cz-card cz-studio-bar">
-    <div style="flex: 1 1 320px;">
-      <FileDropzone
-        accept="image/*,.jxl,.qoi,.tif,.tiff,.bmp,.heic"
-        icon="🖼️"
-        title="Open Image in Studio Pro"
-        subtitle="PNG, JPEG, WebP, JXL, QOI, TIFF, BMP, HEIC · Paste from clipboard"
-        multiple={false}
-        hasFiles={Boolean(srcFile)}
-        compactLabel={srcFile ? `Loaded: ${srcFile.name} (${srcWidth}×${srcHeight}) · Change` : "Open another image"}
-        onFiles={(files) => loadSourceFile(files)}
-      />
+<StudioShell
+  title="Image Studio Pro"
+  description="Non-destructive 50-filter GPU pipeline, .cube 3D LUTs, R/G/B Tone Curves, custom GLSL ES 3.00 shaders, 14 dithers, perspective warp, watermarks & LSB steganography."
+  icon="studio"
+  tools={STUDIO_LABS_HUB_TOOLS}
+  activeToolId="studio/image"
+  onSelectTool={(id) => navigate(id)}
+  capabilityTool="studio"
+  tabs={STUDIO_TABS}
+  {activeTab}
+  onSelectTab={(id) => (activeTab = id as StudioTab)}
+  statusText={srcFile ? `${srcFile.name} · ${srcWidth}×${srcHeight} px` : "Drop an image to begin"}
+  badgeText={usedWebGL2 ? "WebGL2 GPU" : ""}
+  layout="split"
+  stageFirstOnMobile={true}
+>
+  {#snippet intake()}
+    <div class="cz-card cz-studio-bar">
+      <div style="flex: 1 1 320px;">
+        <FileDropzone
+          accept="image/*,.jxl,.qoi,.tif,.tiff,.bmp,.heic"
+          icon="🖼️"
+          title="Open Image in Studio Pro"
+          subtitle="PNG, JPEG, WebP, JXL, QOI, TIFF, BMP, HEIC · Paste from clipboard"
+          multiple={false}
+          hasFiles={Boolean(srcFile)}
+          compactLabel={srcFile ? `Loaded: ${srcFile.name} (${srcWidth}×${srcHeight}) · Change` : "Open another image"}
+          onFiles={(files) => loadSourceFile(files)}
+        />
+      </div>
+      <div class="cz-studio-export-bar">
+        <select class="cz-select-pill" aria-label="Export format" bind:value={exportFormat}>
+          <option value="image/png">PNG (Lossless)</option>
+          <option value="image/webp">WebP</option>
+          <option value="image/jpeg">JPEG</option>
+          <option value="image/avif">AVIF</option>
+        </select>
+        {#if exportFormat !== "image/png"}
+          <label class="cz-inline-qual">
+            <span>Q {exportQuality}</span>
+            <input type="range" min="30" max="100" bind:value={exportQuality} />
+          </label>
+        {/if}
+        <button type="button" class="cz-btn cz-btn-primary" disabled={!workingRgba || busy} onclick={downloadExport}>
+          Export {exportFormat === "image/png" ? "PNG" : exportFormat.split("/")[1].toUpperCase()}
+        </button>
+      </div>
     </div>
-    <div class="cz-studio-actions">
-      <span class="cz-opt-label">
-        {srcFile ? `${srcFile.name} · ${srcWidth}×${srcHeight} px` : "No canvas loaded yet"}
-      </span>
-      {#if usedWebGL2}
-        <span class="cz-badge">WebGL2 GPU Active</span>
-      {/if}
-      <button type="button" class="cz-btn" disabled={!baseRgba || busy} onclick={runSauvolaCleanFilter}>Sauvola Scan Binarize</button>
-      <button type="button" class="cz-btn" disabled={!baseRgba} onclick={resetAll}>Reset</button>
-      <button type="button" class="cz-btn cz-btn-primary" disabled={!workingRgba || busy} onclick={downloadPng}>Export PNG</button>
-    </div>
-  </div>
+  {/snippet}
 
-  <div class="cz-tabs" role="tablist">
-    <button type="button" class="cz-tab" class:active={activeTab === "filters"} onclick={() => (activeTab = "filters")}>Filters, Curves &amp; LUT</button>
-    <button type="button" class="cz-tab" class:active={activeTab === "crop"} onclick={() => (activeTab = "crop")}>Crop &amp; Aspect</button>
-    <button type="button" class="cz-tab" class:active={activeTab === "shader"} onclick={() => (activeTab = "shader")}>GLSL Shader Studio</button>
-    <button type="button" class="cz-tab" class:active={activeTab === "dither"} onclick={() => (activeTab = "dither")}>Dither &amp; ASCII</button>
-    <button type="button" class="cz-tab" class:active={activeTab === "transform"} onclick={() => (activeTab = "transform")}>Warp, Masks &amp; Split</button>
-    <button type="button" class="cz-tab" class:active={activeTab === "draw"} onclick={() => (activeTab = "draw")}>Watermark</button>
-    <button type="button" class="cz-tab" class:active={activeTab === "stego"} onclick={() => (activeTab = "stego")}>LSB Steganography</button>
-  </div>
+  {#snippet toolbarActions()}
+    <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" disabled={undoStack.length === 0 || busy} onclick={undoLastStep}>
+      <MacIcon name="undo" size={14} />
+      <span>Undo{undoStack.length ? ` (${undoStack.length})` : ""}</span>
+    </button>
+    <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" disabled={!baseRgba || busy} onclick={runSauvolaCleanFilter}>
+      Sauvola Scan
+    </button>
+    <button
+      type="button"
+      class="cz-btn cz-btn-sm {compareSplit ? 'cz-btn-primary' : 'cz-btn-ghost'}"
+      disabled={!previewUrl || !origUrl}
+      onclick={() => (compareSplit = !compareSplit)}
+    >
+      <MacIcon name="compare" size={14} />
+      <span>Compare</span>
+    </button>
+    <button
+      type="button"
+      class="cz-btn cz-btn-ghost cz-btn-sm"
+      disabled={!previewUrl}
+      onclick={() => (stageZoom = stageZoom === "fit" ? "actual" : "fit")}
+    >
+      {stageZoom === "fit" ? "100% Zoom" : "Fit View"}
+    </button>
+    <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" disabled={!baseRgba || busy} onclick={resetAll}>Reset</button>
+  {/snippet}
 
-  <div class="cz-studio-grid">
-    <div class="cz-card cz-studio-controls">
-      {#if activeTab === "crop"}
-        <div class="cz-field">
-          <span>Aspect Ratio Preset</span>
-          <div class="cz-row-btns">
-            {#each ["free", "1:1", "4:3", "16:9", "9:16", "4:5"] as preset}
+  {#snippet controls()}
+    {#if activeTab === "crop"}
+      <div class="cz-field">
+        <span>Aspect Ratio Preset</span>
+        <div class="cz-row-btns">
+          {#each ["free", "1:1", "4:3", "16:9", "9:16", "4:5"] as preset}
+            <button
+              type="button"
+              class="cz-btn cz-btn-sm {cropAspect === preset ? 'cz-btn-primary' : ''}"
+              disabled={!workingRgba}
+              onclick={() => applyAspectPreset(preset as AspectPreset)}
+            >
+              {preset === "free" ? "Free" : preset}
+            </button>
+          {/each}
+        </div>
+      </div>
+      <div class="cz-corner-grid">
+        <label>X ({cropX}%) <input type="number" min="0" max="95" bind:value={cropX} /></label>
+        <label>Y ({cropY}%) <input type="number" min="0" max="95" bind:value={cropY} /></label>
+        <label>Width ({cropW}%) <input type="number" min="5" max="100" bind:value={cropW} /></label>
+        <label>Height ({cropH}%) <input type="number" min="5" max="100" bind:value={cropH} /></label>
+      </div>
+      <div class="cz-row-btns">
+        <button type="button" class="cz-btn" disabled={!workingRgba || busy} onclick={autoTrimWhitespace}>Auto-Trim Whitespace (Rust)</button>
+        <button type="button" class="cz-btn cz-btn-primary" disabled={!workingRgba || busy} onclick={applyInteractiveCrop}>Apply Crop</button>
+      </div>
+    {:else if activeTab === "filters"}
+      <div class="cz-field">
+        <span>Filter Browser ({filteredCatalog.length} / {FILTER_CATALOG.length})</span>
+        <input type="search" class="cz-input" placeholder="Search 50 filters (e.g. Noir, Clarity, Blur, Protanopia)..." bind:value={filterSearch} />
+        <div class="cz-chip-rail">
+          {#each FILTER_CATEGORIES as cat}
+            <button
+              type="button"
+              class="cz-chip-btn {filterCat === cat ? 'is-active' : ''}"
+              onclick={() => (filterCat = cat)}
+            >
+              {cat}
+            </button>
+          {/each}
+        </div>
+        <div class="cz-filter-chips-grid">
+          {#each filteredCatalog.slice(0, 18) as f}
+            <button
+              type="button"
+              class="cz-filter-pick-btn"
+              disabled={!baseRgba || busy}
+              onclick={() => addFilter(f.kind)}
+              title="{f.category}: {f.label}"
+            >
+              + {f.label}
+            </button>
+          {/each}
+        </div>
+        <select aria-label="Full filter list" disabled={!baseRgba || busy} onchange={(e) => {
+          const v = (e.target as HTMLSelectElement).value;
+          if (v) { addFilter(v as FilterStep["kind"]); (e.target as HTMLSelectElement).value = ""; }
+        }}>
+          <option value="">All {filteredCatalog.length} matching filters...</option>
+          {#each filteredCatalog as f}
+            <option value={f.kind}>{f.category}: {f.label}</option>
+          {/each}
+        </select>
+      </div>
+
+      {#each activeFilters as step}
+        {@const meta = FILTER_CATALOG.find((m) => m.kind === step.kind)}
+        <div class="cz-filter-row">
+          <label class="cz-filter-toggle">
+            <input
+              type="checkbox"
+              checked={step.enabled !== false}
+              disabled={busy}
+              onchange={(e) => toggleFilterEnabled(step.id, (e.target as HTMLInputElement).checked)}
+            />
+            <span>{meta?.label ?? step.kind}: <strong>{step.intensity}</strong></span>
+          </label>
+          <button type="button" class="cz-btn cz-btn-sm" disabled={busy} onclick={() => removeFilter(step.id)}>Remove</button>
+          <input
+            type="range"
+            class="cz-filter-slider"
+            min={meta?.min ?? -1}
+            max={meta?.max ?? 1}
+            step={meta?.step ?? 0.05}
+            value={step.intensity}
+            disabled={busy}
+            oninput={(e) => updateFilterIntensity(step.id, Number((e.target as HTMLInputElement).value))}
+            onchange={commitSliderGesture}
+          />
+        </div>
+      {/each}
+
+      <div class="cz-curves-box">
+        <div class="cz-curves-head">
+          <span>Tone Curves</span>
+          <div class="cz-segmented-track" role="tablist" aria-label="Tone curve channel">
+            {#each [["master", "RGB"], ["red", "R"], ["green", "G"], ["blue", "B"]] as [ch, label]}
               <button
                 type="button"
-                class="cz-btn cz-btn-sm {cropAspect === preset ? 'cz-btn-primary' : ''}"
-                disabled={!workingRgba}
-                onclick={() => applyAspectPreset(preset as AspectPreset)}
+                role="tab"
+                aria-selected={curveChannel === ch}
+                class="cz-segmented-item {curveChannel === ch ? 'is-active' : ''}"
+                onclick={() => (curveChannel = ch as CurveChannel)}
               >
-                {preset === "free" ? "Free" : preset}
+                {label}
               </button>
             {/each}
           </div>
         </div>
+        <label class="cz-field">
+          <span>Shadows ({curveState[curveChannel].shadows.toFixed(2)})</span>
+          <input
+            type="range"
+            min="0"
+            max="0.5"
+            step="0.02"
+            value={curveState[curveChannel].shadows}
+            disabled={!baseRgba || busy}
+            oninput={(e) => updateCurveField(curveChannel, "shadows", Number((e.target as HTMLInputElement).value))}
+            onchange={commitSliderGesture}
+          />
+        </label>
+        <label class="cz-field">
+          <span>Midtones ({curveState[curveChannel].mid.toFixed(2)})</span>
+          <input
+            type="range"
+            min="0.1"
+            max="0.9"
+            step="0.02"
+            value={curveState[curveChannel].mid}
+            disabled={!baseRgba || busy}
+            oninput={(e) => updateCurveField(curveChannel, "mid", Number((e.target as HTMLInputElement).value))}
+            onchange={commitSliderGesture}
+          />
+        </label>
+        <label class="cz-field">
+          <span>Highlights ({curveState[curveChannel].highlights.toFixed(2)})</span>
+          <input
+            type="range"
+            min="0.5"
+            max="1"
+            step="0.02"
+            value={curveState[curveChannel].highlights}
+            disabled={!baseRgba || busy}
+            oninput={(e) => updateCurveField(curveChannel, "highlights", Number((e.target as HTMLInputElement).value))}
+            onchange={commitSliderGesture}
+          />
+        </label>
+      </div>
+
+      <div class="cz-field">
+        <span>Import 3D .cube LUT {lutInfo ? `(${lutInfo.title})` : ""}</span>
+        <input type="file" accept=".cube" disabled={!baseRgba || busy} onchange={(e) => loadCubeFile((e.target as HTMLInputElement).files)} />
+        {#if lutInfo}
+          <input
+            type="range"
+            min="0"
+            max="1"
+            step="0.05"
+            value={lutStrength}
+            disabled={!baseRgba || busy}
+            oninput={(e) => {
+              beginSliderGesture();
+              lutStrength = Number((e.target as HTMLInputElement).value);
+            }}
+            onchange={commitSliderGesture}
+          />
+        {/if}
+      </div>
+    {:else if activeTab === "shader"}
+      <label class="cz-field">
+        <span>Shader Preset</span>
+        <select onchange={(e) => {
+          const p = SHADER_PRESETS.find((x) => x.id === (e.target as HTMLSelectElement).value);
+          if (p) shaderSource = p.fragmentSource;
+        }}>
+          {#each SHADER_PRESETS as preset}
+            <option value={preset.id}>{preset.name}</option>
+          {/each}
+        </select>
+      </label>
+      <label class="cz-field">
+        <span>Intensity ({shaderIntensity.toFixed(2)})</span>
+        <input type="range" min="0" max="1" step="0.05" bind:value={shaderIntensity} />
+      </label>
+      <textarea class="cz-code-box" rows="9" bind:value={shaderSource}></textarea>
+      {#if shaderError}
+        <p class="cz-err-note">{shaderError}</p>
+      {/if}
+      <button type="button" class="cz-btn cz-btn-primary" disabled={!baseRgba || busy} onclick={runShaderPass}>Run GLSL Pass</button>
+    {:else if activeTab === "dither"}
+      <label class="cz-field">
+        <span>Dither Algorithm (14 engines)</span>
+        <select bind:value={ditherAlgo}>
+          <option value="floyd-steinberg">Floyd-Steinberg (Serpentine)</option>
+          <option value="atkinson">Atkinson (Retro Mac)</option>
+          <option value="ostromoukhov">Ostromoukhov Variable</option>
+          <option value="jarvis-judice-ninke">Jarvis-Judice-Ninke</option>
+          <option value="stucki">Stucki</option>
+          <option value="burkes">Burkes</option>
+          <option value="sierra">Sierra</option>
+          <option value="sierra-lite">Sierra Lite</option>
+          <option value="bayer-2x2">Bayer 2x2</option>
+          <option value="bayer-4x4">Bayer 4x4</option>
+          <option value="bayer-8x8">Bayer 8x8</option>
+          <option value="bayer-16x16">Bayer 16x16</option>
+          <option value="clustered-dot-4x4">Clustered Dot 4x4</option>
+          <option value="ign">Interleaved Gradient Noise (IGN)</option>
+        </select>
+      </label>
+      <label class="cz-field">
+        <span>Channel Levels: {ditherLevels}</span>
+        <input type="range" min="2" max="16" step="1" bind:value={ditherLevels} />
+      </label>
+      <label class="cz-check">
+        <input type="checkbox" bind:checked={ditherGray} />
+        <span>1-Bit / Grayscale Output</span>
+      </label>
+      <div class="cz-row-btns">
+        <button type="button" class="cz-btn cz-btn-primary" disabled={!baseRgba || busy} onclick={applyDitherPass}>Apply Dither</button>
+        <button type="button" class="cz-btn" disabled={!baseRgba || busy} onclick={generateAscii}>Render ASCII Art ({asciiCols} cols)</button>
+      </div>
+      {#if asciiOutput}
+        <pre class="cz-ascii-out">{asciiOutput}</pre>
+      {/if}
+    {:else if activeTab === "transform"}
+      <div class="cz-row-btns">
+        <button type="button" class="cz-btn" disabled={!baseRgba || busy} onclick={() => void applyRotationFlip(1, false, false)}>Rotate +90°</button>
+        <button type="button" class="cz-btn" disabled={!baseRgba || busy} onclick={() => void applyRotationFlip(0, true, false)}>Flip H</button>
+        <button type="button" class="cz-btn" disabled={!baseRgba || busy} onclick={() => void applyRotationFlip(0, false, true)}>Flip V</button>
+      </div>
+
+      <label class="cz-field">
+        <span>Shape Mask ({SHAPE_MASKS.length} vector masks)</span>
+        <select bind:value={shapeMask}>
+          <option value="none">None</option>
+          {#each SHAPE_MASKS as m}
+            <option value={m.id}>{m.label}</option>
+          {/each}
+        </select>
+      </label>
+      <button type="button" class="cz-btn" disabled={!workingRgba || (shapeMask as string) === "none" || busy} onclick={applyShapeMaskExport}>Clip to Shape Mask</button>
+
+      <div class="cz-field">
+        <span>4-Corner Perspective Warp (% coords)</span>
         <div class="cz-corner-grid">
-          <label>X ({cropX}%) <input type="number" min="0" max="95" bind:value={cropX} /></label>
-          <label>Y ({cropY}%) <input type="number" min="0" max="95" bind:value={cropY} /></label>
-          <label>Width ({cropW}%) <input type="number" min="5" max="100" bind:value={cropW} /></label>
-          <label>Height ({cropH}%) <input type="number" min="5" max="100" bind:value={cropH} /></label>
+          <label>TL X <input type="number" min="0" max="100" bind:value={tlX} /></label>
+          <label>TL Y <input type="number" min="0" max="100" bind:value={tlY} /></label>
+          <label>TR X <input type="number" min="0" max="100" bind:value={trX} /></label>
+          <label>TR Y <input type="number" min="0" max="100" bind:value={trY} /></label>
+          <label>BR X <input type="number" min="0" max="100" bind:value={brX} /></label>
+          <label>BR Y <input type="number" min="0" max="100" bind:value={brY} /></label>
+          <label>BL X <input type="number" min="0" max="100" bind:value={blX} /></label>
+          <label>BL Y <input type="number" min="0" max="100" bind:value={blY} /></label>
         </div>
-        <div class="cz-row-btns">
-          <button type="button" class="cz-btn" disabled={!workingRgba || busy} onclick={autoTrimWhitespace}>Auto-Trim Whitespace (Rust)</button>
-          <button type="button" class="cz-btn cz-btn-primary" disabled={!workingRgba || busy} onclick={applyInteractiveCrop}>Apply Crop</button>
-        </div>
-      {:else if activeTab === "filters"}
-        <label class="cz-field">
-          <span>Add Filter Effect ({FILTER_CATALOG.length} available)</span>
-          <select onchange={(e) => {
-            const v = (e.target as HTMLSelectElement).value;
-            if (v) { addFilter(v as FilterStep["kind"]); (e.target as HTMLSelectElement).value = ""; }
-          }}>
-            <option value="">+ Choose filter pass...</option>
-            {#each FILTER_CATALOG as f}
-              <option value={f.kind}>{f.category}: {f.label}</option>
-            {/each}
-          </select>
-        </label>
+        <button type="button" class="cz-btn" disabled={!baseRgba || busy} onclick={applyPerspectiveWarp}>Warp Quad to Frame</button>
+      </div>
 
-        {#each activeFilters as step}
-          {@const meta = FILTER_CATALOG.find((m) => m.kind === step.kind)}
-          <div class="cz-filter-row">
-            <span>{meta?.label ?? step.kind}: {step.intensity}</span>
-            <input
-              type="range"
-              min={meta?.min ?? -1}
-              max={meta?.max ?? 1}
-              step={meta?.step ?? 0.05}
-              value={step.intensity}
-              oninput={(e) => {
-                step.intensity = Number((e.target as HTMLInputElement).value);
-              }}
-              onchange={runFilterAndShaderRender}
-            />
-            <button type="button" class="cz-btn cz-btn-sm" onclick={() => removeFilter(step.id)}>Remove</button>
-          </div>
-        {/each}
-
-        <label class="cz-field">
-          <span>Tone Curve Midtone Lift ({curveMidLift.toFixed(2)})</span>
-          <input type="range" min="0.1" max="0.9" step="0.02" bind:value={curveMidLift} onchange={runFilterAndShaderRender} />
-        </label>
-
-        <div class="cz-field">
-          <span>Import 3D .cube LUT {lutInfo ? `(${lutInfo.title})` : ""}</span>
-          <input type="file" accept=".cube" onchange={(e) => loadCubeFile((e.target as HTMLInputElement).files)} />
-          {#if lutInfo}
-            <input type="range" min="0" max="1" step="0.05" bind:value={lutStrength} onchange={runFilterAndShaderRender} />
-          {/if}
-        </div>
-      {:else if activeTab === "shader"}
-        <label class="cz-field">
-          <span>Shader Preset</span>
-          <select onchange={(e) => {
-            const p = SHADER_PRESETS.find((x) => x.id === (e.target as HTMLSelectElement).value);
-            if (p) shaderSource = p.fragmentSource;
-          }}>
-            {#each SHADER_PRESETS as preset}
-              <option value={preset.id}>{preset.name}</option>
-            {/each}
-          </select>
-        </label>
-        <label class="cz-field">
-          <span>Intensity ({shaderIntensity.toFixed(2)})</span>
-          <input type="range" min="0" max="1" step="0.05" bind:value={shaderIntensity} />
-        </label>
-        <textarea class="cz-code-box" rows="9" bind:value={shaderSource}></textarea>
-        {#if shaderError}
-          <p class="cz-err-note">{shaderError}</p>
-        {/if}
-        <button type="button" class="cz-btn cz-btn-primary" disabled={!baseRgba} onclick={runFilterAndShaderRender}>Run GLSL Pass</button>
-      {:else if activeTab === "dither"}
-        <label class="cz-field">
-          <span>Dither Algorithm (14 engines)</span>
-          <select bind:value={ditherAlgo}>
-            <option value="floyd-steinberg">Floyd-Steinberg (Serpentine)</option>
-            <option value="atkinson">Atkinson (Retro Mac)</option>
-            <option value="ostromoukhov">Ostromoukhov Variable</option>
-            <option value="jarvis-judice-ninke">Jarvis-Judice-Ninke</option>
-            <option value="stucki">Stucki</option>
-            <option value="burkes">Burkes</option>
-            <option value="sierra">Sierra</option>
-            <option value="sierra-lite">Sierra Lite</option>
-            <option value="bayer-2x2">Bayer 2x2</option>
-            <option value="bayer-4x4">Bayer 4x4</option>
-            <option value="bayer-8x8">Bayer 8x8</option>
-            <option value="bayer-16x16">Bayer 16x16</option>
-            <option value="clustered-dot-4x4">Clustered Dot 4x4</option>
-            <option value="ign">Interleaved Gradient Noise (IGN)</option>
-          </select>
-        </label>
-        <label class="cz-field">
-          <span>Channel Levels: {ditherLevels}</span>
-          <input type="range" min="2" max="16" step="1" bind:value={ditherLevels} />
-        </label>
-        <label class="cz-check">
-          <input type="checkbox" bind:checked={ditherGray} />
-          <span>1-Bit / Grayscale Output</span>
-        </label>
-        <div class="cz-row-btns">
-          <button type="button" class="cz-btn cz-btn-primary" disabled={!baseRgba} onclick={applyDitherPass}>Apply Dither</button>
-          <button type="button" class="cz-btn" disabled={!baseRgba} onclick={generateAscii}>Render ASCII Art ({asciiCols} cols)</button>
-        </div>
-        {#if asciiOutput}
-          <pre class="cz-ascii-out">{asciiOutput}</pre>
-        {/if}
-      {:else if activeTab === "transform"}
-        <div class="cz-row-btns">
-          <button type="button" class="cz-btn" disabled={!baseRgba} onclick={() => { rotateSteps = ((rotateSteps + 1) % 4) as 0 | 1 | 2 | 3; void applyRotationFlip(); }}>Rotate +90°</button>
-          <button type="button" class="cz-btn" disabled={!baseRgba} onclick={() => { flipH = !flipH; void applyRotationFlip(); }}>Flip H</button>
-          <button type="button" class="cz-btn" disabled={!baseRgba} onclick={() => { flipV = !flipV; void applyRotationFlip(); }}>Flip V</button>
-        </div>
-
-        <label class="cz-field">
-          <span>Shape Mask ({SHAPE_MASKS.length} vector masks)</span>
-          <select bind:value={shapeMask}>
-            <option value="none">None</option>
-            {#each SHAPE_MASKS as m}
-              <option value={m.id}>{m.label}</option>
-            {/each}
-          </select>
-        </label>
-        <button type="button" class="cz-btn" disabled={!workingRgba || (shapeMask as string) === "none"} onclick={applyShapeMaskExport}>Clip to Shape Mask</button>
-
-        <div class="cz-field">
-          <span>4-Corner Perspective Warp (% coords)</span>
-          <div class="cz-corner-grid">
-            <label>TL X <input type="number" min="0" max="100" bind:value={tlX} /></label>
-            <label>TL Y <input type="number" min="0" max="100" bind:value={tlY} /></label>
-            <label>TR X <input type="number" min="0" max="100" bind:value={trX} /></label>
-            <label>TR Y <input type="number" min="0" max="100" bind:value={trY} /></label>
-            <label>BR X <input type="number" min="0" max="100" bind:value={brX} /></label>
-            <label>BR Y <input type="number" min="0" max="100" bind:value={brY} /></label>
-            <label>BL X <input type="number" min="0" max="100" bind:value={blX} /></label>
-            <label>BL Y <input type="number" min="0" max="100" bind:value={blY} /></label>
-          </div>
-          <button type="button" class="cz-btn" disabled={!baseRgba} onclick={applyPerspectiveWarp}>Warp Quad to Frame</button>
-        </div>
-
-        <div class="cz-row-btns">
-          <label>Rows <input type="number" min="1" max="10" bind:value={splitRows} style="width:54px" /></label>
-          <label>Cols <input type="number" min="1" max="10" bind:value={splitCols} style="width:54px" /></label>
-          <button type="button" class="cz-btn cz-btn-primary" disabled={!workingRgba} onclick={exportGridSplitZip}>Split Grid ZIP</button>
-        </div>
-      {:else if activeTab === "draw"}
-        <label class="cz-field">
-          <span>Watermark Text</span>
-          <input type="text" bind:value={wmText} />
-        </label>
-        <label class="cz-field">
-          <span>Opacity ({Math.round(wmOpacity * 100)}%)</span>
-          <input type="range" min="0.05" max="1" step="0.05" bind:value={wmOpacity} />
-        </label>
-        <label class="cz-check">
-          <input type="checkbox" bind:checked={wmTiled} />
-          <span>Tile Diagonally Across Canvas</span>
-        </label>
-        <button type="button" class="cz-btn cz-btn-primary" disabled={!workingRgba} onclick={applyWatermarkOverlay}>Stamp Watermark</button>
-      {:else if activeTab === "stego"}
-        <p class="cz-opt-label">Embeds encrypted-checksummed UTF-8 data into lossless PNG LSB channels (Capacity: {stegoCap} bytes).</p>
-        <textarea rows="4" placeholder="Secret message to embed in PNG..." bind:value={stegoMessage}></textarea>
-        <div class="cz-row-btns">
-          <button type="button" class="cz-btn cz-btn-primary" disabled={!workingRgba || !stegoMessage.trim()} onclick={encodeStego}>Embed Secret in Pixels</button>
-          <button type="button" class="cz-btn" disabled={!workingRgba} onclick={decodeStego}>Extract Secret from Image</button>
-        </div>
-        {#if stegoDecoded}
-          <pre class="cz-ascii-out">{stegoDecoded}</pre>
-        {/if}
+      <div class="cz-row-btns">
+        <label>Rows <input type="number" min="1" max="10" bind:value={splitRows} style="width:54px" /></label>
+        <label>Cols <input type="number" min="1" max="10" bind:value={splitCols} style="width:54px" /></label>
+        <button type="button" class="cz-btn cz-btn-primary" disabled={!workingRgba || busy} onclick={exportGridSplitZip}>Split Grid ZIP</button>
+      </div>
+    {:else if activeTab === "draw"}
+      <label class="cz-field">
+        <span>Watermark Text</span>
+        <input type="text" bind:value={wmText} />
+      </label>
+      <label class="cz-field">
+        <span>Opacity ({Math.round(wmOpacity * 100)}%)</span>
+        <input type="range" min="0.05" max="1" step="0.05" bind:value={wmOpacity} />
+      </label>
+      <label class="cz-field">
+        <span>Color <input type="color" bind:value={wmColor} /></span>
+      </label>
+      <label class="cz-check">
+        <input type="checkbox" bind:checked={wmTiled} />
+        <span>Tile Diagonally Across Canvas</span>
+      </label>
+      <button type="button" class="cz-btn cz-btn-primary" disabled={!workingRgba || busy} onclick={applyWatermarkOverlay}>Stamp Watermark</button>
+    {:else if activeTab === "stego"}
+      <p class="cz-opt-label">Embeds encrypted-checksummed UTF-8 data into lossless PNG LSB channels (Capacity: {stegoCap} bytes).</p>
+      <textarea rows="4" placeholder="Secret message to embed in PNG..." bind:value={stegoMessage}></textarea>
+      <div class="cz-row-btns">
+        <button type="button" class="cz-btn cz-btn-primary" disabled={!workingRgba || !stegoMessage.trim() || busy} onclick={encodeStego}>Embed Secret in Pixels</button>
+        <button type="button" class="cz-btn" disabled={!workingRgba || busy} onclick={decodeStego}>Extract Secret from Image</button>
+      </div>
+      {#if stegoDecoded}
+        <pre class="cz-ascii-out">{stegoDecoded}</pre>
       {/if}
-    </div>
+    {/if}
+  {/snippet}
 
-    <div class="cz-card cz-studio-preview">
-      {#if previewUrl}
-        <div class="cz-studio-canvas-wrap">
-          <img src={previewUrl} alt="Studio canvas preview" />
-          {#if activeTab === "crop"}
-            <div
-              class="cz-studio-crop-box"
-              style={`left:${cropX}%;top:${cropY}%;width:${cropW}%;height:${cropH}%;`}
-              aria-hidden="true"
-            ></div>
-          {/if}
-        </div>
-      {:else}
-        <div class="cz-empty-stage">Upload or drop an image above to open it in the non-destructive studio canvas.</div>
-      {/if}
-    </div>
-  </div>
-</div>
+  {#snippet stage()}
+    {#if previewUrl}
+      <div class="cz-studio-stage-inner" class:is-actual={stageZoom === "actual"}>
+        {#if compareSplit && origUrl}
+          <div class="cz-studio-compare-wrap" class:is-actual={stageZoom === "actual"} style="--split: {comparePct}%;">
+            <img src={previewUrl} alt="Studio canvas preview" class:is-actual={stageZoom === "actual"} />
+            <div class="cz-studio-compare-clip">
+              <img src={origUrl} alt="Original source" class:is-actual={stageZoom === "actual"} />
+            </div>
+            <div class="cz-studio-compare-divider" style="left: {comparePct}%;"></div>
+          </div>
+          <label class="cz-studio-compare-slider">
+            <span>Original / Edited ({comparePct}%)</span>
+            <input type="range" min="0" max="100" bind:value={comparePct} />
+          </label>
+        {:else}
+          <div class="cz-studio-canvas-wrap" class:is-actual={stageZoom === "actual"}>
+            <img src={previewUrl} alt="Studio canvas preview" class:is-actual={stageZoom === "actual"} />
+            {#if activeTab === "crop"}
+              <div
+                class="cz-studio-crop-box"
+                style={`left:${cropX}%;top:${cropY}%;width:${cropW}%;height:${cropH}%;`}
+                aria-hidden="true"
+              ></div>
+            {/if}
+          </div>
+        {/if}
+      </div>
+    {:else}
+      <div class="cz-empty-stage">Upload or drop an image above to open it in the non-destructive studio canvas.</div>
+    {/if}
+  {/snippet}
+
+  {#snippet bottomDock()}
+    <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" disabled={undoStack.length === 0 || busy} onclick={undoLastStep}>Undo</button>
+    <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" disabled={!baseRgba || busy} onclick={resetAll}>Reset</button>
+    <button type="button" class="cz-btn cz-btn-primary cz-btn-sm" disabled={!workingRgba || busy} onclick={downloadExport}>Export</button>
+  {/snippet}
+</StudioShell>
 
 <style>
   .cz-studio-bar {
@@ -788,59 +1417,62 @@
     align-items: center;
     gap: 0.75rem;
     padding: 0.85rem 1rem;
-    margin-bottom: 0.85rem;
   }
-  .cz-studio-actions, .cz-row-btns {
+  .cz-studio-export-bar,
+  .cz-row-btns {
     display: flex;
     flex-wrap: wrap;
     gap: 0.5rem;
     align-items: center;
   }
-  .cz-tabs {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.4rem;
-    margin-bottom: 0.85rem;
-  }
-  .cz-tab {
-    padding: 0.45rem 0.85rem;
-    border-radius: 8px;
-    border: 1px solid var(--border);
-    background: var(--surface);
+  .cz-inline-qual {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-family: var(--mono);
+    font-size: 0.75rem;
     color: var(--text-2);
-    cursor: pointer;
-    font-size: 0.84rem;
   }
-  .cz-tab.active {
-    background: var(--highlight-bg, var(--accent-soft));
-    color: var(--highlight-fg, var(--accent-ink));
-    border-color: var(--highlight-border, var(--accent));
-    font-weight: 700;
-  }
-  .cz-studio-grid {
-    display: grid;
-    grid-template-columns: minmax(290px, 370px) minmax(0, 1fr);
-    gap: 1rem;
-    align-items: start;
-  }
-  @media (max-width: 900px) {
-    .cz-studio-grid {
-      grid-template-columns: minmax(0, 1fr);
-    }
-  }
-  .cz-studio-controls {
-    padding: 1rem;
-    display: flex;
-    flex-direction: column;
-    gap: 0.8rem;
-    min-width: 0;
-    max-width: 100%;
+  .cz-inline-qual input {
+    width: 72px;
   }
   .cz-field {
     display: flex;
     flex-direction: column;
     gap: 0.35rem;
     font-size: 0.84rem;
+  }
+  .cz-chip-rail {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3rem;
+  }
+  .cz-filter-chips-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3rem;
+    max-height: 112px;
+    overflow-y: auto;
+    padding: 0.3rem;
+    border-radius: var(--r-sm);
+    background: var(--surface2);
+    border: 1px solid var(--border);
+  }
+  .cz-filter-pick-btn {
+    padding: 0.2rem 0.52rem;
+    border-radius: 9999px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text-2);
+    font-size: 0.74rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition: border-color var(--t), color var(--t), background var(--t);
+  }
+  .cz-filter-pick-btn:hover:not(:disabled) {
+    border-color: var(--accent);
+    color: var(--accent-ink, var(--accent));
+    background: var(--accent-soft);
   }
   .cz-check {
     display: flex;
@@ -852,29 +1484,100 @@
     display: grid;
     grid-template-columns: 1fr auto;
     gap: 0.35rem;
-    padding: 0.45rem;
+    padding: 0.5rem;
     border: 1px solid var(--border);
-    border-radius: 6px;
+    border-radius: var(--r-sm);
+    background: var(--surface2);
     font-size: 0.8rem;
   }
-  .cz-studio-preview {
-    min-height: 400px;
-    display: grid;
-    place-items: center;
-    padding: 1rem;
-    background: repeating-conic-gradient(var(--bg2) 0% 25%, var(--surface2) 0% 50%) 50% / 16px 16px;
+  .cz-filter-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
   }
-  .cz-studio-preview img {
+  .cz-filter-slider {
+    grid-column: 1 / -1;
+  }
+  .cz-curves-box {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    padding: 0.65rem;
+    border-radius: var(--r-sm);
+    background: var(--surface2);
+    border: 1px solid var(--border);
+  }
+  .cz-curves-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    font-size: 0.82rem;
+    font-weight: 600;
+  }
+  .cz-studio-stage-inner {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.75rem;
+    overflow: auto;
+  }
+  .cz-studio-stage-inner img {
     max-width: 100%;
-    max-height: 62dvh;
+    max-height: 64dvh;
     object-fit: contain;
     display: block;
+    border-radius: var(--r-sm);
   }
-  .cz-studio-canvas-wrap {
+  .cz-studio-stage-inner.is-actual {
+    align-items: flex-start;
+    max-height: 70dvh;
+    overflow: auto;
+  }
+  .cz-studio-stage-inner img.is-actual {
+    max-width: none;
+    max-height: none;
+  }
+  .cz-studio-canvas-wrap,
+  .cz-studio-compare-wrap {
     position: relative;
     display: inline-block;
     max-width: 100%;
     overflow: hidden;
+    border-radius: var(--r-sm);
+  }
+  .cz-studio-canvas-wrap.is-actual,
+  .cz-studio-compare-wrap.is-actual {
+    max-width: none;
+    flex-shrink: 0;
+    margin: 0 auto;
+  }
+  .cz-studio-compare-clip {
+    position: absolute;
+    inset: 0;
+    clip-path: inset(0 calc(100% - var(--split, 50%)) 0 0);
+    pointer-events: none;
+  }
+  .cz-studio-compare-divider {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    background: var(--accent);
+    box-shadow: 0 0 8px rgba(0, 0, 0, 0.5);
+    pointer-events: none;
+  }
+  .cz-studio-compare-slider {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    font-size: 0.78rem;
+    font-family: var(--mono);
+    padding: 0.35rem 0.75rem;
+    border-radius: 9999px;
+    background: var(--surface);
+    border: 1px solid var(--border);
   }
   .cz-studio-crop-box {
     position: absolute;
@@ -887,7 +1590,7 @@
     color: var(--text-2);
     font-size: 0.9rem;
     text-align: center;
-    max-width: 32ch;
+    max-width: 34ch;
   }
   .cz-code-box, .cz-ascii-out {
     font-family: var(--mono);
@@ -915,15 +1618,7 @@
     width: 64px;
   }
   .cz-err-note {
-    color: #ef4444;
+    color: var(--rose, #ef4444);
     font-size: 0.8rem;
-  }
-  .cz-badge {
-    font-size: 0.75rem;
-    padding: 0.2rem 0.55rem;
-    border-radius: 999px;
-    background: rgba(16, 185, 129, 0.16);
-    color: #10b981;
-    font-weight: 600;
   }
 </style>

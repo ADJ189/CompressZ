@@ -2,7 +2,7 @@
 
 > **Fast-Lookup Contributor & AI Agent Playbook**  
 > *Designed to orient coding agents in one read and minimize directory scans / token usage*  
-> *Last Updated: December 2026 | Package Version: `1.16.0` | Tests: 68 suites (463 tests)*
+> *Last Updated: December 2026 | Package Version: `1.16.0` | Tests: 73 suites (501 tests)*
 
 ---
 
@@ -39,7 +39,7 @@ graph TD
         HTML["index.html (#app)"] --> Main["src/main.ts"]
         Main --> Init["src/init.ts (Trusted Types + Theme/Scheme + Watchdog)"]
         Main --> App["src/App.svelte -> src/app/AppShell.svelte"]
-        AppShell["AppShell.svelte (Lazy Routes, Cmd/Ctrl+K, Global Drop)"] --> Header["Header.svelte"]
+        AppShell["AppShell.svelte (Lazy Routes, Cmd/Ctrl+K, Alt+Shift+F Fullscreen, Cmd/Ctrl+\\ Zen, Global Drop)"] --> Header["Header.svelte"]
         AppShell --> Nav["Navigation.svelte + ToolsMegaMenu.svelte"]
         AppShell --> Dialogs["ToolsDialog.svelte / SettingsDialog.svelte / ActionPalette.svelte"]
         AppShell --> Routes["26 Lazy Routes (src/routes/*.svelte)"]
@@ -99,7 +99,7 @@ Use this index before searching directories. All paths are relative to repo root
 | :--- | :--- |
 | **Bootstrap & Core** | `src/main.ts` (Svelte 5 mount + Sentry telemetry init), `src/init.ts` (Trusted Types `default` + `compressz-html-inspect` policies, early theme/scheme, 10s splash watchdog), `src/App.svelte`, `src/router.ts` (History API router + workflow habit tracking), `src/store.ts` (persistent reactive tool queues/options), `src/toast.ts`, `src/style.css` (design tokens, 4 color schemes, CSS floor), `src/styles/workbench.css` (`.cz-*` components), `src/utils/{cn.ts,interaction.ts}`. |
 | **App Shell (`src/app/`)** | `AppShell.svelte` (lazy route loader, `Cmd/Ctrl+K` Tools shortcut, global drag-drop -> `ActionPalette`), `Header.svelte`, `Navigation.svelte` (hub tabs + mega-menu trigger), `ToolsDialog.svelte` (Spotlight tool/file palette + `Cmd/Ctrl+U` upload), `SettingsDialog.svelte` (9 sections: `general`, `appearance`, `performance`, `ai`, `suggestions`, `compression`, `privacy`, `diagnostics`, `support`). |
-| **UI Components (`src/components/`)** | `ActionPalette.svelte` (CloudConvert-style universal upload modal), `BrowserCapabilityNotice.svelte`, `CompressHubHeader.svelte`, `FileCard.svelte`, `FileDropzone.svelte`, `FileQueue.svelte`, `HubHeader.svelte`, `ImageCompareModal.svelte` (before/after split slider), `MacIcon.svelte`, `PageGrid.svelte`, `PassphraseMeter.svelte`, `PdfCanvasEditor.svelte`, `PdfCropEditor.svelte`, `PdfDocumentReviewer.svelte`, `ProgressStatus.svelte`, `QualityControl.svelte`, `SignaturePad.svelte`, `SmartOrganizerBar.svelte`, `ToolCard.svelte`, `ToolGrid.svelte`, `ToolsMegaMenu.svelte`, `UniversalUpload.svelte`, `WarningBanner.svelte` (deduplicated `EngineWarning` status banner). |
+| **UI Components (`src/components/`)** | `ActionPalette.svelte` (CloudConvert-style universal upload modal), `BrowserCapabilityNotice.svelte`, `CompressHubHeader.svelte`, `FileCard.svelte`, `FileDropzone.svelte`, `FileQueue.svelte`, `HubHeader.svelte`, `ImageCompareModal.svelte` (before/after split slider), `MacIcon.svelte`, `PageGrid.svelte`, `PassphraseMeter.svelte`, `PdfCanvasEditor.svelte`, `PdfCropEditor.svelte`, `PdfDocumentReviewer.svelte`, `ProgressStatus.svelte`, `QualityControl.svelte`, `SignaturePad.svelte`, `SmartOrganizerBar.svelte`, `StudioShell.svelte` (unified Zen/LiMusic/Metrolist/Apple studio shell with collapsible inspector, fullscreen toggle & mobile bottom dock), `ToolCard.svelte`, `ToolGrid.svelte`, `ToolsMegaMenu.svelte`, `UniversalUpload.svelte`, `WarningBanner.svelte` (deduplicated `EngineWarning` status banner). |
 
 ### 3.3 All 26 Routed Views (`src/routes/`)
 
@@ -133,7 +133,7 @@ Use this index before searching directories. All paths are relative to repo root
 
 | Domain | Modules |
 | :--- | :--- |
-| **Contracts, Settings & Guard** | `types.ts` (shared types, `EngineWarning`, `outputFilename()`), `options.ts` (`imageOptions`, `pdfOptions`, `videoOptions`, `audioOptions`, `gifOptions`, `imagesToPdfOptions`), `settings.ts` (`cz-settings-v2`, `resolveExecutionProfile()`), `platform.ts`, `browserProfile.ts` (6 profiles + iOS 16 MP clamp), `browserCapabilities.ts`, `resourceManager.ts` (`runScheduled`, `getResourceSnapshot`), `recommendations.ts`, `recents.ts`, `toolPreferences.ts`, `workbench.ts`, `stagedQueue.ts`, `responsiveLayout.ts`, `theme.ts` (`polished`, `origin`, `lime`, `soft-rose`), `motion.ts`. |
+| **Contracts, Settings & Guard** | `types.ts` (shared types, `EngineWarning`, `outputFilename()`), `options.ts` (`imageOptions`, `pdfOptions`, `videoOptions`, `audioOptions`, `gifOptions`, `imagesToPdfOptions`), `settings.ts` (`cz-settings-v2`, `resolveExecutionProfile()`, `workspaceWidth` & `zenCompactChrome`), `studioHub.ts` (`STUDIO_LABS_HUB_TOOLS`, `AI_OCR_HUB_TOOLS`, `ARCHIVE_HUB_TOOLS`), `platform.ts`, `browserProfile.ts` (6 profiles + iOS 16 MP clamp), `browserCapabilities.ts`, `resourceManager.ts` (`runScheduled`, `getResourceSnapshot`), `recommendations.ts`, `recents.ts`, `toolPreferences.ts`, `workbench.ts`, `stagedQueue.ts`, `responsiveLayout.ts` (`data-viewport-tier`, `data-pointer-kind`, `--cz-thumb-cols`), `theme.ts` (`polished`, `origin`, `lime`, `soft-rose`), `motion.ts`. |
 | **Delivery, Routing & Diagnostics** | `cfCdn.ts` (`/cf-cdn/` proxy + fallback), `cdnIntegrity.ts` (SRI + SHA-256 `CDN_ASSET_PINS`, `compressz-engines-v1`), `telemetry.ts` (Sentry + `sanitizeSentryEvent`, `cz-telemetry-opt-out`), `engineError.ts`, `warnings.ts`, `fileRouter.ts` (magic byte sniffing + universal actions), `structuredData.ts` (JSON/CSV/YAML/XML + CSV formula guard). |
 | **Images, Codecs & Studios** | `compressImage.ts`, `imageDecode.ts` (native + lazy `heic2any`), `qualityGuard.ts` (`planOutputSize`, `measureEncoded` SSIM floor `0.90`), `canvasEncode.ts` (Canvas -> PNG deflate / WASM fallback), `avifEncode.ts` + `avifWorker.ts`, `gpu.ts` (`makeCanvas`, `get2D`, `needsWillReadFrequently2D`), `webgl.ts` (`resizeViaWebGL`), `thumb.ts`, `optimizeSvg.ts` (pure TS + `coreWasm` sync fast path), `exif.ts`, `imageCompare.ts`, `barcodes.ts`, `batch.ts`, `batchDownload.ts`, `batchRename.ts`, `hashTools.ts`, `base64Tools.ts`, `duplicateFinder.ts` (`dHash64` + SHA-256).<br>`codecs/`: `bmpIcoQoi.ts`, `jxlCodec.ts`, `jxlWorker.ts`, `mozjpegCodec.ts`, `oxipngCodec.ts`, `resample.ts`, `tiffApngCodec.ts`, `workerBridge.ts`.<br>`filters/`: `filterCatalog.ts`, `shaderPipeline.ts` (WebGL2 `sampler3D` LUT + curves), `ditherAscii.ts` (14 dithers + ASCII).<br>`imageEdit/`: `geometry.ts` (homography warp, 26 masks, grid split), `watermarkStego.ts` (`CZSG` LSB stego).<br>`layout/`: `collageStitch.ts` (collages, stitch, 61 presets, SVG code cards).<br>`color/`: `colorStudio.ts` (OKLCH/WCAG/APCA, 42 palette formats, scopes, fractals).<br>`vector/`: `tracer.ts` (raster -> SVG contour tracer). |
 | **Video, Audio & GIF** | `compressVideo.ts` (WebCodecs -> FFmpeg -> MediaRecorder), `webcodecsVideo.ts` (capability-gated Mediabunny fast path), `videoMeta.ts`, `compressAudio.ts`, `compressGif.ts`, `convertMedia.ts`, `ffmpeg.ts` (inlined `blob:` worker singleton, `setProgressHandler`, `/cf-cdn/`-aware fetch). |
@@ -170,7 +170,7 @@ Use this index before searching directories. All paths are relative to repo root
 | **OCR & Local AI / Vision** | `src/lib/ocrEngines.ts`, `ocrHandwriting.ts`, `aiEngine.ts`, `aiVision.ts`, `src/lib/ai/*` | `modelManifest.ts` (40-char SHA), `verifiedModelFetch.ts`, `verifiedWasm.ts` | `npm test` (`ocr`, `searchablePdf`, `aiSecurity`, `aiVision`, `warnings`) |
 | **Archives, PAR2 & CZ26 Vault** | `src/lib/archives.ts`, `tar.ts`, `zip.ts`, `sevenZip.ts`, `par2.ts`, `fileEncryption.ts`, `opfsStream.ts` | `MAX_DECOMPRESSED_BYTES` (256 MiB), 4 GiB Zip32/Zip64, traversal guards | `npm test` (`archives`, `zip`, `sevenZip`, `recovery`, `opfsAndStreaming`) |
 | **CDN Proxy, SRI, CSP & Privacy** | `functions/cf-cdn/[[path]].ts`, `src/lib/cfCdn.ts`, `cdnIntegrity.ts`, `src/init.ts`, `public/_headers`, `PRIVACY.md` | CSP parity (`vite.config.ts` == `public/_headers`), `privacy-parity.test.ts` | `npm test` (`cfCdn`, `cdnIntegrity`, `securityCsp`, `privacy-parity`) |
-| **UI, Themes & Accessibility** | `src/style.css`, `src/styles/workbench.css`, `src/lib/theme.ts`, `src/app/*`, `src/routes/*` | No `transition: all`, Svelte 5 runes only, WAAPI (`motion.ts`) | `npm test` (`hallmark`, `toolLanding`, `theme`) + `npm run typecheck` |
+| **UI, Themes & Accessibility** | `src/style.css`, `src/styles/workbench.css`, `src/lib/theme.ts`, `src/lib/studioHub.ts`, `src/components/StudioShell.svelte`, `src/app/*`, `src/routes/*` | No `transition: all`, Svelte 5 runes only, WAAPI (`motion.ts`), CSS floor + responsive/browser profile DOM attrs | `npm test` (`hallmark`, `toolLanding`, `studioAndVisibility`, `theme`) + `npm run typecheck` |
 
 ---
 
@@ -179,7 +179,7 @@ Use this index before searching directories. All paths are relative to repo root
 Run these before reporting any task complete:
 
 ```powershell
-npm test            # 68 unit/security/parity/hallmark suites (463 tests)
+npm test            # 73 unit/security/parity/hallmark suites (501 tests)
 npm run typecheck   # tsc --noEmit + svelte-check (covers .svelte & functions/)
 npm run lint        # ESLint (0 errors required; ~180 pre-existing warnings)
 npm run build       # Vite production build + <24 MiB asset check

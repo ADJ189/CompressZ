@@ -3,56 +3,10 @@
   import HubHeader, { type HubToolItem } from "../components/HubHeader.svelte";
   import { navigate } from "../router";
   import { convertVideo, extractAudioFromVideo, VIDEO_CODECS_BY_CONTAINER, type VideoContainer } from "../lib/convertMedia";
-  import { compressAudio } from "../lib/compressAudio";
-  import { compressImage } from "../lib/compressImage";
-  import { pdfToImages } from "../lib/convertPdf";
-  import { docxToPdf, docxToText, docxToHtml, pptxToPdf, pptxToText, htmlToPdf } from "../lib/convertOffice";
-  import { convertPdfToWord } from "../lib/conversions/pdfToWord";
-  import { convertPdfToExcel } from "../lib/conversions/pdfToExcel";
-  import { convertPdfToPpt } from "../lib/conversions/pdfToPpt";
-  import { convertExcelToPdf, convertExcelToCsv } from "../lib/conversions/excelToPdf";
   import {
     convertWithOfficeWasmDetailed,
     isOfficeWasmAvailable,
   } from "../lib/conversions/officeWasm";
-  import {
-    docxToOdt,
-    odpToPdf,
-    odpToPptx,
-    odpToText,
-    odsToCsv,
-    odsToPdf,
-    odsToXlsx,
-    odtToDocx,
-    odtToHtml,
-    odtToMarkdown,
-    odtToPdf,
-    odtToText,
-    pdfToOdp,
-    pdfToOds,
-    pdfToOdt,
-    pptxToOdp,
-    xlsxToOds,
-  } from "../lib/conversions/odf";
-  import {
-    docxToRtf,
-    odtToRtf,
-    pdfToRtf,
-    rtfToDocx,
-    rtfToHtml,
-    rtfToOdt,
-    rtfToPdf,
-    rtfToText,
-  } from "../lib/conversions/rtf";
-  import {
-    docxToEpub,
-    epubToMarkdown,
-    epubToPdf,
-    epubToText,
-    odtToEpub,
-    pdfToEpub,
-  } from "../lib/conversions/epub";
-  import { convertPdfToMarkdown } from "../lib/pdfToMarkdown";
   import {
     consumeStagedUniversalFile,
     stagedUniversalFile,
@@ -62,7 +16,6 @@
     type ConvertCategory,
     type ConvertState,
   } from "../store";
-  import { imagesToPdf } from "../lib/imagesToPdf";
   import { audioOptions, imageOptions } from "../lib/options";
   import { runScheduled } from "../lib/resourceManager";
   import { downloadBatch } from "../lib/batchDownload";
@@ -162,13 +115,13 @@
     },
     img2pdf: {
       label: "Images to PDF",
-      icon: "pdf",
+      icon: "images-to-pdf",
       accept: "image/*",
       targets: [{ value: "pdf", label: "PDF document" }],
     },
     office: {
       label: "Office (All Formats)",
-      icon: "docs",
+      icon: "office",
       accept:
         ".docx,.xlsx,.pptx,.odt,.ods,.odp,.rtf,.epub,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/vnd.oasis.opendocument.text,application/vnd.oasis.opendocument.spreadsheet,application/vnd.oasis.opendocument.presentation,application/rtf,text/rtf,application/epub+zip",
       targets: [{ value: "pdf", label: "PDF Document" }],
@@ -307,7 +260,7 @@
       id: "img2pdf",
       name: "Images to Single PDF",
       description: "Combine multiple photos, scans, or screenshots into one unified PDF document.",
-      icon: "pdf",
+      icon: "images-to-pdf",
       route: "compress/images-to-pdf",
     },
   ];
@@ -368,7 +321,7 @@
       id: "html",
       name: "HTML Web Pages to PDF",
       description: "Render HTML documents and code markup directly into standardized PDF pages.",
-      icon: "docs",
+      icon: "html",
     },
   ];
 
@@ -752,7 +705,16 @@
       if (!CATS[activeCat].targets.some((t) => t.value === targetFormat)) {
         targetFormat = CATS[activeCat].targets[0].value;
       }
-      selectedFiles = [staged.file];
+      const stagedList = staged.files?.length ? staged.files : [staged.file];
+      const compatible = stagedList.filter((f) => fileMatchesCurrentCat(f, activeCat));
+      const skipped = stagedList.length - compatible.length;
+      if (skipped > 0) {
+        toast(
+          `Skipped ${skipped} incompatible ${skipped === 1 ? "file" : "files"} for ${CATS[activeCat].label}.`,
+          compatible.length > 0 ? "warn" : "error",
+        );
+      }
+      selectedFiles = compatible;
       saveConvertProfile();
     } else {
       // C2: Unsupported file format: clear selectedFiles and toast error
@@ -891,6 +853,7 @@
       if (cat === "img2pdf") {
         const files = [...filesToConvert];
         try {
+          const { imagesToPdf } = await import("../lib/imagesToPdf");
           const bytes = files.reduce((sum, f) => sum + f.size, 0);
           const blob = await runScheduled(
             {
@@ -958,6 +921,7 @@
               formatNote = res.format;
             }
           } else if (cat === "audio") {
+            const { compressAudio } = await import("../lib/compressAudio");
             const kbps = Number(audioBitrate.replace(/k$/i, ""));
             const res = await runScheduled(
               { kind: "audio", label: file.name, bytes: file.size },
@@ -974,6 +938,7 @@
             formatNote = res.format;
             itemWarnings = res.warnings;
           } else if (cat === "image") {
+            const { compressImage } = await import("../lib/compressImage");
             const targetMimeMap: Record<string, ImageFormat> = {
               jpeg: "image/jpeg",
               png: "image/png",
@@ -996,46 +961,55 @@
             itemWarnings = res.warnings;
           } else if (cat === "pdf2office") {
             if (target === "docx") {
+              const { convertPdfToWord } = await import("../lib/conversions/pdfToWord");
               blob = await runScheduled(
                 { kind: "pdf", label: file.name, bytes: file.size },
                 () => convertPdfToWord(file),
               );
             } else if (target === "xlsx") {
+              const { convertPdfToExcel } = await import("../lib/conversions/pdfToExcel");
               blob = await runScheduled(
                 { kind: "pdf", label: file.name, bytes: file.size },
                 () => convertPdfToExcel(file),
               );
             } else if (target === "pptx") {
+              const { convertPdfToPpt } = await import("../lib/conversions/pdfToPpt");
               blob = await runScheduled(
                 { kind: "pdf", label: file.name, bytes: file.size },
                 () => convertPdfToPpt(file),
               );
             } else if (target === "odt") {
+              const { pdfToOdt } = await import("../lib/conversions/odf");
               blob = await runScheduled(
                 { kind: "pdf", label: file.name, bytes: file.size },
                 () => pdfToOdt(file),
               );
             } else if (target === "ods") {
+              const { pdfToOds } = await import("../lib/conversions/odf");
               blob = await runScheduled(
                 { kind: "pdf", label: file.name, bytes: file.size },
                 () => pdfToOds(file),
               );
             } else if (target === "odp") {
+              const { pdfToOdp } = await import("../lib/conversions/odf");
               blob = await runScheduled(
                 { kind: "pdf", label: file.name, bytes: file.size },
                 () => pdfToOdp(file),
               );
             } else if (target === "rtf") {
+              const { pdfToRtf } = await import("../lib/conversions/rtf");
               blob = await runScheduled(
                 { kind: "pdf", label: file.name, bytes: file.size },
                 () => pdfToRtf(file),
               );
             } else if (target === "epub") {
+              const { pdfToEpub } = await import("../lib/conversions/epub");
               blob = await runScheduled(
                 { kind: "pdf", label: file.name, bytes: file.size },
                 () => pdfToEpub(file, file.name.replace(/\.pdf$/i, "")),
               );
             } else if (target === "md") {
+              const { convertPdfToMarkdown } = await import("../lib/pdfToMarkdown");
               const bytes = new Uint8Array(await file.arrayBuffer());
               const mdRes = await runScheduled(
                 { kind: "pdf", label: file.name, bytes: file.size },
@@ -1044,6 +1018,7 @@
               blob = new Blob([mdRes.markdown], { type: "text/markdown;charset=utf-8" });
             }
           } else if (cat === "pdf2img") {
+            const { pdfToImages } = await import("../lib/convertPdf");
             const res = await runScheduled(
               { kind: "pdf", label: file.name, bytes: file.size },
               () =>
@@ -1118,97 +1093,117 @@
 
             if (effectiveCat === "docx") {
               if (target === "pdf") {
+                const { docxToPdf } = await import("../lib/convertOffice");
                 blob = await convertOfficeViaSelectedEngine("docx", (onWarning) =>
                   docxToPdf(file, { onWarning }),
                 );
               } else if (target === "odt") {
+                const { docxToOdt } = await import("../lib/conversions/odf");
                 blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => docxToOdt(file));
               } else if (target === "rtf") {
+                const { docxToRtf } = await import("../lib/conversions/rtf");
                 blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => docxToRtf(file));
               } else if (target === "epub") {
+                const { docxToEpub } = await import("../lib/conversions/epub");
                 blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => docxToEpub(file, file.name.replace(/\.docx$/i, "")));
               } else if (target === "html") {
+                const { docxToHtml } = await import("../lib/convertOffice");
                 const html = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => docxToHtml(file));
                 blob = new Blob([html], { type: "text/html" });
               } else {
+                const { docxToText } = await import("../lib/convertOffice");
                 const txt = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => docxToText(file));
                 blob = new Blob([txt], { type: "text/plain" });
               }
             } else if (effectiveCat === "xlsx") {
               if (target === "csv") {
+                const { convertExcelToCsv } = await import("../lib/conversions/excelToPdf");
                 blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => convertExcelToCsv(file));
               } else if (target === "ods") {
+                const { xlsxToOds } = await import("../lib/conversions/odf");
                 blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => xlsxToOds(file));
               } else {
+                const { convertExcelToPdf } = await import("../lib/conversions/excelToPdf");
                 blob = await convertOfficeViaSelectedEngine("xlsx", (onWarning) =>
                   convertExcelToPdf(file, { onWarning }),
                 );
               }
             } else if (effectiveCat === "pptx") {
               if (target === "pdf") {
+                const { pptxToPdf } = await import("../lib/convertOffice");
                 blob = await convertOfficeViaSelectedEngine("pptx", (onWarning) =>
                   pptxToPdf(file, { onWarning }),
                 );
               } else if (target === "odp") {
+                const { pptxToOdp } = await import("../lib/conversions/odf");
                 blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => pptxToOdp(file));
               } else {
+                const { pptxToText } = await import("../lib/convertOffice");
                 const txt = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => pptxToText(file));
                 blob = new Blob([txt], { type: "text/plain" });
               }
             } else if (effectiveCat === "odt") {
+              const odfMod = await import("../lib/conversions/odf");
               if (target === "pdf") {
-                blob = await convertOfficeViaSelectedEngine("odt", (onWarning) => odtToPdf(file, { onWarning }));
+                blob = await convertOfficeViaSelectedEngine("odt", (onWarning) => odfMod.odtToPdf(file, { onWarning }));
               } else if (target === "docx") {
-                blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => odtToDocx(file));
+                blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => odfMod.odtToDocx(file));
               } else if (target === "rtf") {
+                const { odtToRtf } = await import("../lib/conversions/rtf");
                 blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => odtToRtf(file));
               } else if (target === "epub") {
+                const { odtToEpub } = await import("../lib/conversions/epub");
                 blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => odtToEpub(file));
               } else if (target === "md") {
-                blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => odtToMarkdown(file));
+                blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => odfMod.odtToMarkdown(file));
               } else if (target === "html") {
-                blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => odtToHtml(file));
+                blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => odfMod.odtToHtml(file));
               } else {
-                blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => odtToText(file));
+                blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => odfMod.odtToText(file));
               }
             } else if (effectiveCat === "ods") {
+              const odfMod = await import("../lib/conversions/odf");
               if (target === "pdf") {
-                blob = await convertOfficeViaSelectedEngine("ods", (onWarning) => odsToPdf(file, { onWarning }));
+                blob = await convertOfficeViaSelectedEngine("ods", (onWarning) => odfMod.odsToPdf(file, { onWarning }));
               } else if (target === "xlsx") {
-                blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => odsToXlsx(file));
+                blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => odfMod.odsToXlsx(file));
               } else {
-                blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => odsToCsv(file));
+                blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => odfMod.odsToCsv(file));
               }
             } else if (effectiveCat === "odp") {
+              const odfMod = await import("../lib/conversions/odf");
               if (target === "pdf") {
-                blob = await convertOfficeViaSelectedEngine("odp", (onWarning) => odpToPdf(file, { onWarning }));
+                blob = await convertOfficeViaSelectedEngine("odp", (onWarning) => odfMod.odpToPdf(file, { onWarning }));
               } else if (target === "pptx") {
-                blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => odpToPptx(file));
+                blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => odfMod.odpToPptx(file));
               } else {
-                blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => odpToText(file));
+                blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => odfMod.odpToText(file));
               }
             } else if (effectiveCat === "rtf") {
+              const rtfMod = await import("../lib/conversions/rtf");
               if (target === "pdf") {
-                blob = await convertOfficeViaSelectedEngine("rtf", (onWarning) => rtfToPdf(file, { onWarning }));
+                blob = await convertOfficeViaSelectedEngine("rtf", (onWarning) => rtfMod.rtfToPdf(file, { onWarning }));
               } else if (target === "docx") {
-                blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => rtfToDocx(file));
+                blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => rtfMod.rtfToDocx(file));
               } else if (target === "odt") {
-                blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => rtfToOdt(file));
+                blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => rtfMod.rtfToOdt(file));
               } else if (target === "html") {
-                blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => rtfToHtml(file));
+                blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => rtfMod.rtfToHtml(file));
               } else {
-                blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => rtfToText(file));
+                blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => rtfMod.rtfToText(file));
               }
             } else {
+              const epubMod = await import("../lib/conversions/epub");
               if (target === "pdf") {
-                blob = await convertOfficeViaSelectedEngine("epub", (onWarning) => epubToPdf(file, { onWarning }));
+                blob = await convertOfficeViaSelectedEngine("epub", (onWarning) => epubMod.epubToPdf(file, { onWarning }));
               } else if (target === "md") {
-                blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => epubToMarkdown(file));
+                blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => epubMod.epubToMarkdown(file));
               } else {
-                blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => epubToText(file));
+                blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => epubMod.epubToText(file));
               }
             }
           } else if (cat === "html") {
+            const { htmlToPdf } = await import("../lib/convertOffice");
             const htmlText = await file.text();
             blob = await runScheduled(
               { kind: "document", label: file.name, bytes: file.size },
@@ -2056,7 +2051,8 @@
 
 <style>
   .cz-apple-workbench {
-    max-width: 1200px;
+    width: 100%;
+    max-width: var(--cz-workspace-max-w, 1200px);
     margin: 0 auto;
     padding: 2rem 1.5rem 4rem;
     display: grid;

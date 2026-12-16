@@ -10,7 +10,59 @@
  * - All localStorage reads/writes are wrapped in try/catch to protect startup in restricted browser environments.
  */
 
-import * as Sentry from "@sentry/svelte";
+import type * as Sentry from "@sentry/svelte";
+
+let _sentryMod: typeof Sentry | null = null;
+let _sentryLoadPromise: Promise<typeof Sentry | null> | null = null;
+let _hasInitPending = false;
+let _lastInitFailed = false;
+const _earlyErrorQueue: unknown[] = [];
+let _earlyCaptureInstalled = false;
+
+async function loadSentry(): Promise<typeof Sentry | null> {
+  if (_sentryMod) return _sentryMod;
+  if (!_sentryLoadPromise) {
+    _sentryLoadPromise = import("@sentry/svelte")
+      .then((m) => {
+        _sentryMod = m;
+        return m;
+      })
+      .catch(() => {
+        _sentryLoadPromise = null;
+        return null;
+      });
+  }
+  return _sentryLoadPromise;
+}
+
+/**
+ * Buffer unhandled runtime/mount errors before lazy Sentry initialization settles.
+ */
+export function captureStartupError(err: unknown): void {
+  if (isTelemetryOptedOut() || isTelemetryLocallySuppressed()) return;
+  if (_sentryMod && isInitialized) {
+    try {
+      _sentryMod.captureException(err);
+      return;
+    } catch {
+      // Fall through to queue
+    }
+  }
+  if (_earlyErrorQueue.length < 16) {
+    _earlyErrorQueue.push(err);
+  }
+}
+
+export function installEarlyErrorCapture(): void {
+  if (_earlyCaptureInstalled || typeof window === "undefined") return;
+  _earlyCaptureInstalled = true;
+  window.addEventListener("error", (ev) => {
+    if (ev?.error) captureStartupError(ev.error);
+  });
+  window.addEventListener("unhandledrejection", (ev) => {
+    if (ev?.reason !== undefined) captureStartupError(ev.reason);
+  });
+}
 
 export const TELEMETRY_STORAGE_KEY = "cz-telemetry-opt-out";
 
@@ -238,16 +290,20 @@ export function isTelemetryLocallySuppressed(): boolean {
  */
 export function isTelemetryActive(): boolean {
   if (isTelemetryOptedOut() || isTelemetryLocallySuppressed()) return false;
+  if (_lastInitFailed) return false;
+  if (_hasInitPending) return true;
   return hasInitAttempted ? isInitialized : true;
 }
 
 /**
- * Initialize Sentry error reporting if enabled and configured.
+ * Async initializer returning true only after Sentry import & client transport setup succeed.
  */
-export function initTelemetry(dsnOverride?: string): boolean {
+export async function initTelemetryAsync(dsnOverride?: string): Promise<boolean> {
   hasInitAttempted = true;
+  _lastInitFailed = false;
   if (isTelemetryOptedOut()) {
     telemetrySuppressedLocally = false;
+    _hasInitPending = false;
     isInitialized = false;
     return false;
   }
@@ -255,20 +311,23 @@ export function initTelemetry(dsnOverride?: string): boolean {
   const env = typeof import.meta !== "undefined" ? (import.meta as any).env : undefined;
   if (!dsnOverride && isLocalPreviewOrigin() && env?.VITE_SENTRY_ENABLE_LOCAL !== "true") {
     telemetrySuppressedLocally = true;
+    _hasInitPending = false;
     isInitialized = false;
     return false;
   }
   telemetrySuppressedLocally = false;
 
   const dsn = dsnOverride || env?.VITE_SENTRY_DSN || DEFAULT_SENTRY_DSN;
-
   if (!dsn) {
+    _hasInitPending = false;
+    _lastInitFailed = true;
+    isInitialized = false;
     return false;
   }
 
-  // If already active with usable transport, return true
-  const existingClient = Sentry.getClient();
+  const existingClient = _sentryMod?.getClient();
   if (isInitialized && existingClient && typeof (existingClient as any).getTransport === "function" && (existingClient as any).getTransport()) {
+    _hasInitPending = false;
     return true;
   }
 
@@ -278,28 +337,89 @@ export function initTelemetry(dsnOverride?: string): boolean {
       ? (import.meta as any).env.MODE || ((import.meta as any).env.DEV ? "development" : "production")
       : "production";
 
-  Sentry.init({
-    dsn,
-    sendDefaultPii: false,
-    sendClientReports: false,
-    release: `compressz@${appVersion}`,
-    environment: envMode,
-    // Drop session tracking, breadcrumb scraping, and console interceptors so zero telemetry is sent during normal usage
-    integrations: (defaultIntegrations: any[]) =>
-      defaultIntegrations.filter(
-        (i) => i.name !== "BrowserSession" && i.name !== "Breadcrumbs" && i.name !== "Console",
-      ),
-    beforeBreadcrumb: () => null,
-    beforeSend: sanitizeSentryEvent,
-  } as any);
+  _hasInitPending = true;
+  const SentryMod = await loadSentry();
+  _hasInitPending = false;
 
-  const client = Sentry.getClient();
-  if (client && typeof (client as any).getTransport === "function" && (client as any).getTransport()) {
+  if (!SentryMod || isTelemetryOptedOut()) {
+    if (!SentryMod) _lastInitFailed = true;
+    isInitialized = false;
+    return false;
+  }
+
+  const existing = SentryMod.getClient();
+  if (existing && typeof (existing as any).getTransport === "function" && (existing as any).getTransport()) {
     isInitialized = true;
     return true;
   }
-  isInitialized = false;
-  return false;
+
+  try {
+    SentryMod.init({
+      dsn,
+      sendDefaultPii: false,
+      sendClientReports: false,
+      release: `compressz@${appVersion}`,
+      environment: envMode,
+      // Drop session tracking, breadcrumb scraping, and console interceptors so zero telemetry is sent during normal usage
+      integrations: (defaultIntegrations: any[]) =>
+        defaultIntegrations.filter(
+          (i) => i.name !== "BrowserSession" && i.name !== "Breadcrumbs" && i.name !== "Console",
+        ),
+      beforeBreadcrumb: () => null,
+      beforeSend: sanitizeSentryEvent,
+    } as any);
+  } catch {
+    _lastInitFailed = true;
+    isInitialized = false;
+    return false;
+  }
+
+  const client = SentryMod.getClient();
+  const ready = Boolean(
+    client && typeof (client as any).getTransport === "function" && (client as any).getTransport(),
+  );
+  isInitialized = ready;
+  _lastInitFailed = !ready;
+  if (ready && _earlyErrorQueue.length > 0) {
+    const queued = _earlyErrorQueue.splice(0, _earlyErrorQueue.length);
+    for (const err of queued) {
+      try {
+        SentryMod.captureException(err);
+      } catch {
+        // Ignore queued send failure
+      }
+    }
+  }
+  return ready;
+}
+
+/**
+ * Start Sentry error reporting initialization without blocking startup.
+ */
+export function initTelemetry(dsnOverride?: string): boolean {
+  hasInitAttempted = true;
+  _lastInitFailed = false;
+  if (isTelemetryOptedOut()) {
+    telemetrySuppressedLocally = false;
+    _hasInitPending = false;
+    isInitialized = false;
+    return false;
+  }
+
+  const env = typeof import.meta !== "undefined" ? (import.meta as any).env : undefined;
+  if (!dsnOverride && isLocalPreviewOrigin() && env?.VITE_SENTRY_ENABLE_LOCAL !== "true") {
+    telemetrySuppressedLocally = true;
+    _hasInitPending = false;
+    isInitialized = false;
+    return false;
+  }
+  const dsn = dsnOverride || env?.VITE_SENTRY_DSN || DEFAULT_SENTRY_DSN;
+  if (!dsn) {
+    return false;
+  }
+  _hasInitPending = true;
+  void initTelemetryAsync(dsnOverride);
+  return isTelemetryActive();
 }
 
 /**
@@ -307,18 +427,21 @@ export function initTelemetry(dsnOverride?: string): boolean {
  */
 export async function disableTelemetry(): Promise<void> {
   isInitialized = false;
+  _hasInitPending = false;
   setTelemetryOptOut(true);
   try {
-    const client = Sentry.getClient();
+    const SentryMod = _sentryMod;
+    if (!SentryMod) return;
+    const client = SentryMod.getClient();
     if (client && typeof (client as any).getTransport === "function") {
       const transport = (client as any).getTransport();
       if (typeof transport?.abort === "function") {
         transport.abort();
       }
     }
-    if (typeof Sentry.close === "function") {
+    if (typeof SentryMod.close === "function") {
       await Promise.race([
-        Sentry.close(500),
+        SentryMod.close(500),
         new Promise((resolve) => setTimeout(resolve, 500)),
       ]);
     }
@@ -333,4 +456,9 @@ export async function disableTelemetry(): Promise<void> {
 export function enableTelemetry(dsnOverride?: string): boolean {
   setTelemetryOptOut(false);
   return initTelemetry(dsnOverride);
+}
+
+export async function enableTelemetryAsync(dsnOverride?: string): Promise<boolean> {
+  setTelemetryOptOut(false);
+  return await initTelemetryAsync(dsnOverride);
 }

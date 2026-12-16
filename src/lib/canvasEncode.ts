@@ -18,6 +18,7 @@
  */
 
 import { makePngChunk } from "./bytes";
+import { importCdnModule } from "./cfCdn";
 import { get2D, makeCanvas, needsWillReadFrequently2D } from "./gpu";
 
 const JSQUASH_JPEG_URL = "https://esm.sh/@jsquash/jpeg@1.6.0";
@@ -186,17 +187,21 @@ interface WasmEncoderState {
 const _jpegState: WasmEncoderState = { modPromise: null, retryCount: 0, needsReinit: false };
 const _webpState: WasmEncoderState = { modPromise: null, retryCount: 0, needsReinit: false };
 
-function loadWasmEncoderModule(url: string): Promise<{
+function loadWasmEncoderModule(
+  baseUrl: string,
+  retryCount: number,
+): Promise<{
   encode: WasmImageEncodeFn;
   init?: (moduleOrPath?: unknown) => Promise<unknown>;
 }> {
   if (_wasmModuleLoaderOverride) {
-    return _wasmModuleLoaderOverride(url);
+    const moduleUrl = retryCount === 0 ? baseUrl : `${baseUrl}?retry=${retryCount}`;
+    return _wasmModuleLoaderOverride(moduleUrl);
   }
-  return import(/* @vite-ignore */ url) as Promise<{
+  return importCdnModule<{
     encode: WasmImageEncodeFn;
     init?: (moduleOrPath?: unknown) => Promise<unknown>;
-  }>;
+  }>(baseUrl, { retryCount });
 }
 
 async function encodeViaWasmModule(
@@ -215,9 +220,7 @@ async function encodeViaWasmModule(
   if (!state.modPromise) {
     // Include a query cache-buster after any failure so ES module evaluation
     // avoids reusing a cached rejected import promise.
-    const moduleUrl =
-      state.retryCount === 0 ? baseUrl : `${baseUrl}?retry=${state.retryCount}`;
-    state.modPromise = loadWasmEncoderModule(moduleUrl);
+    state.modPromise = loadWasmEncoderModule(baseUrl, state.retryCount);
   }
   try {
     const mod = await state.modPromise;

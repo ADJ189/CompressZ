@@ -1,8 +1,9 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import HubHeader from "../components/HubHeader.svelte";
+  import StudioShell from "../components/StudioShell.svelte";
   import FileDropzone from "../components/FileDropzone.svelte";
   import MacIcon from "../components/MacIcon.svelte";
+  import { STUDIO_LABS_HUB_TOOLS } from "../lib/studioHub";
   import {
     inspectImageMetadata,
     stripImageMetadataLossless,
@@ -25,14 +26,6 @@
     cleanedBlob?: Blob;
     strippedSegments?: string[];
   }
-
-  const IMAGE_TOOLS = [
-    { id: "compress/images", name: "Compress Images", icon: "image", desc: "WebP, AVIF, JXL & more" },
-    { id: "image/exif", name: "EXIF & Metadata", icon: "metadata", desc: "Lossless inspect & strip" },
-    { id: "tools/compare", name: "Compare Pro", icon: "compare", desc: "SSIM, PSNR & Pixel Diff" },
-    { id: "tools/barcodes", name: "QR & Barcodes", icon: "qr", desc: "Scan & generate 13 codes" },
-    { id: "tools/utilities", name: "Batch & Hash Tools", icon: "tools", desc: "Rename, Hashes, Base64" },
-  ];
 
   let items = $state<ExifQueueItem[]>([]);
   let selectedId = $state<string | null>(null);
@@ -84,7 +77,13 @@
 
   function applyStaged() {
     const staged = consumeStagedUniversalFile("image/exif");
-    if (staged?.file) void addFiles([staged.file]);
+    const stagedList = staged?.files?.length ? staged.files : staged?.file ? [staged.file] : [];
+    if (stagedList.length > 0) {
+      const images = stagedList.filter(
+        (f) => f.type.startsWith("image/") || /\.(jpe?g|png|webp|tiff?|heic|heif)$/i.test(f.name),
+      );
+      if (images.length > 0) void addFiles(images);
+    }
   }
 
   onMount(() => {
@@ -181,22 +180,21 @@
   }
 </script>
 
-<div class="cz-page">
-  <HubHeader
-    title="EXIF & Metadata Lab"
-    description="Inspect EXIF, GPS, IPTC, and XMP tags, edit JPEG metadata, or strip privacy identifiers losslessly without re-encoding pixels."
-    icon="metadata"
-    tools={IMAGE_TOOLS}
-    activeToolId="image/exif"
-    onSelectTool={(id) => navigate(id)}
-  />
-
-  <div class="cz-options-pill-bar">
+<StudioShell
+  title="EXIF & Metadata Lab"
+  description="Inspect EXIF, GPS, IPTC, and XMP tags, edit JPEG metadata, or strip privacy identifiers losslessly without re-encoding pixels."
+  icon="metadata"
+  tools={STUDIO_LABS_HUB_TOOLS}
+  activeToolId="image/exif"
+  onSelectTool={(id) => navigate(id)}
+  statusText={items.length ? `${items.length} file(s) queued` : "Drop JPEG, PNG, or WebP"}
+  layout="single"
+>
+  {#snippet toolbarActions()}
     <label class="cz-opt-group cz-svg-toggle">
       <input type="checkbox" bind:checked={stripIcc} />
-      <span class="cz-opt-label">Also strip ICC color profile</span>
+      <span class="cz-opt-label">Strip ICC</span>
     </label>
-    <div class="cz-opt-divider"></div>
     <button
       type="button"
       class="cz-btn cz-btn-primary cz-btn-sm cz-btn-pill"
@@ -212,7 +210,7 @@
         onclick={downloadAllCleaned}
       >
         <MacIcon name="download" size={14} />
-        <span>Download Clean Files</span>
+        <span>Download Clean</span>
       </button>
     {/if}
     {#if items.length > 0}
@@ -227,7 +225,7 @@
         Clear
       </button>
     {/if}
-  </div>
+  {/snippet}
 
   <FileDropzone
     accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
@@ -363,7 +361,23 @@
       {/if}
     </div>
   {/if}
-</div>
+
+  {#snippet bottomDock()}
+    <button
+      type="button"
+      class="cz-btn cz-btn-primary cz-btn-sm"
+      disabled={!items.length || isBusy}
+      onclick={stripAllFiles}
+    >
+      {isBusy ? "Processing…" : "Strip EXIF"}
+    </button>
+    {#if items.some((i) => i.cleanedBlob)}
+      <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" onclick={downloadAllCleaned}>
+        Download Clean
+      </button>
+    {/if}
+  {/snippet}
+</StudioShell>
 
 <style>
   .cz-exif-grid {
