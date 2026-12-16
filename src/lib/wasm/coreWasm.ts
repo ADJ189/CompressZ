@@ -37,6 +37,20 @@ export interface CompresszCoreExports {
     bLen: number,
     outLenPtr: number,
   ) => number;
+  cz_strip_container_metadata?: (
+    bytesPtr: number,
+    len: number,
+    stripIcc: number,
+    outMetaPtr: number,
+  ) => number;
+  cz_detect_magic_category?: (bytesPtr: number, len: number) => number;
+  cz_scan_tar_entries?: (
+    bytesPtr: number,
+    len: number,
+    maxEntries: number,
+    maxTotalBytes: number,
+    outMetaPtr: number,
+  ) => number;
 }
 
 const CORE_WASM_URL = "/wasm/compressz_core.wasm";
@@ -417,6 +431,167 @@ export async function diffLinesCoreWasm(aText: string, bText: string): Promise<C
     if (aPtr) exp.cz_free(aPtr, aBytes.length);
     if (bPtr) exp.cz_free(bPtr, bBytes.length);
     if (lenPtr) exp.cz_free(lenPtr, 4);
+    if (outPtr && outLen) exp.cz_free(outPtr, outLen);
+  }
+}
+
+const STRIP_MASK_LABELS: ReadonlyArray<readonly [bit: number, label: string]> = [
+  [1 << 0, "APP1 (EXIF)"],
+  [1 << 1, "APP1 (XMP)"],
+  [1 << 2, "APP13 (IPTC)"],
+  [1 << 3, "COM"],
+  [1 << 4, "APP12"],
+  [1 << 5, "APP2 (ICC)"],
+  [1 << 6, "eXIf"],
+  [1 << 7, "tEXt"],
+  [1 << 8, "iTXt"],
+  [1 << 9, "zTXt"],
+  [1 << 10, "tIME"],
+  [1 << 11, "iCCP"],
+  [1 << 12, "EXIF"],
+  [1 << 13, "XMP"],
+  [1 << 14, "ICCP"],
+];
+
+/** Lossless JPEG/PNG/WebP container metadata strip via Rust WASM if already loaded. */
+export function stripContainerMetadataCoreWasmSync(
+  bytes: Uint8Array,
+  stripIcc: boolean,
+): { bytes: Uint8Array; strippedSegments: string[] } | null {
+  const exp = _exportsSync;
+  if (!exp?.cz_strip_container_metadata || bytes.length < 4) return null;
+  let inPtr = 0;
+  let metaPtr = 0;
+  let outPtr = 0;
+  let outLen = 0;
+  try {
+    inPtr = allocAndCopy(exp, bytes);
+    metaPtr = exp.cz_alloc(8);
+    if (!metaPtr) return null;
+    outPtr = exp.cz_strip_container_metadata(inPtr, bytes.length, stripIcc ? 1 : 0, metaPtr);
+    if (!outPtr) return null;
+    const meta = new DataView(exp.memory.buffer, metaPtr, 8);
+    outLen = meta.getUint32(0, true);
+    const mask = meta.getUint32(4, true);
+    const outBytes = new Uint8Array(exp.memory.buffer, outPtr, outLen).slice();
+    const strippedSegments: string[] = [];
+    for (const [bit, label] of STRIP_MASK_LABELS) {
+      if ((mask & bit) !== 0) strippedSegments.push(label);
+    }
+    return { bytes: outBytes, strippedSegments };
+  } catch {
+    return null;
+  } finally {
+    if (inPtr) exp.cz_free(inPtr, bytes.length);
+    if (metaPtr) exp.cz_free(metaPtr, 8);
+    if (outPtr && outLen) exp.cz_free(outPtr, outLen);
+  }
+}
+
+const MAGIC_CATEGORY_MAP = [
+  "unknown",
+  "pdf",
+  "docx",
+  "odt",
+  "ods",
+  "odp",
+  "rtf",
+  "epub",
+  "image",
+  "video",
+  "audio",
+  "archive",
+  "vault",
+] as const;
+
+export type CoreMagicCategory = (typeof MAGIC_CATEGORY_MAP)[number];
+
+/** Fast magic-header classifier via Rust WASM if already loaded. */
+export function detectMagicCategoryCoreWasmSync(bytes: Uint8Array): CoreMagicCategory | null {
+  const exp = _exportsSync;
+  if (!exp?.cz_detect_magic_category || bytes.length < 4) return null;
+  const probeLen = Math.min(bytes.length, 256);
+  let inPtr = 0;
+  try {
+    inPtr = allocAndCopy(exp, bytes.subarray(0, probeLen));
+    const code = exp.cz_detect_magic_category(inPtr, probeLen);
+    return MAGIC_CATEGORY_MAP[code] ?? "unknown";
+  } catch {
+    return null;
+  } finally {
+    if (inPtr) exp.cz_free(inPtr, probeLen);
+  }
+}
+
+export interface CoreTarRecord {
+  nameOff: number;
+  nameLen: number;
+  prefixOff: number;
+  prefixLen: number;
+  dataOff: number;
+  dataLen: number;
+  useLongName: boolean;
+  paxMode: boolean;
+}
+
+export type CoreTarScanResult =
+  | { ok: true; records: CoreTarRecord[] }
+  | { ok: false; status: number };
+
+/** Fast POSIX UStar TAR scanner via Rust WASM if already loaded. */
+export function scanTarEntriesCoreWasmSync(
+  tarBytes: Uint8Array,
+  maxEntries: number,
+  maxTotalBytes: number,
+): CoreTarScanResult | null {
+  const exp = _exportsSync;
+  if (!exp?.cz_scan_tar_entries || tarBytes.length < 512 || maxTotalBytes > 0xffff_ffff) {
+    return null;
+  }
+  let inPtr = 0;
+  let metaPtr = 0;
+  let outPtr = 0;
+  let outLen = 0;
+  try {
+    inPtr = allocAndCopy(exp, tarBytes);
+    metaPtr = exp.cz_alloc(8);
+    if (!metaPtr) return null;
+    outPtr = exp.cz_scan_tar_entries(
+      inPtr,
+      tarBytes.length,
+      maxEntries >>> 0,
+      maxTotalBytes >>> 0,
+      metaPtr,
+    );
+    const meta = new DataView(exp.memory.buffer, metaPtr, 8);
+    const status = meta.getUint32(0, true);
+    outLen = meta.getUint32(4, true);
+    if (status !== 0 || !outPtr || outLen < 4) {
+      return { ok: false, status };
+    }
+    const dv = new DataView(exp.memory.buffer, outPtr, outLen);
+    const count = dv.getUint32(0, true);
+    const records: CoreTarRecord[] = [];
+    for (let i = 0; i < count; i++) {
+      const base = 4 + i * 28;
+      const flags = dv.getUint32(base + 24, true);
+      records.push({
+        nameOff: dv.getUint32(base, true),
+        nameLen: dv.getUint32(base + 4, true),
+        prefixOff: dv.getUint32(base + 8, true),
+        prefixLen: dv.getUint32(base + 12, true),
+        dataOff: dv.getUint32(base + 16, true),
+        dataLen: dv.getUint32(base + 20, true),
+        useLongName: (flags & 1) !== 0,
+        paxMode: (flags & 2) !== 0,
+      });
+    }
+    return { ok: true, records };
+  } catch {
+    return null;
+  } finally {
+    if (inPtr) exp.cz_free(inPtr, tarBytes.length);
+    if (metaPtr) exp.cz_free(metaPtr, 8);
     if (outPtr && outLen) exp.cz_free(outPtr, outLen);
   }
 }
