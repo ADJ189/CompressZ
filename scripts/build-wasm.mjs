@@ -92,9 +92,23 @@ const baseEnv = resolveWindowsMsvcEnv(process.env);
 mkdirSync(OUT_DIR, { recursive: true });
 
 if (process.argv.includes("--test")) {
+  let hasNextest = false;
+  try {
+    execFileSync(cargoBin, ["nextest", "--version"], {
+      cwd: ROOT,
+      stdio: "ignore",
+      env: baseEnv,
+    });
+    hasNextest = true;
+  } catch {
+    hasNextest = false;
+  }
+
   execFileSync(
     cargoBin,
-    ["test", "--manifest-path", MANIFEST, "--workspace"],
+    hasNextest
+      ? ["nextest", "run", "--manifest-path", MANIFEST, "--workspace"]
+      : ["test", "--manifest-path", MANIFEST, "--workspace"],
     { cwd: ROOT, stdio: "inherit", env: baseEnv },
   );
   execFileSync(
