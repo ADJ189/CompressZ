@@ -77,7 +77,13 @@
 
   function applyStaged() {
     const staged = consumeStagedUniversalFile("image/exif");
-    if (staged?.file) void addFiles([staged.file]);
+    const stagedList = staged?.files?.length ? staged.files : staged?.file ? [staged.file] : [];
+    if (stagedList.length > 0) {
+      const images = stagedList.filter(
+        (f) => f.type.startsWith("image/") || /\.(jpe?g|png|webp|tiff?|heic|heif)$/i.test(f.name),
+      );
+      if (images.length > 0) void addFiles(images);
+    }
   }
 
   onMount(() => {

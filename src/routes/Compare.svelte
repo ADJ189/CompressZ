@@ -63,13 +63,22 @@
 
   function applyStagedFile(): boolean {
     const staged = consumeStagedUniversalFile("tools/compare");
-    if (!staged?.file) return false;
-    const isPdf = staged.actionId === "compare-pdf" || isPdfLikeFile(staged.file);
+    const stagedList = staged?.files?.length ? staged.files : staged?.file ? [staged.file] : [];
+    if (stagedList.length === 0 || !staged) return false;
+    const isPdf = staged.actionId === "compare-pdf" || isPdfLikeFile(stagedList[0]);
     if (isPdf) {
       stagedPdfActive = true;
       compareKind = "pdf";
     }
-    void pickFile(!fileA ? "a" : "b", [staged.file]);
+    const matching = stagedList.filter((f) =>
+      isPdf ? isPdfLikeFile(f) : !isPdfLikeFile(f),
+    );
+    if (matching.length >= 2 && !fileA && !fileB) {
+      void pickFile("a", [matching[0]]);
+      void pickFile("b", [matching[1]]);
+    } else if (matching.length >= 1) {
+      void pickFile(!fileA ? "a" : "b", [matching[0]]);
+    }
     return isPdf;
   }
 

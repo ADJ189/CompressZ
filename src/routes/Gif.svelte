@@ -53,8 +53,22 @@ import { entryError } from "../lib/engineError";
 
   function applyStagedFile() {
     const staged = consumeStagedUniversalFile("compress/gif");
-    if (staged?.file) {
-      handleFilesAdded([staged.file]);
+    const stagedList = staged?.files?.length ? staged.files : staged?.file ? [staged.file] : [];
+    if (stagedList.length === 0) return;
+    const gifInputs = stagedList.filter(
+      (f) =>
+        f.type === "image/gif" ||
+        f.type.startsWith("video/") ||
+        /\.(gif|mp4|webm|mov|mkv|avi|m4v)$/i.test(f.name),
+    );
+    if (gifInputs.length < stagedList.length) {
+      toast(
+        `Skipped ${stagedList.length - gifInputs.length} incompatible file(s) for GIF tools.`,
+        gifInputs.length > 0 ? "warn" : "error",
+      );
+    }
+    if (gifInputs.length > 0) {
+      handleFilesAdded(gifInputs);
     }
   }
 

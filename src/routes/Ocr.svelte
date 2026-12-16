@@ -71,8 +71,21 @@
     );
   }
 
+  function isPdfFile(file: File): boolean {
+    return file.type === "application/pdf" || /\.pdf$/i.test(file.name);
+  }
+
   function handleFilesAdded(files: File[]) {
-    const newEntries: FileEntry[] = files.map((file) => ({
+    const supported = files.filter((file) => isImageFile(file) || isPdfFile(file));
+    const skipped = files.length - supported.length;
+    if (skipped > 0) {
+      toast(
+        `Skipped ${skipped} unsupported file(s). OCR supports PDFs and images only.`,
+        supported.length > 0 ? "warn" : "error",
+      );
+    }
+    if (supported.length === 0) return;
+    const newEntries: FileEntry[] = supported.map((file) => ({
       id: uid(),
       file,
       name: file.name,

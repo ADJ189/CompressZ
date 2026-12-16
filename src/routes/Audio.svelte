@@ -50,8 +50,21 @@ import { entryError } from "../lib/engineError";
 
   function applyStagedFile() {
     const staged = consumeStagedUniversalFile("compress/audio");
-    if (staged?.file) {
-      handleFilesAdded([staged.file]);
+    const stagedList = staged?.files?.length ? staged.files : staged?.file ? [staged.file] : [];
+    if (stagedList.length === 0) return;
+    const audios = stagedList.filter(
+      (f) =>
+        f.type.startsWith("audio/") ||
+        /\.(mp3|m4a|aac|ogg|opus|flac|wav|wma|aiff?)$/i.test(f.name),
+    );
+    if (audios.length < stagedList.length) {
+      toast(
+        `Skipped ${stagedList.length - audios.length} non-audio file(s).`,
+        audios.length > 0 ? "warn" : "error",
+      );
+    }
+    if (audios.length > 0) {
+      handleFilesAdded(audios);
     }
   }
 

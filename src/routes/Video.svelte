@@ -61,8 +61,21 @@ import { entryError } from "../lib/engineError";
 
   function applyStagedFile() {
     const staged = consumeStagedUniversalFile("compress/video");
-    if (staged?.file) {
-      handleFilesAdded([staged.file]);
+    const stagedList = staged?.files?.length ? staged.files : staged?.file ? [staged.file] : [];
+    if (stagedList.length === 0) return;
+    const videos = stagedList.filter(
+      (f) =>
+        f.type.startsWith("video/") ||
+        /\.(mp4|webm|mov|mkv|avi|m4v|3gp|ts|mts|flv|wmv|ogv|gif)$/i.test(f.name),
+    );
+    if (videos.length < stagedList.length) {
+      toast(
+        `Skipped ${stagedList.length - videos.length} unsupported file(s) for video compression.`,
+        videos.length > 0 ? "warn" : "error",
+      );
+    }
+    if (videos.length > 0) {
+      handleFilesAdded(videos);
     }
   }
 

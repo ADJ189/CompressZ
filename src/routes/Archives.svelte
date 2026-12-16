@@ -152,10 +152,22 @@
       if (staged.actionId === "verify-par2" || /\.par2$/i.test(primary.name)) {
         mode = "recover";
         void addRecoverFiles(stagedList);
+      } else if (staged.actionId === "extract-archive") {
+        const archives = stagedList.filter((f) => ARCHIVE_EXT_RE.test(f.name));
+        const targetArchive = archives[0] ?? primary;
+        mode = "extract";
+        extractFile = targetArchive;
+        extractedItems = [];
+        if (stagedList.length > 1) {
+          toast(
+            `Opened "${targetArchive.name}" for extraction (single archive per extraction).`,
+            "info",
+          );
+        }
       } else if (
         stagedList.length === 1 &&
-        (staged.actionId === "extract-archive" ||
-          (ARCHIVE_EXT_RE.test(primary.name) && staged.actionId !== "pack-archive"))
+        ARCHIVE_EXT_RE.test(primary.name) &&
+        staged.actionId !== "pack-archive"
       ) {
         mode = "extract";
         extractFile = primary;

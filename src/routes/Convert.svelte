@@ -706,7 +706,15 @@
         targetFormat = CATS[activeCat].targets[0].value;
       }
       const stagedList = staged.files?.length ? staged.files : [staged.file];
-      selectedFiles = stagedList;
+      const compatible = stagedList.filter((f) => fileMatchesCurrentCat(f, activeCat));
+      const skipped = stagedList.length - compatible.length;
+      if (skipped > 0) {
+        toast(
+          `Skipped ${skipped} incompatible ${skipped === 1 ? "file" : "files"} for ${CATS[activeCat].label}.`,
+          compatible.length > 0 ? "warn" : "error",
+        );
+      }
+      selectedFiles = compatible;
       saveConvertProfile();
     } else {
       // C2: Unsupported file format: clear selectedFiles and toast error

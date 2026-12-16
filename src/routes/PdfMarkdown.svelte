@@ -69,8 +69,12 @@
 
   function applyStagedFile() {
     const staged = consumeStagedUniversalFile("convert/pdf-markdown");
-    if (staged?.file) {
-      handleFileSelected([staged.file]);
+    const stagedList = staged?.files?.length ? staged.files : staged?.file ? [staged.file] : [];
+    const pdfs = stagedList.filter(
+      (f) => f.type === "application/pdf" || /\.pdf$/i.test(f.name),
+    );
+    if (pdfs.length > 0) {
+      handleFileSelected([pdfs[0]]);
     }
   }
 

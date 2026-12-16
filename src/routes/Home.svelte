@@ -3,7 +3,7 @@
   import { navigate } from "../router";
   import { mountWorkbench, matchesWorkbenchTool } from "../lib/workbench";
   import { getWorkflowInsights, onWorkflowMemoryChange, type WorkflowInsight } from "../lib/aiOrganizer";
-  import { HOME_TOOL_ENTRIES } from "../lib/toolRegistry";
+  import { HOME_TOOL_ENTRIES, getRouteLoadingMeta } from "../lib/toolRegistry";
   import { prefetchRoute } from "../lib/routePrefetch";
   import MacIcon from "../components/MacIcon.svelte";
   import UniversalUpload from "../components/UniversalUpload.svelte";
@@ -153,12 +153,17 @@
         <div class="cz-ai-habits-group">
           <span class="cz-ai-habits-label">Frequent:</span>
           {#each insights.frequentTools.slice(0, 4) as item}
+            {@const cleanRoute = item.route.replace(/^\//, "")}
+            {@const meta = getRouteLoadingMeta(cleanRoute)}
             <button
               type="button"
               class="cz-habit-chip"
-              onclick={() => navigate(item.route.replace(/^\//, ""))}
+              data-nav={cleanRoute}
+              title={`Open ${meta.name} (used ${item.count} ${item.count === 1 ? "time" : "times"})`}
+              onclick={() => navigate(cleanRoute)}
             >
-              <span>{item.route.replace(/^\//, "")}</span>
+              <MacIcon name={meta.iconName} size={13} />
+              <span>{meta.name}</span>
               <span class="cz-habit-count">×{item.count}</span>
             </button>
           {/each}
@@ -168,13 +173,17 @@
         <div class="cz-ai-habits-group">
           <span class="cz-ai-habits-label">Next step:</span>
           {#each insights.nextToolSuggestions.slice(0, 3) as next}
+            {@const cleanRoute = next.route.replace(/^\//, "")}
+            {@const meta = getRouteLoadingMeta(cleanRoute)}
             <button
               type="button"
               class="cz-habit-chip is-next"
+              data-nav={cleanRoute}
               title={next.reason}
-              onclick={() => navigate(next.route.replace(/^\//, ""))}
+              onclick={() => navigate(cleanRoute)}
             >
-              → {next.route.replace(/^\//, "")}
+              <MacIcon name={meta.iconName} size={13} />
+              <span>→ {meta.name}</span>
             </button>
           {/each}
         </div>
