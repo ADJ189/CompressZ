@@ -7,10 +7,11 @@ CompressZ is built to be operable by keyboard, assistive technologies, and users
 ## 1. Conformance Target & Automated Gates
 
 - **Target Standard**: **WCAG 2.2 Level AA** across navigation, forms, tool pickers, queues, and status feedback.
-- **Touch Target Ergonomics**: Interactive controls on coarse-pointer / touch devices (`@media (pointer: coarse)`) enforce at least `44px` minimum height or tap area in shell toolbars, navigation pills, and upload controls.
+- **Touch Target Ergonomics**: All interactive shell controls (header actions, theme toggle, navigation pills, habit chips, and upload/modal close buttons) on coarse-pointer / touch devices (`@media (pointer: coarse)`) enforce at least a `44px × 44px` minimum hit target (via explicit sizing or extended pseudo-element tap area).
 - **Automated CI Gates**:
   - **Lighthouse CI** ([`lighthouserc.json`](lighthouserc.json)): Enforces `categories:accessibility >= 0.90` as a hard error on CI runs.
-  - **Theme & Contrast Audit** ([`e2e/theme-contrast.spec.ts`](e2e/theme-contrast.spec.ts)): Verifies `>= 4.5:1` contrast ratio on active UI highlights across all **8** `light`/`dark` × color-scheme (`polished`, `origin`, `lime`, `soft-rose`) combinations.
+  - **Theme & Contrast Audit** ([`e2e/theme-contrast.spec.ts`](e2e/theme-contrast.spec.ts)): Verifies `>= 4.5:1` contrast ratio across all **8** `light`/`dark` × color-scheme (`polished`, `origin`, `lime`, `soft-rose`) active highlights, secondary body/description copy, and dark/high-contrast `ShortcutsDialog` modals (`data-high-contrast="true"`).
+  - **Dark & High-Contrast Mode Optimization**: Dark theme (`[data-theme="dark"]` & OS `prefers-color-scheme: dark`) and `High-Contrast Accents` (`data-high-contrast="true"`) use dedicated dark-surface semantic badge inks, `#b4b4be` secondary text (`> 8:1` on `#131317`), boosted borders (`#4e4e62` / `#63637a`), and high-visibility emerald `#6ee7b7` focus outlines.
   - **Mobile & Viewport Overflow Audit** ([`e2e/mobile-audit.spec.ts`](e2e/mobile-audit.spec.ts)): Verifies zero horizontal scroll overflow (`overflow-x: clip`) across `360px`, `375px`, and `768px` viewports on core routes.
 
 ---
@@ -43,7 +44,8 @@ Users can adjust visual ergonomics live in **Settings → Appearance** ([`src/ap
 - **Visible Focus Rings**: All interactive controls provide high-contrast `:focus-visible` outlines (`outline: 2px solid var(--accent)`).
 - **Modal Dialogs & Mega Menu**:
   - Declare `role="dialog"` and `aria-modal="true"` with `aria-labelledby` / `aria-label`.
-  - Trap `Tab` / `Shift+Tab` inside the active dialog, close on `Escape`, and restore focus to the triggering element on close.
+  - Trap `Tab` / `Shift+Tab` inside every modal dialog (`ToolsDialog`, `ToolsMegaMenu`, `SettingsDialog`, `ShortcutsDialog`), excluding hidden/`aria-hidden` descendants and elements without layout boxes, close cleanly on `Escape`, and restore focus to the triggering element on close or unmount.
+  - `ToolsDialog` synchronizes keyboard `ArrowUp`/`ArrowDown` highlight selection with `aria-activedescendant` and item focus, and ignores `Enter` while IME composition (`isComposing`) is active.
   - On touch devices (`pointer: coarse`), opening tool search dialogs focuses the container rather than forcing the virtual keyboard open unexpectedly.
 - **Tablists (`Home`, `HubHeader`, `StudioShell`)**:
   - Implement roving `tabindex` (`0` on active tab, `-1` on inactive tabs) with `ArrowLeft`, `ArrowRight`, `Home`, and `End` keyboard navigation.
