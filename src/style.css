@@ -626,11 +626,12 @@ img, svg { display: block; }
   position: fixed; inset: 0; z-index: 9999;
   background: var(--bg);
   display: flex; align-items: center; justify-content: center;
-  animation: spSplashFade .4s var(--ease) .8s forwards;
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 200ms cubic-bezier(0.22, 1, 0.36, 1), visibility 200ms cubic-bezier(0.22, 1, 0.36, 1);
   pointer-events: none;
 }
 #splash.done { opacity: 0; visibility: hidden; }
-@keyframes spSplashFade { to { opacity: 0; visibility: hidden; } }
 
 .sp-inner {
   display: flex; flex-direction: column; align-items: center; gap: 1.1rem;
@@ -640,12 +641,12 @@ img, svg { display: block; }
   display: flex; align-items: center; justify-content: center;
   overflow: hidden;
   box-shadow: var(--shadow-acc);
-  animation: spPop .5s var(--spring) .05s both;
+  animation: spPop .35s var(--spring) .03s both;
 }
 .sp-logo svg { width: 64px; height: 64px; filter: drop-shadow(0 4px 16px var(--accent-glow)); }
-.sp-wave { stroke-dasharray: 40; stroke-dashoffset: 40; animation: spDrawWave .4s ease forwards; }
-.sp-wave2 { animation-delay: .12s; }
-.sp-wave3 { animation-delay: .22s; }
+.sp-wave { stroke-dasharray: 40; stroke-dashoffset: 40; animation: spDrawWave .24s ease forwards; }
+.sp-wave2 { animation-delay: .06s; }
+.sp-wave3 { animation-delay: .12s; }
 @keyframes spDrawWave { to { stroke-dashoffset: 0; } }
 
 .sp-name {
@@ -653,9 +654,17 @@ img, svg { display: block; }
   font-size: 1.7rem; font-weight: 800; letter-spacing: -.03em;
   background: linear-gradient(135deg, var(--text) 40%, var(--accent-2));
   -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text;
-  animation: spPop .5s var(--spring) .1s both;
+  animation: spPop .35s var(--spring) .06s both;
 }
-@keyframes spPop { from { transform:scale(.7) translateY(8px); opacity:0; } to { transform:none; opacity:1; } }
+@keyframes spPop { from { transform:scale(.78) translateY(6px); opacity:0; } to { transform:none; opacity:1; } }
+
+@media (prefers-reduced-motion: reduce) {
+  #splash, .sp-logo, .sp-wave, .sp-name {
+    animation: none !important;
+    transition: none !important;
+  }
+  .sp-wave { stroke-dashoffset: 0; }
+}
 
 /* ════════════════════════════════════════════════════════════
    LAYOUT — App Shell
@@ -2405,6 +2414,28 @@ input[type="range"].slider::-webkit-slider-thumb:hover {
   font-size: 0.76rem;
   color: var(--text-3);
   margin-top: 0.1rem;
+}
+
+/* Route content entrance animation (dissolve + subtle vertical settle) */
+@keyframes cz-route-enter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.cz-route-enter {
+  animation: cz-route-enter 0.16s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cz-route-enter {
+    animation: none;
+  }
 }
 
 /* Forced Colors / Windows High Contrast mode support */
