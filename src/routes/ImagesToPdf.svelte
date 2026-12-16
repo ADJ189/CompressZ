@@ -22,6 +22,7 @@
   import QualityControl from "../components/QualityControl.svelte";
   import BrowserCapabilityNotice from "../components/BrowserCapabilityNotice.svelte";
   import SmartOrganizerBar from "../components/SmartOrganizerBar.svelte";
+  import CompressHubHeader from "../components/CompressHubHeader.svelte";
 
   let imagesToPdfState = $state<ImagesToPdfState>(imagesToPdfStore.get());
   let isConverting = $state(false);
@@ -126,8 +127,9 @@
 
   function applyStagedFile() {
     const staged = consumeStagedUniversalFile("compress/images-to-pdf");
-    if (staged?.file) {
-      handleFilesAdded([staged.file]);
+    const stagedList = staged?.files?.length ? staged.files : staged?.file ? [staged.file] : [];
+    if (stagedList.length > 0) {
+      handleFilesAdded(stagedList);
     }
   }
 
@@ -336,12 +338,12 @@
 </script>
 
 <div class="tool-wrap cz-tool-view">
-  <div class="cz-tool-header">
-    <h1 class="cz-tool-title">Images to PDF</h1>
-    <p class="cz-tool-desc">
-      Convert photo sequences into a single clean PDF document with configurable page layout. Drag cards or use arrow buttons to preview and reorder pages.
-    </p>
-  </div>
+  <CompressHubHeader
+    activeRoute="compress/images-to-pdf"
+    title="Images to PDF"
+    description="Convert photo sequences into a single clean PDF document with configurable page layout. Drag cards or use arrow buttons to preview and reorder pages."
+    icon="images-to-pdf"
+  />
 
   <div class="cz-tool-settings-bar">
     <div id="itp-sizes" class="cz-setting-item">

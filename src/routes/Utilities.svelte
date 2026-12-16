@@ -17,7 +17,7 @@
   import { extensionForMime, formatBytes } from "../lib/types";
   import { currentRouteUrl } from "../store";
   import { navigate } from "../router";
-  import { toast } from "../toast";
+  import { copyTextWithToast, toast } from "../toast";
 
   const UTIL_TABS: readonly StudioTabItem[] = [
     { id: "rename", label: "Batch Rename" },
@@ -386,10 +386,7 @@
           <button
             type="button"
             class="cz-btn cz-btn-ghost cz-btn-sm cz-btn-pill"
-            onclick={() => {
-              void navigator.clipboard?.writeText(base64Text);
-              toast("Copied Base64 to clipboard", "success");
-            }}
+            onclick={() => copyTextWithToast(base64Text, "Copied Base64 to clipboard")}
           >
             Copy Base64
           </button>
@@ -485,18 +482,7 @@
             type="button"
             class="cz-btn cz-btn-primary cz-btn-sm cz-btn-pill"
             disabled={!formattedDataResult.valid}
-            onclick={async () => {
-              try {
-                if (!navigator.clipboard || typeof navigator.clipboard.writeText !== "function") {
-                  toast("Clipboard API unavailable", "error");
-                  return;
-                }
-                await navigator.clipboard.writeText(formattedDataResult.output);
-                toast("Copied formatted output", "success");
-              } catch {
-                toast("Failed to copy to clipboard", "error");
-              }
-            }}
+            onclick={() => copyTextWithToast(formattedDataResult.output, "Copied formatted output")}
           >
             Copy Output
           </button>
@@ -555,18 +541,7 @@
           type="button"
           class="cz-btn cz-btn-ghost cz-btn-sm"
           disabled={!formattedDataResult.valid}
-          onclick={async () => {
-            try {
-              if (!navigator.clipboard || typeof navigator.clipboard.writeText !== "function") {
-                toast("Clipboard API unavailable", "error");
-                return;
-              }
-              await navigator.clipboard.writeText(formattedDataResult.output);
-              toast("Copied formatted output", "success");
-            } catch {
-              toast("Failed to copy to clipboard", "error");
-            }
-          }}
+          onclick={() => copyTextWithToast(formattedDataResult.output, "Copied formatted output")}
         >Copy Result</button>
         <button
           type="button"

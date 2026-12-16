@@ -13,10 +13,9 @@
     type BarcodeScanResult,
   } from "../lib/barcodes";
   import { downloadBatch } from "../lib/batchDownload";
-  import { copyTextWithToast } from "../lib/clipboard";
   import { currentRouteUrl } from "../store";
   import { navigate } from "../router";
-  import { toast } from "../toast";
+  import { copyTextWithToast, toast } from "../toast";
 
   const BARCODE_TABS: readonly StudioTabItem[] = [
     { id: "generate", label: "Generate Code", badge: "13" },

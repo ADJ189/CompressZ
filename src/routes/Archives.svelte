@@ -146,20 +146,23 @@
   function applyStaged() {
     if (isBusy) return;
     const staged = consumeStagedUniversalFile("tools/archives");
-    if (staged?.file) {
-      if (staged.actionId === "verify-par2" || /\.par2$/i.test(staged.file.name)) {
+    const stagedList = staged?.files?.length ? staged.files : staged?.file ? [staged.file] : [];
+    if (stagedList.length > 0 && staged) {
+      const primary = stagedList[0];
+      if (staged.actionId === "verify-par2" || /\.par2$/i.test(primary.name)) {
         mode = "recover";
-        void addRecoverFiles([staged.file]);
+        void addRecoverFiles(stagedList);
       } else if (
-        staged.actionId === "extract-archive" ||
-        (ARCHIVE_EXT_RE.test(staged.file.name) && staged.actionId !== "pack-archive")
+        stagedList.length === 1 &&
+        (staged.actionId === "extract-archive" ||
+          (ARCHIVE_EXT_RE.test(primary.name) && staged.actionId !== "pack-archive"))
       ) {
         mode = "extract";
-        extractFile = staged.file;
+        extractFile = primary;
         extractedItems = [];
       } else {
         mode = "pack";
-        addPackFiles([staged.file]);
+        addPackFiles(stagedList);
       }
     }
   }

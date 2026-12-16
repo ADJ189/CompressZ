@@ -141,8 +141,9 @@ import { entryError } from "../lib/engineError";
       svgMode = new URLSearchParams(window.location.search).get("mode") === "svg";
     }
     const staged = consumeStagedUniversalFile("compress/images");
-    if (staged?.file) {
-      handleFilesAdded([staged.file]);
+    const stagedList = staged?.files?.length ? staged.files : staged?.file ? [staged.file] : [];
+    if (stagedList.length > 0) {
+      handleFilesAdded(stagedList);
     }
   }
 

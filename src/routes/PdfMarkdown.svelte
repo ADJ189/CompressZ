@@ -17,7 +17,7 @@
   import type { OcrLanguage } from "../lib/ocrEngines";
   import { runScheduled } from "../lib/resourceManager";
   import { acquireWakeLock } from "../lib/wakeLock";
-  import { toast } from "../toast";
+  import { copyTextWithToast, toast } from "../toast";
   import { formatBytes } from "../lib/types";
 
   let selectedFile = $state<File | null>(null);
@@ -206,12 +206,7 @@
 
   async function handleCopyMarkdown() {
     if (!editableMarkdown) return;
-    try {
-      await navigator.clipboard.writeText(editableMarkdown);
-      toast("Markdown copied to clipboard", "success");
-    } catch {
-      toast("Failed to copy to clipboard", "error");
-    }
+    await copyTextWithToast(editableMarkdown, "Markdown copied to clipboard");
   }
 
   let activePageAsset = $state<string | null>(null);

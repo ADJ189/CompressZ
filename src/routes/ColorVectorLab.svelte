@@ -24,10 +24,9 @@
   import { traceRgbaToSvgAsync } from "../lib/vector/tracer";
   import { optimizeSvg } from "../lib/optimizeSvg";
   import { runScheduled } from "../lib/resourceManager";
-  import { copyTextWithToast } from "../lib/clipboard";
   import { currentRoute, currentRouteUrl } from "../store";
   import { navigate } from "../router";
-  import { toast } from "../toast";
+  import { copyTextWithToast, toast } from "../toast";
 
   type LabTab = "picker" | "palette" | "scopes" | "fractals" | "tracer";
 
