@@ -435,22 +435,22 @@ export async function diffLinesCoreWasm(aText: string, bText: string): Promise<C
   }
 }
 
-const STRIP_MASK_LABELS: ReadonlyArray<readonly [bit: number, label: string]> = [
-  [1 << 0, "APP1 (EXIF)"],
-  [1 << 1, "APP1 (XMP)"],
-  [1 << 2, "APP13 (IPTC)"],
-  [1 << 3, "COM"],
-  [1 << 4, "APP12"],
-  [1 << 5, "APP2 (ICC)"],
-  [1 << 6, "eXIf"],
-  [1 << 7, "tEXt"],
-  [1 << 8, "iTXt"],
-  [1 << 9, "zTXt"],
-  [1 << 10, "tIME"],
-  [1 << 11, "iCCP"],
-  [1 << 12, "EXIF"],
-  [1 << 13, "XMP"],
-  [1 << 14, "ICCP"],
+const STRIP_MASK_LABELS: readonly string[] = [
+  "APP1 (EXIF)",
+  "APP1 (XMP)",
+  "APP13 (IPTC)",
+  "COM",
+  "APP12",
+  "APP2 (ICC)",
+  "eXIf",
+  "tEXt",
+  "iTXt",
+  "zTXt",
+  "tIME",
+  "iCCP",
+  "EXIF",
+  "XMP",
+  "ICCP",
 ];
 
 /** Lossless JPEG/PNG/WebP container metadata strip via Rust WASM if already loaded. */
@@ -475,8 +475,8 @@ export function stripContainerMetadataCoreWasmSync(
     const mask = meta.getUint32(4, true);
     const outBytes = new Uint8Array(exp.memory.buffer, outPtr, outLen).slice();
     const strippedSegments: string[] = [];
-    for (const [bit, label] of STRIP_MASK_LABELS) {
-      if ((mask & bit) !== 0) strippedSegments.push(label);
+    for (let bit = 0; bit < STRIP_MASK_LABELS.length; bit++) {
+      if ((mask & (1 << bit)) !== 0) strippedSegments.push(STRIP_MASK_LABELS[bit]);
     }
     return { bytes: outBytes, strippedSegments };
   } catch {
