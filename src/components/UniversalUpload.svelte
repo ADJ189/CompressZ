@@ -4,6 +4,7 @@
 
 <script lang="ts">
   import { onMount } from "svelte";
+  import { preloadModule } from "../lib/routePrefetch";
   import MacIcon from "./MacIcon.svelte";
 
   const loadActionPalette = () => import("./ActionPalette.svelte");
@@ -99,8 +100,8 @@
   type="button"
   class="cz-universal-upload-btn {compact ? 'is-compact' : ''} {variant === 'pill' ? 'is-pill' : ''} {isDraggingOver ? 'is-drag-over' : ''}"
   onclick={triggerPicker}
-  onpointerenter={() => void loadActionPalette()}
-  onfocusin={() => void loadActionPalette()}
+  onpointerenter={() => preloadModule(loadActionPalette)}
+  onfocusin={() => preloadModule(loadActionPalette)}
   ondragover={handleDragOver}
   ondragleave={handleDragLeave}
   ondrop={handleDrop}

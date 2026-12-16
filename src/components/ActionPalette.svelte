@@ -1,6 +1,7 @@
 <script lang="ts">
   import {
     detectFileTypeAndActions,
+    filterFilesForRouteAction,
     readFileHeaderBytes,
     type DetectionResult,
     type FileAction,
@@ -104,30 +105,44 @@
     return queryPart ? `${consumerPath}?${queryPart}` : consumerPath;
   }
 
+  function stageFilteredSelection(route: string, actionId: string, hub: FileAction["hub"]): File[] | null {
+    const { accepted, reason } = filterFilesForRouteAction(activeFiles, route, actionId);
+    if (accepted.length === 0) {
+      toast(reason || "Selected files are incompatible with this tool", "error");
+      return null;
+    }
+    if (reason) {
+      toast(reason, "warn");
+    }
+    stagedUniversalFile.set({
+      file: accepted[0],
+      files: accepted,
+      actionId,
+      sourceHub: hub,
+      targetRoute: normalizeTargetRouteForConsumer(route),
+    });
+    return accepted;
+  }
+
   function handleSelectAction(action: FileAction) {
     if (!primaryFile) return;
-    stagedUniversalFile.set({
-      file: primaryFile,
-      files: activeFiles,
-      actionId: action.id,
-      sourceHub: action.hub,
-      targetRoute: normalizeTargetRouteForConsumer(action.route),
-    });
+    const accepted = stageFilteredSelection(action.route, action.id, action.hub);
+    if (!accepted) return;
     onActionSelected?.(action);
     onClose();
     navigate(action.route);
-    toast(`Routing to ${action.name}`, "info");
+    toast(
+      accepted.length > 1
+        ? `Routing ${accepted.length} files to ${action.name}`
+        : `Routing to ${action.name}`,
+      "info",
+    );
   }
 
   function handleSelectTarget(target: ConversionTarget) {
     if (!primaryFile) return;
-    stagedUniversalFile.set({
-      file: primaryFile,
-      files: activeFiles,
-      actionId: target.id,
-      sourceHub: target.hub,
-      targetRoute: normalizeTargetRouteForConsumer(target.route),
-    });
+    const accepted = stageFilteredSelection(target.route, target.id, target.hub);
+    if (!accepted) return;
     onActionSelected?.({
       id: target.id,
       name: target.name,
@@ -139,9 +154,9 @@
     onClose();
     navigate(target.route);
     toast(
-      activeFiles.length > 1
-        ? `Routing ${activeFiles.length} files to ${target.format}`
-        : `Routing to convert ${primaryFile.name} to ${target.format}`,
+      accepted.length > 1
+        ? `Routing ${accepted.length} files to ${target.format}`
+        : `Routing to convert ${accepted[0].name} to ${target.format}`,
       "info",
     );
   }
