@@ -371,16 +371,4 @@
       min-height: 44px;
     }
   }
-  @media (pointer: coarse) and (max-width: 350px) {
-    .cz-hdr-btn,
-    .cz-hdr-upload :global(.cz-universal-upload-btn.is-compact) {
-      position: relative;
-    }
-    .cz-hdr-btn::after,
-    .cz-hdr-upload :global(.cz-universal-upload-btn.is-compact)::after {
-      content: "";
-      position: absolute;
-      inset: -4px;
-    }
-  }
 </style>
