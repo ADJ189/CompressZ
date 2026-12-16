@@ -1,14 +1,19 @@
 <script lang="ts">
   import Header from "./Header.svelte";
   import Navigation from "./Navigation.svelte";
-  import ToolsDialog from "./ToolsDialog.svelte";
-  import SettingsDialog from "./SettingsDialog.svelte";
-  import ActionPalette from "../components/ActionPalette.svelte";
   import MacIcon from "../components/MacIcon.svelte";
+  import ToolLoadingView from "../components/ToolLoadingView.svelte";
   import { currentRoute } from "../store";
   import { navigate } from "../router";
+  import { onMount } from "svelte";
   import { getSettings, onSettingsChange, updateSettings } from "../lib/settings";
+  import { prefetchRoute, scheduleIdlePrefetch } from "../lib/routePrefetch";
   import Home from "../routes/Home.svelte";
+
+  const loadToolsDialog = () => import("./ToolsDialog.svelte");
+  const loadSettingsDialog = () => import("./SettingsDialog.svelte");
+  const loadActionPalette = () => import("../components/ActionPalette.svelte");
+  const loadShortcutsDialog = () => import("./ShortcutsDialog.svelte");
 
   const lazyImages = () => import("../routes/Images.svelte");
   const lazyPdf = () => import("../routes/Pdf.svelte");
@@ -39,10 +44,11 @@
   let activeRoute = $state("");
   let toolsOpen = $state(false);
   let settingsOpen = $state(false);
+  let shortcutsOpen = $state(false);
   let settingsReturnFocusEl = $state<HTMLElement | null>(null);
   let zenCompact = $state(getSettings().appearance.zenCompactChrome);
   let workspaceWidth = $state(getSettings().appearance.workspaceWidth);
-  let globalDropFile = $state<File | null>(null);
+  let globalDropFiles = $state<File[]>([]);
   let globalDropPaletteOpen = $state(false);
   let globalDragActive = $state(false);
   let dragEnterDepth = 0;
@@ -69,7 +75,21 @@
     if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "k") {
       e.preventDefault();
       settingsOpen = false;
+      shortcutsOpen = false;
       toolsOpen = !toolsOpen;
+      return;
+    }
+    if (
+      e.key === "?" &&
+      !e.metaKey &&
+      !e.ctrlKey &&
+      !e.altKey &&
+      !isTypingTarget(e.target)
+    ) {
+      e.preventDefault();
+      toolsOpen = false;
+      settingsOpen = false;
+      shortcutsOpen = !shortcutsOpen;
       return;
     }
     if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key === "\\") {
@@ -126,10 +146,10 @@
     globalDragActive = false;
     if (!hasFilePayload(e) || isLocalDropTarget(e.target)) return;
     if (!hadOverlay && !e.dataTransfer?.files?.length) return;
-    const file = e.dataTransfer?.files?.[0];
-    if (!file) return;
+    const dropped = Array.from(e.dataTransfer?.files ?? []);
+    if (dropped.length === 0) return;
     e.preventDefault();
-    globalDropFile = file;
+    globalDropFiles = dropped;
     globalDropPaletteOpen = true;
   }
 
@@ -184,10 +204,35 @@
 
   function openSettings(opener?: HTMLElement | null) {
     toolsOpen = false;
+    shortcutsOpen = false;
     settingsReturnFocusEl =
       opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     settingsOpen = true;
   }
+
+  onMount(() => {
+    scheduleIdlePrefetch([
+      "compress/images",
+      "compress/pdf",
+      "pdf",
+      "convert",
+    ]);
+
+    const handleNavHoverOrFocus = (e: Event) => {
+      const target = e.target;
+      if (!(target instanceof Element)) return;
+      const navEl = target.closest("[data-nav]");
+      const route = navEl?.getAttribute("data-nav");
+      if (route) prefetchRoute(route);
+    };
+
+    document.addEventListener("pointerenter", handleNavHoverOrFocus, true);
+    document.addEventListener("focusin", handleNavHoverOrFocus, true);
+    return () => {
+      document.removeEventListener("pointerenter", handleNavHoverOrFocus, true);
+      document.removeEventListener("focusin", handleNavHoverOrFocus, true);
+    };
+  });
 
   $effect(() => {
     const unsubSettings = onSettingsChange(() => {
@@ -225,6 +270,13 @@
   <Header
     onOpenTools={() => (toolsOpen = true)}
     onOpenSettings={openSettings}
+    onOpenShortcuts={() => {
+      toolsOpen = false;
+      settingsOpen = false;
+      shortcutsOpen = true;
+    }}
+    onPrefetchTools={() => void loadToolsDialog()}
+    onPrefetchSettings={() => void loadSettingsDialog()}
   />
 
   <Navigation />
@@ -274,9 +326,11 @@
       <Home />
     {:else if activeLazyPromise}
       {#await activeLazyPromise}
-        <div class="cz-route-loading" role="status" aria-live="polite">Loading tool…</div>
+        <ToolLoadingView route={activeRoute} />
       {:then mod}
-        <mod.default />
+        <div class="cz-route-enter">
+          <mod.default />
+        </div>
       {:catch err}
         <div class="cz-route-error" role="alert">
           <h2>Failed to load tool</h2>
@@ -340,21 +394,41 @@
     </div>
   {/if}
 
-  <ActionPalette
-    file={globalDropFile}
-    open={globalDropPaletteOpen}
-    onClose={() => {
-      globalDropPaletteOpen = false;
-      globalDropFile = null;
-    }}
-  />
+  {#if globalDropPaletteOpen && globalDropFiles.length > 0}
+    {#await loadActionPalette() then PaletteMod}
+      <PaletteMod.default
+        file={globalDropFiles[0]}
+        files={globalDropFiles}
+        open={globalDropPaletteOpen}
+        onClose={() => {
+          globalDropPaletteOpen = false;
+          globalDropFiles = [];
+        }}
+      />
+    {/await}
+  {/if}
 
-  <ToolsDialog open={toolsOpen} onClose={() => (toolsOpen = false)} />
-  <SettingsDialog
-    open={settingsOpen}
-    returnFocusTo={settingsReturnFocusEl}
-    onClose={() => (settingsOpen = false)}
-  />
+  {#if toolsOpen}
+    {#await loadToolsDialog() then ToolsMod}
+      <ToolsMod.default open={toolsOpen} onClose={() => (toolsOpen = false)} />
+    {/await}
+  {/if}
+
+  {#if settingsOpen}
+    {#await loadSettingsDialog() then SettingsMod}
+      <SettingsMod.default
+        open={settingsOpen}
+        returnFocusTo={settingsReturnFocusEl}
+        onClose={() => (settingsOpen = false)}
+      />
+    {/await}
+  {/if}
+
+  {#if shortcutsOpen}
+    {#await loadShortcutsDialog() then ShortcutsMod}
+      <ShortcutsMod.default open={shortcutsOpen} onClose={() => (shortcutsOpen = false)} />
+    {/await}
+  {/if}
 
   <!-- Global toast notifications host -->
   <div id="toast" class="cz-toast-container" aria-live="polite"></div>
@@ -388,14 +462,6 @@
   .cz-main-outlet {
     flex: 1;
     min-height: 0;
-  }
-  .cz-route-loading {
-    max-width: 640px;
-    margin: 3rem auto;
-    padding: 1.25rem;
-    text-align: center;
-    color: var(--text-3);
-    font-size: 0.9rem;
   }
   .cz-route-error {
     max-width: 520px;

@@ -8,9 +8,18 @@
   interface Props {
     onOpenTools: () => void;
     onOpenSettings: (opener?: HTMLElement | null) => void;
+    onOpenShortcuts?: () => void;
+    onPrefetchTools?: () => void;
+    onPrefetchSettings?: () => void;
   }
 
-  let { onOpenTools, onOpenSettings }: Props = $props();
+  let {
+    onOpenTools,
+    onOpenSettings,
+    onOpenShortcuts,
+    onPrefetchTools,
+    onPrefetchSettings,
+  }: Props = $props();
 
   let resolvedTheme = $state<"light" | "dark">("light");
   let prefTheme = $state<"light" | "dark" | "system">("system");
@@ -71,6 +80,8 @@
       type="button"
       aria-label="Browse all tools"
       title="All tools (⌘K / Ctrl+K)"
+      onpointerenter={() => onPrefetchTools?.()}
+      onfocusin={() => onPrefetchTools?.()}
       onclick={onOpenTools}
     >
       <MacIcon name="tools" size={16} />
@@ -108,12 +119,27 @@
       {/if}
     </button>
 
+    {#if onOpenShortcuts}
+      <button
+        id="shortcuts-btn"
+        class="cz-hdr-btn cz-hdr-desktop-only"
+        type="button"
+        aria-label="Keyboard shortcuts"
+        title="Keyboard shortcuts (?)"
+        onclick={onOpenShortcuts}
+      >
+        <span aria-hidden="true" style="font-weight:700;font-size:0.85rem;line-height:1;">?</span>
+      </button>
+    {/if}
+
     <button
       id="settings-btn"
       class="cz-hdr-btn"
       type="button"
       aria-label="Open settings"
       title="Settings"
+      onpointerenter={() => onPrefetchSettings?.()}
+      onfocusin={() => onPrefetchSettings?.()}
       onclick={(e) => onOpenSettings(e.currentTarget)}
     >
       <MacIcon name="settings" size={16} />

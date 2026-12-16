@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick } from "svelte";
   import { navigate } from "../router";
+  import { prefetchRoute } from "../lib/routePrefetch";
   import UniversalUpload from "../components/UniversalUpload.svelte";
   import MacIcon from "../components/MacIcon.svelte";
 
@@ -13,6 +14,7 @@
 
   let searchQuery = $state("");
   let selectedCategory = $state("all");
+  let highlightedRoute = $state<string | null>(null);
   let searchInputEl = $state<HTMLInputElement | undefined>(undefined);
   let dialogEl = $state<HTMLElement | undefined>(undefined);
   let previousFocusEl: HTMLElement | null = null;
@@ -65,7 +67,7 @@
         { route: "pdf/metadata", name: "Edit & Strip Metadata", desc: "Inspect, update, or erase document metadata and dates for privacy", icon: "metadata", badge: "Privacy" },
         { route: "pdf/organize", name: "Organize Pages", desc: "Drag-drop visual reorder, rotate, duplicate, and delete pages", icon: "organize", badge: "Studio" },
         { route: "compress/merge-pdf", name: "Merge PDFs", desc: "Combine multiple PDF documents without rasterisation", icon: "merge" },
-        { route: "pdf/edit", name: "Edit & Annotate", desc: "FreeText annotations, ink drawing, highlighting, and stamps", icon: "studio", badge: "New" },
+        { route: "pdf/edit", name: "Edit & Annotate", desc: "FreeText annotations, ink drawing, highlighting, and stamps", icon: "annotate", badge: "New" },
         { route: "pdf/sign", name: "Fill & Sign", desc: "Vector signature pad, cursive typography, and stamp placement", icon: "sign", badge: "New" },
         { route: "pdf/watermark", name: "Add Watermark", desc: "Apply dynamic text, angle, opacity, or image stamp overlay", icon: "watermark" },
         { route: "pdf/crop", name: "Crop Pages", desc: "Per-page visual cropper with auto whitespace trim & page reattachment", icon: "crop" },
@@ -99,9 +101,9 @@
         { route: "convert?type=pdf-word", name: "PDF to Word (DOCX)", desc: "Export PDF layout directly into formatted Word document", icon: "word", badge: "Office" },
         { route: "convert?type=pdf-excel", name: "PDF to Excel (XLSX)", desc: "Extract tabular coordinates into editable spreadsheet sheets", icon: "excel", badge: "Office" },
         { route: "convert?type=pdf-ppt", name: "PDF to PowerPoint (PPTX)", desc: "Render slide decks with vector text and visual assets", icon: "ppt", badge: "Office" },
-        { route: "convert?type=office-pdf", name: "Office, ODF, RTF & EPUB", desc: "Convert DOCX, PPTX, XLSX, LibreOffice ODT/ODS/ODP, RTF, and EPUB locally", icon: "pdf", badge: "Rust WASM" },
-        { route: "convert?cat=html", name: "HTML to PDF", desc: "Render clean web markup and styled HTML documents to PDF pages", icon: "docs", badge: "Web" },
-        { route: "compress/images-to-pdf", name: "Images to PDF", desc: "Compile image sequence into clean multi-page PDF", icon: "image" },
+        { route: "convert?type=office-pdf", name: "Office, ODF, RTF & EPUB", desc: "Convert DOCX, PPTX, XLSX, LibreOffice ODT/ODS/ODP, RTF, and EPUB locally", icon: "office", badge: "Rust WASM" },
+        { route: "convert?cat=html", name: "HTML to PDF", desc: "Render clean web markup and styled HTML documents to PDF pages", icon: "html", badge: "Web" },
+        { route: "compress/images-to-pdf", name: "Images to PDF", desc: "Compile image sequence into clean multi-page PDF", icon: "images-to-pdf" },
       ],
     },
     {
@@ -110,13 +112,13 @@
       icon: "studio",
       items: [
         { route: "studio/image", name: "Image Studio Pro", desc: "Interactive Crop & aspect ratios, 50 GPU filters, .cube LUTs, RGB Tone Curves, shaders, dithers & LSB stego", icon: "studio", badge: "WebGL2" },
-        { route: "studio/batch", name: "Collage, Stitch & Layout Lab", desc: "Collages, H/V/Grid stitch, 61 social presets, code cards & perceptual duplicate finder", icon: "tools", badge: "61 Presets" },
-        { route: "tools/color", name: "Color, Palettes & SVG Tracer", desc: "OKLCH/WCAG/APCA picker, 42 palette exports (.ase/.aco/CSS/Swift/Kotlin), RGB scopes & fractals", icon: "svg", badge: "42 Formats" },
-        { route: "tools/vector", name: "Raster to SVG Tracer", desc: "Trace raster logos and artwork into clean quantized SVG vector paths", icon: "svg", badge: "Vector" },
+        { route: "studio/batch", name: "Collage, Stitch & Layout Lab", desc: "Collages, H/V/Grid stitch, 61 social presets, code cards & perceptual duplicate finder", icon: "collage", badge: "61 Presets" },
+        { route: "tools/color", name: "Color, Palettes & SVG Tracer", desc: "OKLCH/WCAG/APCA picker, 42 palette exports (.ase/.aco/CSS/Swift/Kotlin), RGB scopes & fractals", icon: "palette", badge: "42 Formats" },
+        { route: "tools/vector", name: "Raster to SVG Tracer", desc: "Trace raster logos and artwork into clean quantized SVG vector paths", icon: "vector-trace", badge: "Vector" },
         { route: "image/exif", name: "EXIF & Metadata Lab", desc: "Losslessly inspect, edit JPEG EXIF, or strip GPS metadata", icon: "metadata", badge: "Lossless" },
         { route: "tools/compare", name: "Image & PDF Compare Pro", desc: "Compare images or PDF pages side-by-side with SSIM/PSNR visual heatmap & text diff", icon: "compare", badge: "Visual + Text" },
         { route: "tools/barcodes", name: "QR & Barcode Studio", desc: "Scan image barcodes or generate 13 formats as SVG/PNG", icon: "qr", badge: "13 Codes" },
-        { route: "tools/utilities", name: "Data, Diff, Rename & Hash", desc: "JSON/CSV/YAML/XML formatter, side-by-side line diff, batch rename, BLAKE3/SHA-256 & Base64", icon: "tools", badge: "Suite" },
+        { route: "tools/utilities", name: "Data, Diff, Rename & Hash", desc: "JSON/CSV/YAML/XML formatter, side-by-side line diff, batch rename, BLAKE3/SHA-256 & Base64", icon: "utilities", badge: "Suite" },
       ],
     },
     {
@@ -126,7 +128,7 @@
       items: [
         { route: "tools/archives", name: "Archives & 7-Zip", desc: "Pack, SHA-256 verify & PAR2 repair for ZIP (Zip64), .7z (AES-256), TAR, TAR.GZ & GZ", icon: "archive", badge: "New" },
         { route: "tools/archives?mode=recover", name: "PAR2 Verify & Repair", desc: "Verify Reed-Solomon parity slices and reconstruct damaged archive files", icon: "repair", badge: "PAR2" },
-        { route: "tools/vault", name: "Encrypted Vault", desc: "Zero-knowledge Argon2id + AES-256-GCM / XChaCha20-Poly1305 CZ26 vault with optional Reed-Solomon recovery", icon: "security", badge: "AES-256 / XChaCha20" },
+        { route: "tools/vault", name: "Encrypted Vault", desc: "Zero-knowledge Argon2id + AES-256-GCM / XChaCha20-Poly1305 CZ26 vault with optional Reed-Solomon recovery", icon: "vault", badge: "AES-256 / XChaCha20" },
       ],
     },
     {
@@ -134,9 +136,9 @@
       title: "AI & Neural OCR",
       icon: "ocr",
       items: [
-        { route: "ai/images", name: "AI Vision, Doc Scan & Heal", desc: "0 MB Document flatten & spot-heal inpainting + on-device RMBG, Depth Bokeh, 2x SR & MobileSAM", icon: "ocr", badge: "WebGPU" },
+        { route: "ai/images", name: "AI Vision, Doc Scan & Heal", desc: "0 MB Document flatten & spot-heal inpainting + on-device RMBG, Depth Bokeh, 2x SR & MobileSAM", icon: "ai-vision", badge: "WebGPU" },
         { route: "compress/ocr", name: "Searchable PDF OCR", desc: "Generate searchable PDFs or plain text via Tesseract.js", icon: "ocr", badge: "AI" },
-        { route: "compress/ocr?profile=handwriting", name: "Handwriting Recognition", desc: "TrOCR English neural line recognition for handwriting", icon: "studio", badge: "TrOCR" },
+        { route: "compress/ocr?profile=handwriting", name: "Handwriting Recognition", desc: "TrOCR English neural line recognition for handwriting", icon: "handwriting", badge: "TrOCR" },
       ],
     },
     {
@@ -173,14 +175,76 @@
       .filter((cat) => cat.items.length > 0);
   });
 
+  const flatFilteredTools = $derived(
+    filteredCategories.flatMap((cat) => cat.items),
+  );
+
+  $effect(() => {
+    if (!open) {
+      highlightedRoute = null;
+      return;
+    }
+    if (
+      !highlightedRoute ||
+      !flatFilteredTools.some((item) => item.route === highlightedRoute)
+    ) {
+      highlightedRoute = flatFilteredTools[0]?.route ?? null;
+    }
+  });
+
+  function scrollHighlightedIntoView(route: string) {
+    void tick().then(() => {
+      const target = dialogEl?.querySelector<HTMLElement>(
+        `[data-spotlight-route="${CSS.escape(route)}"]`,
+      );
+      target?.scrollIntoView({ block: "nearest" });
+    });
+  }
+
+  function moveSpotlightHighlight(delta: number) {
+    const items = flatFilteredTools;
+    if (items.length === 0) return;
+    const currentIdx = items.findIndex((item) => item.route === highlightedRoute);
+    const nextIdx =
+      currentIdx === -1
+        ? delta > 0
+          ? 0
+          : items.length - 1
+        : (currentIdx + delta + items.length) % items.length;
+    const nextTool = items[nextIdx];
+    highlightedRoute = nextTool.route;
+    prefetchRoute(nextTool.route);
+    scrollHighlightedIntoView(nextTool.route);
+  }
+
   function selectTool(route: string) {
     onClose();
     navigate(route);
   }
 
   function handleKeydown(e: KeyboardEvent) {
-    if (e.key === "Escape" && open) {
+    if (!open) return;
+    if (e.key === "Escape") {
       onClose();
+      return;
+    }
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      moveSpotlightHighlight(1);
+      return;
+    }
+    if (e.key === "ArrowUp") {
+      e.preventDefault();
+      moveSpotlightHighlight(-1);
+      return;
+    }
+    if (
+      e.key === "Enter" &&
+      highlightedRoute &&
+      document.activeElement === searchInputEl
+    ) {
+      e.preventDefault();
+      selectTool(highlightedRoute);
     }
   }
 </script>
@@ -319,7 +383,16 @@
               {#each group.items as tool}
                 <button
                   type="button"
-                  class="cz-tool-card"
+                  class="cz-tool-card {highlightedRoute === tool.route ? 'is-highlighted' : ''}"
+                  data-spotlight-route={tool.route}
+                  onpointerenter={() => {
+                    highlightedRoute = tool.route;
+                    prefetchRoute(tool.route);
+                  }}
+                  onfocusin={() => {
+                    highlightedRoute = tool.route;
+                    prefetchRoute(tool.route);
+                  }}
                   onclick={() => selectTool(tool.route)}
                 >
                   <span class="cz-tool-icon" aria-hidden="true">
@@ -670,6 +743,16 @@
       transform: translateX(2px);
       color: var(--accent);
     }
+  }
+
+  .cz-tool-card.is-highlighted {
+    border-color: var(--accent);
+    background: var(--surface2);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.08);
+  }
+  .cz-tool-card.is-highlighted .cz-tool-chevron {
+    transform: translateX(2px);
+    color: var(--accent);
   }
 
   .cz-tool-card:active {

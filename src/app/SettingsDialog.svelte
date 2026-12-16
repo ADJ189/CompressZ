@@ -41,7 +41,7 @@
     clearDismissedRecommendations,
     dismissedRecommendationCount,
   } from "../lib/recommendations";
-  import { toast } from "../toast";
+  import { copyTextWithToast, toast } from "../toast";
   import { onMount, tick, untrack } from "svelte";
   import MacIcon from "../components/MacIcon.svelte";
   import AppearancePreview from "../components/AppearancePreview.svelte";
@@ -272,17 +272,10 @@
   }
 
   async function handleCopyDiagnostics() {
-    try {
-      const text = getDiagnosticReport();
-      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
-        await navigator.clipboard.writeText(text);
-        toast("Diagnostic information copied to clipboard", "success");
-      } else {
-        toast("Clipboard API unavailable", "error");
-      }
-    } catch {
-      toast("Failed to copy to clipboard", "error");
-    }
+    await copyTextWithToast(
+      getDiagnosticReport(),
+      "Diagnostic information copied to clipboard",
+    );
   }
 
   onMount(() => {
