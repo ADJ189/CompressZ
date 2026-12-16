@@ -4,7 +4,7 @@ import { mount } from "svelte";
 import App from "./App.svelte";
 import { init as initRouter, navigate } from "./router";
 import { initTheme } from "./lib/theme";
-import { captureStartupError, initTelemetry, installEarlyErrorCapture } from "./lib/telemetry";
+import { initTelemetry, installEarlyErrorCapture } from "./lib/telemetry";
 import {
   applyAppearanceSettingsDom,
   getSettings,
@@ -47,7 +47,7 @@ if (appTarget) {
   try {
     mount(App, { target: appTarget });
   } catch (err) {
-    captureStartupError(err);
+    // The rethrown error reaches the early window "error" listener, which queues it once.
     initTelemetry();
     throw err;
   }
