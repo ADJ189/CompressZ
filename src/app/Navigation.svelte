@@ -11,12 +11,14 @@
   let scrollContainer: HTMLElement;
   let thumbEl: HTMLElement;
   let megaMenuOpen = $state(false);
+  let thumbRafId = 0;
+  let hasPositionedThumb = false;
 
   $effect(() => {
     const unsub = currentRoute.subscribe((r) => {
       activeRoute = r;
       megaMenuOpen = false;
-      tick().then(updateThumb);
+      scheduleUpdateThumb();
     });
     return unsub;
   });
@@ -128,8 +130,18 @@
     return false;
   }
 
-  async function updateThumb() {
-    await tick();
+  function scheduleUpdateThumb() {
+    if (typeof window === "undefined") return;
+    if (thumbRafId) cancelAnimationFrame(thumbRafId);
+    tick().then(() => {
+      thumbRafId = requestAnimationFrame(() => {
+        thumbRafId = 0;
+        updateThumb();
+      });
+    });
+  }
+
+  function updateThumb() {
     if (!scrollContainer || !thumbEl) return;
     const activeLink = scrollContainer.querySelector<HTMLElement>(".cz-tab.is-active");
     if (!activeLink) {
@@ -137,28 +149,34 @@
       thumbEl.style.opacity = "0";
       return;
     }
+    // Batch all geometry reads before any style/scroll writes to avoid forced reflow.
     const scrollRect = scrollContainer.getBoundingClientRect();
     const linkRect = activeLink.getBoundingClientRect();
-    const left = linkRect.left - scrollRect.left + scrollContainer.scrollLeft;
+    const scrollLeft = scrollContainer.scrollLeft;
+    const containerWidth = scrollContainer.clientWidth;
+    const scrollWidth = scrollContainer.scrollWidth;
+
+    const left = linkRect.left - scrollRect.left + scrollLeft;
+    const targetScroll = Math.max(0, left - (containerWidth - linkRect.width) / 2);
+
     thumbEl.style.transform = `translateX(${left}px)`;
     thumbEl.style.width = `${linkRect.width}px`;
     thumbEl.style.opacity = "1";
 
-    const targetScroll = Math.max(
-      0,
-      left - (scrollContainer.clientWidth - linkRect.width) / 2,
-    );
-    scrollContainer.scrollTo({
-      left: targetScroll,
-      behavior: "smooth",
-    });
+    if (scrollWidth > containerWidth && Math.abs(scrollLeft - targetScroll) > 1) {
+      scrollContainer.scrollTo({
+        left: targetScroll,
+        behavior: hasPositionedThumb ? "smooth" : "auto",
+      });
+    }
+    hasPositionedThumb = true;
   }
 
   function handleTabClick(tab: TabItem, e: MouseEvent) {
     if (tab.isDropdown) {
       e.preventDefault();
       megaMenuOpen = !megaMenuOpen;
-      tick().then(updateThumb);
+      scheduleUpdateThumb();
       return;
     }
 
@@ -169,9 +187,11 @@
   }
 
   onMount(() => {
-    updateThumb();
-    window.addEventListener("resize", updateThumb);
-    return () => window.removeEventListener("resize", updateThumb);
+    window.addEventListener("resize", scheduleUpdateThumb, { passive: true });
+    return () => {
+      window.removeEventListener("resize", scheduleUpdateThumb);
+      if (thumbRafId) cancelAnimationFrame(thumbRafId);
+    };
   });
 </script>
 
@@ -205,7 +225,6 @@
             class="cz-tab {active ? 'is-active active' : ''}"
             data-tab
             data-nav={tab.route}
-            aria-label={tab.label}
             aria-current={active ? "page" : undefined}
             onpointerenter={() => prefetchRoute(tab.route)}
             onfocusin={() => prefetchRoute(tab.route)}
@@ -225,7 +244,7 @@
 
 {#if megaMenuOpen}
   {#await loadToolsMegaMenu() then MegaMod}
-    <MegaMod.default open={megaMenuOpen} onClose={() => { megaMenuOpen = false; tick().then(updateThumb); }} />
+    <MegaMod.default open={megaMenuOpen} onClose={() => { megaMenuOpen = false; scheduleUpdateThumb(); }} />
   {/await}
 {/if}
 
