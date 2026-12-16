@@ -41,7 +41,6 @@ function getRouteWithQueryFromPath(path: string): string {
   return route ? `${route}${hashless.slice(qIdx)}` : "";
 }
 
-import { recordWorkflowUse } from "./lib/aiOrganizer";
 import { getSettings } from "./lib/settings";
 
 export function dispatch(path: string) {
@@ -50,7 +49,12 @@ export function dispatch(path: string) {
   currentRouteUrl.set(routeWithQuery);
   currentRoute.set(route);
   trackRecent(routeWithQuery);
-  recordWorkflowUse("/" + route, getSettings().ai.trackWorkflowHabits);
+  const trackHabits = getSettings().ai.trackWorkflowHabits;
+  if (trackHabits) {
+    void import("./lib/aiOrganizer").then(({ recordWorkflowUse }) => {
+      recordWorkflowUse("/" + route, true);
+    }).catch(() => { /* ignore non-critical telemetry failure */ });
+  }
 
   // Validate route pattern and safely invoke registered handler (allow empty route for home)
   if ((route === "" || /^[a-zA-Z0-9_\-/]+$/.test(route)) && handlers.has(route)) {
