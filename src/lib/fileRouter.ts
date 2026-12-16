@@ -770,6 +770,15 @@ function expectedCategoryForConvert(route: string, actionId?: string): DetectedC
   return null;
 }
 
+function cleanRoutePath(route: string): string {
+  const path = route.split("?")[0];
+  let start = 0;
+  let end = path.length;
+  while (start < end && path.charCodeAt(start) === 47) start++;
+  while (end > start && path.charCodeAt(end - 1) === 47) end--;
+  return path.slice(start, end);
+}
+
 /**
  * Filter a multi-file Universal Drop selection to entries compatible with the
  * chosen route/action, capping single-file destinations to one file.
@@ -783,7 +792,7 @@ export function filterFilesForRouteAction(
     return { accepted: [], rejected: [], truncatedSingleFile: false };
   }
 
-  const clean = route.replace(/^\/+/, "").split("?")[0].replace(/\/+$/, "");
+  const clean = cleanRoutePath(route);
   const isPdfSuite =
     clean === "pdf" ||
     clean.startsWith("pdf/") ||
