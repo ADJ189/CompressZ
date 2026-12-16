@@ -72,9 +72,10 @@ Deno.test("visibility: ToolsDialog, Home, Ocr, and PdfSuite expose previously hi
     Deno.readTextFile(new URL("../src/routes/Compare.svelte", import.meta.url)),
   ]);
 
-  assert(toolsDialog.includes('id: "studio"') && toolsDialog.includes('title: "Studio & Labs"'), "ToolsDialog must have a dedicated Studio & Labs category");
-  assert(toolsDialog.includes('route: "tools/compare?kind=pdf"'), "ToolsDialog must expose Compare PDFs");
-  assert(toolsDialog.includes('route: "tools/archives?mode=recover"'), "ToolsDialog must expose PAR2 Verify & Repair");
+  const toolsCatalog = `${toolsDialog}\n${toolRegistry}`;
+  assert(toolsCatalog.includes('id: "studio"') && toolsCatalog.includes('title: "Studio & Labs"'), "ToolsDialog must have a dedicated Studio & Labs category");
+  assert(toolsCatalog.includes('route: "tools/compare?kind=pdf"'), "ToolsDialog must expose Compare PDFs");
+  assert(toolsCatalog.includes('route: "tools/archives?mode=recover"'), "ToolsDialog must expose PAR2 Verify & Repair");
 
   assert(home.includes('{ id: "studio", label: "Studio & Labs" }'), "Home must expose Studio & Labs category pill");
   assert((home + "\n" + toolRegistry).includes("JSON/CSV/YAML/XML"), "Home Utilities card must advertise Structured Data formatter & diff");

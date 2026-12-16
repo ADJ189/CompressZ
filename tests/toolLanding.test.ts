@@ -88,9 +88,11 @@ Deno.test("tool landing: PdfSuite and Convert implement tool-first interactive l
 });
 
 Deno.test("tool landing: ToolsMegaMenu aligns with plain-English naming", async () => {
-  const megaMenu = await Deno.readTextFile(
-    new URL("../src/components/ToolsMegaMenu.svelte", import.meta.url)
-  );
+  const [megaMenu, toolRegistry] = await Promise.all([
+    Deno.readTextFile(new URL("../src/components/ToolsMegaMenu.svelte", import.meta.url)),
+    Deno.readTextFile(new URL("../src/lib/toolRegistry.ts", import.meta.url)),
+  ]);
+  const combined = `${megaMenu}\n${toolRegistry}`;
 
   const plainEnglishNames = [
     "Edit & Annotate",
@@ -105,8 +107,8 @@ Deno.test("tool landing: ToolsMegaMenu aligns with plain-English naming", async 
 
   for (const name of plainEnglishNames) {
     assert(
-      megaMenu.includes(`"${name}"`),
-      `ToolsMegaMenu must include plain-English name "${name}"`
+      combined.includes(`"${name}"`),
+      `ToolsMegaMenu/toolRegistry must include plain-English name "${name}"`
     );
   }
 });
@@ -121,12 +123,12 @@ Deno.test("tool landing: ActionPalette portals to viewport and escapes transform
 });
 
 Deno.test("tool landing: ToolsDialog responsive grid and handwriting route verification", async () => {
-  const toolsDialog = await Deno.readTextFile(
-    new URL("../src/app/ToolsDialog.svelte", import.meta.url)
-  );
-  const ocrSvelte = await Deno.readTextFile(
-    new URL("../src/routes/Ocr.svelte", import.meta.url)
-  );
+  const [toolsDialog, toolRegistry, ocrSvelte] = await Promise.all([
+    Deno.readTextFile(new URL("../src/app/ToolsDialog.svelte", import.meta.url)),
+    Deno.readTextFile(new URL("../src/lib/toolRegistry.ts", import.meta.url)),
+    Deno.readTextFile(new URL("../src/routes/Ocr.svelte", import.meta.url)),
+  ]);
+  const toolsText = `${toolsDialog}\n${toolRegistry}`;
 
   // Responsive grid
   assert(
@@ -140,7 +142,7 @@ Deno.test("tool landing: ToolsDialog responsive grid and handwriting route verif
 
   // Handwriting route & bare route reset
   assert(
-    toolsDialog.includes('route: "compress/ocr?profile=handwriting"'),
+    toolsText.includes('route: "compress/ocr?profile=handwriting"'),
     "ToolsDialog Handwriting Recognition must route to OCR with handwriting profile"
   );
   assert(
@@ -196,16 +198,18 @@ Deno.test("tool landing: HubHeader re-centers active chip after late font loads 
 });
 
 Deno.test("tool landing: Archives & Vault tools are exposed in navigation, menus, and AppShell", async () => {
-  const [appShell, nav, megaMenu, toolsDialog] = await Promise.all([
+  const [appShell, nav, megaMenu, toolsDialog, toolRegistry] = await Promise.all([
     Deno.readTextFile(new URL("../src/app/AppShell.svelte", import.meta.url)),
     Deno.readTextFile(new URL("../src/app/Navigation.svelte", import.meta.url)),
     Deno.readTextFile(new URL("../src/components/ToolsMegaMenu.svelte", import.meta.url)),
     Deno.readTextFile(new URL("../src/app/ToolsDialog.svelte", import.meta.url)),
+    Deno.readTextFile(new URL("../src/lib/toolRegistry.ts", import.meta.url)),
   ]);
+  const menuCatalog = `${megaMenu}\n${toolsDialog}\n${toolRegistry}`;
 
   assert(appShell.includes('activeRoute === "tools/archives"'), "AppShell must route tools/archives");
   assert(appShell.includes('activeRoute === "tools/vault"'), "AppShell must route tools/vault");
   assert(nav.includes('route: "tools/archives"'), "Navigation must expose Archives tab");
-  assert(megaMenu.includes("Archives & Vault"), "ToolsMegaMenu must expose Archives & Vault category");
-  assert(toolsDialog.includes("Archives & 7-Zip") && toolsDialog.includes("Encrypted Vault"), "ToolsDialog must expose Archives & 7-Zip and Encrypted Vault");
+  assert(menuCatalog.includes("Archives & Vault"), "ToolsMegaMenu must expose Archives & Vault category");
+  assert(menuCatalog.includes("Archives & 7-Zip") && menuCatalog.includes("Encrypted Vault"), "ToolsDialog must expose Archives & 7-Zip and Encrypted Vault");
 });

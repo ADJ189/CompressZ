@@ -1,11 +1,28 @@
 import { assertEquals } from "./assert.ts";
 import { copyText } from "../src/lib/clipboard.ts";
 
-Deno.test("clipboard: copyText returns unavailable without throwing when navigator.clipboard is absent", async () => {
+Deno.test("clipboard: copyText returns unavailable without throwing when navigator is undefined", async () => {
   const originalDesc = Object.getOwnPropertyDescriptor(globalThis, "navigator");
   try {
     Object.defineProperty(globalThis, "navigator", {
       value: undefined,
+      configurable: true,
+      writable: true,
+    });
+    const res = await copyText("hello");
+    assertEquals(res, { ok: false, reason: "unavailable" });
+  } finally {
+    if (originalDesc) {
+      Object.defineProperty(globalThis, "navigator", originalDesc);
+    }
+  }
+});
+
+Deno.test("clipboard: copyText returns unavailable without throwing when navigator.clipboard is absent", async () => {
+  const originalDesc = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  try {
+    Object.defineProperty(globalThis, "navigator", {
+      value: {},
       configurable: true,
       writable: true,
     });
