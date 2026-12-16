@@ -538,14 +538,30 @@ export type CoreTarScanResult =
   | { ok: true; records: CoreTarRecord[] }
   | { ok: false; status: number };
 
+const MAX_WASM_TAR_SCAN_BYTES = 64 * 1024 * 1024;
+
 /** Fast POSIX UStar TAR scanner via Rust WASM if already loaded. */
 export function scanTarEntriesCoreWasmSync(
   tarBytes: Uint8Array,
   maxEntries: number,
   maxTotalBytes: number,
 ): CoreTarScanResult | null {
+  if (
+    !Number.isFinite(maxEntries) ||
+    maxEntries < 0 ||
+    !Number.isFinite(maxTotalBytes) ||
+    maxTotalBytes < 0 ||
+    maxEntries > 0xffff_ffff ||
+    maxTotalBytes > 0xffff_ffff
+  ) {
+    return null;
+  }
   const exp = _exportsSync;
-  if (!exp?.cz_scan_tar_entries || tarBytes.length < 512 || maxTotalBytes > 0xffff_ffff) {
+  if (
+    !exp?.cz_scan_tar_entries ||
+    tarBytes.length < 512 ||
+    tarBytes.length > MAX_WASM_TAR_SCAN_BYTES
+  ) {
     return null;
   }
   let inPtr = 0;
