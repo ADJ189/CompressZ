@@ -34,14 +34,26 @@ jobs:
       - name: Install dependencies
         run: npm ci --ignore-scripts
 
-      - name: Typecheck
-        run: npm run typecheck
+      - name: Typecheck, lint & test in parallel
+        run: |
+          set -e
+          npm run typecheck > /tmp/typecheck.log 2>&1 &
+          PID_TC=$!
+          npm run lint > /tmp/lint.log 2>&1 &
+          PID_LINT=$!
+          npm test > /tmp/test.log 2>&1 &
+          PID_TEST=$!
 
-      - name: Lint
-        run: npm run lint
-
-      - name: Test
-        run: npm test
+          STATUS=0
+          wait "$PID_TC" || { echo "::group::Typecheck output"; cat /tmp/typecheck.log; echo "::endgroup::"; STATUS=1; }
+          wait "$PID_LINT" || { echo "::group::Lint output"; cat /tmp/lint.log; echo "::endgroup::"; STATUS=1; }
+          wait "$PID_TEST" || { echo "::group::Test output"; cat /tmp/test.log; echo "::endgroup::"; STATUS=1; }
+          if [ "$STATUS" -eq 0 ]; then
+            cat /tmp/typecheck.log
+            cat /tmp/lint.log
+            tail -n 15 /tmp/test.log
+          fi
+          exit "$STATUS"
 
       - name: Build
         run: npm run build
@@ -126,6 +138,12 @@ jobs:
           key: ${{ runner.os }}-cargo-${{ hashFiles('crates/Cargo.lock') }}
           restore-keys: |
             ${{ runner.os }}-cargo-
+
+      - name: Install cargo-nextest
+        if: steps.changes.outputs.should_run == 'true'
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: cargo-nextest
 
       - name: Run Rust tests & clippy
         if: steps.changes.outputs.should_run == 'true'
