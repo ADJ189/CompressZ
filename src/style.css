@@ -47,7 +47,7 @@
   --accent-2:     #10b981;
   --accent-ink:   #047857;
   --accent-badge: #047857;
-  --focus-ring:   #047857;
+  --focus-ring:   var(--accent-ink);
   --accent-soft:  rgba(16, 185, 129, 0.09);
   --accent-glow:  rgba(5, 150, 105, 0.18);
   --brand:        var(--accent);
@@ -119,7 +119,7 @@
     --accent:       #10b981;
     --accent-2:     #34d399;
     --accent-ink:   #34d399;
-    --focus-ring:   #6ee7b7;
+    --focus-ring:   var(--accent-ink);
     --accent-fg:    #042f2e;
     --accent-solid: #047857;
     --accent-solid-fg: #ecfdf5;
@@ -177,7 +177,7 @@
   --accent:       #10b981;
   --accent-2:     #34d399;
   --accent-ink:   #34d399;
-  --focus-ring:   #6ee7b7;
+  --focus-ring:   var(--accent-ink);
   --accent-soft:  rgba(16, 185, 129, 0.14);
   --accent-glow:  rgba(16, 185, 129, 0.24);
   --brand:        var(--accent);
@@ -496,7 +496,7 @@
   --accent-2:     #10b981;
   --accent-ink:   #047857;
   --accent-badge: #047857;
-  --focus-ring:   #047857;
+  --focus-ring:   var(--accent-ink);
   --accent-fg:    #ffffff;
   --accent-solid: #047857;
   --accent-solid-fg: #ffffff;
