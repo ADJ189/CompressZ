@@ -255,4 +255,8 @@ Deno.test("registry & prefetch: OCR label matches Home catalog and all routes re
   assertEquals(resolveRouteLoaderKey("vault"), "tools/vault");
   assertEquals(resolveRouteLoaderKey("tools/vector"), "tools/color");
   assert(getRouteLoader("settings") !== null);
+  for (const inherited of ["__proto__", "constructor", "toString", "hasOwnProperty"]) {
+    assertEquals(getRouteLoader(inherited), null);
+    assertEquals(getRouteLoader(`/${inherited}`), null);
+  }
 });

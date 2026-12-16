@@ -53,8 +53,12 @@ export function resolveRouteLoaderKey(route: string): string {
   return clean;
 }
 
+function lookupRouteLoader(key: string): RouteModuleLoader | null {
+  return Object.prototype.hasOwnProperty.call(ROUTE_LOADERS, key) ? ROUTE_LOADERS[key] : null;
+}
+
 export function getRouteLoader(route: string): RouteModuleLoader | null {
-  return ROUTE_LOADERS[resolveRouteLoaderKey(route)] ?? null;
+  return lookupRouteLoader(resolveRouteLoaderKey(route));
 }
 
 function shouldRespectSaveData(): boolean {
@@ -68,7 +72,7 @@ export function prefetchRoute(route: string): void {
   if (shouldRespectSaveData()) return;
   const key = resolveRouteLoaderKey(route);
   if (!key || prefetchedKeys.has(key)) return;
-  const loader = ROUTE_LOADERS[key];
+  const loader = lookupRouteLoader(key);
   if (!loader) return;
   prefetchedKeys.add(key);
   void loader().catch(() => {
