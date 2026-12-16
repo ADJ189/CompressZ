@@ -160,7 +160,7 @@
               class="cz-habit-chip"
               data-nav={cleanRoute}
               title={`Open ${meta.name} (used ${item.count} ${item.count === 1 ? "time" : "times"})`}
-              onclick={() => navigate(cleanRoute)}
+              onclick={(e) => { e.preventDefault(); navigate(cleanRoute); }}
             >
               <MacIcon name={meta.iconName} size={13} />
               <span>{meta.name}</span>
@@ -180,7 +180,7 @@
               class="cz-habit-chip is-next"
               data-nav={cleanRoute}
               title={next.reason}
-              onclick={() => navigate(cleanRoute)}
+              onclick={(e) => { e.preventDefault(); navigate(cleanRoute); }}
             >
               <MacIcon name={meta.iconName} size={13} />
               <span>→ {meta.name}</span>
