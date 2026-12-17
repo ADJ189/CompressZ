@@ -12,6 +12,8 @@
   let thumbEl: HTMLElement;
   let megaMenuOpen = $state(false);
   let thumbRafId = 0;
+  let thumbTickPending = false;
+  let destroyed = false;
   let hasPositionedThumb = false;
 
   $effect(() => {
@@ -131,14 +133,27 @@
   }
 
   function scheduleUpdateThumb() {
-    if (typeof window === "undefined") return;
-    if (thumbRafId) cancelAnimationFrame(thumbRafId);
-    tick().then(() => {
-      thumbRafId = requestAnimationFrame(() => {
-        thumbRafId = 0;
-        updateThumb();
-      });
-    });
+    if (typeof window === "undefined" || destroyed) return;
+    if (thumbRafId) {
+      cancelAnimationFrame(thumbRafId);
+      thumbRafId = 0;
+    }
+    if (thumbTickPending) return;
+    thumbTickPending = true;
+    tick().then(
+      () => {
+        thumbTickPending = false;
+        if (destroyed) return;
+        if (thumbRafId) cancelAnimationFrame(thumbRafId);
+        thumbRafId = requestAnimationFrame(() => {
+          thumbRafId = 0;
+          if (!destroyed) updateThumb();
+        });
+      },
+      () => {
+        thumbTickPending = false;
+      },
+    );
   }
 
   function updateThumb() {
@@ -189,8 +204,12 @@
   onMount(() => {
     window.addEventListener("resize", scheduleUpdateThumb, { passive: true });
     return () => {
+      destroyed = true;
       window.removeEventListener("resize", scheduleUpdateThumb);
-      if (thumbRafId) cancelAnimationFrame(thumbRafId);
+      if (thumbRafId) {
+        cancelAnimationFrame(thumbRafId);
+        thumbRafId = 0;
+      }
     };
   });
 </script>

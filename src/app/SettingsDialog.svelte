@@ -498,6 +498,13 @@
       return "Blink Desktop";
     }
   });
+  const detectedCores = $derived.by(() => {
+    try {
+      return detectPlatform().cores || 0;
+    } catch {
+      return 0;
+    }
+  });
   const autoConcurrency = $derived(
     resolvedConcurrency({
       ...settings,
@@ -929,7 +936,9 @@
             <div class="cz-settings-row">
               <div>
                 <div class="cz-settings-label">Batch Concurrency</div>
-                <div class="cz-settings-desc">Simultaneous files processed</div>
+                <div class="cz-settings-desc">
+                  Simultaneous files &amp; codec workers{detectedCores ? ` (${detectedCores} CPU cores detected)` : ""}
+                </div>
               </div>
               <div class="cz-segmented-track" role="group" aria-label="Files processed at once (batches)">
                 <button
@@ -939,7 +948,7 @@
                 >
                   Auto ({autoConcurrency})
                 </button>
-                {#each [1, 2, 4] as count}
+                {#each [1, 2, 4, 6, 8] as count}
                   <button
                     type="button"
                     class="cz-segmented-item {settings.resourceLimits.concurrency === count ? 'is-active' : ''}"
@@ -948,6 +957,25 @@
                     {count}
                   </button>
                 {/each}
+                <select
+                  class="cz-select-pill"
+                  aria-label="Custom batch worker count"
+                  value={settings.resourceLimits.concurrency === "auto" ? "auto" : String(settings.resourceLimits.concurrency)}
+                  onchange={(e) => {
+                    const v = (e.target as HTMLSelectElement).value;
+                    saveChanges({
+                      resourceLimits: {
+                        ...settings.resourceLimits,
+                        concurrency: v === "auto" ? "auto" : Math.max(1, Math.min(16, Number.parseInt(v, 10) || 1)),
+                      },
+                    });
+                  }}
+                >
+                  <option value="auto">Auto</option>
+                  {#each [1, 2, 3, 4, 6, 8, 10, 12, 16] as n}
+                    <option value={String(n)}>{n} workers</option>
+                  {/each}
+                </select>
               </div>
             </div>
 
