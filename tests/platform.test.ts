@@ -94,6 +94,6 @@ Deno.test("platform: recommend maps performance tiers accurately", () => {
 
   const recPow = recommend(mockPowerful);
   assertEquals(recPow.aiModelTier, "powerful");
-  assertEquals(recPow.batchConcurrency, 3);
+  assertEquals(recPow.batchConcurrency, 4);
   assertEquals(recPow.videoPreset, "medium");
 });

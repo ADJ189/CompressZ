@@ -38,7 +38,10 @@ Deno.test("settings: resolveExecutionProfile honors resourceMode overrides", () 
 
   s.resourceMode = "maximum";
   const maxProfile = resolveExecutionProfile(s);
-  assertEquals(maxProfile.maxConcurrentImages, 3);
+  const expectedMaxConcurrency =
+    typeof navigator !== "undefined" && (navigator.hardwareConcurrency ?? 0) >= 8 ? 4 : 3;
+  assertEquals(maxProfile.maxConcurrentImages, expectedMaxConcurrency);
+  assertEquals(resolveExecutionProfile(s, null).maxConcurrentImages, 3);
   assertEquals(maxProfile.maxDecodedImageDimension, 0);
   assertEquals(maxProfile.ffmpegFallbackPreset, "fast");
 
