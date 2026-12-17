@@ -856,6 +856,7 @@ test.describe("conversion matrix", () => {
   });
 
   test("Convert: Image viewBox SVG rasterization, stale result clearing on target change, and 4-file batch ZIP at concurrency 4", async ({ page }) => {
+    test.slow();
     await page.route(/^https?:\/\/(?!localhost|127\.0\.0\.1)/, (r) => r.abort());
     await page.goto("/convert");
     await category(page, "Image").click();

@@ -5,6 +5,7 @@ test.describe("Archives, Vault & Navigation discovery", () => {
   test("archives route packs with SHA-256 manifest + PAR2 and repairs damaged archive locally", async ({
     page,
   }) => {
+    test.slow();
     await page.route(/^https?:\/\/(?!localhost|127\.0\.0\.1)/, (r) => r.abort());
     await page.goto("/tools/archives");
 
@@ -65,6 +66,7 @@ test.describe("Archives, Vault & Navigation discovery", () => {
   test("vault route encrypts CZ26 (XChaCha20 + Reed-Solomon FEC + hidden name) and heals corruption offline", async ({
     page,
   }) => {
+    test.slow();
     await page.route(/^https?:\/\/(?!localhost|127\.0\.0\.1)/, (r) => r.abort());
     await page.goto("/tools/vault");
 

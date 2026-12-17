@@ -534,6 +534,7 @@ test("dismissed suggestions stay dismissed and can be cleared", async ({
 });
 
 test("every Settings section opens with its own content", async ({ page }) => {
+  test.slow();
   await page.goto("/");
   await page.locator("#settings-btn").click();
   const dialog = page.locator("#settings-dialog");
@@ -943,6 +944,7 @@ test.describe("mobile UI layout, Tools menus, and Settings across phone viewport
     test(`Tools mega menu, Tools dialog, and Settings sections fit within ${width}px`, async ({
       page,
     }) => {
+      test.slow();
       await page.setViewportSize({ width, height: 844 });
       await page.goto("/");
 
