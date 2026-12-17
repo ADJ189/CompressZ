@@ -317,14 +317,39 @@ export interface ConvertState {
   targetFormat: string;
   convertQuality: number;
   convertScaleDpi: number;
+  convertImageMode: "quality" | "targetSize";
+  convertTargetSizeKB: number;
+  convertMaxDim: number;
+  convertImageEncoder: ImageEncoderEngine;
+  convertResampleKernel: ResampleKernel;
+  convertLinearScaling: boolean;
+  convertRasterizeSvg: boolean;
 }
+
+const VALID_IMAGE_ENCODERS = new Set<ImageEncoderEngine>(["auto", "mozjpeg", "oxipng", "imagequant"]);
+const VALID_RESAMPLE_KERNELS = new Set<ResampleKernel>([
+  "auto",
+  "bilinear",
+  "nearest",
+  "catmull-rom",
+  "mitchell",
+  "lanczos2",
+  "lanczos3",
+]);
 
 function loadInitialConvertProfile(): ConvertState {
   const fallback: ConvertState = {
     activeCat: "video",
     targetFormat: "mp4",
-    convertQuality: 82,
+    convertQuality: engineDefaults.images.quality,
     convertScaleDpi: 150,
+    convertImageMode: "quality",
+    convertTargetSizeKB: 200,
+    convertMaxDim: engineDefaults.images.maxDim,
+    convertImageEncoder: "auto",
+    convertResampleKernel: "auto",
+    convertLinearScaling: false,
+    convertRasterizeSvg: false,
   };
   if (typeof localStorage === "undefined") return fallback;
   try {
@@ -364,7 +389,43 @@ function loadInitialConvertProfile(): ConvertState {
       typeof p.targetFormat === "string" && p.targetFormat.trim()
         ? p.targetFormat.trim()
         : fallback.targetFormat;
-    return { activeCat, targetFormat, convertQuality, convertScaleDpi };
+    const convertImageMode =
+      p.convertImageMode === "targetSize" ? "targetSize" : "quality";
+    const convertTargetSizeKB =
+      typeof p.convertTargetSizeKB === "number" && Number.isFinite(p.convertTargetSizeKB)
+        ? Math.max(10, Math.min(100_000, Math.round(p.convertTargetSizeKB)))
+        : fallback.convertTargetSizeKB;
+    const convertMaxDim =
+      typeof p.convertMaxDim === "number" && Number.isFinite(p.convertMaxDim)
+        ? Math.max(0, Math.min(16_384, Math.round(p.convertMaxDim)))
+        : fallback.convertMaxDim;
+    const convertImageEncoder = VALID_IMAGE_ENCODERS.has(p.convertImageEncoder)
+      ? (p.convertImageEncoder as ImageEncoderEngine)
+      : fallback.convertImageEncoder;
+    const convertResampleKernel = VALID_RESAMPLE_KERNELS.has(p.convertResampleKernel)
+      ? (p.convertResampleKernel as ResampleKernel)
+      : fallback.convertResampleKernel;
+    const convertLinearScaling =
+      typeof p.convertLinearScaling === "boolean"
+        ? p.convertLinearScaling
+        : fallback.convertLinearScaling;
+    const convertRasterizeSvg =
+      typeof p.convertRasterizeSvg === "boolean"
+        ? p.convertRasterizeSvg
+        : fallback.convertRasterizeSvg;
+    return {
+      activeCat,
+      targetFormat,
+      convertQuality,
+      convertScaleDpi,
+      convertImageMode,
+      convertTargetSizeKB,
+      convertMaxDim,
+      convertImageEncoder,
+      convertResampleKernel,
+      convertLinearScaling,
+      convertRasterizeSvg,
+    };
   } catch {
     return fallback;
   }
@@ -382,6 +443,13 @@ export function saveConvertProfile(state: ConvertState): void {
         targetFormat: state.targetFormat,
         convertQuality: state.convertQuality,
         convertScaleDpi: state.convertScaleDpi,
+        convertImageMode: state.convertImageMode,
+        convertTargetSizeKB: state.convertTargetSizeKB,
+        convertMaxDim: state.convertMaxDim,
+        convertImageEncoder: state.convertImageEncoder,
+        convertResampleKernel: state.convertResampleKernel,
+        convertLinearScaling: state.convertLinearScaling,
+        convertRasterizeSvg: state.convertRasterizeSvg,
       }),
     );
   } catch {
