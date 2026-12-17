@@ -106,7 +106,6 @@
   ondragleave={handleDragLeave}
   ondrop={handleDrop}
   title="Upload or drop any file to route to any tool (⌘U / Ctrl+U)"
-  aria-label={label}
 >
   {#if variant === "pill"}
     <span class="cz-universal-icon-pill" aria-hidden="true">
