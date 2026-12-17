@@ -349,9 +349,9 @@ test("Execution diagnostics follow GPU and manual concurrency choices", async ({
   });
   const auto = concurrency.getByRole("button", { name: /^Auto \(/ });
   const autoLabel = await auto.textContent();
-  await concurrency.getByRole("button", { name: "4", exact: true }).click();
+  await concurrency.getByRole("button", { name: "6", exact: true }).click();
   await expect(auto).toHaveText(autoLabel!);
-  await expect(auto).not.toHaveText("Auto (4)");
+  await expect(auto).not.toHaveText("Auto (6)");
 
   // The image path must reflect the Images GPU toggle, not just browser
   // support. Resolve the expected label from the same feature tests the app
@@ -381,7 +381,7 @@ test("Execution diagnostics follow GPU and manual concurrency choices", async ({
     dialog
       .locator(".device-info-row", { hasText: "Batch concurrency" })
       .locator(".device-info-val"),
-  ).toHaveText("4 files at once");
+  ).toHaveText("6 files at once");
   await expect(
     dialog
       .locator(".device-info-row", { hasText: "Video path" })
@@ -1107,7 +1107,7 @@ test.describe("tablet and landscape mobile layout ergonomics", () => {
   test("tablet viewports (768x1024 and 1024x768) keep navigation reachable and routes overflow-free", async ({
     page,
   }) => {
-    test.slow();
+    test.setTimeout(150_000);
     for (const vp of [
       { width: 768, height: 1024 },
       { width: 840, height: 1080 },

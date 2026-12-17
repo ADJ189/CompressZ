@@ -156,5 +156,18 @@ test.describe("Phase 1 ImageToolbox tools (offline)", () => {
     await page.locator("textarea").fill("data:text/plain;base64,SGVsbG8=");
     await page.getByRole("button", { name: "Decode Base64" }).click();
     await expect(page.getByRole("button", { name: /Download \(text\/plain/i })).toBeVisible();
+
+    // Multi-file batch SHA-256 manifest download
+    await page.getByRole("tab", { name: /Checksums & Hashes/i }).click();
+    await page.locator('#dz-mount input[type="file"]').setInputFiles([
+      { name: "a.png", mimeType: "image/png", buffer: makeTestImage() },
+      { name: "b.png", mimeType: "image/png", buffer: makeTestImage() },
+    ]);
+    const shaBtn = page.getByRole("button", { name: /Download CHECKSUMS\.sha256/i });
+    await expect(shaBtn).toBeVisible({ timeout: 10_000 });
+    const [shaDl] = await Promise.all([page.waitForEvent("download"), shaBtn.click()]);
+    const manifestText = readFileSync((await shaDl.path())!, "utf8");
+    expect(manifestText).toContain("a.png");
+    expect(manifestText).toContain("b.png");
   });
 });

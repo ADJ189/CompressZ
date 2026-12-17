@@ -854,4 +854,74 @@ test.describe("conversion matrix", () => {
     await expect(page.locator("#file-list .cz-inset-row")).toHaveCount(1);
     await expect(page.locator("#file-list .cz-inset-row")).toContainText("staged-new.docx");
   });
+
+  test("Convert: Image viewBox SVG rasterization, stale result clearing on target change, and 4-file batch ZIP at concurrency 4", async ({ page }) => {
+    await page.route(/^https?:\/\/(?!localhost|127\.0\.0\.1)/, (r) => r.abort());
+    await page.goto("/convert");
+    await category(page, "Image").click();
+
+    await page.locator('.cz-options-pill-bar button', { hasText: /^PNG$/ }).first().click();
+
+    const dir = resolve("test-results", "conversion-fixtures", "svg-batch");
+    mkdirSync(dir, { recursive: true });
+    const vbSvgPath = join(dir, "viewbox-only.svg");
+    writeFileSync(
+      vbSvgPath,
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 120"><rect width="240" height="120" fill="#2563eb"/></svg>',
+    );
+
+    await upload(page, vbSvgPath);
+    const svgToggle = page.locator("#side-conv-svg");
+    if (await svgToggle.count()) {
+      await svgToggle.check();
+    }
+    await page.locator("#side-conv-dim").selectOption("1280");
+    await page.getByRole("button", { name: "Convert All" }).click();
+    await expect(page.locator("#file-list .cz-status-pill.is-done")).toHaveCount(1, { timeout: 20_000 });
+
+    const [pngDl] = await Promise.all([
+      page.waitForEvent("download"),
+      page.locator('button[title="Download converted file"]').first().click(),
+    ]);
+    const pngBytes = await readDownload(pngDl);
+    expect(pngBytes.subarray(0, 4)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+
+    // Switching Target Format must clear stale converted state immediately
+    await page.locator('.cz-options-pill-bar button', { hasText: /^JPEG$/ }).first().click();
+    await expect(page.locator("#file-list .cz-status-pill.is-done")).toHaveCount(0);
+
+    await page.getByRole("button", { name: "Convert All" }).click();
+    await expect(page.locator("#file-list .cz-status-pill.is-done")).toHaveCount(1, { timeout: 20_000 });
+    const [jpgDl] = await Promise.all([
+      page.waitForEvent("download"),
+      page.locator('button[title="Download converted file"]').first().click(),
+    ]);
+    const jpgBytes = await readDownload(jpgDl);
+    expect(jpgBytes.subarray(0, 3)).toEqual(Buffer.from([0xff, 0xd8, 0xff]));
+
+    // Batch 4 images with Workers=4 and Download All (.zip)
+    await page.getByRole("button", { name: "Clear" }).click();
+    await expect(page.locator("#file-list .cz-inset-row")).toHaveCount(0);
+
+    await category(page, "Image").click();
+    await page.locator('.cz-options-pill-bar button', { hasText: /^JPEG$/ }).first().click();
+    await page.locator('#dz-mount input[type="file"]').setInputFiles([
+      { name: "a.png", mimeType: "image/png", buffer: pngBytes },
+      { name: "b.png", mimeType: "image/png", buffer: pngBytes },
+      { name: "c.png", mimeType: "image/png", buffer: pngBytes },
+      { name: "d.png", mimeType: "image/png", buffer: pngBytes },
+    ]);
+    await expect(page.locator("#file-list .cz-inset-row")).toHaveCount(4);
+
+    await page.locator('select[aria-label="Parallel batch workers"]').first().selectOption("4");
+    await page.getByRole("button", { name: "Convert All" }).click();
+    await expect(page.locator("#file-list .cz-status-pill.is-done")).toHaveCount(4, { timeout: 25_000 });
+
+    const [zipDl] = await Promise.all([
+      page.waitForEvent("download"),
+      page.getByRole("button", { name: /Download All \(\.zip\)/i }).first().click(),
+    ]);
+    const zipBytes = await readDownload(zipDl);
+    expect(zipBytes.subarray(0, 4)).toEqual(Buffer.from([0x50, 0x4b, 0x03, 0x04]));
+  });
 });

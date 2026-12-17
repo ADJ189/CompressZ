@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { deflateSync } from "node:zlib";
 import { test, expect } from "@playwright/test";
 
@@ -186,5 +187,43 @@ test.describe("Phases 2-4 Offline Studio & Labs", () => {
       await page.locator("#fullscreen-btn").click();
       await expect(page.locator("html")).toHaveAttribute("data-workspace-width", "standard");
     }
+  });
+
+  test("Image Studio, Layout Lab presets, and Color & Vector Lab support multi-file batch ZIP exports offline", async ({ page }) => {
+    await page.route(/^https?:\/\/(?!localhost|127\.0\.0\.1)/, (r) => r.abort());
+    const img = makeStudioPng(32, 32);
+
+    // Image Studio multi-file batch export
+    await page.goto("/studio/image");
+    await page.locator('.cz-studio-bar input[type="file"]').setInputFiles([
+      { name: "s1.png", mimeType: "image/png", buffer: img },
+      { name: "s2.png", mimeType: "image/png", buffer: img },
+    ]);
+    const studioBatchBtn = page.getByRole("button", { name: /Batch Export \(\.zip\)/i });
+    await expect(studioBatchBtn).toBeVisible({ timeout: 10_000 });
+    const [studioZip] = await Promise.all([page.waitForEvent("download"), studioBatchBtn.click()]);
+    expect(readFileSync((await studioZip.path())!).subarray(0, 4)).toEqual(Buffer.from([0x50, 0x4b, 0x03, 0x04]));
+
+    // Layout Lab 61 Social Presets multi-file batch export
+    await page.goto("/studio/batch?tab=presets");
+    await page.locator('.cz-batch-top input[type="file"]').setInputFiles([
+      { name: "p1.png", mimeType: "image/png", buffer: img },
+      { name: "p2.png", mimeType: "image/png", buffer: img },
+    ]);
+    const presetBatchBtn = page.getByRole("button", { name: /Batch Resize All \(\.zip\)/i });
+    await expect(presetBatchBtn).toBeVisible();
+    const [presetZip] = await Promise.all([page.waitForEvent("download"), presetBatchBtn.click()]);
+    expect(readFileSync((await presetZip.path())!).subarray(0, 4)).toEqual(Buffer.from([0x50, 0x4b, 0x03, 0x04]));
+
+    // Color & Vector Lab multi-file batch SVG trace
+    await page.goto("/tools/color?tab=tracer");
+    await page.locator('.cz-color-top input[type="file"]').setInputFiles([
+      { name: "v1.png", mimeType: "image/png", buffer: img },
+      { name: "v2.png", mimeType: "image/png", buffer: img },
+    ]);
+    const traceBatchBtn = page.getByRole("button", { name: /Batch Trace All to SVG \(\.zip\)/i });
+    await expect(traceBatchBtn).toBeVisible({ timeout: 10_000 });
+    const [traceZip] = await Promise.all([page.waitForEvent("download"), traceBatchBtn.click()]);
+    expect(readFileSync((await traceZip.path())!).subarray(0, 4)).toEqual(Buffer.from([0x50, 0x4b, 0x03, 0x04]));
   });
 });
