@@ -23,6 +23,9 @@
   } from "../lib/color/colorStudio";
   import { traceRgbaToSvgAsync } from "../lib/vector/tracer";
   import { optimizeSvg } from "../lib/optimizeSvg";
+  import { downloadBatch } from "../lib/batchDownload";
+  import { runBatch } from "../lib/batch";
+  import { resolvedConcurrency } from "../lib/settings";
   import { runScheduled } from "../lib/resourceManager";
   import { currentRoute, currentRouteUrl } from "../store";
   import { navigate } from "../router";
@@ -111,6 +114,8 @@
   let traceAlphaMin = $state(16);
   let tracedSvg = $state("");
   let tracedStats = $state("");
+  let uploadedFiles = $state<File[]>([]);
+  let batchTracing = $state(false);
   let tracedImgUrl = $derived(tracedSvg ? `data:image/svg+xml;utf8,${encodeURIComponent(tracedSvg)}` : "");
 
   function revoke(u: string | null) {
@@ -178,8 +183,10 @@
   }
 
   async function inspectImageUpload(files: FileList | File[] | null) {
-    const f = files?.[0];
+    const fileList = files ? Array.from(files) : [];
+    const f = fileList[0];
     if (!f || destroyed) return;
+    uploadedFiles = fileList;
     const myGen = ++uploadGen;
     await runScheduled(
       { kind: "image", label: f.name, bytes: f.size },
@@ -244,6 +251,70 @@
       },
     );
     if (!destroyed) toast("Re-traced SVG layers", "success");
+  }
+
+  async function batchTraceToZip() {
+    if (uploadedFiles.length === 0 || batchTracing || destroyed) return;
+    batchTracing = true;
+    const snapshot = [...uploadedFiles];
+    const cfg = {
+      colors: traceColors,
+      smoothPasses: traceSmoothPasses,
+      simplifyEpsilon: traceEpsilon,
+      alphaThreshold: traceAlphaMin,
+    };
+    const items: Array<{ name: string; blob: Blob } | null> = new Array(snapshot.length).fill(null);
+    let failCount = 0;
+    try {
+      await runBatch(
+        snapshot,
+        async (file, i) => {
+          if (destroyed) return;
+          try {
+            const bmp = await decodeImageBitmap(file);
+            try {
+              const w = Math.min(256, bmp.width);
+              const h = Math.max(1, Math.round((bmp.height / bmp.width) * w));
+              const c = makeCanvas(w, h);
+              try {
+                const ctx = get2D(c, "images");
+                ctx.drawImage(bmp, 0, 0, w, h);
+                const rgba = new Uint8ClampedArray(ctx.getImageData(0, 0, w, h).data);
+                const traced = await traceRgbaToSvgAsync(rgba, w, h, cfg);
+                const stem = file.name.replace(/\.[^.]+$/, "");
+                items[i] = {
+                  name: `${stem}.svg`,
+                  blob: new Blob([traced.svg], { type: "image/svg+xml" }),
+                };
+              } finally {
+                c.width = 0;
+                c.height = 0;
+              }
+            } finally {
+              bmp.close();
+            }
+          } catch {
+            failCount++;
+          }
+        },
+        resolvedConcurrency(),
+        (file) => ({ kind: "image", label: `trace-${file.name}`, bytes: file.size }),
+      );
+      const ready = items.filter((x): x is { name: string; blob: Blob } => x !== null);
+      if (ready.length > 0) {
+        await downloadBatch(ready, "traced-vectors.zip");
+        toast(
+          failCount > 0
+            ? `Traced ${ready.length} SVG(s); ${failCount} failed`
+            : `Traced ${ready.length} SVG(s)`,
+          failCount > 0 ? "warn" : "success",
+        );
+      } else {
+        toast("Batch SVG trace failed", "error");
+      }
+    } finally {
+      if (!destroyed) batchTracing = false;
+    }
   }
 
   async function copyPaletteExport() {
@@ -353,11 +424,13 @@
       <FileDropzone
         accept="image/*"
         icon="🎨"
-        title="Drop an image for Palette Extraction, RGB/Luma Scopes &amp; SVG Tracing"
+        title="Drop image(s) for Palette Extraction, RGB/Luma Scopes &amp; SVG Tracing"
         subtitle="Or paste from clipboard · Extracted &amp; traced locally via Rust WASM"
-        multiple={false}
-        hasFiles={Boolean(tracedSvg)}
-        compactLabel="Analyze a different image"
+        multiple={true}
+        hasFiles={Boolean(tracedSvg) || uploadedFiles.length > 0}
+        compactLabel={uploadedFiles.length > 1
+          ? `${uploadedFiles.length} images queued · Change`
+          : "Analyze a different image"}
         onFiles={(files) => inspectImageUpload(files)}
       />
     </div>
@@ -500,6 +573,11 @@
         <button type="button" class="cz-btn" disabled={!lastLoadedRgba} onclick={retraceCurrent}>Re-Trace</button>
         <button type="button" class="cz-btn" disabled={!tracedSvg} onclick={optimizeTracedSvg}>Optimize SVG Paths</button>
         <button type="button" class="cz-btn cz-btn-primary" disabled={!tracedSvg} onclick={downloadTracedSvg}>Download SVG</button>
+        {#if uploadedFiles.length > 1}
+          <button type="button" class="cz-btn cz-btn-secondary" disabled={batchTracing} onclick={batchTraceToZip}>
+            {batchTracing ? "Tracing Batch…" : `Batch Trace All to SVG (.zip) (${uploadedFiles.length})`}
+          </button>
+        {/if}
       </div>
       {#if tracedStats}
         <p class="cz-opt-label">{tracedStats}</p>

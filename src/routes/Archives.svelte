@@ -33,7 +33,9 @@
     type SavePickerHandle,
   } from "../lib/opfsStream";
   import { downloadBatch, downloadBatchStreaming, MAX_ZIP_MEMORY_BUDGET } from "../lib/batchDownload";
+  import { runBatch } from "../lib/batch";
   import { runScheduled } from "../lib/resourceManager";
+  import { resolvedConcurrency } from "../lib/settings";
   import { acquireWakeLock } from "../lib/wakeLock";
   import { entryError } from "../lib/engineError";
   import { formatBytes, type EngineWarning } from "../lib/types";
@@ -61,6 +63,7 @@
   let streamDirectToDisk = $state(false);
 
   let extractFile = $state<File | null>(null);
+  let extractFiles = $state<File[]>([]);
   let extractPassword = $state("");
   let showExtractPw = $state(false);
   let extractedItems = $state<ArchiveFile[]>([]);
@@ -304,6 +307,7 @@
 
   function handleExtractSelected(files: File[]) {
     if (files.length === 0) return;
+    extractFiles = files;
     extractFile = files[0];
     extractedItems = [];
     errorMsg = null;
@@ -565,35 +569,60 @@
   }
 
   async function handleExtract() {
-    const targetFile = extractFile;
+    const targetFiles = extractFiles.length > 0 ? [...extractFiles] : extractFile ? [extractFile] : [];
+    const targetFile = targetFiles[0];
     if (!targetFile || isBusy) return;
     const selectedExtractPassword = normalizeArchivePassword(extractPassword);
 
     isBusy = true;
     progress = 0.05;
-    statusMessage = `Inspecting ${targetFile.name}...`;
+    statusMessage =
+      targetFiles.length > 1
+        ? `Extracting ${targetFiles.length} archives...`
+        : `Inspecting ${targetFile.name}...`;
     errorMsg = null;
     warnings = [];
     extractedItems = [];
 
     const releaseWake = await acquireWakeLock();
     try {
-      const items = await runScheduled(
-        { kind: "archive", label: targetFile.name, bytes: targetFile.size },
-        async () => {
-          const bytes = new Uint8Array(await targetFile.arrayBuffer());
-          progress = 0.25;
-          statusMessage = `Extracting ${targetFile.name}...`;
-          return await extractArchive(bytes, targetFile.name, {
-            password: selectedExtractPassword,
-            onProgress: (r, msg) => {
-              progress = 0.25 + r * 0.75;
-              statusMessage = msg;
+      const perArchive: Array<ArchiveFile[]> = new Array(targetFiles.length).fill([]);
+      let doneCount = 0;
+      await runBatch(
+        targetFiles,
+        async (arch, idx) => {
+          const items = await extractArchive(
+            new Uint8Array(await arch.arrayBuffer()),
+            arch.name,
+            {
+              password: selectedExtractPassword,
+              onProgress: (r, msg) => {
+                if (targetFiles.length === 1) {
+                  progress = 0.25 + r * 0.75;
+                  statusMessage = msg;
+                }
+              },
             },
-          });
+          );
+          const prefix =
+            targetFiles.length > 1
+              ? `${arch.name.replace(ARCHIVE_EXT_RE, "") || `archive-${idx + 1}`}/`
+              : "";
+          perArchive[idx] = items.map((it) => ({
+            ...it,
+            name: `${prefix}${it.name}`,
+          }));
+          doneCount++;
+          if (targetFiles.length > 1) {
+            progress = Math.min(0.99, doneCount / targetFiles.length);
+            statusMessage = `Extracted ${doneCount}/${targetFiles.length} archives...`;
+          }
         },
+        resolvedConcurrency(),
+        (arch) => ({ kind: "archive", label: arch.name, bytes: arch.size }),
       );
       if (extractFile !== targetFile) return;
+      const items = perArchive.flat();
       extractedItems = items;
       progress = 1;
       statusMessage = `Extracted ${items.length} file${items.length === 1 ? "" : "s"}.`;
@@ -1133,9 +1162,9 @@
     <FileDropzone
       accept=".zip,.7z,.tar,.gz,.tgz,.tar.gz,application/zip,application/x-7z-compressed,application/gzip,application/x-tar"
       icon="📂"
-      title="Drop a .zip, .7z, .tar, .tar.gz, or .gz archive"
-      subtitle="Zip-slip path traversal guards & decompression bomb limits enforced"
-      multiple={false}
+      title="Drop .zip, .7z, .tar, .tar.gz, or .gz archive(s)"
+      subtitle="Zip-slip path traversal guards & decompression bomb limits enforced · Single or multi-archive extract"
+      multiple={true}
       hasFiles={extractFile !== null}
       onFiles={handleExtractSelected}
     />
@@ -1144,8 +1173,13 @@
       <div class="cz-arch-panel">
         <div class="cz-arch-panel-head">
           <div>
-            <strong>{extractFile.name}</strong>
-            <span class="cz-muted">({formatBytes(extractFile.size)})</span>
+            {#if extractFiles.length > 1}
+              <strong>{extractFiles.length} archives queued</strong>
+              <span class="cz-muted">({formatBytes(extractFiles.reduce((s, f) => s + f.size, 0))})</span>
+            {:else}
+              <strong>{extractFile.name}</strong>
+              <span class="cz-muted">({formatBytes(extractFile.size)})</span>
+            {/if}
           </div>
           <div class="cz-arch-actions">
             <button
@@ -1154,6 +1188,7 @@
               disabled={isBusy}
               onclick={() => {
                 extractFile = null;
+                extractFiles = [];
                 extractedItems = [];
               }}
             >
