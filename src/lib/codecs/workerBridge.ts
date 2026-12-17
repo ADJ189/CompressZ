@@ -1,9 +1,17 @@
 /**
- * workerBridge.ts — Shared serialized Worker job queue and cached CDN ESM loader
- * used across image codecs (`avifEncode.ts`, `jxlCodec.ts`, `oxipngCodec.ts`, etc.).
+ * workerBridge.ts — Bounded multi-worker Web Worker pool and cached CDN ESM loader
+ * used across image & document codecs (`avifEncode.ts`, `jxlCodec.ts`, `imageCodecPool.ts`, `officeWasm.ts`).
+ *
+ * Previously this maintained a single Worker instance and serialized every job
+ * onto one Promise chain, which forced batch runs (e.g. 4-8 concurrent AVIF
+ * encodes) to execute one after another. It now dispatches across a dynamic
+ * pool of up to `maxWorkers` (defaulting to `resolvedConcurrency()`), evicts
+ * excess idle workers after a grace timeout, and isolates worker crashes to the
+ * individual slot without tearing down sibling workers.
  */
 
 import { importCdnModule } from "../cfCdn";
+import { resolvedConcurrency } from "../settings";
 
 export interface WorkerReply {
   id: number;
@@ -22,6 +30,25 @@ export interface WorkerJobResult {
   warnings?: string[];
 }
 
+export interface WorkerBridgeOptions {
+  /** Maximum concurrent workers in this pool (static count or dynamic getter). Defaults to `resolvedConcurrency`. */
+  maxWorkers?: number | (() => number);
+  /** Idle worker eviction delay in ms (`0` keeps workers alive indefinitely). Defaults to 30,000 ms. */
+  idleTimeoutMs?: number;
+}
+
+export interface WorkerBridgeRunner {
+  (
+    payload: Record<string, unknown>,
+    transfer: ArrayBuffer[],
+    signal?: AbortSignal,
+  ): Promise<WorkerJobResult>;
+  /** Terminate all idle and active workers in this pool (mainly for tests/cleanup). */
+  terminateAll: () => void;
+  /** Current pool diagnostic counts. */
+  stats: () => { totalWorkers: number; busyWorkers: number; queuedJobs: number };
+}
+
 export class WorkerUnavailableError extends Error {
   constructor(message: string, options?: ErrorOptions) {
     super(message, options);
@@ -29,94 +56,278 @@ export class WorkerUnavailableError extends Error {
   }
 }
 
-interface PendingJob {
+interface PoolSlot {
+  worker: Worker;
+  busy: boolean;
+  activeJobId: number | null;
+  idleTimer: ReturnType<typeof setTimeout> | null;
+}
+
+interface QueuedJob {
+  id: number;
+  payload: Record<string, unknown>;
+  transfer: ArrayBuffer[];
+  signal?: AbortSignal;
   resolve: (res: WorkerJobResult) => void;
   reject: (err: Error) => void;
+  onAbort?: () => void;
+}
+
+function makeAbortError(): Error {
+  const err = new Error("Operation cancelled");
+  err.name = "AbortError";
+  return err;
+}
+
+const activePools = new Set<WorkerBridgeRunner>();
+
+export function terminateAllWorkerPools(): void {
+  for (const pool of activePools) {
+    pool.terminateAll();
+  }
 }
 
 export function createWorkerBridge(
   spawnWorker: () => Worker,
   label: string,
-): (payload: Record<string, unknown>, transfer: ArrayBuffer[]) => Promise<WorkerJobResult> {
-  let worker: Worker | null = null;
+  options: WorkerBridgeOptions = {},
+): WorkerBridgeRunner {
+  const slots = new Set<PoolSlot>();
+  const queue: QueuedJob[] = [];
+  const inFlight = new Map<number, { slot: PoolSlot; job: QueuedJob }>();
   let nextJobId = 1;
-  const pendingJobs = new Map<number, PendingJob>();
-  let queue: Promise<void> = Promise.resolve();
+  const idleTimeoutMs = options.idleTimeoutMs ?? 30_000;
 
-  function resetWorker(err: Error): void {
-    if (worker) {
-      try {
-        worker.terminate();
-      } catch {
-        /* ignore termination errors */
-      }
-      worker = null;
+  function getMaxWorkers(): number {
+    let raw: number;
+    try {
+      raw =
+        typeof options.maxWorkers === "function"
+          ? options.maxWorkers()
+          : (options.maxWorkers ?? resolvedConcurrency());
+    } catch {
+      raw = 1;
     }
-    for (const job of pendingJobs.values()) {
-      job.reject(err);
-    }
-    pendingJobs.clear();
+    if (!Number.isFinite(raw)) return 1;
+    return Math.max(1, Math.min(16, Math.floor(raw)));
   }
 
-  function getOrCreateWorker(): Worker {
-    if (worker) return worker;
+  function clearIdleTimer(slot: PoolSlot): void {
+    if (slot.idleTimer !== null) {
+      clearTimeout(slot.idleTimer);
+      slot.idleTimer = null;
+    }
+  }
+
+  function destroySlot(slot: PoolSlot, failReason?: Error): void {
+    clearIdleTimer(slot);
+    slots.delete(slot);
+    if (slot.activeJobId !== null) {
+      const flight = inFlight.get(slot.activeJobId);
+      if (flight) {
+        inFlight.delete(slot.activeJobId);
+        if (flight.job.signal && flight.job.onAbort) {
+          flight.job.signal.removeEventListener("abort", flight.job.onAbort);
+        }
+        if (failReason) {
+          flight.job.reject(failReason);
+        }
+      }
+      slot.activeJobId = null;
+    }
+    slot.busy = false;
+    try {
+      slot.worker.terminate();
+    } catch {
+      /* ignore termination errors */
+    }
+  }
+
+  function scheduleIdleEviction(slot: PoolSlot): void {
+    clearIdleTimer(slot);
+    if (slots.size > getMaxWorkers()) {
+      destroySlot(slot);
+      return;
+    }
+    if (idleTimeoutMs <= 0) return;
+    slot.idleTimer = setTimeout(() => {
+      if (!slot.busy && queue.length === 0) {
+        destroySlot(slot);
+      }
+    }, idleTimeoutMs);
+  }
+
+  function createSlot(): PoolSlot {
     const w = spawnWorker();
+    const slot: PoolSlot = {
+      worker: w,
+      busy: false,
+      activeJobId: null,
+      idleTimer: null,
+    };
+
     w.onmessage = (event: MessageEvent<WorkerReply>) => {
       const msg = event.data;
-      const job = pendingJobs.get(msg.id);
-      if (!job) return;
-      pendingJobs.delete(msg.id);
+      const flight = inFlight.get(msg.id);
+      if (!flight) return;
+      inFlight.delete(msg.id);
+      if (flight.job.signal && flight.job.onAbort) {
+        flight.job.signal.removeEventListener("abort", flight.job.onAbort);
+      }
+      slot.busy = false;
+      slot.activeJobId = null;
+
       if (msg.ok && msg.buffer) {
-        job.resolve({
+        flight.job.resolve({
           buffer: msg.buffer,
           width: msg.width,
           height: msg.height,
           warnings: msg.warnings,
         });
       } else {
-        job.reject(new Error(msg.error || `${label} worker operation failed`));
+        flight.job.reject(new Error(msg.error || `${label} worker operation failed`));
+      }
+
+      if (queue.length > 0) {
+        pump();
+      } else {
+        scheduleIdleEviction(slot);
       }
     };
+
     w.onerror = (event: ErrorEvent) => {
-      resetWorker(new WorkerUnavailableError(event?.message || `${label} worker crashed`));
+      const err = new WorkerUnavailableError(
+        event?.message || `${label} worker crashed`,
+      );
+      destroySlot(slot, err);
+      pump();
     };
-    worker = w;
-    return w;
+
+    slots.add(slot);
+    return slot;
   }
 
-  return function runWorkerJob(
+  function findIdleSlot(): PoolSlot | null {
+    for (const slot of slots) {
+      if (!slot.busy) return slot;
+    }
+    return null;
+  }
+
+  function pump(): void {
+    const limit = getMaxWorkers();
+
+    while (queue.length > 0) {
+      let slot = findIdleSlot();
+      if (!slot) {
+        if (slots.size >= limit) break;
+        try {
+          slot = createSlot();
+        } catch (err) {
+          if (slots.size === 0) {
+            const job = queue.shift()!;
+            if (job.signal && job.onAbort) {
+              job.signal.removeEventListener("abort", job.onAbort);
+            }
+            const message =
+              err instanceof Error ? err.message : `${label} worker failed to start`;
+            job.reject(new WorkerUnavailableError(message, { cause: err }));
+            continue;
+          }
+          // At least one worker is already running; wait for it to finish.
+          break;
+        }
+      }
+
+      const job = queue.shift()!;
+      if (job.signal?.aborted) {
+        if (job.onAbort) job.signal.removeEventListener("abort", job.onAbort);
+        job.reject(makeAbortError());
+        continue;
+      }
+
+      clearIdleTimer(slot);
+      slot.busy = true;
+      slot.activeJobId = job.id;
+      inFlight.set(job.id, { slot, job });
+
+      try {
+        slot.worker.postMessage({ ...job.payload, id: job.id }, job.transfer);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        const wrapped = new WorkerUnavailableError(message, { cause: err });
+        destroySlot(slot, wrapped);
+      }
+    }
+  }
+
+  const runWorkerJob: WorkerBridgeRunner = ((
     payload: Record<string, unknown>,
     transfer: ArrayBuffer[],
-  ): Promise<WorkerJobResult> {
-    const run = async (): Promise<WorkerJobResult> => {
-      let w: Worker;
-      try {
-        w = getOrCreateWorker();
-      } catch (err) {
-        const message = err instanceof Error ? err.message : `${label} worker failed to start`;
-        throw new WorkerUnavailableError(message, { cause: err });
-      }
+    signal?: AbortSignal,
+  ): Promise<WorkerJobResult> => {
+    if (signal?.aborted) {
+      return Promise.reject(makeAbortError());
+    }
+    return new Promise<WorkerJobResult>((resolve, reject) => {
       const id = nextJobId++;
-      return await new Promise<WorkerJobResult>((resolve, reject) => {
-        pendingJobs.set(id, { resolve, reject });
-        try {
-          w.postMessage({ ...payload, id }, transfer);
-        } catch (err) {
-          pendingJobs.delete(id);
-          const message = err instanceof Error ? err.message : String(err);
-          const wrapped = new WorkerUnavailableError(message, { cause: err });
-          resetWorker(wrapped);
-          reject(wrapped);
-        }
-      });
-    };
-    const next = queue.then(run, run);
-    queue = next.then(
-      () => undefined,
-      () => undefined,
-    );
-    return next;
+      const job: QueuedJob = {
+        id,
+        payload,
+        transfer,
+        signal,
+        resolve,
+        reject,
+      };
+      if (signal) {
+        job.onAbort = () => {
+          const qIdx = queue.indexOf(job);
+          if (qIdx >= 0) {
+            queue.splice(qIdx, 1);
+            reject(makeAbortError());
+            return;
+          }
+          const flight = inFlight.get(id);
+          if (flight) {
+            destroySlot(flight.slot, makeAbortError());
+            pump();
+          }
+        };
+        signal.addEventListener("abort", job.onAbort, { once: true });
+      }
+      queue.push(job);
+      pump();
+    });
+  }) as WorkerBridgeRunner;
+
+  runWorkerJob.terminateAll = () => {
+    const cancelErr = makeAbortError();
+    while (queue.length > 0) {
+      const job = queue.shift()!;
+      if (job.signal && job.onAbort) {
+        job.signal.removeEventListener("abort", job.onAbort);
+      }
+      job.reject(cancelErr);
+    }
+    for (const slot of [...slots]) {
+      destroySlot(slot, cancelErr);
+    }
   };
+
+  runWorkerJob.stats = () => {
+    let busyWorkers = 0;
+    for (const s of slots) {
+      if (s.busy) busyWorkers++;
+    }
+    return {
+      totalWorkers: slots.size,
+      busyWorkers,
+      queuedJobs: queue.length,
+    };
+  };
+
+  activePools.add(runWorkerJob);
+  return runWorkerJob;
 }
 
 /**

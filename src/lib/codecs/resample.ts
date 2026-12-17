@@ -5,7 +5,8 @@
  * Pure TypeScript with zero DOM/Svelte dependencies.
  */
 
-import type { ResampleKernel } from "../types";
+import { isAbortError, throwIfAborted, type ResampleKernel } from "../types";
+import { canUseImageCodecWorker, getImageCodecPool } from "./imageCodecPool";
 import { resampleRgbaWasm } from "../wasm/imagingWasm";
 
 export const MAX_RESAMPLE_PIXELS = 64_000_000;
@@ -295,8 +296,7 @@ export function resampleRgba(
   return out;
 }
 
-/** Async entry point that accelerates all separable resample kernels & linear light via Rust WASM when loaded. */
-export async function resampleRgbaAsync(
+export async function resampleRgbaAsyncDirect(
   src: Uint8ClampedArray,
   srcW: number,
   srcH: number,
@@ -310,4 +310,43 @@ export async function resampleRgbaAsync(
     if (wasmOut) return wasmOut;
   }
   return resampleRgba(src, srcW, srcH, dstW, dstH, kernel, linearScaling);
+}
+
+/** Async entry point that accelerates all separable resample kernels & linear light via pooled Rust WASM workers. */
+export async function resampleRgbaAsync(
+  src: Uint8ClampedArray,
+  srcW: number,
+  srcH: number,
+  dstW: number,
+  dstH: number,
+  kernel: ResampleKernel = "lanczos3",
+  linearScaling = false,
+  signal?: AbortSignal,
+): Promise<Uint8ClampedArray> {
+  throwIfAborted(signal);
+  if ((srcW !== dstW || srcH !== dstH) && canUseImageCodecWorker()) {
+    try {
+      const copy = new Uint8ClampedArray(src.byteLength);
+      copy.set(src);
+      const res = await getImageCodecPool()(
+        {
+          op: "resample",
+          data: copy.buffer,
+          srcW,
+          srcH,
+          dstW,
+          dstH,
+          kernel,
+          linearScaling,
+        },
+        [copy.buffer],
+        signal,
+      );
+      return new Uint8ClampedArray(res.buffer);
+    } catch (err) {
+      if (isAbortError(err) || signal?.aborted) throw err;
+    }
+  }
+  throwIfAborted(signal);
+  return resampleRgbaAsyncDirect(src, srcW, srcH, dstW, dstH, kernel, linearScaling);
 }

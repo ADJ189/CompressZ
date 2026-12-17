@@ -9,6 +9,7 @@ import {
   encodeJxlBuffer,
 } from "./jxlWorker";
 import { createWorkerBridge } from "./workerBridge";
+import { isAbortError, throwIfAborted } from "../types";
 
 export { JSQUASH_JXL_DEC_URL, JSQUASH_JXL_ENC_URL };
 
@@ -21,8 +22,9 @@ const runJxlWorkerJob = createWorkerBridge(
 export async function encodeJxlWasm(
   imageData: ImageData,
   qualityUnit: number,
-  options: { effort?: number; lossless?: boolean } = {},
+  options: { effort?: number; lossless?: boolean; signal?: AbortSignal } = {},
 ): Promise<Blob> {
+  throwIfAborted(options.signal);
   const quality = Math.max(1, Math.min(100, Math.round(qualityUnit * 100)));
   const effort = options.effort ?? 7;
 
@@ -41,13 +43,16 @@ export async function encodeJxlWasm(
           lossless: Boolean(options.lossless),
         },
         [pixels.buffer],
+        options.signal,
       );
       return new Blob([res.buffer], { type: "image/jxl" });
-    } catch {
+    } catch (err) {
+      if (isAbortError(err) || options.signal?.aborted) throw err;
       /* fall through to main-thread WASM */
     }
   }
 
+  throwIfAborted(options.signal);
   const buffer = await encodeJxlBuffer(imageData.data, imageData.width, imageData.height, {
     quality,
     effort,
