@@ -36,6 +36,16 @@ function inferDescriptor(item: unknown): JobDescriptor {
   return { kind: 'document', label: 'Batch item' };
 }
 
+export interface RunBatchOptions<T> {
+  describe?: (item: T, index: number) => JobDescriptor;
+  /**
+   * Set to `false` when `worker` already acquires a `runScheduled()` slot for
+   * the item internally, avoiding nested semaphore acquisition & potential
+   * pool deadlock when `concurrency >= lightCapacity`.
+   */
+  schedule?: boolean;
+}
+
 /**
  * Run `worker(item)` across `items`, at most `concurrency` lanes at a time.
  * The shared Resource Guard still decides what actually runs simultaneously;
@@ -45,18 +55,27 @@ export async function runBatch<T>(
   items: T[],
   worker: (item: T, index: number) => Promise<void>,
   concurrency: number = resolvedConcurrency(),
-  describe?: (item: T, index: number) => JobDescriptor,
+  describeOrOpts?: ((item: T, index: number) => JobDescriptor) | RunBatchOptions<T>,
 ): Promise<void> {
   const limit = Math.max(1, Math.floor(concurrency) || 1);
+  const opts: RunBatchOptions<T> =
+    typeof describeOrOpts === 'function'
+      ? { describe: describeOrOpts, schedule: true }
+      : describeOrOpts ?? { schedule: true };
+  const useSchedule = opts.schedule !== false;
   let cursor = 0;
 
   async function lane() {
     while (cursor < items.length) {
       const i = cursor++;
       const item = items[i];
-      await runScheduled(describe?.(item, i) ?? inferDescriptor(item), () =>
-        worker(item, i),
-      );
+      if (useSchedule) {
+        await runScheduled(opts.describe?.(item, i) ?? inferDescriptor(item), () =>
+          worker(item, i),
+        );
+      } else {
+        await worker(item, i);
+      }
     }
   }
 

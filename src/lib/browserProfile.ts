@@ -112,7 +112,7 @@ export const BROWSER_PROFILES: Record<BrowserProfileId, BrowserProfile> = {
       ],
     },
     wasm: {
-      maxBatchConcurrency: 3,
+      maxBatchConcurrency: 4,
       maxHeavyJobs: 2,
       onnxMaxThreads: 4,
       preferWebGpu: true,
@@ -208,8 +208,8 @@ export const BROWSER_PROFILES: Record<BrowserProfileId, BrowserProfile> = {
       ],
     },
     wasm: {
-      maxBatchConcurrency: 2,
-      maxHeavyJobs: 1,
+      maxBatchConcurrency: 3,
+      maxHeavyJobs: 2,
       onnxMaxThreads: 2,
       preferWebGpu: true,
       ocrRecommendedEngine: "tesseract",
@@ -300,8 +300,8 @@ export const BROWSER_PROFILES: Record<BrowserProfileId, BrowserProfile> = {
       ],
     },
     wasm: {
-      maxBatchConcurrency: 2,
-      maxHeavyJobs: 1,
+      maxBatchConcurrency: 3,
+      maxHeavyJobs: 2,
       onnxMaxThreads: 4,
       preferWebGpu: false,
       ocrRecommendedEngine: "tesseract",
