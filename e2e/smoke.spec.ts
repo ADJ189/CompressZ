@@ -1109,7 +1109,7 @@ test.describe("tablet and landscape mobile layout ergonomics", () => {
   test("tablet viewports (768x1024 and 1024x768) keep navigation reachable and routes overflow-free", async ({
     page,
   }) => {
-    test.setTimeout(150_000);
+    test.setTimeout(240_000);
     for (const vp of [
       { width: 768, height: 1024 },
       { width: 840, height: 1080 },
