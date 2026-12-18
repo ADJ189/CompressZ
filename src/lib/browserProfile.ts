@@ -112,7 +112,7 @@ export const BROWSER_PROFILES: Record<BrowserProfileId, BrowserProfile> = {
       ],
     },
     wasm: {
-      maxBatchConcurrency: 3,
+      maxBatchConcurrency: 4,
       maxHeavyJobs: 2,
       onnxMaxThreads: 4,
       preferWebGpu: true,
@@ -208,8 +208,8 @@ export const BROWSER_PROFILES: Record<BrowserProfileId, BrowserProfile> = {
       ],
     },
     wasm: {
-      maxBatchConcurrency: 2,
-      maxHeavyJobs: 1,
+      maxBatchConcurrency: 3,
+      maxHeavyJobs: 2,
       onnxMaxThreads: 2,
       preferWebGpu: true,
       ocrRecommendedEngine: "tesseract",
@@ -300,8 +300,8 @@ export const BROWSER_PROFILES: Record<BrowserProfileId, BrowserProfile> = {
       ],
     },
     wasm: {
-      maxBatchConcurrency: 2,
-      maxHeavyJobs: 1,
+      maxBatchConcurrency: 3,
+      maxHeavyJobs: 2,
       onnxMaxThreads: 4,
       preferWebGpu: false,
       ocrRecommendedEngine: "tesseract",
@@ -606,6 +606,8 @@ export function applyBrowserProfileDom(
   root.dataset.deviceClass = deviceClass ?? profile.deviceClass ?? profile.formFactor;
   root.dataset.animateWidth = profile.ui.animateLayoutWidth ? "true" : "false";
   root.dataset.scrollbarStyle = profile.ui.scrollbarStyle;
+  root.dataset.hoverMode = profile.ui.hoverMode;
+  root.dataset.chromeStyle = profile.ui.chromeStyle;
   for (const [prop, val] of Object.entries(getBrowserProfileCssVars(profile))) {
     root.style.setProperty(prop, val);
   }

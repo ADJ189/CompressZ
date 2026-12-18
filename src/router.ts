@@ -4,7 +4,7 @@
  * Dispatches routes and syncs with currentRoute store for Svelte reactivity.
  */
 
-import { currentRoute } from "./store";
+import { currentRoute, currentRouteUrl } from "./store";
 import { trackRecent } from "./lib/recents";
 
 type Handler = (params?: Record<string, string>) => void;
@@ -41,14 +41,20 @@ function getRouteWithQueryFromPath(path: string): string {
   return route ? `${route}${hashless.slice(qIdx)}` : "";
 }
 
-import { recordWorkflowUse } from "./lib/aiOrganizer";
 import { getSettings } from "./lib/settings";
 
 export function dispatch(path: string) {
   const route = getRouteFromPath(path);
+  const routeWithQuery = getRouteWithQueryFromPath(path);
+  currentRouteUrl.set(routeWithQuery);
   currentRoute.set(route);
-  trackRecent(getRouteWithQueryFromPath(path));
-  recordWorkflowUse("/" + route, getSettings().ai.trackWorkflowHabits);
+  trackRecent(routeWithQuery);
+  const trackHabits = getSettings().ai.trackWorkflowHabits;
+  if (trackHabits) {
+    void import("./lib/aiOrganizer").then(({ recordWorkflowUse }) => {
+      recordWorkflowUse("/" + route, true);
+    }).catch(() => { /* ignore non-critical telemetry failure */ });
+  }
 
   // Validate route pattern and safely invoke registered handler (allow empty route for home)
   if ((route === "" || /^[a-zA-Z0-9_\-/]+$/.test(route)) && handlers.has(route)) {

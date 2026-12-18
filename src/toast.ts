@@ -1,3 +1,5 @@
+import { copyText } from './lib/clipboard';
+
 export interface ToastAction {
   label: string;
   onClick: () => void;
@@ -44,6 +46,7 @@ export function toast(
   action?: ToastAction,
   options?: ToastOptions,
 ) {
+  if (typeof document === 'undefined') return;
   const container = document.getElementById('toast');
   if (!container) return;
 
@@ -124,4 +127,27 @@ export function toast(
     el.style.opacity = '1';
     timer = window.setTimeout(() => el.remove(), lifetime);
   });
+}
+
+/**
+ * Copy text to the system clipboard and show a UI toast only after the
+ * copy resolves or fails. Lives in `toast.ts` so `src/lib/clipboard.ts`
+ * remains completely DOM-free.
+ */
+export async function copyTextWithToast(
+  text: string,
+  successMessage: string,
+): Promise<boolean> {
+  const result = await copyText(text);
+  if (result.ok) {
+    toast(successMessage, 'success');
+    return true;
+  }
+  toast(
+    result.reason === 'unavailable'
+      ? 'Clipboard API unavailable'
+      : 'Failed to copy to clipboard',
+    'error',
+  );
+  return false;
 }

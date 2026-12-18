@@ -74,7 +74,7 @@
         <path d="M16 15V9h3M16 12h2" />
       {:else if name === "merge"}
         <path d="M8 7v10a4 4 0 0 0 8 0V5a2.5 2.5 0 0 0-5 0v11a1 1 0 0 0 2 0V7" />
-      {:else if name === "split"}
+      {:else if name === "split" || name === "scissors"}
         <circle cx="6" cy="6" r="3" />
         <circle cx="6" cy="18" r="3" />
         <line x1="20" y1="4" x2="8.12" y2="15.88" />
@@ -153,6 +153,77 @@
         <rect x="14" y="3" width="7" height="7" rx="1" />
         <rect x="3" y="14" width="7" height="7" rx="1" />
         <path d="M14 14h3v3h-3zM18 18h3v3h-3zM14 20h2" />
+      {:else if name === "expand"}
+        <polyline points="15 3 21 3 21 9" />
+        <polyline points="9 21 3 21 3 15" />
+        <line x1="21" y1="3" x2="14" y2="10" />
+        <line x1="3" y1="21" x2="10" y2="14" />
+      {:else if name === "minimize"}
+        <polyline points="4 14 10 14 10 20" />
+        <polyline points="20 10 14 10 14 4" />
+        <line x1="14" y1="10" x2="21" y2="3" />
+        <line x1="3" y1="21" x2="10" y2="14" />
+      {:else if name === "sidebar"}
+        <rect x="3" y="3" width="18" height="18" rx="3" />
+        <line x1="9" y1="3" x2="9" y2="21" />
+      {:else if name === "layers"}
+        <polygon points="12 2 2 7 12 12 22 7 12 2" />
+        <polyline points="2 17 12 22 22 17" />
+        <polyline points="2 12 12 17 22 12" />
+      {:else if name === "sparkles"}
+        <path d="M12 3l1.8 4.2L18 9l-4.2 1.8L12 15l-1.8-4.2L6 9l4.2-1.8L12 3z" />
+        <path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15z" />
+      {:else if name === "collage"}
+        <rect x="3" y="3" width="8" height="10" rx="1.5" />
+        <rect x="13" y="3" width="8" height="6" rx="1.5" />
+        <rect x="13" y="11" width="8" height="10" rx="1.5" />
+        <rect x="3" y="15" width="8" height="6" rx="1.5" />
+      {:else if name === "palette"}
+        <circle cx="12" cy="12" r="9" />
+        <circle cx="9" cy="9" r="1.2" />
+        <circle cx="15" cy="9" r="1.2" />
+        <circle cx="8.5" cy="14" r="1.2" />
+        <circle cx="14.5" cy="15" r="1.5" />
+      {:else if name === "vector-trace"}
+        <path d="M4 18C6 9 18 15 20 6" />
+        <rect x="2.5" y="16.5" width="3" height="3" rx="0.8" />
+        <rect x="18.5" y="4.5" width="3" height="3" rx="0.8" />
+        <circle cx="12" cy="12" r="2" />
+      {:else if name === "utilities"}
+        <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
+      {:else if name === "handwriting"}
+        <path d="M3 19c2.5-3 4.5 1 7-2s3.5-4 6-1" />
+        <path d="M15 4l5 5-9 9H6v-5l9-9z" />
+      {:else if name === "ai-vision"}
+        <path d="M4 7V5a1 1 0 0 1 1-1h2M17 4h2a1 1 0 0 1 1 1v2M4 17v2a1 1 0 0 0 1 1h2M17 20h2a1 1 0 0 0 1-1v-2" />
+        <circle cx="12" cy="12" r="4" />
+        <circle cx="12" cy="12" r="1.2" />
+      {:else if name === "vault"}
+        <rect x="3" y="3" width="18" height="18" rx="3" />
+        <circle cx="12" cy="12" r="4.5" />
+        <line x1="12" y1="7.5" x2="12" y2="9.5" />
+        <line x1="12" y1="14.5" x2="12" y2="16.5" />
+        <line x1="7.5" y1="12" x2="9.5" y2="12" />
+        <line x1="14.5" y1="12" x2="16.5" y2="12" />
+      {:else if name === "images-to-pdf"}
+        <rect x="3" y="5" width="14" height="14" rx="2" />
+        <path d="M7 15l3-3 2.5 2.5L15 12l2 2" />
+        <path d="M17 9h2a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2v-1" />
+      {:else if name === "office"}
+        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+        <polyline points="14 2 14 8 20 8" />
+        <line x1="8" y1="13" x2="16" y2="13" />
+        <line x1="8" y1="17" x2="13" y2="17" />
+      {:else if name === "html"}
+        <polyline points="8 7 3 12 8 17" />
+        <polyline points="16 7 21 12 16 17" />
+        <line x1="14" y1="5" x2="10" y2="19" />
+      {:else if name === "annotate"}
+        <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
+        <line x1="8" y1="12" x2="16" y2="12" />
+      {:else if name === "undo"}
+        <polyline points="9 14 4 9 9 4" />
+        <path d="M20 20v-7a4 4 0 0 0-4-4H4" />
       {:else}
         <circle cx="12" cy="12" r="8" />
       {/if}
@@ -206,7 +277,7 @@
       <path d="M16 15V9h3M16 12h2" />
     {:else if name === "merge"}
       <path d="M8 7v10a4 4 0 0 0 8 0V5a2.5 2.5 0 0 0-5 0v11a1 1 0 0 0 2 0V7" />
-    {:else if name === "split"}
+    {:else if name === "split" || name === "scissors"}
       <circle cx="6" cy="6" r="3" />
       <circle cx="6" cy="18" r="3" />
       <line x1="20" y1="4" x2="8.12" y2="15.88" />
@@ -359,6 +430,80 @@
     {:else if name === "headphones"}
       <path d="M3 18v-6a9 9 0 0 1 18 0v6" />
       <path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z" />
+    {:else if name === "expand"}
+      <polyline points="15 3 21 3 21 9" />
+      <polyline points="9 21 3 21 3 15" />
+      <line x1="21" y1="3" x2="14" y2="10" />
+      <line x1="3" y1="21" x2="10" y2="14" />
+    {:else if name === "minimize"}
+      <polyline points="4 14 10 14 10 20" />
+      <polyline points="20 10 14 10 14 4" />
+      <line x1="14" y1="10" x2="21" y2="3" />
+      <line x1="3" y1="21" x2="10" y2="14" />
+    {:else if name === "sidebar"}
+      <rect x="3" y="3" width="18" height="18" rx="3" />
+      <line x1="9" y1="3" x2="9" y2="21" />
+    {:else if name === "layers"}
+      <polygon points="12 2 2 7 12 12 22 7 12 2" />
+      <polyline points="2 17 12 22 22 17" />
+      <polyline points="2 12 12 17 22 12" />
+    {:else if name === "sparkles"}
+      <path d="M12 3l1.8 4.2L18 9l-4.2 1.8L12 15l-1.8-4.2L6 9l4.2-1.8L12 3z" />
+      <path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15z" />
+    {:else if name === "collage"}
+      <rect x="3" y="3" width="8" height="10" rx="1.5" />
+      <rect x="13" y="3" width="8" height="6" rx="1.5" />
+      <rect x="13" y="11" width="8" height="10" rx="1.5" />
+      <rect x="3" y="15" width="8" height="6" rx="1.5" />
+    {:else if name === "palette"}
+      <circle cx="12" cy="12" r="9" />
+      <circle cx="9" cy="9" r="1.2" />
+      <circle cx="15" cy="9" r="1.2" />
+      <circle cx="8.5" cy="14" r="1.2" />
+      <circle cx="14.5" cy="15" r="1.5" />
+    {:else if name === "vector-trace"}
+      <path d="M4 18C6 9 18 15 20 6" />
+      <rect x="2.5" y="16.5" width="3" height="3" rx="0.8" />
+      <rect x="18.5" y="4.5" width="3" height="3" rx="0.8" />
+      <circle cx="12" cy="12" r="2" />
+    {:else if name === "utilities"}
+      <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
+    {:else if name === "handwriting"}
+      <path d="M3 19c2.5-3 4.5 1 7-2s3.5-4 6-1" />
+      <path d="M15 4l5 5-9 9H6v-5l9-9z" />
+    {:else if name === "ai-vision"}
+      <path d="M4 7V5a1 1 0 0 1 1-1h2M17 4h2a1 1 0 0 1 1 1v2M4 17v2a1 1 0 0 0 1 1h2M17 20h2a1 1 0 0 0 1-1v-2" />
+      <circle cx="12" cy="12" r="4" />
+      <circle cx="12" cy="12" r="1.2" />
+    {:else if name === "vault"}
+      <rect x="3" y="3" width="18" height="18" rx="3" />
+      <circle cx="12" cy="12" r="4.5" />
+      <line x1="12" y1="7.5" x2="12" y2="9.5" />
+      <line x1="12" y1="14.5" x2="12" y2="16.5" />
+      <line x1="7.5" y1="12" x2="9.5" y2="12" />
+      <line x1="14.5" y1="12" x2="16.5" y2="12" />
+    {:else if name === "images-to-pdf"}
+      <rect x="3" y="5" width="14" height="14" rx="2" />
+      <path d="M7 15l3-3 2.5 2.5L15 12l2 2" />
+      <path d="M17 9h2a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2v-1" />
+    {:else if name === "office"}
+      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+      <polyline points="14 2 14 8 20 8" />
+      <line x1="8" y1="13" x2="16" y2="13" />
+      <line x1="8" y1="17" x2="13" y2="17" />
+    {:else if name === "html"}
+      <polyline points="8 7 3 12 8 17" />
+      <polyline points="16 7 21 12 16 17" />
+      <line x1="14" y1="5" x2="10" y2="19" />
+    {:else if name === "annotate"}
+      <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
+      <line x1="8" y1="12" x2="16" y2="12" />
+    {:else if name === "undo"}
+      <polyline points="9 14 4 9 9 4" />
+      <path d="M20 20v-7a4 4 0 0 0-4-4H4" />
+    {:else if name === "eye"}
+      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+      <circle cx="12" cy="12" r="3" />
     {:else}
       <circle cx="12" cy="12" r="5" />
     {/if}
@@ -435,7 +580,7 @@
   .cz-sq-ocr { background: linear-gradient(135deg, #bf5af2, #ff375f); }
   .cz-sq-gif { background: linear-gradient(135deg, #ff375f, #ff9f0a); }
   .cz-sq-merge { background: linear-gradient(135deg, #ff453a, #ff9f0a); }
-  .cz-sq-split { background: linear-gradient(135deg, #ff2d55, #ff375f); }
+  .cz-sq-split, .cz-sq-scissors { background: linear-gradient(135deg, #ff2d55, #ff375f); }
   .cz-sq-page-numbers, .cz-sq-bates { background: linear-gradient(135deg, #0a84ff, #5e5ce6); }
   .cz-sq-nup, .cz-sq-multi-page { background: linear-gradient(135deg, #5e5ce6, #bf5af2); }
   .cz-sq-metadata { background: linear-gradient(135deg, #64d2ff, #0a84ff); }
@@ -458,4 +603,17 @@
   .cz-sq-archive { background: linear-gradient(135deg, #ff9f0a, #ff453a); }
   .cz-sq-compare { background: linear-gradient(135deg, #0a84ff, #30d158); }
   .cz-sq-qr { background: linear-gradient(135deg, #3a3a3c, #0a84ff); }
+  .cz-sq-sparkles, .cz-sq-ai-vision { background: linear-gradient(135deg, #bf5af2, #0a84ff); }
+  .cz-sq-layers, .cz-sq-collage { background: linear-gradient(135deg, #5e5ce6, #ff375f); }
+  .cz-sq-palette { background: linear-gradient(135deg, #ff9f0a, #bf5af2); }
+  .cz-sq-vector-trace { background: linear-gradient(135deg, #30d158, #64d2ff); }
+  .cz-sq-utilities { background: linear-gradient(135deg, #636366, #3a3a3c); }
+  .cz-sq-handwriting { background: linear-gradient(135deg, #ff375f, #bf5af2); }
+  .cz-sq-vault { background: linear-gradient(135deg, #107c41, #0a84ff); }
+  .cz-sq-images-to-pdf { background: linear-gradient(135deg, #0a84ff, #ff453a); }
+  .cz-sq-office { background: linear-gradient(135deg, #0a84ff, #005a9e); }
+  .cz-sq-html { background: linear-gradient(135deg, #ff9f0a, #ff453a); }
+  .cz-sq-annotate { background: linear-gradient(135deg, #ffd60a, #ff6b00); }
+  .cz-sq-undo { background: linear-gradient(135deg, #64d2ff, #0a84ff); }
+  .cz-sq-expand, .cz-sq-minimize, .cz-sq-sidebar { background: linear-gradient(135deg, #636366, #48484a); }
 </style>

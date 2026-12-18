@@ -53,6 +53,15 @@
   </section>
 
   <section class="cz-content-section">
+    <h2 class="cz-content-heading">Studio &amp; Labs, Full-Screen Workspace &amp; Shortcuts</h2>
+    <ul>
+      <li><strong>Unified Studio &amp; Labs Hub:</strong> Every creative, inspection, and utility lab (Image Studio Pro, Collage &amp; Layout Lab, Color &amp; Vector Lab, AI Vision Lab, EXIF &amp; Metadata, Image &amp; PDF Compare Pro, QR &amp; Barcodes, and Data/Diff/Rename/Hash) shares a consistent cross-lab switcher and a thumb-friendly mobile action dock; Image Studio Pro and AI Vision Lab also provide a collapsible desktop inspector.</li>
+      <li><strong>Full-Screen &amp; Zen Compact Mode:</strong> Press <code>Alt+Shift+F</code> (or click the Full-Screen header toggle) to expand any route — including Home, Compress, Convert, PDF Suite, and Studios — to full desktop width. Press <code>Ctrl/Cmd+\</code> to toggle Zen Compact Chrome with a floating reveal pill.</li>
+      <li><strong>Tools Palette:</strong> Press <code>Ctrl/Cmd+K</code> anywhere to open the Spotlight Tools Palette or drop a file anywhere on the window for format auto-routing.</li>
+    </ul>
+  </section>
+
+  <section class="cz-content-section">
     <h2 class="cz-content-heading">Browser Requirements</h2>
     <ul>
       <li><strong>Core features:</strong> Chrome 91+, Edge 91+, Firefox 113+, Safari 16.4+</li>
@@ -168,7 +177,8 @@
 
 <style>
   .cz-content-page {
-    max-width: 840px;
+    width: 100%;
+    max-width: var(--cz-prose-max-w, 840px);
     margin: 0 auto;
     padding: 2.5rem 1.5rem 4rem;
     display: flex;

@@ -1,9 +1,16 @@
 import { assert, assertEquals } from "./assert.ts";
 import {
   estimateJob,
+  getResourcePolicy,
+  invalidateResourcePolicy,
   isAllocationFailure,
+  resetAdaptiveState,
+  runScheduled,
   WeightedSemaphore,
 } from "../src/lib/resourceManager.ts";
+import { runBatch } from "../src/lib/batch.ts";
+import { createWorkerBridge } from "../src/lib/codecs/workerBridge.ts";
+import { resetSettings, updateSettings } from "../src/lib/settings.ts";
 
 Deno.test("resourceManager: estimates weight properly for image jobs", () => {
   const job = estimateJob({
@@ -76,4 +83,108 @@ Deno.test("resourceManager: temporary capacity decrease does not permanently dow
   // Clean up
   release2!();
   assertEquals(sem.load, 0);
+});
+
+Deno.test("resourceManager: explicit manual concurrency overrides Balanced ceiling and allows non-deadlocking nested runBatch", async () => {
+  resetSettings();
+  resetAdaptiveState();
+  try {
+    updateSettings((s) => {
+      s.resourceMode = "balanced";
+      s.resourceLimits.concurrency = 6;
+    });
+    invalidateResourcePolicy();
+
+    const policy = getResourcePolicy();
+    assertEquals(policy.lightCapacity, 6);
+
+    const medImg = estimateJob({
+      kind: "image",
+      label: "photo.jpg",
+      bytes: 12 * 1024 * 1024,
+      pixels: 12_000_000,
+    });
+    assertEquals(medImg.workload, "medium");
+
+    let active = 0;
+    let peak = 0;
+    await runBatch(
+      [0, 1, 2, 3, 4, 5],
+      async (n) => {
+        await runScheduled({ kind: "image", label: `item-${n}`, bytes: 1024 }, async () => {
+          active++;
+          peak = Math.max(peak, active);
+          await new Promise((r) => setTimeout(r, 25));
+          active--;
+        });
+      },
+      6,
+      { schedule: false },
+    );
+    assertEquals(peak, 6);
+  } finally {
+    resetSettings();
+    resetAdaptiveState();
+  }
+});
+
+Deno.test("workerBridge: dispatches across multi-worker pool concurrently and isolates slot failures", async () => {
+  const g = globalThis as unknown as { Worker?: unknown };
+  const origWorker = g.Worker;
+  let spawned = 0;
+
+  class MockWorker {
+    onmessage: ((ev: MessageEvent) => void) | null = null;
+    onerror: ((ev: ErrorEvent) => void) | null = null;
+    readonly index = ++spawned;
+
+    postMessage(msg: { id: number; fail?: boolean }) {
+      setTimeout(() => {
+        if (msg.fail) {
+          this.onmessage?.({
+            data: { id: msg.id, ok: false, error: "boom" },
+          } as MessageEvent);
+        } else {
+          const out = new Uint8Array([this.index]).buffer;
+          this.onmessage?.({
+            data: { id: msg.id, ok: true, buffer: out, width: 1, height: 1 },
+          } as MessageEvent);
+        }
+      }, 25);
+    }
+
+    terminate() {
+      /* noop */
+    }
+  }
+
+  g.Worker = MockWorker;
+  const run = createWorkerBridge(
+    () => new (g.Worker as new () => Worker)(),
+    "test-pool",
+    {
+      maxWorkers: 3,
+      idleTimeoutMs: 0,
+    },
+  );
+
+  try {
+    const start = Date.now();
+    const outcomes = await Promise.allSettled([
+      run({ tag: 1 }, []),
+      run({ tag: 2, fail: true }, []),
+      run({ tag: 3 }, []),
+      run({ tag: 4 }, []),
+    ]);
+    const elapsed = Date.now() - start;
+    assertEquals(outcomes[0].status, "fulfilled");
+    assertEquals(outcomes[1].status, "rejected");
+    assertEquals(outcomes[2].status, "fulfilled");
+    assertEquals(outcomes[3].status, "fulfilled");
+    assertEquals(spawned, 3);
+    assert(elapsed < 120, `Expected pooled dispatch <120ms, got ${elapsed}ms`);
+  } finally {
+    run.terminateAll();
+    g.Worker = origWorker;
+  }
 });

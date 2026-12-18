@@ -7,19 +7,22 @@
   import { videoOptions, videoQualityFromCrf, videoCrfFromQuality } from "../lib/options";
   import { runScheduled } from "../lib/resourceManager";
 import { entryError } from "../lib/engineError";
-  import { uid, type FileEntry, type VideoCodec, outputFilename } from "../lib/types";
+  import { isAbortError, uid, type FileEntry, type VideoCodec, outputFilename } from "../lib/types";
   import { downloadBatch, exceedsZipLimit } from "../lib/batchDownload";
+  import { runBatch } from "../lib/batch";
+  import ConcurrencyControl from "../components/ConcurrencyControl.svelte";
   import { toast } from "../toast";
   import WarningBanner from "../components/WarningBanner.svelte";
   import CompressHubHeader from "../components/CompressHubHeader.svelte";
   import QualityControl from "../components/QualityControl.svelte";
   import BrowserCapabilityNotice from "../components/BrowserCapabilityNotice.svelte";
-  import { getSettings } from "../lib/settings";
+  import { getSettings, resolvedConcurrency } from "../lib/settings";
   import { getToolPreference, saveToolPreference } from "../lib/toolPreferences";
 
   let videoState = $state<VideoState>(videoStore.get());
   let isBusy = $state(false);
   let showAdvanced = $state(false);
+  const activeControllers = new Map<string, AbortController>();
   const queueWarnings = $derived(videoState.files.flatMap((f) => f.warnings ?? []));
 
   $effect(() => {
@@ -61,8 +64,21 @@ import { entryError } from "../lib/engineError";
 
   function applyStagedFile() {
     const staged = consumeStagedUniversalFile("compress/video");
-    if (staged?.file) {
-      handleFilesAdded([staged.file]);
+    const stagedList = staged?.files?.length ? staged.files : staged?.file ? [staged.file] : [];
+    if (stagedList.length === 0) return;
+    const videos = stagedList.filter(
+      (f) =>
+        f.type.startsWith("video/") ||
+        /\.(mp4|webm|mov|mkv|avi|m4v|3gp|ts|mts|flv|wmv|ogv|gif)$/i.test(f.name),
+    );
+    if (videos.length < stagedList.length) {
+      toast(
+        `Skipped ${stagedList.length - videos.length} unsupported file(s) for video compression.`,
+        videos.length > 0 ? "warn" : "error",
+      );
+    }
+    if (videos.length > 0) {
+      handleFilesAdded(videos);
     }
   }
 
@@ -114,11 +130,14 @@ import { entryError } from "../lib/engineError";
       ),
     }));
 
+    const controller = new AbortController();
+    activeControllers.set(entry.id, controller);
     try {
       const options = videoOptions(videoStore.get());
       const res = await runScheduled(
         { kind: "video", label: entry.name, bytes: entry.file.size },
         () => compressVideo(entry.file, options),
+        { signal: controller.signal },
       );
 
       videoStore.update((curr) => ({
@@ -145,6 +164,16 @@ import { entryError } from "../lib/engineError";
       }
       return true;
     } catch (err) {
+      if (isAbortError(err)) {
+        videoStore.update((curr) => ({
+          ...curr,
+          files: curr.files.map((f) =>
+            f.id === entry.id ? { ...f, status: "idle", error: undefined } : f,
+          ),
+        }));
+        if (notify) toast(`Cancelled ${entry.name}`, "info");
+        return false;
+      }
       console.error("[videoCompress] error:", err);
       const failure = entryError(err, "Video compression failed");
       videoStore.update((curr) => ({
@@ -166,6 +195,8 @@ import { entryError } from "../lib/engineError";
         });
       }
       return false;
+    } finally {
+      activeControllers.delete(entry.id);
     }
   }
 
@@ -178,14 +209,19 @@ import { entryError } from "../lib/engineError";
       const idleEntries = videoStore
         .get()
         .files.filter((f) => f.status === "idle" || f.status === "error");
-      for (const entry of idleEntries) {
-        if (await compressSingle(entry, false)) {
-          ok++;
-          processedIds.add(entry.id);
-        } else {
-          fail++;
-        }
-      }
+      await runBatch(
+        idleEntries,
+        async (entry) => {
+          if (await compressSingle(entry, false)) {
+            ok++;
+            processedIds.add(entry.id);
+          } else if (!videoStore.get().files.find((f) => f.id === entry.id && f.status === "idle")) {
+            fail++;
+          }
+        },
+        resolvedConcurrency(),
+        { schedule: false },
+      );
       const hasWarnings = videoStore
         .get()
         .files.some(
@@ -236,11 +272,18 @@ import { entryError } from "../lib/engineError";
     await downloadBatch(items, "video-compressed.zip");
   }
 
+  function handleCancelSingle(id: string) {
+    activeControllers.get(id)?.abort();
+  }
+
   function handleRemove(id: string) {
+    activeControllers.get(id)?.abort();
     updateStore({ files: videoState.files.filter((f) => f.id !== id) });
   }
 
   function handleClear() {
+    for (const c of activeControllers.values()) c.abort();
+    activeControllers.clear();
     updateStore({ files: [] });
   }
 </script>
@@ -326,6 +369,10 @@ import { entryError } from "../lib/engineError";
     >
       {showAdvanced ? "Hide Advanced" : "Advanced Options"}
     </button>
+
+    <div class="cz-setting-item">
+      <ConcurrencyControl compact />
+    </div>
   </div>
 
   {#if showAdvanced}
@@ -521,13 +568,15 @@ import { entryError } from "../lib/engineError";
       onCompressSingle={compressSingle}
       onDownloadSingle={handleDownloadSingle}
       onRemoveSingle={handleRemove}
+      onCancelSingle={handleCancelSingle}
     />
   {/if}
 </div>
 
 <style>
   .cz-tool-view {
-    max-width: 1060px;
+    width: 100%;
+    max-width: var(--cz-workbench-max-w, 1060px);
     margin: 0 auto;
     padding: 2rem 1.5rem 4rem;
     display: flex;

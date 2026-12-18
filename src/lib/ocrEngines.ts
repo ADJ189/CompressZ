@@ -14,9 +14,11 @@
  */
 
 import { EngineError, toErrorMessage } from "./engineError";
+import { beginEngineWarmup, endEngineWarmup, updateEngineWarmup } from "./engineWarmup";
 import { applyScriptSri, fetchVerifiedBlobUrl } from "./cdnIntegrity";
 import { isPagesProxyActive, probePagesProxy, toPagesCdnUrl } from "./cfCdn";
 import { supportsWasmSimd } from "./browserProfile";
+import { resolveExecutionProfile, resolvedConcurrency } from "./settings";
 import { extractBoundedRgba, runAiWorkerRequest } from "./ai/aiWorkerClient";
 import type { EngineWarning } from "./types";
 
@@ -137,14 +139,43 @@ export function isLanguageSupported(
   return TESSERACT_LANGUAGES.has(lang);
 }
 
-// Global cached Tesseract worker promise (singleton per active language)
-let activeTessWorker: any = null;
-let activeTessLang: string | null = null;
-let activeTessPromise: Promise<unknown> | null = null;
-let activeTessProgress: ((progress: number, status: string) => void) | undefined;
-let activeTessUses = 0;
-let activeTessBlobUrls: string[] = [];
-let tessJobChain: Promise<void> = Promise.resolve();
+// Bounded Tesseract worker pool (up to min(resolvedConcurrency(), 3) on desktop, 1 on mobile)
+interface TessWorkerSlot {
+  worker: any;
+  lang: string;
+  busy: boolean;
+  activeProgress?: (progress: number, status: string) => void;
+}
+
+const tessPool: TessWorkerSlot[] = [];
+let tessCreating = 0;
+let cachedTessBlobUrls: string[] = [];
+let cachedWorkerPath: string | null = null;
+let cachedCorePath: string | null = null;
+let cachedCoreSimd: boolean | null = null;
+let tessPathsPromise: Promise<{ workerPath: string; corePath: string }> | null = null;
+const tessWaiters: Array<() => void> = [];
+
+function getMaxTessPoolSize(): number {
+  try {
+    const bp = resolveExecutionProfile().browserProfile;
+    const cap = bp.formFactor === "mobile" ? 1 : 3;
+    return Math.max(1, Math.min(resolvedConcurrency(), cap));
+  } catch {
+    return 1;
+  }
+}
+
+function wakeTessWaiter(): void {
+  const next = tessWaiters.shift();
+  if (next) next();
+}
+
+function waitForTessSlot(): Promise<void> {
+  return new Promise((resolve) => {
+    tessWaiters.push(resolve);
+  });
+}
 
 function revokeBlobUrls(urls: readonly string[]): void {
   if (typeof URL === "undefined" || typeof URL.revokeObjectURL !== "function") return;
@@ -159,115 +190,160 @@ function revokeBlobUrls(urls: readonly string[]): void {
   }
 }
 
-function enqueueTessJob<T>(fn: () => Promise<T>): Promise<T> {
-  const next = tessJobChain.then(fn, fn);
-  tessJobChain = next.then(
-    () => undefined,
-    () => undefined,
-  );
-  return next;
-}
-
-async function getTesseractWorkerInternal(
-  lang: string,
-  onProgress?: (progress: number, status: string) => void,
-): Promise<any> {
-  activeTessProgress = onProgress;
-  const Tesseract = await loadTesseract();
-  const targetLang = lang === "auto" ? "eng" : lang;
-
-  if (activeTessWorker && activeTessLang === targetLang) {
-    return activeTessWorker;
+async function resolveTesseractPaths(): Promise<{ workerPath: string; corePath: string }> {
+  const useSimd = supportsWasmSimd();
+  if (cachedWorkerPath && cachedCorePath && cachedCoreSimd === useSimd) {
+    return { workerPath: cachedWorkerPath, corePath: cachedCorePath };
   }
-
-  if (activeTessPromise && activeTessLang === targetLang) {
-    return activeTessPromise;
+  if (tessPathsPromise && cachedCoreSimd === useSimd) {
+    return tessPathsPromise;
   }
-
-  const prevPromise = activeTessPromise;
-  const initPromise = (async () => {
-    if (prevPromise) {
-      await prevPromise.catch(() => {});
-    }
-
-    if (activeTessWorker && activeTessLang === targetLang) {
-      return activeTessWorker;
-    }
-
-    if (activeTessWorker) {
-      try {
-        await activeTessWorker.terminate();
-      } catch {
-        // Ignored
-      }
-      revokeBlobUrls(activeTessBlobUrls);
-      activeTessBlobUrls = [];
-      activeTessWorker = null;
-      activeTessLang = null;
-    }
-
-    activeTessLang = targetLang;
-    const rawCoreUrl = supportsWasmSimd() ? TESS_CORE : TESS_CORE_NOSIMD;
+  cachedCoreSimd = useSimd;
+  const rawCoreUrl = useSimd ? TESS_CORE : TESS_CORE_NOSIMD;
+  tessPathsPromise = (async () => {
     let workerPath = TESS_WKR;
     let corePath = rawCoreUrl;
-    const createdBlobUrls: string[] = [];
     if (typeof document !== "undefined" && typeof fetch === "function" && typeof Blob !== "undefined") {
+      updateEngineWarmup("tesseract", 38, "Fetching verified Tesseract WASM core…");
       const [wkrRes, coreRes] = await Promise.allSettled([
         fetchVerifiedBlobUrl(TESS_WKR, "text/javascript"),
         fetchVerifiedBlobUrl(rawCoreUrl, "text/javascript"),
       ]);
-      if (wkrRes.status === "fulfilled") createdBlobUrls.push(wkrRes.value);
-      if (coreRes.status === "fulfilled") createdBlobUrls.push(coreRes.value);
+      const created: string[] = [];
+      if (wkrRes.status === "fulfilled") created.push(wkrRes.value);
+      if (coreRes.status === "fulfilled") created.push(coreRes.value);
       if (wkrRes.status === "rejected" || coreRes.status === "rejected") {
-        revokeBlobUrls(createdBlobUrls);
+        revokeBlobUrls(created);
         throw wkrRes.status === "rejected"
           ? wkrRes.reason
           : (coreRes as PromiseRejectedResult).reason;
       }
+      revokeBlobUrls(cachedTessBlobUrls);
+      cachedTessBlobUrls = created;
       workerPath = wkrRes.value;
       // Tesseract's getCore checks `corePath.slice(-2) === 'js'` before loading the single core file.
       corePath = coreRes.value.endsWith(".js") ? coreRes.value : `${coreRes.value}#.js`;
     }
-    let worker: any;
-    try {
-      const langPath = isPagesProxyActive()
-        ? (toPagesCdnUrl(TESS_LANGS) ?? TESS_LANGS)
-        : TESS_LANGS;
-      worker = await Tesseract.createWorker(targetLang, 1, {
-        workerPath,
-        corePath,
-        workerBlobURL: false,
-        langPath,
-        logger: (m: any) => {
-          if (m.status === "recognizing text" && typeof m.progress === "number") {
-            activeTessProgress?.(m.progress, "Recognising printed text...");
-          } else if (typeof m.status === "string") {
-            activeTessProgress?.(0, m.status);
-          }
-        },
-      });
-    } catch (err) {
-      revokeBlobUrls(createdBlobUrls);
-      throw err;
-    }
-
-    activeTessBlobUrls = createdBlobUrls;
-    activeTessWorker = worker;
-    return worker;
+    cachedWorkerPath = workerPath;
+    cachedCorePath = corePath;
+    return { workerPath, corePath };
   })();
 
-  activeTessPromise = initPromise;
   try {
-    return await initPromise;
-  } catch (err) {
-    if (activeTessPromise === initPromise) {
-      activeTessLang = null;
-    }
-    throw err;
+    return await tessPathsPromise;
   } finally {
-    if (activeTessPromise === initPromise) {
-      activeTessPromise = null;
+    tessPathsPromise = null;
+  }
+}
+
+async function createSlotWorker(
+  slot: TessWorkerSlot,
+  targetLang: string,
+): Promise<any> {
+  const Tesseract = await loadTesseract();
+  const { workerPath, corePath } = await resolveTesseractPaths();
+  updateEngineWarmup("tesseract", 70, `Initializing ${targetLang} LSTM language model…`);
+  const langPath = isPagesProxyActive()
+    ? (toPagesCdnUrl(TESS_LANGS) ?? TESS_LANGS)
+    : TESS_LANGS;
+  return await Tesseract.createWorker(targetLang, 1, {
+    workerPath,
+    corePath,
+    workerBlobURL: false,
+    langPath,
+    logger: (m: any) => {
+      if (m.status === "recognizing text" && typeof m.progress === "number") {
+        slot.activeProgress?.(m.progress, "Recognising printed text...");
+      } else if (typeof m.status === "string") {
+        slot.activeProgress?.(0, m.status);
+      }
+    },
+  });
+}
+
+async function withTesseractSlot<T>(
+  lang: string,
+  onProgress: ((progress: number, status: string) => void) | undefined,
+  fn: (worker: any) => Promise<T>,
+): Promise<T> {
+  const targetLang = lang === "auto" ? "eng" : lang;
+  beginEngineWarmup("tesseract", `Loading Tesseract OCR (${targetLang})…`, 15);
+  try {
+    // Wait until a slot can be reused, switched, or created within pool capacity.
+    while (true) {
+      const maxSlots = getMaxTessPoolSize();
+      // 1. Prefer an idle slot already warm on the requested language.
+      const warmSlot = tessPool.find((s) => !s.busy && s.lang === targetLang);
+      if (warmSlot) {
+        warmSlot.busy = true;
+        warmSlot.activeProgress = onProgress;
+        try {
+          return await fn(warmSlot.worker);
+        } finally {
+          warmSlot.activeProgress = undefined;
+          warmSlot.busy = false;
+          wakeTessWaiter();
+        }
+      }
+
+      // 2. If room in pool, spawn a new concurrent worker slot.
+      if (tessPool.length + tessCreating < maxSlots) {
+        tessCreating++;
+        const slot: TessWorkerSlot = {
+          worker: null,
+          lang: targetLang,
+          busy: true,
+          activeProgress: onProgress,
+        };
+        try {
+          slot.worker = await createSlotWorker(slot, targetLang);
+          tessPool.push(slot);
+        } catch (err) {
+          tessCreating--;
+          wakeTessWaiter();
+          throw err;
+        }
+        tessCreating--;
+        try {
+          return await fn(slot.worker);
+        } finally {
+          slot.activeProgress = undefined;
+          slot.busy = false;
+          wakeTessWaiter();
+        }
+      }
+
+      // 3. Otherwise recycle an idle slot currently holding a different language.
+      const idleSlot = tessPool.find((s) => !s.busy);
+      if (idleSlot) {
+        idleSlot.busy = true;
+        idleSlot.activeProgress = onProgress;
+        try {
+          try {
+            await idleSlot.worker?.terminate();
+          } catch {
+            // Ignored
+          }
+          idleSlot.lang = targetLang;
+          idleSlot.worker = await createSlotWorker(idleSlot, targetLang);
+          return await fn(idleSlot.worker);
+        } catch (err) {
+          // Remove broken slot so pool can recover on subsequent calls.
+          const idx = tessPool.indexOf(idleSlot);
+          if (idx >= 0) tessPool.splice(idx, 1);
+          throw err;
+        } finally {
+          idleSlot.activeProgress = undefined;
+          idleSlot.busy = false;
+          wakeTessWaiter();
+        }
+      }
+
+      // 4. All slots are busy: wait cleanly until any worker finishes.
+      await waitForTessSlot();
     }
+  } finally {
+    endEngineWarmup("tesseract");
   }
 }
 
@@ -275,27 +351,41 @@ export async function getTesseractWorker(
   lang: string,
   onProgress?: (progress: number, status: string) => void,
 ): Promise<any> {
-  return enqueueTessJob(() => getTesseractWorkerInternal(lang, onProgress));
+  const targetLang = lang === "auto" ? "eng" : lang;
+  const existing = tessPool.find((s) => s.lang === targetLang);
+  if (existing) {
+    existing.activeProgress = onProgress;
+    return existing.worker;
+  }
+  const slot: TessWorkerSlot = {
+    worker: null,
+    lang: targetLang,
+    busy: false,
+    activeProgress: onProgress,
+  };
+  slot.worker = await createSlotWorker(slot, targetLang);
+  tessPool.push(slot);
+  return slot.worker;
 }
 
-/** Release active Tesseract worker and memory once any in-flight recognition finishes. */
+/** Release active Tesseract workers and cached WASM blob URLs once in-flight recognition finishes. */
 export async function terminateOcrWorkers(): Promise<void> {
-  return enqueueTessJob(async () => {
-    if (activeTessPromise) {
-      await activeTessPromise.catch(() => {});
+  while (tessCreating > 0 || tessPool.some((s) => s.busy)) {
+    await waitForTessSlot();
+  }
+  const slots = tessPool.splice(0, tessPool.length);
+  for (const slot of slots) {
+    try {
+      await slot.worker?.terminate();
+    } catch {
+      // Ignored
     }
-    if (activeTessWorker && activeTessUses === 0) {
-      try {
-        await activeTessWorker.terminate();
-      } catch {
-        // Ignored
-      }
-      revokeBlobUrls(activeTessBlobUrls);
-      activeTessBlobUrls = [];
-      activeTessWorker = null;
-      activeTessLang = null;
-    }
-  });
+  }
+  revokeBlobUrls(cachedTessBlobUrls);
+  cachedTessBlobUrls = [];
+  cachedWorkerPath = null;
+  cachedCorePath = null;
+  cachedCoreSimd = null;
 }
 
 let tessLoadPromise: Promise<any> | null = null;
@@ -381,8 +471,17 @@ function appendLowConfidenceWarning(
 
 async function extractBoundedOcrRgba(
   imageSource: HTMLCanvasElement | Blob | ImageData,
-  maxEdge = 2048,
+  requestedMaxEdge = 2048,
 ): Promise<{ rgba: Uint8ClampedArray; width: number; height: number; srcWidth: number; srcHeight: number }> {
+  let profileCap = requestedMaxEdge;
+  try {
+    const bp = resolveExecutionProfile().browserProfile;
+    const dpiScaledMax = Math.round((bp.wasm.ocrMaxRenderDpi / 300) * requestedMaxEdge);
+    profileCap = Math.max(1024, Math.min(requestedMaxEdge, dpiScaledMax, bp.canvas.maxCanvasDim));
+  } catch {
+    // Non-browser environment fallback
+  }
+  const maxEdge = profileCap;
   if (typeof ImageData !== "undefined" && imageSource instanceof ImageData) {
     const srcWidth = imageSource.width;
     const srcHeight = imageSource.height;
@@ -547,11 +646,8 @@ export async function runPrintedOcr(
 
   const lang = options.symbolMode ? `${baseLang}+equ` : (options.language ?? "eng");
 
-  const result = await enqueueTessJob(async () => {
-    activeTessUses++;
+  const result = await withTesseractSlot(lang, options.onProgress, async (worker) => {
     try {
-      const worker = await getTesseractWorkerInternal(lang, options.onProgress);
-      activeTessProgress = options.onProgress;
       return await worker.recognize(imageSource);
     } catch (err) {
       if (err instanceof EngineError) throw err;
@@ -559,11 +655,6 @@ export async function runPrintedOcr(
         `Tesseract failed to recognise text: ${toErrorMessage(err, "engine error")}`,
         "tesseract",
       );
-    } finally {
-      activeTessUses = Math.max(0, activeTessUses - 1);
-      if (activeTessProgress === options.onProgress) {
-        activeTessProgress = undefined;
-      }
     }
   });
 

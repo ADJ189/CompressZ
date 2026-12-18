@@ -30,14 +30,10 @@
   import { acquireWakeLock } from "../lib/wakeLock";
   import { entryError } from "../lib/engineError";
   import { formatBytes } from "../lib/types";
+  import { ARCHIVE_HUB_TOOLS } from "../lib/studioHub";
   import { consumeStagedUniversalFile, currentRoute, stagedUniversalFile } from "../store";
   import { navigate } from "../router";
   import { toast } from "../toast";
-
-  const ARCHIVE_HUB_TOOLS = [
-    { id: "tools/archives", name: "Archives & 7-Zip", icon: "archive", desc: "ZIP, 7z, TAR, SHA-256 & PAR2" },
-    { id: "tools/vault", name: "Encrypted Vault", icon: "security", desc: "Argon2id + 256-bit CZ26" },
-  ];
 
   // Encryption uses CZ26 chunked streaming (4 MiB chunks); files > 16 MiB stream via disk/OPFS.
   const STREAMING_THRESHOLD = 16 * 1024 * 1024;
@@ -967,7 +963,8 @@
 
 <style>
   .cz-tool-view {
-    max-width: 1060px;
+    width: 100%;
+    max-width: var(--cz-workbench-max-w, 1060px);
     margin: 0 auto;
     padding: 2rem 1.5rem 4rem;
     display: flex;

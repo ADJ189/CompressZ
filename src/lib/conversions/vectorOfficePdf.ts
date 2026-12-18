@@ -8,6 +8,7 @@
  */
 
 import { readZip, zipSupported } from "../zip";
+import { fetchViaPagesOrCdn, importCdnModule } from "../cfCdn";
 import { FONTKIT_ESM, NOTO_SANS_UNICODE_FONT, getPdfLib } from "../pdfLibs";
 import type { EngineWarning } from "../types";
 import {
@@ -50,7 +51,7 @@ async function fetchNotoSansBytes(): Promise<Uint8Array | null> {
   if (!_notoPromise) {
     _notoPromise = (async () => {
       try {
-        const res = await fetch(NOTO_SANS_UNICODE_FONT);
+        const res = await fetchViaPagesOrCdn(NOTO_SANS_UNICODE_FONT);
         if (!res.ok) {
           _notoPromise = null;
           return null;
@@ -234,7 +235,7 @@ async function createFontSet(
     const notoBytes = await fetchNotoSansBytes();
     if (notoBytes) {
       try {
-        const fkMod = (await import(/* @vite-ignore */ FONTKIT_ESM)) as { default?: unknown };
+        const fkMod = await importCdnModule<{ default?: unknown }>(FONTKIT_ESM);
         const fontkit = fkMod.default ?? fkMod;
         pdfDoc.registerFontkit(fontkit);
         const unicodeFont = await pdfDoc.embedFont(notoBytes, { subset: true });

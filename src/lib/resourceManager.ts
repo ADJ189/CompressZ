@@ -121,10 +121,10 @@ export function getResourcePolicy(): ResourcePolicy {
     /* non-browser/test environment — keep the conservative default */
   }
 
-  const userCeiling =
-    s.resourceLimits.concurrency === 'auto'
-      ? Number.POSITIVE_INFINITY
-      : s.resourceLimits.concurrency;
+  const isManualConcurrency = s.resourceLimits.concurrency !== 'auto';
+  const userCeiling = isManualConcurrency
+    ? Math.max(1, Math.min(16, Math.round(s.resourceLimits.concurrency as number)))
+    : Number.POSITIVE_INFINITY;
 
   let lightBase: number;
   switch (s.resourceMode) {
@@ -144,14 +144,19 @@ export function getResourcePolicy(): ResourcePolicy {
       break;
     default:
       lightBase = Math.min(
-        profile.mode === 'efficient' ? 1 : profile.mode === 'powerful' ? 3 : 2,
+        profile.mode === 'efficient' ? 1 : profile.mode === 'powerful' ? 4 : 2,
         profile.browserProfile.wasm.maxBatchConcurrency,
       );
   }
 
-  const lightCapacity = Math.max(1, Math.min(lightBase, userCeiling));
-  const heavyLimit =
-    s.resourceMode === 'maximum' && profile.mode === 'powerful' && cores >= 8
+  // Honor explicit manual worker counts instead of clamping them below the
+  // Auto/Balanced profile cap; adaptive OOM pressure still backs off safely.
+  const lightCapacity = isManualConcurrency
+    ? userCeiling
+    : Math.max(1, lightBase);
+  const heavyLimit = isManualConcurrency
+    ? Math.max(1, Math.min(userCeiling, Math.max(2, Math.floor(cores / 2))))
+    : s.resourceMode === 'maximum' && profile.mode === 'powerful' && cores >= 8
       ? Math.min(2, profile.browserProfile.wasm.maxHeavyJobs)
       : 1;
 
@@ -513,7 +518,11 @@ export async function runScheduled<T>(
   notify();
 
   const useHeavy = estimate.workload === 'heavy';
-  const weight = estimate.workload === 'medium' ? 2 : 1;
+  const manualConcurrency = getSettings().resourceLimits.concurrency !== 'auto';
+  const weight =
+    estimate.workload === 'medium' && !(manualConcurrency && job.kind === 'image')
+      ? 2
+      : 1;
   let release: () => void = () => {};
 
   try {

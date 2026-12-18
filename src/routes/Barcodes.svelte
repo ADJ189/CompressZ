@@ -1,7 +1,9 @@
 <script lang="ts">
-  import HubHeader from "../components/HubHeader.svelte";
+  import { onMount } from "svelte";
+  import StudioShell, { type StudioTabItem } from "../components/StudioShell.svelte";
   import FileDropzone from "../components/FileDropzone.svelte";
   import MacIcon from "../components/MacIcon.svelte";
+  import { STUDIO_LABS_HUB_TOOLS } from "../lib/studioHub";
   import {
     buildBarcodePayload,
     generateBarcode,
@@ -11,15 +13,15 @@
     type BarcodeScanResult,
   } from "../lib/barcodes";
   import { downloadBatch } from "../lib/batchDownload";
+  import { runBatch } from "../lib/batch";
+  import { resolvedConcurrency } from "../lib/settings";
+  import { currentRouteUrl } from "../store";
   import { navigate } from "../router";
-  import { toast } from "../toast";
+  import { copyTextWithToast, toast } from "../toast";
 
-  const TOOLS = [
-    { id: "compress/images", name: "Compress Images", icon: "image", desc: "WebP, AVIF, JXL & more" },
-    { id: "image/exif", name: "EXIF & Metadata", icon: "metadata", desc: "Lossless inspect & strip" },
-    { id: "tools/compare", name: "Compare Pro", icon: "compare", desc: "SSIM, PSNR & Pixel Diff" },
-    { id: "tools/barcodes", name: "QR & Barcodes", icon: "qr", desc: "Scan & generate 13 codes" },
-    { id: "tools/utilities", name: "Batch & Hash Tools", icon: "tools", desc: "Rename, Hashes, Base64" },
+  const BARCODE_TABS: readonly StudioTabItem[] = [
+    { id: "generate", label: "Generate Code", badge: "13" },
+    { id: "scan", label: "Scan Image" },
   ];
 
   const FORMATS: BarcodeFormatName[] = [
@@ -109,12 +111,26 @@
     if (!files.length || isWorking) return;
     isWorking = true;
     try {
-      const hits = await scanBarcodesFromImage(files[0]);
-      scanResults = hits;
-      if (hits.length === 0) {
-        toast("No QR codes or barcodes detected in this image", "warn");
+      const perFile: Array<Array<BarcodeScanResult & { sourceFile?: string }>> = new Array(files.length).fill([]);
+      await runBatch(
+        files,
+        async (file, i) => {
+          try {
+            const hits = await scanBarcodesFromImage(file);
+            perFile[i] = hits.map((h) => ({ ...h, sourceFile: files.length > 1 ? file.name : undefined }));
+          } catch {
+            perFile[i] = [];
+          }
+        },
+        resolvedConcurrency(),
+        (file) => ({ kind: "image", label: `scan-${file.name}`, bytes: file.size }),
+      );
+      const allHits = perFile.flat();
+      scanResults = allHits;
+      if (allHits.length === 0) {
+        toast(`No QR codes or barcodes detected across ${files.length} image(s)`, "warn");
       } else {
-        toast(`Decoded ${hits.length} barcode(s)`, "success");
+        toast(`Decoded ${allHits.length} barcode(s) from ${files.length} image(s)`, "success");
       }
     } catch (err) {
       toast(err instanceof Error ? err.message : "Barcode scan failed", "error");
@@ -123,11 +139,48 @@
     }
   }
 
+  function exportScannedJson() {
+    if (!scanResults.length) return;
+    const json = JSON.stringify(scanResults, null, 2);
+    void downloadBatch(
+      [{ name: "barcodes-decoded.json", blob: new Blob([json], { type: "application/json" }) }],
+      "barcodes-decoded.json",
+    );
+  }
+
+  function exportScannedCsv() {
+    if (!scanResults.length) return;
+    const esc = (s: string) => `"${s.replace(/"/g, '""')}"`;
+    const rows = ["file,format,kind,text"];
+    for (const r of scanResults as Array<BarcodeScanResult & { sourceFile?: string }>) {
+      rows.push([esc(r.sourceFile ?? ""), esc(r.format), esc(r.parsed.kind), esc(r.text)].join(","));
+    }
+    void downloadBatch(
+      [{ name: "barcodes-decoded.csv", blob: new Blob([rows.join("\n")], { type: "text/csv;charset=utf-8" }) }],
+      "barcodes-decoded.csv",
+    );
+  }
+
   function downloadSvg() {
     if (!generatedSvg) return;
     const blob = new Blob([generatedSvg], { type: "image/svg+xml" });
     void downloadBatch([{ name: `barcode-${format.toLowerCase()}.svg`, blob }], `barcode.svg`);
   }
+
+  function syncTabFromUrl() {
+    if (typeof location === "undefined") return;
+    const t = new URLSearchParams(location.search).get("tab");
+    if (t === "scan" || t === "generate") activeTab = t;
+  }
+
+  onMount(() => {
+    syncTabFromUrl();
+    return currentRouteUrl.subscribe((r) => {
+      if (r === "tools/barcodes" || r.startsWith("tools/barcodes?")) {
+        syncTabFromUrl();
+      }
+    });
+  });
 
   function downloadPng() {
     if (!generatedPng) return;
@@ -135,38 +188,26 @@
   }
 </script>
 
-<div class="cz-page">
-  <HubHeader
-    title="QR & Barcode Studio"
-    description="Generate crisp SVG/PNG QR codes and 1D/2D barcodes across 13 formats, or scan barcodes offline from any dropped image."
-    icon="qr"
-    tools={TOOLS}
-    activeToolId="tools/barcodes"
-    onSelectTool={(id) => navigate(id)}
-  />
-
-  <div class="cz-options-pill-bar">
-    <div class="cz-segmented-track" role="tablist" aria-label="Barcode mode">
-      <button
-        type="button"
-        role="tab"
-        aria-selected={activeTab === "generate"}
-        class="cz-segmented-item {activeTab === 'generate' ? 'is-active' : ''}"
-        onclick={() => (activeTab = "generate")}
-      >
-        Generate Code
+<StudioShell
+  title="QR & Barcode Studio"
+  description="Generate crisp SVG/PNG QR codes and 1D/2D barcodes across 13 formats, or scan barcodes offline from any dropped image."
+  icon="qr"
+  tools={STUDIO_LABS_HUB_TOOLS}
+  activeToolId="tools/barcodes"
+  onSelectTool={(id) => navigate(id)}
+  tabs={BARCODE_TABS}
+  {activeTab}
+  onSelectTab={(id) => (activeTab = id as "generate" | "scan")}
+  statusText={activeTab === "generate" ? `Format: ${format}` : `${scanResults.length} decoded`}
+  layout="single"
+>
+  {#snippet toolbarActions()}
+    {#if activeTab === "generate"}
+      <button type="button" class="cz-btn cz-btn-primary cz-btn-sm" disabled={isWorking} onclick={handleGenerate}>
+        {isWorking ? "Generating…" : "Generate"}
       </button>
-      <button
-        type="button"
-        role="tab"
-        aria-selected={activeTab === "scan"}
-        class="cz-segmented-item {activeTab === 'scan' ? 'is-active' : ''}"
-        onclick={() => (activeTab = "scan")}
-      >
-        Scan Image
-      </button>
-    </div>
-  </div>
+    {/if}
+  {/snippet}
 
   {#if activeTab === "generate"}
     <div class="cz-qr-grid">
@@ -269,17 +310,26 @@
     <FileDropzone
       accept="image/*,.png,.jpg,.jpeg,.webp,.bmp"
       icon="📷"
-      title="Drop an image containing QR codes or 1D/2D barcodes"
-      subtitle="Decodes locally via native BarcodeDetector or lazy ZXing WASM — camera stays disabled for privacy"
+      title="Drop image(s) containing QR codes or 1D/2D barcodes"
+      subtitle="Decodes locally in parallel via native BarcodeDetector or lazy ZXing WASM — camera stays disabled"
+      multiple={true}
       hasFiles={scanResults.length > 0}
       onFiles={handleScanFiles}
     />
 
     {#if scanResults.length > 0}
       <div class="cz-card cz-scan-results">
+        <div style="display:flex;flex-wrap:wrap;gap:0.5rem;justify-content:flex-end;">
+          <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" onclick={() => copyTextWithToast(scanResults.map((r) => r.text).join("\n"), "Copied all decoded values")}>Copy All ({scanResults.length})</button>
+          <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" onclick={exportScannedJson}>Export JSON</button>
+          <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" onclick={exportScannedCsv}>Export CSV</button>
+        </div>
         {#each scanResults as res}
           <div class="cz-scan-row">
             <div class="cz-scan-meta">
+              {#if (res as BarcodeScanResult & { sourceFile?: string }).sourceFile}
+                <span class="cz-status-pill">{(res as BarcodeScanResult & { sourceFile?: string }).sourceFile}</span>
+              {/if}
               <span class="cz-status-pill">{res.format}</span>
               <span class="cz-status-pill is-ok">{res.parsed.kind}</span>
             </div>
@@ -287,10 +337,7 @@
             <button
               type="button"
               class="cz-btn cz-btn-ghost cz-btn-sm"
-              onclick={() => {
-                void navigator.clipboard?.writeText(res.text);
-                toast("Copied decoded value", "success");
-              }}
+              onclick={() => copyTextWithToast(res.text, "Copied decoded value")}
             >
               Copy Payload
             </button>
@@ -299,7 +346,34 @@
       </div>
     {/if}
   {/if}
-</div>
+
+  {#snippet bottomDock()}
+    {#if activeTab === "generate"}
+      <button type="button" class="cz-btn cz-btn-primary cz-btn-sm" disabled={isWorking} onclick={handleGenerate}>
+        {isWorking ? "Generating…" : "Generate"}
+      </button>
+      {#if generatedSvg}
+        <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" onclick={downloadSvg}>SVG</button>
+      {/if}
+      {#if generatedPng}
+        <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" onclick={downloadPng}>PNG</button>
+      {/if}
+    {:else}
+      <button
+        type="button"
+        class="cz-btn cz-btn-primary cz-btn-sm"
+        disabled={scanResults.length === 0}
+        onclick={() => {
+          if (scanResults[0]) {
+            void copyTextWithToast(scanResults[0].text, "Copied decoded value");
+          }
+        }}
+      >
+        {scanResults.length > 0 ? "Copy Decoded" : "Drop Image to Scan"}
+      </button>
+    {/if}
+  {/snippet}
+</StudioShell>
 
 <style>
   .cz-qr-grid {

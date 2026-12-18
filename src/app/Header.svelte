@@ -1,18 +1,29 @@
 <script lang="ts">
   import { toggleTheme, resolveThemePreference, getThemePreference, THEME_EVENT } from "../lib/theme";
+  import { getSettings, onSettingsChange, updateSettings, type WorkspaceWidth } from "../lib/settings";
   import UniversalUpload from "../components/UniversalUpload.svelte";
   import MacIcon from "../components/MacIcon.svelte";
   import { onMount } from "svelte";
 
   interface Props {
-    onOpenTools: () => void;
+    onOpenTools: (opener?: HTMLElement | null) => void;
     onOpenSettings: (opener?: HTMLElement | null) => void;
+    onOpenShortcuts?: (opener?: HTMLElement | null) => void;
+    onPrefetchTools?: () => void;
+    onPrefetchSettings?: () => void;
   }
 
-  let { onOpenTools, onOpenSettings }: Props = $props();
+  let {
+    onOpenTools,
+    onOpenSettings,
+    onOpenShortcuts,
+    onPrefetchTools,
+    onPrefetchSettings,
+  }: Props = $props();
 
   let resolvedTheme = $state<"light" | "dark">("light");
   let prefTheme = $state<"light" | "dark" | "system">("system");
+  let workspaceWidth = $state<WorkspaceWidth>(getSettings().appearance.workspaceWidth);
 
   function syncTheme() {
     resolvedTheme = resolveThemePreference();
@@ -22,14 +33,26 @@
   onMount(() => {
     syncTheme();
     document.addEventListener(THEME_EVENT, syncTheme);
+    const unsubSettings = onSettingsChange(() => {
+      workspaceWidth = getSettings().appearance.workspaceWidth;
+    });
     return () => {
       document.removeEventListener(THEME_EVENT, syncTheme);
+      unsubSettings();
     };
   });
 
   function handleThemeToggle() {
     toggleTheme();
     syncTheme();
+  }
+
+  function handleToggleFullscreenWidth() {
+    const next: WorkspaceWidth = workspaceWidth === "fullscreen" ? "standard" : "fullscreen";
+    updateSettings((s) => {
+      s.appearance.workspaceWidth = next;
+    });
+    workspaceWidth = next;
   }
 </script>
 
@@ -57,10 +80,28 @@
       type="button"
       aria-label="Browse all tools"
       title="All tools (⌘K / Ctrl+K)"
-      onclick={onOpenTools}
+      onpointerenter={() => onPrefetchTools?.()}
+      onfocusin={() => onPrefetchTools?.()}
+      onclick={(e) => onOpenTools(e.currentTarget)}
     >
       <MacIcon name="tools" size={16} />
       <span class="cz-hdr-btn-label">Tools</span>
+    </button>
+
+    <button
+      id="fullscreen-btn"
+      class="cz-hdr-btn cz-hdr-desktop-only {workspaceWidth === 'fullscreen' ? 'is-active' : ''}"
+      type="button"
+      aria-label={workspaceWidth === "fullscreen" ? "Restore standard workspace width" : "Expand workspace to full screen"}
+      aria-pressed={workspaceWidth === "fullscreen"}
+      title={workspaceWidth === "fullscreen" ? "Standard width (Alt+Shift+F)" : "Full-screen workspace (Alt+Shift+F)"}
+      onclick={handleToggleFullscreenWidth}
+    >
+      {#if workspaceWidth === "fullscreen"}
+        <MacIcon name="minimize" size={16} />
+      {:else}
+        <MacIcon name="expand" size={16} />
+      {/if}
     </button>
 
     <button
@@ -78,12 +119,27 @@
       {/if}
     </button>
 
+    {#if onOpenShortcuts}
+      <button
+        id="shortcuts-btn"
+        class="cz-hdr-btn cz-hdr-desktop-only"
+        type="button"
+        aria-label="Keyboard shortcuts"
+        title="Keyboard shortcuts (?)"
+        onclick={(e) => onOpenShortcuts(e.currentTarget)}
+      >
+        <span aria-hidden="true" style="font-weight:700;font-size:0.85rem;line-height:1;">?</span>
+      </button>
+    {/if}
+
     <button
       id="settings-btn"
       class="cz-hdr-btn"
       type="button"
       aria-label="Open settings"
       title="Settings"
+      onpointerenter={() => onPrefetchSettings?.()}
+      onfocusin={() => onPrefetchSettings?.()}
       onclick={(e) => onOpenSettings(e.currentTarget)}
     >
       <MacIcon name="settings" size={16} />
@@ -178,6 +234,17 @@
     font-weight: 600;
     line-height: 1;
     white-space: nowrap;
+  }
+  .cz-hdr-btn.is-active,
+  .cz-hdr-btn.is-active:hover {
+    background: var(--accent-soft);
+    border-color: color-mix(in oklab, var(--accent) 32%, transparent);
+    color: var(--accent-ink, var(--accent));
+  }
+  @media (max-width: 680px) {
+    .cz-hdr-desktop-only {
+      display: none;
+    }
   }
   @media (hover: hover) and (pointer: fine) {
     .cz-hdr-btn:hover {
@@ -295,6 +362,13 @@
     }
     .cz-hdr-btn-label {
       font-size: 0.75rem;
+    }
+  }
+  @media (pointer: coarse) {
+    .cz-hdr-btn,
+    .cz-hdr-upload :global(.cz-universal-upload-btn.is-compact) {
+      min-width: 44px;
+      min-height: 44px;
     }
   }
 </style>

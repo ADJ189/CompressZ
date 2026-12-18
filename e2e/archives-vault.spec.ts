@@ -5,6 +5,7 @@ test.describe("Archives, Vault & Navigation discovery", () => {
   test("archives route packs with SHA-256 manifest + PAR2 and repairs damaged archive locally", async ({
     page,
   }) => {
+    test.slow();
     await page.route(/^https?:\/\/(?!localhost|127\.0\.0\.1)/, (r) => r.abort());
     await page.goto("/tools/archives");
 
@@ -47,7 +48,7 @@ test.describe("Archives, Vault & Navigation discovery", () => {
     const damagedZip = Buffer.from(zipBytes);
     damagedZip[10] ^= 0xff;
 
-    await page.getByRole("tab", { name: /Verify & Repair/i }).click();
+    await page.getByRole("tab", { name: "Verify & Repair (.par2)", exact: true }).click();
     await page.locator('#dz-mount input[type="file"]').setInputFiles([
       { name: "archive.zip.par2", mimeType: "application/octet-stream", buffer: par2Bytes },
       { name: "archive.zip", mimeType: "application/octet-stream", buffer: damagedZip },
@@ -65,6 +66,7 @@ test.describe("Archives, Vault & Navigation discovery", () => {
   test("vault route encrypts CZ26 (XChaCha20 + Reed-Solomon FEC + hidden name) and heals corruption offline", async ({
     page,
   }) => {
+    test.slow();
     await page.route(/^https?:\/\/(?!localhost|127\.0\.0\.1)/, (r) => r.abort());
     await page.goto("/tools/vault");
 

@@ -250,7 +250,7 @@ export function recommend(
         gpu: { images: gpuOn, pdf: gpuOn, ocr: gpuOn, video: gpuOn },
         videoPreset: "medium",
         ffmpegThreaded: info.crossOriginIsolated,
-        batchConcurrency: 3,
+        batchConcurrency: info.cores >= 8 ? 4 : 3,
         aiModelTier: "powerful",
         reason: `${info.cores} CPU cores${info.memoryGB ? `, ~${info.memoryGB}GB RAM` : ""}${info.webgpu ? ", WebGPU available" : ""} — this device can comfortably run the heavier engines.`,
       };

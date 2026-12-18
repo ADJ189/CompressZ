@@ -26,6 +26,7 @@ import {
   type VideoCodec,
 } from "./types";
 import { getVideoMeta, planVideoSize, type VideoMeta } from "./videoMeta";
+import { importCdnModule } from "./cfCdn";
 
 const MEDIABUNNY_CDN = "https://esm.sh/mediabunny@1.62.1";
 
@@ -218,9 +219,7 @@ let _module: Promise<MediabunnyModule> | null = null;
 
 function loadMediabunny(): Promise<MediabunnyModule> {
   if (!_module) {
-    const pending = import(/* @vite-ignore */ MEDIABUNNY_CDN).then(
-      (mod) => mod as MediabunnyModule,
-    );
+    const pending = importCdnModule<MediabunnyModule>(MEDIABUNNY_CDN);
     _module = pending;
     // A transient CDN/network failure must not poison the rest of the session.
     pending.catch(() => {

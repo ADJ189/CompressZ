@@ -20,7 +20,9 @@
     "test:e2e": "playwright test",
     "test:webcodecs": "node scripts/webcodecs-e2e.mjs",
     "bench": "node scripts/bench.mjs",
-    "lighthouse": "lhci autorun"
+    "lighthouse": "node scripts/lighthouse.mjs",
+    "lighthouse:mobile": "node scripts/lighthouse.mjs --mobile",
+    "lighthouse:desktop": "node scripts/lighthouse.mjs --desktop"
   },
   "dependencies": {
     "@noble/ciphers": "^2.5.0",

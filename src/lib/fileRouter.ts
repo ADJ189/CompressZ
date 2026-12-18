@@ -6,6 +6,8 @@
  * 100% offline, zero network requests, zero telemetry.
  */
 
+import { detectMagicCategoryCoreWasmSync } from "./wasm/coreWasm";
+
 export interface FileAction {
   id: string;
   name: string;
@@ -139,6 +141,9 @@ function sniffZipMimeHeader(bytes: Uint8Array): DetectedCategory | null {
  */
 export function identifyHeader(bytes: Uint8Array): DetectedCategory {
   if (!bytes || bytes.length < 4) return "unknown";
+
+  const wasmCat = detectMagicCategoryCoreWasmSync(bytes);
+  if (wasmCat && wasmCat !== "unknown") return wasmCat;
 
   const odfOrEpub = sniffZipMimeHeader(bytes);
   if (odfOrEpub) return odfOrEpub;
@@ -703,4 +708,174 @@ export async function readFileHeaderBytes(file: File): Promise<Uint8Array> {
   const slice = file.slice(0, 128);
   const buf = await slice.arrayBuffer();
   return new Uint8Array(buf);
+}
+
+export interface BatchRouteFilterResult {
+  accepted: File[];
+  rejected: File[];
+  truncatedSingleFile: boolean;
+  reason?: string;
+}
+
+const SINGLE_FILE_ROUTES = new Set([
+  "pdf",
+  "pdf-suite",
+  "tools/vault",
+  "vault",
+  "studio/image",
+  "tools/color",
+  "tools/vector",
+  "ai/images",
+]);
+
+function expectedCategoryForConvert(route: string, actionId?: string): DetectedCategory | null {
+  const qIdx = route.indexOf("?");
+  if (qIdx >= 0) {
+    const params = new URLSearchParams(route.slice(qIdx + 1));
+    const qCat = params.get("cat") || params.get("from");
+    if (qCat === "pdf2img" || qCat === "pdf2office" || qCat === "pdf") return "pdf";
+    if (
+      qCat === "docx" ||
+      qCat === "xlsx" ||
+      qCat === "pptx" ||
+      qCat === "odt" ||
+      qCat === "ods" ||
+      qCat === "odp" ||
+      qCat === "rtf" ||
+      qCat === "epub" ||
+      qCat === "html" ||
+      qCat === "image" ||
+      qCat === "video" ||
+      qCat === "audio" ||
+      qCat === "svg"
+    ) {
+      return qCat;
+    }
+  }
+  if (!actionId) return null;
+  if (actionId.startsWith("pdf-to-")) return "pdf";
+  if (actionId.startsWith("docx-")) return "docx";
+  if (actionId.startsWith("xlsx-")) return "xlsx";
+  if (actionId.startsWith("pptx-")) return "pptx";
+  if (actionId.startsWith("odt-")) return "odt";
+  if (actionId.startsWith("ods-")) return "ods";
+  if (actionId.startsWith("odp-")) return "odp";
+  if (actionId.startsWith("rtf-")) return "rtf";
+  if (actionId.startsWith("epub-")) return "epub";
+  if (actionId.startsWith("html-")) return "html";
+  if (actionId.startsWith("svg-")) return "svg";
+  if (actionId.startsWith("image-") || actionId === "convert-image") return "image";
+  if (actionId.startsWith("video-")) return "video";
+  if (actionId.startsWith("audio-")) return "audio";
+  return null;
+}
+
+function cleanRoutePath(route: string): string {
+  const path = route.split("?")[0];
+  let start = 0;
+  let end = path.length;
+  while (start < end && path.charCodeAt(start) === 47) start++;
+  while (end > start && path.charCodeAt(end - 1) === 47) end--;
+  return path.slice(start, end);
+}
+
+/**
+ * Filter a multi-file Universal Drop selection to entries compatible with the
+ * chosen route/action, capping single-file destinations to one file.
+ */
+export function filterFilesForRouteAction(
+  files: readonly File[],
+  route: string,
+  actionId?: string,
+): BatchRouteFilterResult {
+  if (files.length === 0) {
+    return { accepted: [], rejected: [], truncatedSingleFile: false };
+  }
+
+  const clean = cleanRoutePath(route);
+  const isPdfSuite =
+    clean === "pdf" ||
+    clean.startsWith("pdf/") ||
+    clean === "pdf-suite" ||
+    clean.startsWith("pdf-suite/");
+
+  const primaryCat = detectFileTypeAndActions(files[0]).category;
+
+  const isCompatible = (file: File): boolean => {
+    const lower = file.name.toLowerCase();
+    const cat = detectFileTypeAndActions(file).category;
+
+    if (isPdfSuite || clean === "compress/pdf" || clean === "compress/merge-pdf" || clean === "convert/pdf-markdown") {
+      return cat === "pdf";
+    }
+    if (clean === "compress/images" || clean === "compress/images-to-pdf" || clean === "image/exif") {
+      return cat === "image" || (clean === "compress/images" && cat === "svg");
+    }
+    if (clean === "compress/ocr") {
+      return cat === "pdf" || cat === "image";
+    }
+    if (clean === "compress/video") {
+      return cat === "video" || lower.endsWith(".gif");
+    }
+    if (clean === "compress/audio") {
+      return cat === "audio";
+    }
+    if (clean === "compress/gif") {
+      return lower.endsWith(".gif") || cat === "video";
+    }
+    if (clean === "studio/image" || clean === "ai/images") {
+      return cat === "image";
+    }
+    if (clean === "tools/color" || clean === "tools/vector") {
+      return cat === "image" || cat === "svg";
+    }
+    if (clean === "tools/compare") {
+      return primaryCat === "pdf" ? cat === "pdf" : cat === "image";
+    }
+    if (clean === "tools/archives" || clean === "archives") {
+      if (actionId === "extract-archive") return cat === "archive";
+      if (actionId === "verify-par2") return lower.endsWith(".par2");
+      return true;
+    }
+    if (clean === "convert") {
+      const expected = expectedCategoryForConvert(route, actionId) ?? primaryCat;
+      if (expected === "unknown" || expected === "corrupt") return false;
+      return cat === expected;
+    }
+    return true;
+  };
+
+  const accepted: File[] = [];
+  const rejected: File[] = [];
+  for (const file of files) {
+    if (isCompatible(file)) accepted.push(file);
+    else rejected.push(file);
+  }
+
+  let truncatedSingleFile = false;
+  const maxAllowed =
+    SINGLE_FILE_ROUTES.has(clean) ||
+    isPdfSuite ||
+    ((clean === "tools/archives" || clean === "archives") && actionId === "extract-archive")
+      ? 1
+      : clean === "tools/compare"
+        ? 2
+        : Infinity;
+
+  if (accepted.length > maxAllowed) {
+    const extra = accepted.splice(maxAllowed);
+    rejected.push(...extra);
+    truncatedSingleFile = true;
+  }
+
+  let reason: string | undefined;
+  if (rejected.length > 0 && accepted.length > 0) {
+    reason = truncatedSingleFile && maxAllowed === 1
+      ? `Opened ${accepted[0].name} (this tool processes one file at a time; skipped ${rejected.length} extra).`
+      : `Skipped ${rejected.length} incompatible ${rejected.length === 1 ? "file" : "files"} for this tool.`;
+  } else if (accepted.length === 0) {
+    reason = "None of the selected files are compatible with this tool.";
+  }
+
+  return { accepted, rejected, truncatedSingleFile, reason };
 }

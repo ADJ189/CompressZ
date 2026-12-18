@@ -41,13 +41,6 @@
     if (files.length > 0) {
       onFiles(files);
     }
-    setTimeout(() => {
-      try {
-        input.value = "";
-      } catch {
-        // ignore
-      }
-    }, 100);
   }
 
   function handleDragOver(e: DragEvent) {
@@ -151,7 +144,14 @@
   }
 
   function triggerBrowse() {
-    fileInput?.click();
+    if (fileInput) {
+      try {
+        fileInput.value = "";
+      } catch {
+        // ignore
+      }
+      fileInput.click();
+    }
   }
 </script>
 

@@ -21,6 +21,8 @@ Deno.test("settings: defaultSettings contains valid engine defaults", () => {
   assertEquals(s.appearance.density, "comfortable");
   assertEquals(s.appearance.reduceTransparency, false);
   assertEquals(s.appearance.highContrastAccents, false);
+  assertEquals(s.appearance.workspaceWidth, "standard");
+  assertEquals(s.appearance.zenCompactChrome, false);
   assertEquals(s.ai.trackWorkflowHabits, true);
   assertEquals(s.ai.showFileAnalysisTips, true);
   assertEquals(s.resourceLimits.ffmpegThreads, "auto");
@@ -36,7 +38,10 @@ Deno.test("settings: resolveExecutionProfile honors resourceMode overrides", () 
 
   s.resourceMode = "maximum";
   const maxProfile = resolveExecutionProfile(s);
-  assertEquals(maxProfile.maxConcurrentImages, 3);
+  const expectedMaxConcurrency =
+    typeof navigator !== "undefined" && (navigator.hardwareConcurrency ?? 0) >= 8 ? 4 : 3;
+  assertEquals(maxProfile.maxConcurrentImages, expectedMaxConcurrency);
+  assertEquals(resolveExecutionProfile(s, null).maxConcurrentImages, 3);
   assertEquals(maxProfile.maxDecodedImageDimension, 0);
   assertEquals(maxProfile.ffmpegFallbackPreset, "fast");
 

@@ -34,6 +34,7 @@ const _status: OfficeWasmStatus = {
   downloadProgress: 0,
   stage: "Idle",
 };
+let _activeOfficeJobs = 0;
 
 const runOfficeWorkerJob = createWorkerBridge(
   () => new Worker(new URL("./officeWorker.ts", import.meta.url), { type: "module" }),
@@ -53,6 +54,7 @@ export function getOfficeWasmStatus(): OfficeWasmStatus {
 
 export function resetOfficeWasmForTesting(): void {
   resetOfficeWasmModuleForTesting();
+  _activeOfficeJobs = 0;
   _status.loaded = false;
   _status.loading = false;
   _status.error = null;
@@ -118,6 +120,7 @@ export async function convertWithOfficeWasmDetailed(
 ): Promise<OfficeWasmDetailedResult> {
   const formatCode = resolveOfficeFormatCode(inputExt, targetExt);
 
+  _activeOfficeJobs += 1;
   _status.loading = true;
   _status.error = null;
   _status.downloadProgress = 10;
@@ -162,7 +165,6 @@ export async function convertWithOfficeWasmDetailed(
     }
 
     _status.loaded = true;
-    _status.loading = false;
     _status.downloadProgress = 100;
     _status.stage = "Ready";
     onProgress?.(100, "Done");
@@ -171,10 +173,12 @@ export async function convertWithOfficeWasmDetailed(
       warnings: buildOfficeWasmWarnings(rawWarnings),
     };
   } catch (err: unknown) {
-    _status.loading = false;
     _status.error = err instanceof Error ? err.message : "Office WASM conversion failed";
     _status.stage = "Error";
     throw new Error(`[Office WASM] ${_status.error}`, { cause: err });
+  } finally {
+    _activeOfficeJobs = Math.max(0, _activeOfficeJobs - 1);
+    _status.loading = _activeOfficeJobs > 0;
   }
 }
 

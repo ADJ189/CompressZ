@@ -9,10 +9,11 @@
 import { entryError } from "../lib/engineError";
   import { uid, type FileEntry, outputFilename } from "../lib/types";
   import { downloadBatch } from "../lib/batchDownload";
+  import { runBatch } from "../lib/batch";
   import CompressHubHeader from "../components/CompressHubHeader.svelte";
   import QualityControl from "../components/QualityControl.svelte";
   import BrowserCapabilityNotice from "../components/BrowserCapabilityNotice.svelte";
-  import { getSettings } from "../lib/settings";
+  import { getSettings, resolvedConcurrency } from "../lib/settings";
   import { getToolPreference, saveToolPreference } from "../lib/toolPreferences";
   import { toast } from "../toast";
 
@@ -53,8 +54,22 @@ import { entryError } from "../lib/engineError";
 
   function applyStagedFile() {
     const staged = consumeStagedUniversalFile("compress/gif");
-    if (staged?.file) {
-      handleFilesAdded([staged.file]);
+    const stagedList = staged?.files?.length ? staged.files : staged?.file ? [staged.file] : [];
+    if (stagedList.length === 0) return;
+    const gifInputs = stagedList.filter(
+      (f) =>
+        f.type === "image/gif" ||
+        f.type.startsWith("video/") ||
+        /\.(gif|mp4|webm|mov|mkv|avi|m4v)$/i.test(f.name),
+    );
+    if (gifInputs.length < stagedList.length) {
+      toast(
+        `Skipped ${stagedList.length - gifInputs.length} incompatible file(s) for GIF tools.`,
+        gifInputs.length > 0 ? "warn" : "error",
+      );
+    }
+    if (gifInputs.length > 0) {
+      handleFilesAdded(gifInputs);
     }
   }
 
@@ -155,10 +170,15 @@ import { entryError } from "../lib/engineError";
       const idleEntries = gifStore
         .get()
         .files.filter((f) => f.status === "idle" || f.status === "error");
-      for (const entry of idleEntries) {
-        if (await compressSingle(entry, false)) ok++;
-        else fail++;
-      }
+      await runBatch(
+        idleEntries,
+        async (entry) => {
+          if (await compressSingle(entry, false)) ok++;
+          else fail++;
+        },
+        resolvedConcurrency(),
+        { schedule: false },
+      );
       if (ok > 0 && fail === 0) {
         toast(`Compressed ${ok} ${ok === 1 ? "GIF" : "GIFs"}`, "success");
       } else if (ok > 0 && fail > 0) {
@@ -291,7 +311,8 @@ import { entryError } from "../lib/engineError";
 
 <style>
   .cz-tool-view {
-    max-width: 1060px;
+    width: 100%;
+    max-width: var(--cz-workbench-max-w, 1060px);
     margin: 0 auto;
     padding: 2rem 1.5rem 4rem;
     display: flex;

@@ -2,7 +2,10 @@
   import { onMount } from "svelte";
   import FileDropzone from "../components/FileDropzone.svelte";
   import FileQueue from "../components/FileQueue.svelte";
-  import { ocrStore, type OcrState, consumeStagedUniversalFile, currentRoute, stagedUniversalFile } from "../store";
+  import HubHeader from "../components/HubHeader.svelte";
+  import { AI_OCR_HUB_TOOLS } from "../lib/studioHub";
+  import { navigate } from "../router";
+  import { ocrStore, type OcrState, consumeStagedUniversalFile, currentRoute, currentRouteUrl, stagedUniversalFile } from "../store";
   import {
     runPrintedOcr,
     TESSERACT_LANGUAGES,
@@ -14,8 +17,10 @@
   import { runHandwritingOcr } from "../lib/ocrHandwriting";
   import { decodeImageBitmap } from "../lib/imageDecode";
   import { openPdfDocument, getPdfWorkerFallbackWarning } from "../lib/pdfLibs";
-  import { getSettings, resolveExecutionProfile } from "../lib/settings";
+  import { getSettings, resolveExecutionProfile, resolvedConcurrency } from "../lib/settings";
   import { clampCanvasDimensions } from "../lib/browserProfile";
+  import { runBatch } from "../lib/batch";
+  import ConcurrencyControl from "../components/ConcurrencyControl.svelte";
   import {
     createSearchablePdfBuilder,
     describeTextLayerGap,
@@ -35,6 +40,7 @@
   let sauvolaPreclean = $state(false);
   let isBusy = $state(false);
   let ocrAbort: AbortController | null = null;
+  const ocrMaxPool = $derived(resolveExecutionProfile().browserProfile.formFactor === "mobile" ? 1 : 3);
   const queueWarnings = $derived(ocrState.files.flatMap((f) => f.warnings ?? []));
 
   $effect(() => {
@@ -68,8 +74,21 @@
     );
   }
 
+  function isPdfFile(file: File): boolean {
+    return file.type === "application/pdf" || /\.pdf$/i.test(file.name);
+  }
+
   function handleFilesAdded(files: File[]) {
-    const newEntries: FileEntry[] = files.map((file) => ({
+    const supported = files.filter((file) => isImageFile(file) || isPdfFile(file));
+    const skipped = files.length - supported.length;
+    if (skipped > 0) {
+      toast(
+        `Skipped ${skipped} unsupported file(s). OCR supports PDFs and images only.`,
+        supported.length > 0 ? "warn" : "error",
+      );
+    }
+    if (supported.length === 0) return;
+    const newEntries: FileEntry[] = supported.map((file) => ({
       id: uid(),
       file,
       name: file.name,
@@ -82,8 +101,9 @@
 
   function applyStagedFile() {
     const staged = consumeStagedUniversalFile("compress/ocr");
-    if (staged?.file) {
-      handleFilesAdded([staged.file]);
+    const stagedList = staged?.files?.length ? staged.files : staged?.file ? [staged.file] : [];
+    if (stagedList.length > 0) {
+      handleFilesAdded(stagedList);
     }
   }
 
@@ -160,8 +180,8 @@
     applyQueryParams();
     applyStagedFile();
 
-    const unsubRoute = currentRoute.subscribe((r) => {
-      if (r === "compress/ocr") {
+    const unsubRoute = currentRouteUrl.subscribe((r) => {
+      if (r === "compress/ocr" || r.startsWith("compress/ocr?")) {
         applyQueryParams(true);
         applyStagedFile();
       }
@@ -565,16 +585,22 @@
       const idleEntries = ocrStore
         .get()
         .files.filter((f) => f.status === "idle" || f.status === "error");
-      // Sequential by design: one OCR worker and one page raster in memory.
-      for (const entry of idleEntries) {
-        if (ocrAbort.signal.aborted) break;
-        if (await processOcrSingle(entry, false, gapNotes, ocrAbort.signal)) {
-          ok++;
-          processedIds.add(entry.id);
-        } else if (!ocrAbort.signal.aborted) {
-          fail++;
-        }
-      }
+      const signal = ocrAbort.signal;
+      const ocrWorkers = Math.max(1, Math.min(resolvedConcurrency(), ocrMaxPool));
+      await runBatch(
+        idleEntries,
+        async (entry) => {
+          if (signal.aborted) return;
+          if (await processOcrSingle(entry, false, gapNotes, signal)) {
+            ok++;
+            processedIds.add(entry.id);
+          } else if (!signal.aborted) {
+            fail++;
+          }
+        },
+        ocrWorkers,
+        { schedule: false },
+      );
       const uniqueGaps = [...new Set(gapNotes)];
       const gapSuffix = uniqueGaps.length > 0 ? ` — ${uniqueGaps.join(" ")}` : "";
       const hasWarnings = ocrStore
@@ -669,14 +695,14 @@
 </script>
 
 <div class="tool-wrap cz-tool-view">
-  <div class="cz-tool-header">
-    <h1 class="cz-tool-title">PDF OCR</h1>
-    <p class="cz-tool-desc">
-      Turn scanned PDFs and images into a searchable PDF with a real, selectable text layer, or
-      export the recognised text on its own. Printed text runs on Tesseract.js; English handwriting
-      uses TrOCR. Everything runs on-device.
-    </p>
-  </div>
+  <HubHeader
+    title="PDF OCR &amp; Handwriting"
+    description="Turn scanned PDFs and images into searchable PDFs (Tesseract 5 / PaddleOCR) or transcribe English handwriting with TrOCR. Everything runs on-device."
+    icon="ocr"
+    tools={[...AI_OCR_HUB_TOOLS]}
+    activeToolId={ocrState.profile === "handwriting" ? "compress/ocr?profile=handwriting" : "compress/ocr"}
+    onSelectTool={(id) => navigate(id)}
+  />
 
   <div class="cz-tool-settings-bar">
     <div class="cz-setting-item">
@@ -762,6 +788,10 @@
       />
       <span>Pre-clean shadows (Rust Sauvola)</span>
     </label>
+
+    <div class="cz-setting-item">
+      <ConcurrencyControl compact maxEffective={ocrMaxPool} />
+    </div>
   </div>
 
   <BrowserCapabilityNotice tool="ocr" />
@@ -847,28 +877,16 @@
 
 <style>
   .cz-tool-view {
-    max-width: 1060px;
+    width: 100%;
+    max-width: var(--cz-workbench-max-w, 1060px);
     margin: 0 auto;
     padding: 2rem 1.5rem 4rem;
     display: flex;
     flex-direction: column;
     gap: 1.5rem;
   }
-  .cz-tool-header {
-    display: flex;
-    flex-direction: column;
-    gap: 0.35rem;
-  }
-  .cz-tool-title {
-    font-family: var(--display);
-    font-size: 1.85rem;
-    font-weight: 800;
-    color: var(--text);
-  }
-  .cz-tool-desc {
-    font-size: 0.95rem;
-    color: var(--text-3);
-    max-width: 65ch;
+  .cz-tool-view :global(.cz-hub-banner) {
+    margin-bottom: 0;
   }
   .cz-tool-settings-bar {
     display: flex;
@@ -977,12 +995,6 @@
     .cz-tool-view {
       padding: 1rem 0.85rem 2.5rem;
       gap: 1.1rem;
-    }
-    .cz-tool-title {
-      font-size: 1.45rem;
-    }
-    .cz-tool-desc {
-      font-size: 0.86rem;
     }
     .cz-tool-settings-bar {
       flex-direction: column;

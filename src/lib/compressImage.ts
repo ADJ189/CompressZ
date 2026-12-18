@@ -1,4 +1,5 @@
 import {
+  isAbortError,
   throwIfAborted,
   type CompressOptions,
   type CompressResult,
@@ -123,7 +124,7 @@ export async function compressImage(
       }
       sctx.drawImage(bitmap, 0, 0, srcBounds.width, srcBounds.height);
       const srcRgba = sctx.getImageData(0, 0, srcBounds.width, srcBounds.height).data;
-      const dstRgba = await resampleRgbaAsync(
+        const dstRgba = await resampleRgbaAsync(
         srcRgba,
         srcBounds.width,
         srcBounds.height,
@@ -131,6 +132,7 @@ export async function compressImage(
         h,
         options.resampleKernel ?? "lanczos3",
         Boolean(options.linearScaling),
+        options.signal,
       );
       canvas = makeCanvas(w, h);
       const dctx = get2D(canvas, "images");
@@ -246,7 +248,7 @@ export async function compressImage(
         });
         if (first.action === "retry") {
           throwIfAborted(options.signal);
-          const retryRes = await encodeWithFallback(canvas, format, clamp(first.quality), avifSpeed);
+          const retryRes = await encodeWithFallback(canvas, format, clamp(first.quality), avifSpeed, options);
           const retriedMeasure = await measureEncoded(canvas, w, h, retryRes.blob);
           if (retriedMeasure && retriedMeasure.ssim > measured.ssim) {
             const second = decideQualityGuard({
@@ -864,7 +866,7 @@ async function encodeWithFallback(
 ): Promise<EncodeAttemptResult> {
   if (fmt === "image/qoi") {
     const img = canvasToImageData(c);
-    const bytes = await encodeQoiAsync(img.data, img.width, img.height);
+    const bytes = await encodeQoiAsync(img.data, img.width, img.height, 4, options.signal);
     return directAttempt(new Blob([bytes as BlobPart], { type: "image/qoi" }), "image/qoi");
   }
   if (fmt === "image/bmp") {
@@ -878,9 +880,10 @@ async function encodeWithFallback(
   if (fmt === "image/tiff") {
     try {
       const img = canvasToImageData(c);
-      const tiff = await encodeTiffBytes(img.data, img.width, img.height);
+      const tiff = await encodeTiffBytes(img.data, img.width, img.height, options.signal);
       return directAttempt(new Blob([tiff as BlobPart], { type: "image/tiff" }), "image/tiff");
     } catch (err) {
+      if (isAbortError(err) || options.signal?.aborted) throw err;
       const pngEnc = await encode(c, "image/png", 1);
       return directAttempt(pngEnc.blob, "image/png", pngEnc.usedWasmFallback, {
         code: "tiff-encoder-fallback",
@@ -891,10 +894,11 @@ async function encodeWithFallback(
   }
   if (fmt === "image/jxl") {
     try {
-      const jxlBlob = await encodeJxlWasm(canvasToImageData(c), q);
+      const jxlBlob = await encodeJxlWasm(canvasToImageData(c), q, { signal: options.signal });
       if (jxlBlob.size > 0) return directAttempt(jxlBlob, "image/jxl");
       throw new Error("JXL WASM returned an empty buffer");
     } catch (err) {
+      if (isAbortError(err) || options.signal?.aborted) throw err;
       return encodeWebpOrJpegFallback(c, q, {
         fellBack: false,
         jxlErrorDetail: toErrorMessage(err, "JXL WASM failed"),
@@ -903,8 +907,9 @@ async function encodeWithFallback(
   }
   if (fmt === "image/jpeg" && options.imageEncoder === "mozjpeg") {
     try {
-      return directAttempt(await encodeMozjpegWasm(canvasToImageData(c), q), "image/jpeg");
+      return directAttempt(await encodeMozjpegWasm(canvasToImageData(c), q, options.signal), "image/jpeg");
     } catch (err) {
+      if (isAbortError(err) || options.signal?.aborted) throw err;
       const enc = await encode(c, "image/jpeg", q);
       return directAttempt(enc.blob, "image/jpeg", enc.usedWasmFallback, {
         code: "mozjpeg-wasm-fallback",
@@ -916,9 +921,10 @@ async function encodeWithFallback(
   if (fmt === "image/png" && options.imageEncoder === "imagequant") {
     try {
       const img = canvasToImageData(c);
-      const qPng = await encodeQuantizedPng(img.data, img.width, img.height, q);
+      const qPng = await encodeQuantizedPng(img.data, img.width, img.height, q, options.signal);
       return directAttempt(new Blob([qPng as BlobPart], { type: "image/png" }), "image/png");
     } catch (err) {
+      if (isAbortError(err) || options.signal?.aborted) throw err;
       const enc = await encode(c, "image/png", 1);
       return directAttempt(enc.blob, "image/png", enc.usedWasmFallback, {
         code: "imagequant-fallback",
@@ -931,13 +937,14 @@ async function encodeWithFallback(
     const enc = await encode(c, "image/png", 1);
     try {
       const rawBytes = new Uint8Array(await enc.blob.arrayBuffer());
-      const optBytes = await optimizePngWasm(rawBytes, 3);
+      const optBytes = await optimizePngWasm(rawBytes, 3, options.signal);
       const bestBlob =
         optBytes.byteLength > 0 && optBytes.byteLength < rawBytes.byteLength
           ? new Blob([optBytes as BlobPart], { type: "image/png" })
           : enc.blob;
       return directAttempt(bestBlob, "image/png", enc.usedWasmFallback);
     } catch (err) {
+      if (isAbortError(err) || options.signal?.aborted) throw err;
       return directAttempt(enc.blob, "image/png", enc.usedWasmFallback, {
         code: "oxipng-wasm-fallback",
         message: "OxiPNG optimization unavailable; saved standard PNG.",
@@ -948,10 +955,14 @@ async function encodeWithFallback(
   if (fmt === "image/avif" && !supportsAvifEncode()) {
     let avifError: unknown;
     try {
-      const blob = await encodeAvifWasm(canvasToImageData(c), q, { speed: avifSpeed });
+      const blob = await encodeAvifWasm(canvasToImageData(c), q, {
+        speed: avifSpeed,
+        signal: options.signal,
+      });
       if (blob.size > 0) return directAttempt(blob, "image/avif");
       avifError = new Error("AVIF WASM returned an empty buffer");
     } catch (err) {
+      if (isAbortError(err) || options.signal?.aborted) throw err;
       avifError = err;
     }
     return encodeWebpOrJpegFallback(c, q, {

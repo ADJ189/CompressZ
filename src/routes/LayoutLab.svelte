@@ -1,11 +1,16 @@
 <script lang="ts">
-  import { onDestroy } from "svelte";
-  import HubHeader from "../components/HubHeader.svelte";
+  import { onDestroy, onMount } from "svelte";
+  import StudioShell, { type StudioTabItem } from "../components/StudioShell.svelte";
   import FileDropzone from "../components/FileDropzone.svelte";
-  import BrowserCapabilityNotice from "../components/BrowserCapabilityNotice.svelte";
+  import { STUDIO_LABS_HUB_TOOLS } from "../lib/studioHub";
   import { decodeImageBitmap } from "../lib/imageDecode";
   import { makeCanvas, get2D } from "../lib/gpu";
   import { encodeCanvasBlob } from "../lib/canvasEncode";
+  import { encodeAvifWasm } from "../lib/avifEncode";
+  import { supportsWebpCanvasEncode } from "../lib/browserProfile";
+  import { downloadBatch } from "../lib/batchDownload";
+  import { runBatch } from "../lib/batch";
+  import { resolvedConcurrency } from "../lib/settings";
   import {
     planCollageLayout,
     planStitchLayout,
@@ -18,21 +23,35 @@
   import { computeDHash64Async, clusterDuplicates, type DuplicateCandidate, type DuplicateCluster } from "../lib/duplicateFinder";
   import { computeHashes } from "../lib/hashTools";
   import { formatBytes } from "../lib/types";
+  import { currentRouteUrl } from "../store";
   import { navigate } from "../router";
   import { toast } from "../toast";
 
   type BatchTab = "collage" | "stitch" | "code" | "presets" | "duplicates";
+  type PreviewTab = "collage" | "stitch" | "presets";
 
-  const HUB_TOOLS = [
-    { id: "studio/batch", name: "Collage & Layout Lab", icon: "tools", desc: "Collages, Stitch, Code & Dupes" },
-    { id: "studio/image", name: "Image Studio Pro", icon: "studio", desc: "Filters, LUTs & Shaders" },
-    { id: "tools/color", name: "Color & Vector Lab", icon: "svg", desc: "42 Palettes & SVG Tracer" },
-    { id: "ai/images", name: "AI Vision Lab", icon: "ocr", desc: "BG Remove, Depth & Doc Scan" },
+  const LAYOUT_TABS: readonly StudioTabItem[] = [
+    { id: "collage", label: "Collage Maker" },
+    { id: "stitch", label: "Image Stitch" },
+    { id: "code", label: "Code Card Generator" },
+    { id: "presets", label: "61 Social Presets", badge: "61" },
+    { id: "duplicates", label: "Duplicate Finder (dHash)" },
   ];
 
   let activeTab = $state<BatchTab>("collage");
   let files = $state<File[]>([]);
-  let previewUrl = $state<string | null>(null);
+  let tabPreviews = $state<Record<PreviewTab, string | null>>({
+    collage: null,
+    stitch: null,
+    presets: null,
+  });
+  let destroyed = false;
+  let renderGen: Record<PreviewTab, number> = { collage: 0, stitch: 0, presets: 0 };
+  let activePreviewUrl = $derived(
+    activeTab === "collage" || activeTab === "stitch" || activeTab === "presets"
+      ? tabPreviews[activeTab]
+      : null,
+  );
   let collageWidth = $state(1200);
   let collageHeight = $state(1200);
   let collageSpacing = $state(16);
@@ -47,17 +66,35 @@
   let codeLang = $state<CodeLanguage>("typescript");
   let codeThemeId = $state(CODE_THEMES[0].id);
   let codeTitle = $state("snippet.ts");
-  let codeSvg = $derived(renderCodePreviewSvg(codeText, codeLang, codeThemeId, codeTitle, true, 36));
+  let codeLineNumbers = $state(true);
+  let codePadding = $state(36);
+  let clampedCodePadding = $derived(
+    Math.max(12, Math.min(80, Math.round(Number.isFinite(Number(codePadding)) ? Number(codePadding) : 36))),
+  );
+  let codeSvg = $derived(renderCodePreviewSvg(codeText, codeLang, codeThemeId, codeTitle, codeLineNumbers, clampedCodePadding));
   let codeSvgDataUrl = $derived(`data:image/svg+xml;utf8,${encodeURIComponent(codeSvg)}`);
 
   // Social Presets
   let selectedPresetId = $state(SOCIAL_EXPORT_PRESETS[0].id);
   let presetSearch = $state("");
+  let presetPlatform = $state("All");
+  let presetFit = $state<"contain" | "cover">("contain");
+  let presetFormat = $state<"image/png" | "image/webp" | "image/jpeg" | "image/avif">("image/png");
+  let presetQuality = $state(90);
+  let batchPresetsBusy = $state(false);
+  const presetPlatforms = $derived(["All", ...Array.from(new Set(SOCIAL_EXPORT_PRESETS.map((p) => p.platform)))]);
   let filteredPresets = $derived(
-    SOCIAL_EXPORT_PRESETS.filter((p) =>
-      `${p.platform} ${p.name}`.toLowerCase().includes(presetSearch.trim().toLowerCase()),
-    ),
+    SOCIAL_EXPORT_PRESETS.filter((p) => {
+      if (presetPlatform !== "All" && p.platform !== presetPlatform) return false;
+      return `${p.platform} ${p.name}`.toLowerCase().includes(presetSearch.trim().toLowerCase());
+    }),
   );
+
+  $effect(() => {
+    if (filteredPresets.length > 0 && !filteredPresets.some((p) => p.id === selectedPresetId)) {
+      selectedPresetId = filteredPresets[0].id;
+    }
+  });
 
   // Duplicates
   let dupClusters = $state<DuplicateCluster[]>([]);
@@ -68,15 +105,59 @@
     if (u) URL.revokeObjectURL(u);
   }
 
-  onDestroy(() => revoke(previewUrl));
+  function syncTabFromUrl() {
+    if (typeof location === "undefined") return;
+    const t = new URLSearchParams(location.search).get("tab") as BatchTab | null;
+    if (t && LAYOUT_TABS.some((tab) => tab.id === t)) {
+      activeTab = t;
+    }
+  }
+
+  onMount(() => {
+    syncTabFromUrl();
+    const unsub = currentRouteUrl.subscribe((r) => {
+      if (r === "studio/batch" || r.startsWith("studio/batch?")) syncTabFromUrl();
+    });
+    return unsub;
+  });
+
+  function clearTabPreviews() {
+    revoke(tabPreviews.collage);
+    revoke(tabPreviews.stitch);
+    revoke(tabPreviews.presets);
+    tabPreviews = { collage: null, stitch: null, presets: null };
+  }
+
+  function commitTabPreview(tab: PreviewTab, nextUrl: string, expectedGen: number) {
+    if (destroyed || expectedGen !== renderGen[tab]) {
+      revoke(nextUrl);
+      return;
+    }
+    revoke(tabPreviews[tab]);
+    tabPreviews = { ...tabPreviews, [tab]: nextUrl };
+  }
+
+  onDestroy(() => {
+    destroyed = true;
+    renderGen.collage++;
+    renderGen.stitch++;
+    renderGen.presets++;
+    clearTabPreviews();
+  });
 
   function handleFiles(list: FileList | File[] | null) {
     if (!list?.length) return;
+    renderGen.collage++;
+    renderGen.stitch++;
+    renderGen.presets++;
+    clearTabPreviews();
+    dupClusters = [];
     files = Array.from(list);
   }
 
   async function renderCollage() {
-    if (!files.length) return;
+    if (!files.length || destroyed) return;
+    const myGen = ++renderGen.collage;
     const c = makeCanvas(collageWidth, collageHeight);
     try {
       const ctx = get2D(c, "images");
@@ -95,6 +176,7 @@
         const s = slots[i];
         const bmp = await decodeImageBitmap(files[i]);
         try {
+          if (destroyed || myGen !== renderGen.collage) return;
           ctx.save();
           ctx.beginPath();
           ctx.roundRect(s.x, s.y, s.width, s.height, s.cornerRadius);
@@ -109,8 +191,7 @@
         }
       }
       const { blob } = await encodeCanvasBlob(c, "image/png");
-      revoke(previewUrl);
-      previewUrl = URL.createObjectURL(blob);
+      commitTabPreview("collage", URL.createObjectURL(blob), myGen);
     } finally {
       c.width = 0;
       c.height = 0;
@@ -118,9 +199,11 @@
   }
 
   async function renderStitch() {
-    if (!files.length) return;
+    if (!files.length || destroyed) return;
+    const myGen = ++renderGen.stitch;
     const bitmaps = await Promise.all(files.map((f) => decodeImageBitmap(f)));
     try {
+      if (destroyed || myGen !== renderGen.stitch) return;
       const plan = planStitchLayout(
         bitmaps.map((b) => ({ width: b.width, height: b.height })),
         stitchDir,
@@ -138,8 +221,7 @@
           ctx.drawImage(bitmaps[p.index], p.x * sx, p.y * sy, p.width * sx, p.height * sy);
         }
         const { blob } = await encodeCanvasBlob(c, "image/png");
-        revoke(previewUrl);
-        previewUrl = URL.createObjectURL(blob);
+        commitTabPreview("stitch", URL.createObjectURL(blob), myGen);
       } finally {
         c.width = 0;
         c.height = 0;
@@ -149,30 +231,120 @@
     }
   }
 
-  async function renderSocialResize() {
-    const file = files[0];
-    const preset = SOCIAL_EXPORT_PRESETS.find((p) => p.id === selectedPresetId);
-    if (!file || !preset) return;
+  async function renderSingleSocialPreset(
+    file: File,
+    preset: (typeof SOCIAL_EXPORT_PRESETS)[number],
+    fit: "contain" | "cover",
+    bg: string,
+    format: "image/png" | "image/webp" | "image/jpeg" | "image/avif",
+    qualityPct: number,
+  ): Promise<{ blob: Blob; ext: string }> {
+    const extMap: Record<string, string> = {
+      "image/png": "png",
+      "image/webp": "webp",
+      "image/jpeg": "jpg",
+      "image/avif": "avif",
+    };
+    const qualityUnit = Math.max(0.1, Math.min(1, qualityPct / 100));
     const bmp = await decodeImageBitmap(file);
     try {
       const c = makeCanvas(preset.width, preset.height);
       try {
         const ctx = get2D(c, "images");
-        ctx.fillStyle = collageBg;
+        ctx.fillStyle = bg;
         ctx.fillRect(0, 0, preset.width, preset.height);
-        const scale = Math.min(preset.width / bmp.width, preset.height / bmp.height);
+        const scale =
+          fit === "cover"
+            ? Math.max(preset.width / bmp.width, preset.height / bmp.height)
+            : Math.min(preset.width / bmp.width, preset.height / bmp.height);
         const dw = bmp.width * scale;
         const dh = bmp.height * scale;
         ctx.drawImage(bmp, (preset.width - dw) / 2, (preset.height - dh) / 2, dw, dh);
-        const { blob } = await encodeCanvasBlob(c, "image/png");
-        revoke(previewUrl);
-        previewUrl = URL.createObjectURL(blob);
+
+        if (format === "image/avif") {
+          try {
+            const imgData = ctx.getImageData(0, 0, preset.width, preset.height);
+            const avifBlob = await encodeAvifWasm(imgData, qualityUnit);
+            return { blob: avifBlob, ext: "avif" };
+          } catch {
+            const fallback = supportsWebpCanvasEncode() ? "image/webp" : "image/jpeg";
+            const { blob } = await encodeCanvasBlob(c, fallback, qualityUnit);
+            return { blob, ext: extMap[blob.type || fallback] ?? "jpg" };
+          }
+        }
+        const target = format === "image/webp" && !supportsWebpCanvasEncode() ? "image/png" : format;
+        const { blob } = await encodeCanvasBlob(c, target, qualityUnit);
+        return { blob, ext: extMap[blob.type || target] ?? "png" };
       } finally {
         c.width = 0;
         c.height = 0;
       }
     } finally {
       bmp.close();
+    }
+  }
+
+  async function renderSocialResize() {
+    const file = files[0];
+    const preset = SOCIAL_EXPORT_PRESETS.find((p) => p.id === selectedPresetId);
+    if (!file || !preset || destroyed) return;
+    const myGen = ++renderGen.presets;
+    const { blob } = await renderSingleSocialPreset(
+      file,
+      preset,
+      presetFit,
+      collageBg,
+      presetFormat,
+      presetQuality,
+    );
+    if (destroyed || myGen !== renderGen.presets) return;
+    commitTabPreview("presets", URL.createObjectURL(blob), myGen);
+  }
+
+  async function batchRenderSocialResize() {
+    const preset = SOCIAL_EXPORT_PRESETS.find((p) => p.id === selectedPresetId);
+    if (!files.length || !preset || batchPresetsBusy || destroyed) return;
+    batchPresetsBusy = true;
+    const snapshot = [...files];
+    const out: Array<{ name: string; blob: Blob } | null> = new Array(snapshot.length).fill(null);
+    let failCount = 0;
+    try {
+      await runBatch(
+        snapshot,
+        async (file, i) => {
+          if (destroyed) return;
+          try {
+            const { blob, ext } = await renderSingleSocialPreset(
+              file,
+              preset,
+              presetFit,
+              collageBg,
+              presetFormat,
+              presetQuality,
+            );
+            const stem = file.name.replace(/\.[^.]+$/, "");
+            out[i] = { name: `${stem}-${preset.id}.${ext}`, blob };
+          } catch {
+            failCount++;
+          }
+        },
+        resolvedConcurrency(),
+        (file) => ({ kind: "image", label: `preset-${file.name}`, bytes: file.size }),
+      );
+      const ready = out.filter((x): x is { name: string; blob: Blob } => x !== null);
+      if (ready.length > 0) {
+        await downloadBatch(ready, `social-${preset.id}-batch.zip`);
+        toast(
+          failCount > 0
+            ? `Exported ${ready.length} framed image(s); ${failCount} failed`
+            : `Exported ${ready.length} framed image(s)`,
+          failCount > 0 ? "warn" : "success",
+        );
+      } else {
+        toast("Batch social preset export failed", "error");
+      }
+    } finally {
+      if (!destroyed) batchPresetsBusy = false;
     }
   }
 
@@ -183,37 +355,45 @@
     }
     scanningDupes = true;
     try {
-      const candidates: DuplicateCandidate[] = [];
-      for (let i = 0; i < files.length; i++) {
-        const f = files[i];
-        const bytes = new Uint8Array(await f.arrayBuffer());
-        const { sha256: sha } = await computeHashes(bytes, ["sha256"]);
-        const bmp = await decodeImageBitmap(f);
-        try {
-          const c = makeCanvas(64, 64);
+      const snapshot = [...files];
+      const candidates: Array<DuplicateCandidate | null> = new Array(snapshot.length).fill(null);
+      await runBatch(
+        snapshot,
+        async (f, i) => {
+          const bytes = new Uint8Array(await f.arrayBuffer());
+          const { sha256: sha } = await computeHashes(bytes, ["sha256"]);
+          const bmp = await decodeImageBitmap(f);
           try {
-            const ctx = get2D(c, "images");
-            ctx.drawImage(bmp, 0, 0, 64, 64);
-            const rgba = ctx.getImageData(0, 0, 64, 64).data;
-            const dhash64 = await computeDHash64Async(rgba, 64, 64);
-            candidates.push({
-              id: `${i}-${f.name}`,
-              name: f.name,
-              bytes: f.size,
-              width: bmp.width,
-              height: bmp.height,
-              sha256: sha,
-              dhash64,
-            });
+            const c = makeCanvas(64, 64);
+            try {
+              const ctx = get2D(c, "images");
+              ctx.drawImage(bmp, 0, 0, 64, 64);
+              const rgba = ctx.getImageData(0, 0, 64, 64).data;
+              const dhash64 = await computeDHash64Async(rgba, 64, 64);
+              candidates[i] = {
+                id: `${i}-${f.name}`,
+                name: f.name,
+                bytes: f.size,
+                width: bmp.width,
+                height: bmp.height,
+                sha256: sha,
+                dhash64,
+              };
+            } finally {
+              c.width = 0;
+              c.height = 0;
+            }
           } finally {
-            c.width = 0;
-            c.height = 0;
+            bmp.close();
           }
-        } finally {
-          bmp.close();
-        }
-      }
-      dupClusters = clusterDuplicates(candidates, maxHamming);
+        },
+        resolvedConcurrency(),
+        (f) => ({ kind: "image", label: `dhash-${f.name}`, bytes: f.size }),
+      );
+      dupClusters = clusterDuplicates(
+        candidates.filter((c): c is DuplicateCandidate => c !== null),
+        maxHamming,
+      );
     } finally {
       scanningDupes = false;
     }
@@ -235,43 +415,39 @@
   }
 </script>
 
-<div class="cz-page">
-  <HubHeader
-    title="Collage, Stitch &amp; Layout Lab"
-    description="Multi-image Collages, Stitch, Social Presets (61 targets), Code Snippet Social Cards, and perceptual dHash64 Duplicate Finder."
-    icon="tools"
-    tools={HUB_TOOLS}
-    activeToolId="studio/batch"
-    onSelectTool={(id) => navigate(id)}
-  />
-
-  <BrowserCapabilityNotice tool="studio" />
-
-  <div class="cz-card cz-batch-top">
-    <div style="flex: 1 1 320px;">
-      <FileDropzone
-        accept="image/*"
-        icon="🧩"
-        title="Drop multiple images to Collage, Stitch, Social-Resize or Find Duplicates"
-        subtitle="Or paste from clipboard · Perceptual dHash64 runs locally in Rust WASM"
-        multiple={true}
-        hasFiles={files.length > 0}
-        compactLabel={`${files.length} image(s) loaded · Replace images`}
-        onFiles={(picked) => handleFiles(picked)}
-      />
+<StudioShell
+  title="Collage, Stitch &amp; Layout Lab"
+  description="Multi-image Collages, Stitch, Social Presets (61 targets), Code Snippet Social Cards, and perceptual dHash64 Duplicate Finder."
+  icon="tools"
+  tools={STUDIO_LABS_HUB_TOOLS}
+  activeToolId="studio/batch"
+  onSelectTool={(id) => navigate(id)}
+  capabilityTool="studio"
+  tabs={LAYOUT_TABS}
+  {activeTab}
+  onSelectTab={(id) => (activeTab = id as BatchTab)}
+  statusText={files.length ? `${files.length} image(s) queued` : "Drop images or build a code card"}
+  layout="single"
+>
+  {#snippet intake()}
+    <div class="cz-card cz-batch-top">
+      <div style="flex: 1 1 320px;">
+        <FileDropzone
+          accept="image/*"
+          icon="🧩"
+          title="Drop multiple images to Collage, Stitch, Social-Resize or Find Duplicates"
+          subtitle="Or paste from clipboard · Perceptual dHash64 runs locally in Rust WASM"
+          multiple={true}
+          hasFiles={files.length > 0}
+          compactLabel={`${files.length} image(s) loaded · Replace images`}
+          onFiles={(picked) => handleFiles(picked)}
+        />
+      </div>
+      {#if activePreviewUrl}
+        <button type="button" class="cz-btn cz-btn-primary" onclick={() => downloadBlobUrl(activePreviewUrl, `layout-${activeTab}.png`)}>Download Rendered PNG</button>
+      {/if}
     </div>
-    {#if previewUrl}
-      <button type="button" class="cz-btn cz-btn-primary" onclick={() => downloadBlobUrl(previewUrl, `layout-${activeTab}.png`)}>Download Rendered PNG</button>
-    {/if}
-  </div>
-
-  <div class="cz-tabs" role="tablist">
-    <button type="button" class="cz-tab" class:active={activeTab === "collage"} onclick={() => (activeTab = "collage")}>Collage Maker</button>
-    <button type="button" class="cz-tab" class:active={activeTab === "stitch"} onclick={() => (activeTab = "stitch")}>Image Stitch</button>
-    <button type="button" class="cz-tab" class:active={activeTab === "code"} onclick={() => (activeTab = "code")}>Code Card Generator</button>
-    <button type="button" class="cz-tab" class:active={activeTab === "presets"} onclick={() => (activeTab = "presets")}>61 Social Presets</button>
-    <button type="button" class="cz-tab" class:active={activeTab === "duplicates"} onclick={() => (activeTab = "duplicates")}>Duplicate Finder (dHash)</button>
-  </div>
+  {/snippet}
 
   {#if activeTab === "collage"}
     <div class="cz-card cz-panel">
@@ -283,8 +459,8 @@
         <label>BG <input type="color" bind:value={collageBg} /></label>
         <button type="button" class="cz-btn cz-btn-primary" disabled={!files.length} onclick={renderCollage}>Render Collage</button>
       </div>
-      {#if previewUrl}
-        <img class="cz-out-img" src={previewUrl} alt="Collage output" />
+      {#if tabPreviews.collage}
+        <img class="cz-out-img" src={tabPreviews.collage} alt="Collage output" />
       {/if}
     </div>
   {:else if activeTab === "stitch"}
@@ -300,8 +476,8 @@
         <label>Gap <input type="number" min="0" max="200" bind:value={stitchGap} /></label>
         <button type="button" class="cz-btn cz-btn-primary" disabled={!files.length} onclick={renderStitch}>Stitch Images</button>
       </div>
-      {#if previewUrl}
-        <img class="cz-out-img" src={previewUrl} alt="Stitched output" />
+      {#if tabPreviews.stitch}
+        <img class="cz-out-img" src={tabPreviews.stitch} alt="Stitched output" />
       {/if}
     </div>
   {:else if activeTab === "code"}
@@ -327,6 +503,8 @@
           </select>
         </label>
         <label>Filename <input type="text" bind:value={codeTitle} /></label>
+        <label>Padding <input type="number" min="12" max="80" bind:value={codePadding} style="width:64px" /></label>
+        <label class="cz-inline-check"><input type="checkbox" bind:checked={codeLineNumbers} /> <span>Line Numbers</span></label>
         <button type="button" class="cz-btn cz-btn-primary" onclick={downloadCodeSvg}>Export SVG Card</button>
       </div>
       <textarea class="cz-code-input" rows="6" bind:value={codeText}></textarea>
@@ -334,6 +512,13 @@
     </div>
   {:else if activeTab === "presets"}
     <div class="cz-card cz-panel">
+      <div class="cz-chip-rail">
+        {#each presetPlatforms as plat}
+          <button type="button" class="cz-chip-btn {presetPlatform === plat ? 'is-active' : ''}" onclick={() => (presetPlatform = plat)}>
+            {plat}
+          </button>
+        {/each}
+      </div>
       <div class="cz-form-row">
         <input type="search" placeholder="Search 61 presets (Instagram, YouTube, Discord, A4)..." bind:value={presetSearch} />
         <select bind:value={selectedPresetId}>
@@ -341,10 +526,30 @@
             <option value={p.id}>{p.platform}: {p.name} ({p.width}x{p.height})</option>
           {/each}
         </select>
-        <button type="button" class="cz-btn cz-btn-primary" disabled={!files.length} onclick={renderSocialResize}>Frame First Image</button>
+        <select bind:value={presetFit} aria-label="Framing mode">
+          <option value="contain">Contain (Letterbox)</option>
+          <option value="cover">Cover (Fill Crop)</option>
+        </select>
+        <select bind:value={presetFormat} aria-label="Social export format">
+          <option value="image/png">PNG</option>
+          <option value="image/webp">WebP</option>
+          <option value="image/jpeg">JPEG</option>
+          <option value="image/avif">AVIF</option>
+        </select>
+        {#if presetFormat !== "image/png"}
+          <label style="flex-direction:row;align-items:center;gap:0.35rem;">Q {presetQuality}
+            <input type="range" min="30" max="100" bind:value={presetQuality} style="width:76px;" />
+          </label>
+        {/if}
+        <button type="button" class="cz-btn cz-btn-primary" disabled={!files.length || filteredPresets.length === 0 || batchPresetsBusy} onclick={renderSocialResize}>Frame First Image</button>
+        {#if files.length > 1}
+          <button type="button" class="cz-btn cz-btn-secondary" disabled={filteredPresets.length === 0 || batchPresetsBusy} onclick={batchRenderSocialResize}>
+            {batchPresetsBusy ? "Exporting…" : `Batch Resize All (.zip) (${files.length})`}
+          </button>
+        {/if}
       </div>
-      {#if previewUrl}
-        <img class="cz-out-img" src={previewUrl} alt="Framed social export" />
+      {#if tabPreviews.presets}
+        <img class="cz-out-img" src={tabPreviews.presets} alt="Framed social export" />
       {/if}
     </div>
   {:else if activeTab === "duplicates"}
@@ -376,7 +581,32 @@
       {/if}
     </div>
   {/if}
-</div>
+
+  {#snippet bottomDock()}
+    {#if activeTab === "collage"}
+      <button type="button" class="cz-btn cz-btn-primary cz-btn-sm" disabled={!files.length} onclick={renderCollage}>Build Collage</button>
+      {#if tabPreviews.collage}
+        <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" onclick={() => downloadBlobUrl(tabPreviews.collage, "layout-collage.png")}>Save PNG</button>
+      {/if}
+    {:else if activeTab === "stitch"}
+      <button type="button" class="cz-btn cz-btn-primary cz-btn-sm" disabled={!files.length} onclick={renderStitch}>Join Images</button>
+      {#if tabPreviews.stitch}
+        <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" onclick={() => downloadBlobUrl(tabPreviews.stitch, "layout-stitch.png")}>Save PNG</button>
+      {/if}
+    {:else if activeTab === "code"}
+      <button type="button" class="cz-btn cz-btn-primary cz-btn-sm" onclick={downloadCodeSvg}>Save SVG Card</button>
+    {:else if activeTab === "presets"}
+      <button type="button" class="cz-btn cz-btn-primary cz-btn-sm" disabled={!files.length || filteredPresets.length === 0} onclick={renderSocialResize}>Apply Preset</button>
+      {#if tabPreviews.presets}
+        <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" onclick={() => downloadBlobUrl(tabPreviews.presets, "layout-presets.png")}>Save PNG</button>
+      {/if}
+    {:else if activeTab === "duplicates"}
+      <button type="button" class="cz-btn cz-btn-primary cz-btn-sm" disabled={files.length < 2 || scanningDupes} onclick={scanDuplicates}>
+        {scanningDupes ? "Scanning..." : "Run Scan"}
+      </button>
+    {/if}
+  {/snippet}
+</StudioShell>
 
 <style>
   .cz-batch-top {
@@ -386,34 +616,17 @@
     align-items: center;
     padding: 0.85rem 1rem;
     gap: 0.75rem;
-    margin-bottom: 0.85rem;
-  }
-  .cz-tabs {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.4rem;
-    margin-bottom: 0.85rem;
-  }
-  .cz-tab {
-    padding: 0.45rem 0.85rem;
-    border-radius: 8px;
-    border: 1px solid var(--border);
-    background: var(--surface);
-    color: var(--text-2);
-    cursor: pointer;
-    font-size: 0.84rem;
-  }
-  .cz-tab.active {
-    background: var(--highlight-bg, var(--accent-soft));
-    color: var(--highlight-fg, var(--accent-ink));
-    border-color: var(--highlight-border, var(--accent));
-    font-weight: 700;
   }
   .cz-panel {
     padding: 1rem;
     display: flex;
     flex-direction: column;
     gap: 0.85rem;
+  }
+  .cz-chip-rail {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
   }
   .cz-form-row {
     display: flex;
@@ -427,6 +640,12 @@
     gap: 0.25rem;
     font-size: 0.8rem;
   }
+  .cz-form-row label.cz-inline-check {
+    flex-direction: row;
+    align-items: center;
+    gap: 0.4rem;
+    padding-bottom: 0.35rem;
+  }
   .cz-code-input {
     font-family: var(--mono);
     font-size: 0.82rem;
@@ -437,7 +656,7 @@
   }
   .cz-out-img {
     max-width: 100%;
-    max-height: 55dvh;
+    max-height: 60dvh;
     object-fit: contain;
     border-radius: 8px;
     border: 1px solid var(--border);

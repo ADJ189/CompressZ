@@ -280,3 +280,75 @@ Deno.test("public/_headers: covers /wasm/*.wasm, immutable .wasm.gz, and HTML re
     "public/_headers must revalidate HTML shell",
   );
 });
+
+Deno.test("cf-cdn Pages Function: rewrites unscoped esm.sh imports, sets traineddata.gz/bcmap types, and avoids caching HF 302 redirects", async () => {
+  const unscopedJs = [
+    'export * from "/mediabunny@1.62.1/es2022/mediabunny.mjs";',
+    'const sub = "/heic2any@0.0.4/dist/libheif";',
+    'importScripts("/helper/worker-shim");',
+  ].join("\n");
+  const jsRes = await handleCfCdnRequest(
+    new Request("https://compressz.pages.dev/cf-cdn/esm.sh/mediabunny@1.62.1"),
+    undefined,
+    (async () =>
+      new Response(unscopedJs, {
+        status: 200,
+        headers: { "Content-Type": "application/javascript; charset=utf-8" },
+      })) as unknown as typeof fetch,
+  );
+  assertEquals(jsRes.status, 200);
+  const body = await jsRes.text();
+  assert(body.includes('"/cf-cdn/esm.sh/mediabunny@1.62.1/es2022/mediabunny.mjs"'));
+  assert(body.includes('"/cf-cdn/esm.sh/heic2any@0.0.4/dist/libheif"'));
+  assert(body.includes('importScripts("/cf-cdn/esm.sh/helper/worker-shim")'));
+
+  const trainedRes = await handleCfCdnRequest(
+    new Request("https://compressz.pages.dev/cf-cdn/tessdata.projectnaptha.com/4.0.0/eng.traineddata.gz"),
+    undefined,
+    (async () => new Response(new Uint8Array([0x1f, 0x8b]), { status: 200 })) as unknown as typeof fetch,
+  );
+  assertEquals(trainedRes.status, 200);
+  assertEquals(trainedRes.headers.get("content-type"), "application/octet-stream");
+
+  const bcmapRes = await handleCfCdnRequest(
+    new Request("https://compressz.pages.dev/cf-cdn/cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/cmaps/78-EUC-H.bcmap"),
+    undefined,
+    (async () => new Response(new Uint8Array([0x01, 0x02]), { status: 200 })) as unknown as typeof fetch,
+  );
+  assertEquals(bcmapRes.status, 200);
+  assertEquals(bcmapRes.headers.get("content-type"), "application/octet-stream");
+
+  const seenCalls: Array<{
+    url: string;
+    cf?: { cacheEverything?: boolean; cacheTtlByStatus?: Record<string, number> };
+  }> = [];
+  const hfRes = await handleCfCdnRequest(
+    new Request("https://compressz.pages.dev/cf-cdn/huggingface.co/org/repo/resolve/0123456789abcdef0123456789abcdef01234567/model.onnx"),
+    undefined,
+    (async (
+      url: RequestInfo | URL,
+      init?: RequestInit & { cf?: { cacheEverything?: boolean; cacheTtlByStatus?: Record<string, number> } },
+    ) => {
+      const targetUrl = String(url);
+      seenCalls.push({ url: targetUrl, cf: init?.cf });
+      if (seenCalls.length === 1) {
+        return new Response(null, {
+          status: 302,
+          headers: {
+            Location: "https://cas-bridge.xethub.hf.co/xet-bridge-us/model.onnx?X-Amz-Signature=test",
+          },
+        });
+      }
+      return new Response(new Uint8Array([1, 2, 3]), { status: 200 });
+    }) as unknown as typeof fetch,
+  );
+  assertEquals(hfRes.status, 200);
+  assertEquals(seenCalls.length, 2);
+  assertEquals(seenCalls[0]?.cf?.cacheEverything, false);
+  assertEquals(seenCalls[0]?.cf?.cacheTtlByStatus?.["300-399"], 0);
+  assertEquals(seenCalls[0]?.cf?.cacheTtlByStatus?.["400-599"], 0);
+  assert(
+    hfRes.headers.get("x-cz-upstream-url")?.startsWith("https://cas-bridge.xethub.hf.co/"),
+    "x-cz-upstream-url should reflect final allowlisted LFS host",
+  );
+});

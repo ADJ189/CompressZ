@@ -23,6 +23,8 @@ import { decodeBmp, decodeQoiAsync, isBmpBytes, isQoiBytes } from "./codecs/bmpI
 import { decodeJxlWasm } from "./codecs/jxlCodec";
 import { decodeTiffBytes } from "./codecs/tiffApngCodec";
 import type { EngineWarning } from "./types";
+import { importCdnModule } from "./cfCdn";
+import { parseSvgLength } from "./optimizeSvg";
 import {
   decodeGifFirstFrameRustWasm,
   decodeJpegRustWasm,
@@ -31,10 +33,72 @@ import {
 
 const HEIC_EXT_RE = /\.(heic|heif)$/i;
 const HEIC_MIME_RE = /^image\/hei[cf]/i;
+const SVG_EXT_RE = /\.svg$/i;
 const QOI_EXT_RE = /\.qoi$/i;
 const JXL_EXT_RE = /\.jxl$/i;
 const TIFF_EXT_RE = /\.tiff?$/i;
 const BMP_EXT_RE = /\.bmp$/i;
+
+export function isSvgFile(file: File): boolean {
+  return file.type === "image/svg+xml" || SVG_EXT_RE.test(file.name);
+}
+
+/**
+ * Ensure an SVG string has concrete pixel `width` and `height` attributes so
+ * browsers reliably rasterize `viewBox`-only SVGs via `<img>` + `createImageBitmap`.
+ */
+export function normalizeSvgForRasterization(svgText: string): {
+  svg: string;
+  width: number;
+  height: number;
+} {
+  const openMatch = svgText.match(/<svg\b([^>]*)>/i);
+  if (!openMatch) {
+    return { svg: svgText, width: 512, height: 512 };
+  }
+  const attrs = openMatch[1];
+  const widthMatch = attrs.match(/\bwidth\s*=\s*["']([^"']+)["']/i);
+  const heightMatch = attrs.match(/\bheight\s*=\s*["']([^"']+)["']/i);
+  const vbMatch = attrs.match(/\bviewBox\s*=\s*["']\s*([+-]?[\d.eE+-]+)[\s,]+([+-]?[\d.eE+-]+)[\s,]+([+-]?[\d.eE+-]+)[\s,]+([+-]?[\d.eE+-]+)\s*["']/i);
+
+  let w = widthMatch ? parseSvgLength(widthMatch[1]) : null;
+  let h = heightMatch ? parseSvgLength(heightMatch[1]) : null;
+
+  const vbW = vbMatch ? Number.parseFloat(vbMatch[3]) : 0;
+  const vbH = vbMatch ? Number.parseFloat(vbMatch[4]) : 0;
+  const hasVb = Number.isFinite(vbW) && Number.isFinite(vbH) && vbW > 0 && vbH > 0;
+
+  if ((!w || !h) && hasVb) {
+    if (w && !h) {
+      h = Math.max(1, Math.round((w * vbH) / vbW));
+    } else if (h && !w) {
+      w = Math.max(1, Math.round((h * vbW) / vbH));
+    } else {
+      const scale = Math.max(vbW, vbH) < 256 ? 512 / Math.max(vbW, vbH) : 1;
+      w = Math.max(1, Math.round(vbW * scale));
+      h = Math.max(1, Math.round(vbH * scale));
+    }
+  }
+
+  const finalW = Math.max(1, Math.round(w ?? 512));
+  const finalH = Math.max(1, Math.round(h ?? 512));
+
+  if (widthMatch && heightMatch && w && h) {
+    return { svg: svgText, width: finalW, height: finalH };
+  }
+
+  let updatedAttrs = attrs
+    .replace(/\bwidth\s*=\s*["'][^"']*["']/gi, "")
+    .replace(/\bheight\s*=\s*["'][^"']*["']/gi, "")
+    .trim();
+  const dimAttrs = `width="${finalW}" height="${finalH}"`;
+  updatedAttrs = updatedAttrs ? `${updatedAttrs} ${dimAttrs}` : dimAttrs;
+  const svg =
+    svgText.slice(0, openMatch.index!) +
+    `<svg ${updatedAttrs}>` +
+    svgText.slice(openMatch.index! + openMatch[0].length);
+  return { svg, width: finalW, height: finalH };
+}
 
 function isBmpHeaderCheck(head: Uint8Array, file: File): boolean {
   return isBmpBytes(head) || BMP_EXT_RE.test(file.name) || file.type === "image/bmp";
@@ -117,7 +181,7 @@ async function heicToPngBlob(file: File): Promise<Blob> {
   let pending = heicPngCache.get(file);
   if (!pending) {
     pending = (async () => {
-      const mod: any = await import(/* @vite-ignore */ HEIC2ANY_CDN);
+      const mod: any = await importCdnModule<any>(HEIC2ANY_CDN);
       const heic2any = mod.default ?? mod;
       const out = await heic2any({
         blob: file,
@@ -135,13 +199,38 @@ async function heicToPngBlob(file: File): Promise<Blob> {
   return pending;
 }
 
-function loadViaImgTag(source: File | Blob): Promise<ImageBitmap> {
+function loadViaImgTag(
+  source: File | Blob,
+  explicitSize?: { width: number; height: number },
+): Promise<ImageBitmap> {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(source);
     const img = new Image();
     img.onload = async () => {
       URL.revokeObjectURL(url);
       try {
+        const targetW = explicitSize?.width || img.naturalWidth || img.width;
+        const targetH = explicitSize?.height || img.naturalHeight || img.height;
+        if (targetW > 0 && targetH > 0 && typeof document !== "undefined") {
+          try {
+            resolve(await createImageBitmap(img, { resizeWidth: targetW, resizeHeight: targetH }));
+            return;
+          } catch {
+            // Fall through to canvas rasterization when createImageBitmap rejects SVG <img>
+            const c = document.createElement("canvas");
+            c.width = targetW;
+            c.height = targetH;
+            const ctx = c.getContext("2d");
+            if (ctx) {
+              ctx.drawImage(img, 0, 0, targetW, targetH);
+              const bmp = await createImageBitmap(c);
+              c.width = 0;
+              c.height = 0;
+              resolve(bmp);
+              return;
+            }
+          }
+        }
         resolve(await createImageBitmap(img));
       } catch (e) {
         reject(e);
@@ -179,6 +268,17 @@ export async function decodeImageBitmapWithInfo(file: File): Promise<DecodedImag
             `It may be a Live Photo or a corrupted export — try re-exporting it as JPEG from your Photos app.`,
           { cause: heicErr },
         );
+      }
+    }
+
+    if (isSvgFile(file)) {
+      try {
+        const rawSvg = await file.text();
+        const { svg, width, height } = normalizeSvgForRasterization(rawSvg);
+        const svgBlob = new Blob([svg], { type: "image/svg+xml;charset=utf-8" });
+        return { bitmap: await loadViaImgTag(svgBlob, { width, height }) };
+      } catch {
+        /* fall through to plain img tag attempt */
       }
     }
 

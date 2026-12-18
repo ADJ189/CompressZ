@@ -93,6 +93,10 @@ Deno.test("ci standards: GitHub Actions workflows are resource-efficient and non
   assert(ciYml.includes("cancel-in-progress: true"), "ci.yml must cancel in-progress runs");
   assert(e2eYml.includes("cancel-in-progress: true"), "e2e.yml must cancel in-progress runs");
   assert(lhYml.includes("cancel-in-progress: true"), "lighthouse.yml must cancel in-progress runs");
+  assert(
+    lhYml.includes("npm run lighthouse") && !lhYml.includes("lhci autorun"),
+    "lighthouse.yml must run npm run lighthouse so both mobile and desktop profiles are audited"
+  );
   assert(safariYml.includes("cancel-in-progress: true"), "safari.yml must cancel in-progress runs");
 
   // Valid Node 24/26-compatible official action pins (Node 20 @v4 actions are EOL/sunset)

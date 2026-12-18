@@ -168,6 +168,99 @@ export function get2D(
  * off, or the GPU draw fails for any reason — callers always need a
  * Canvas2D fallback ready for that case.
  */
+interface CachedWebGLResizer {
+  canvas: HTMLCanvasElement | OffscreenCanvas;
+  gl: WebGL2RenderingContext;
+  prog: WebGLProgram;
+  buf: WebGLBuffer;
+  tex: WebGLTexture;
+  maxTex: number;
+}
+
+let _cachedResizer: CachedWebGLResizer | null = null;
+
+function disposeCachedResizer(): void {
+  if (!_cachedResizer) return;
+  const { canvas, gl, prog, buf, tex } = _cachedResizer;
+  _cachedResizer = null;
+  try {
+    gl.deleteTexture(tex);
+    gl.deleteBuffer(buf);
+    gl.deleteProgram(prog);
+  } catch {
+    /* ignore GL cleanup errors */
+  }
+  canvas.width = 0;
+  canvas.height = 0;
+}
+
+function compileResizerProgram(gl: WebGL2RenderingContext): {
+  prog: WebGLProgram;
+  buf: WebGLBuffer;
+  tex: WebGLTexture;
+} {
+  const vs = `#version 300 es
+    in vec2 pos; out vec2 uv;
+    void main() { uv = pos * 0.5 + 0.5; gl_Position = vec4(pos * vec2(1.0, -1.0), 0.0, 1.0); }`;
+  const fs = `#version 300 es
+    precision mediump float;
+    in vec2 uv; uniform sampler2D tex; out vec4 o;
+    void main() { o = texture(tex, uv); }`;
+
+  const shaders: WebGLShader[] = [];
+  const prog = gl.createProgram();
+  if (!prog) throw new Error("Failed to create WebGL2 program");
+  try {
+    for (const [type, src] of [
+      [gl.VERTEX_SHADER, vs],
+      [gl.FRAGMENT_SHADER, fs],
+    ] as const) {
+      const sh = gl.createShader(type);
+      if (!sh) throw new Error("Failed to create WebGL2 shader");
+      shaders.push(sh);
+      gl.shaderSource(sh, src);
+      gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+        throw new Error(gl.getShaderInfoLog(sh) ?? "shader compile failed");
+      }
+      gl.attachShader(prog, sh);
+    }
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+      throw new Error(gl.getProgramInfoLog(prog) ?? "program link failed");
+    }
+  } finally {
+    for (const sh of shaders) gl.deleteShader(sh);
+  }
+
+  const buf = gl.createBuffer();
+  const tex = gl.createTexture();
+  if (!buf || !tex) {
+    if (buf) gl.deleteBuffer(buf);
+    if (tex) gl.deleteTexture(tex);
+    gl.deleteProgram(prog);
+    throw new Error("Failed to allocate WebGL2 buffers");
+  }
+
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(
+    gl.ARRAY_BUFFER,
+    new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]),
+    gl.STATIC_DRAW,
+  );
+  const loc = gl.getAttribLocation(prog, "pos");
+  gl.enableVertexAttribArray(loc);
+  gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+  return { prog, buf, tex };
+}
+
 export function resizeViaWebGL(
   bitmap: ImageBitmap,
   w: number,
@@ -177,79 +270,83 @@ export function resizeViaWebGL(
 ): OffscreenCanvas | HTMLCanvasElement | null {
   if (!getSettings().gpu[engine] || !hasWebGL2()) return null;
 
-  let glCanvas: HTMLCanvasElement | OffscreenCanvas | null = null;
+  const releaseAfter =
+    resolveExecutionProfile().browserProfile.canvas.releaseWebGLContextAfterResize;
+
   let out: HTMLCanvasElement | OffscreenCanvas | null = null;
-  let gl: WebGL2RenderingContext | null = null;
-  let tex: WebGLTexture | null = null;
-  let buf: WebGLBuffer | null = null;
-  let prog: WebGLProgram | null = null;
-  const shaders: WebGLShader[] = [];
+  let ephemeralCanvas: HTMLCanvasElement | OffscreenCanvas | null = null;
+  let ephemeralGl: WebGL2RenderingContext | null = null;
+  let ephemeralResources: { prog: WebGLProgram; buf: WebGLBuffer; tex: WebGLTexture } | null = null;
 
   try {
-    glCanvas = makeCanvas(w, h);
-    gl = (glCanvas as any).getContext("webgl2", {
-      antialias: false,
-      premultipliedAlpha: false,
-    });
-    if (!gl) return null;
+    let glCanvas: HTMLCanvasElement | OffscreenCanvas;
+    let gl: WebGL2RenderingContext;
+    let prog: WebGLProgram;
+    let tex: WebGLTexture;
+    let maxTex: number;
 
-    // Mobile/embedded GPUs frequently cap MAX_TEXTURE_SIZE at 4096 px. Check
-    // both the source bitmap and target dimensions before compiling shaders or
-    // calling texImage2D so oversized mobile photos fall back cleanly to Canvas2D.
-    const maxTex = Number(gl.getParameter(gl.MAX_TEXTURE_SIZE)) || 0;
-    if (
-      maxTex > 0 &&
-      (bitmap.width > maxTex || bitmap.height > maxTex || w > maxTex || h > maxTex)
-    ) {
-      return null;
-    }
-
-    const vs = `#version 300 es
-      in vec2 pos; out vec2 uv;
-      void main() { uv = pos * 0.5 + 0.5; gl_Position = vec4(pos * vec2(1.0, -1.0), 0.0, 1.0); }`;
-    const fs = `#version 300 es
-      precision mediump float;
-      in vec2 uv; uniform sampler2D tex; out vec4 o;
-      void main() { o = texture(tex, uv); }`;
-
-    prog = gl.createProgram()!;
-    for (const [type, src] of [
-      [gl.VERTEX_SHADER, vs],
-      [gl.FRAGMENT_SHADER, fs],
-    ] as const) {
-      const sh = gl.createShader(type)!;
-      shaders.push(sh);
-      gl.shaderSource(sh, src);
-      gl.compileShader(sh);
-      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
-        const log = gl.getShaderInfoLog(sh);
-        throw new Error(log ?? "shader compile failed");
+    if (!releaseAfter) {
+      if (_cachedResizer && _cachedResizer.gl.isContextLost()) {
+        disposeCachedResizer();
       }
-      gl.attachShader(prog, sh);
+      if (!_cachedResizer) {
+        const canvas = makeCanvas(w, h);
+        const ctx = (canvas as any).getContext("webgl2", {
+          antialias: false,
+          premultipliedAlpha: false,
+        }) as WebGL2RenderingContext | null;
+        if (!ctx) {
+          canvas.width = 0;
+          canvas.height = 0;
+          return null;
+        }
+        if (typeof (canvas as HTMLCanvasElement).addEventListener === "function") {
+          (canvas as HTMLCanvasElement).addEventListener(
+            "webglcontextlost",
+            () => disposeCachedResizer(),
+            { once: true },
+          );
+        }
+        const compiled = compileResizerProgram(ctx);
+        const limit = Number(ctx.getParameter(ctx.MAX_TEXTURE_SIZE)) || 0;
+        _cachedResizer = { canvas, gl: ctx, ...compiled, maxTex: limit };
+      }
+      glCanvas = _cachedResizer.canvas;
+      gl = _cachedResizer.gl;
+      prog = _cachedResizer.prog;
+      tex = _cachedResizer.tex;
+      maxTex = _cachedResizer.maxTex;
+      if (
+        maxTex > 0 &&
+        (bitmap.width > maxTex || bitmap.height > maxTex || w > maxTex || h > maxTex)
+      ) {
+        return null;
+      }
+      if (glCanvas.width !== w) glCanvas.width = w;
+      if (glCanvas.height !== h) glCanvas.height = h;
+    } else {
+      ephemeralCanvas = makeCanvas(w, h);
+      ephemeralGl = (ephemeralCanvas as any).getContext("webgl2", {
+        antialias: false,
+        premultipliedAlpha: false,
+      });
+      if (!ephemeralGl) return null;
+      maxTex = Number(ephemeralGl.getParameter(ephemeralGl.MAX_TEXTURE_SIZE)) || 0;
+      if (
+        maxTex > 0 &&
+        (bitmap.width > maxTex || bitmap.height > maxTex || w > maxTex || h > maxTex)
+      ) {
+        return null;
+      }
+      ephemeralResources = compileResizerProgram(ephemeralGl);
+      glCanvas = ephemeralCanvas;
+      gl = ephemeralGl;
+      prog = ephemeralResources.prog;
+      tex = ephemeralResources.tex;
     }
-    gl.linkProgram(prog);
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
-      throw new Error(gl.getProgramInfoLog(prog) ?? "program link failed");
-    }
+
     gl.useProgram(prog);
-
-    buf = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-    gl.bufferData(
-      gl.ARRAY_BUFFER,
-      new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]),
-      gl.STATIC_DRAW,
-    );
-    const loc = gl.getAttribLocation(prog, "pos");
-    gl.enableVertexAttribArray(loc);
-    gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
-
-    tex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     gl.texImage2D(
       gl.TEXTURE_2D,
       0,
@@ -284,6 +381,7 @@ export function resizeViaWebGL(
     out = null;
     return result;
   } catch (e) {
+    if (!releaseAfter) disposeCachedResizer();
     console.warn("[gpu] WebGL2 resize failed, falling back to Canvas2D:", e);
     return null;
   } finally {
@@ -291,22 +389,21 @@ export function resizeViaWebGL(
       out.width = 0;
       out.height = 0;
     }
-    if (gl) {
-      for (const sh of shaders) gl.deleteShader(sh);
-      if (tex) gl.deleteTexture(tex);
-      if (buf) gl.deleteBuffer(buf);
-      if (prog) gl.deleteProgram(prog);
-      if (resolveExecutionProfile().browserProfile.canvas.releaseWebGLContextAfterResize) {
-        try {
-          gl.getExtension("WEBGL_lose_context")?.loseContext();
-        } catch {
-          /* best-effort context release */
-        }
+    if (ephemeralGl) {
+      if (ephemeralResources) {
+        ephemeralGl.deleteTexture(ephemeralResources.tex);
+        ephemeralGl.deleteBuffer(ephemeralResources.buf);
+        ephemeralGl.deleteProgram(ephemeralResources.prog);
+      }
+      try {
+        ephemeralGl.getExtension("WEBGL_lose_context")?.loseContext();
+      } catch {
+        /* best-effort context release */
       }
     }
-    if (glCanvas) {
-      glCanvas.width = 0;
-      glCanvas.height = 0;
+    if (ephemeralCanvas) {
+      ephemeralCanvas.width = 0;
+      ephemeralCanvas.height = 0;
     }
   }
 }

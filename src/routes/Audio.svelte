@@ -9,10 +9,11 @@
 import { entryError } from "../lib/engineError";
   import { uid, type FileEntry, type AudioFormat, outputFilename } from "../lib/types";
   import { downloadBatch } from "../lib/batchDownload";
+  import { runBatch } from "../lib/batch";
   import CompressHubHeader from "../components/CompressHubHeader.svelte";
   import QualityControl from "../components/QualityControl.svelte";
   import BrowserCapabilityNotice from "../components/BrowserCapabilityNotice.svelte";
-  import { getSettings } from "../lib/settings";
+  import { getSettings, resolvedConcurrency } from "../lib/settings";
   import { getToolPreference, saveToolPreference } from "../lib/toolPreferences";
   import { toast } from "../toast";
 
@@ -50,8 +51,21 @@ import { entryError } from "../lib/engineError";
 
   function applyStagedFile() {
     const staged = consumeStagedUniversalFile("compress/audio");
-    if (staged?.file) {
-      handleFilesAdded([staged.file]);
+    const stagedList = staged?.files?.length ? staged.files : staged?.file ? [staged.file] : [];
+    if (stagedList.length === 0) return;
+    const audios = stagedList.filter(
+      (f) =>
+        f.type.startsWith("audio/") ||
+        /\.(mp3|m4a|aac|ogg|opus|flac|wav|wma|aiff?)$/i.test(f.name),
+    );
+    if (audios.length < stagedList.length) {
+      toast(
+        `Skipped ${stagedList.length - audios.length} non-audio file(s).`,
+        audios.length > 0 ? "warn" : "error",
+      );
+    }
+    if (audios.length > 0) {
+      handleFilesAdded(audios);
     }
   }
 
@@ -160,10 +174,15 @@ import { entryError } from "../lib/engineError";
       const idleEntries = audioStore
         .get()
         .files.filter((f) => f.status === "idle" || f.status === "error");
-      for (const entry of idleEntries) {
-        if (await compressSingle(entry, false)) ok++;
-        else fail++;
-      }
+      await runBatch(
+        idleEntries,
+        async (entry) => {
+          if (await compressSingle(entry, false)) ok++;
+          else fail++;
+        },
+        resolvedConcurrency(),
+        { schedule: false },
+      );
       if (ok > 0 && fail === 0) {
         toast(`Compressed ${ok} audio ${ok === 1 ? "file" : "files"}`, "success");
       } else if (ok > 0 && fail > 0) {
@@ -316,7 +335,8 @@ import { entryError } from "../lib/engineError";
 
 <style>
   .cz-tool-view {
-    max-width: 1060px;
+    width: 100%;
+    max-width: var(--cz-workbench-max-w, 1060px);
     margin: 0 auto;
     padding: 2rem 1.5rem 4rem;
     display: flex;

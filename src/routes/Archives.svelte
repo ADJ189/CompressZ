@@ -33,18 +33,16 @@
     type SavePickerHandle,
   } from "../lib/opfsStream";
   import { downloadBatch, downloadBatchStreaming, MAX_ZIP_MEMORY_BUDGET } from "../lib/batchDownload";
+  import { runBatch } from "../lib/batch";
   import { runScheduled } from "../lib/resourceManager";
+  import { resolvedConcurrency } from "../lib/settings";
   import { acquireWakeLock } from "../lib/wakeLock";
   import { entryError } from "../lib/engineError";
   import { formatBytes, type EngineWarning } from "../lib/types";
-  import { consumeStagedUniversalFile, currentRoute, stagedUniversalFile } from "../store";
+  import { ARCHIVE_HUB_TOOLS } from "../lib/studioHub";
+  import { consumeStagedUniversalFile, currentRoute, currentRouteUrl, stagedUniversalFile } from "../store";
   import { navigate } from "../router";
   import { toast } from "../toast";
-
-  const ARCHIVE_HUB_TOOLS = [
-    { id: "tools/archives", name: "Archives & 7-Zip", icon: "archive", desc: "ZIP, 7z, TAR, SHA-256 & PAR2" },
-    { id: "tools/vault", name: "Encrypted Vault", icon: "security", desc: "Argon2id + 256-bit CZ26" },
-  ];
 
   const ARCHIVE_EXT_RE = /\.(zip|7z|tar|tar\.gz|tgz|gz)$/i;
   const STREAMING_THRESHOLD_BYTES = 64 * 1024 * 1024;
@@ -65,6 +63,7 @@
   let streamDirectToDisk = $state(false);
 
   let extractFile = $state<File | null>(null);
+  let extractFiles = $state<File[]>([]);
   let extractPassword = $state("");
   let showExtractPw = $state(false);
   let extractedItems = $state<ArchiveFile[]>([]);
@@ -122,31 +121,63 @@
     return route === "tools/archives" || route === "archives";
   }
 
-  function applyQueryMode() {
+  let lastQuerySearch = typeof window !== "undefined" ? window.location.search : "";
+
+  function applyQueryMode(defaultToPackWhenUnset = false) {
     if (isBusy || typeof window === "undefined") return;
-    const qMode = new URLSearchParams(window.location.search).get("mode");
+    lastQuerySearch = window.location.search;
+    const qMode = new URLSearchParams(lastQuerySearch).get("mode");
     if (qMode === "extract") mode = "extract";
     else if (qMode === "recover") mode = "recover";
-    else if (qMode === "pack") mode = "pack";
+    else if (qMode === "pack" || defaultToPackWhenUnset) mode = "pack";
+  }
+
+  function setArchiveMode(next: ArchiveMode) {
+    mode = next;
+    errorMsg = null;
+    if (typeof window === "undefined") return;
+    const url = new URL(window.location.href);
+    if (next === "pack") url.searchParams.delete("mode");
+    else url.searchParams.set("mode", next);
+    const nextSearch = url.search;
+    if (nextSearch !== window.location.search) {
+      history.replaceState({}, "", `${url.pathname}${nextSearch}${url.hash}`);
+    }
+    lastQuerySearch = nextSearch;
   }
 
   function applyStaged() {
     if (isBusy) return;
     const staged = consumeStagedUniversalFile("tools/archives");
-    if (staged?.file) {
-      if (staged.actionId === "verify-par2" || /\.par2$/i.test(staged.file.name)) {
+    const stagedList = staged?.files?.length ? staged.files : staged?.file ? [staged.file] : [];
+    if (stagedList.length > 0 && staged) {
+      const primary = stagedList[0];
+      if (staged.actionId === "verify-par2" || /\.par2$/i.test(primary.name)) {
         mode = "recover";
-        void addRecoverFiles([staged.file]);
+        void addRecoverFiles(stagedList);
+      } else if (staged.actionId === "extract-archive") {
+        const archives = stagedList.filter((f) => ARCHIVE_EXT_RE.test(f.name));
+        const targetArchive = archives[0] ?? primary;
+        mode = "extract";
+        extractFile = targetArchive;
+        extractedItems = [];
+        if (stagedList.length > 1) {
+          toast(
+            `Opened "${targetArchive.name}" for extraction (single archive per extraction).`,
+            "info",
+          );
+        }
       } else if (
-        staged.actionId === "extract-archive" ||
-        (ARCHIVE_EXT_RE.test(staged.file.name) && staged.actionId !== "pack-archive")
+        stagedList.length === 1 &&
+        ARCHIVE_EXT_RE.test(primary.name) &&
+        staged.actionId !== "pack-archive"
       ) {
         mode = "extract";
-        extractFile = staged.file;
+        extractFile = primary;
         extractedItems = [];
       } else {
         mode = "pack";
-        addPackFiles([staged.file]);
+        addPackFiles(stagedList);
       }
     }
   }
@@ -159,11 +190,16 @@
     applyStaged();
 
     let prevRoute = currentRoute.get();
-    const unsubRoute = currentRoute.subscribe((r) => {
-      const enteredRoute = r !== prevRoute;
-      prevRoute = r;
-      if (isArchivesRoute(r)) {
-        if (enteredRoute) applyQueryMode();
+    const unsubRoute = currentRouteUrl.subscribe((r) => {
+      const base = r.split("?")[0];
+      const enteredRoute = base !== prevRoute;
+      prevRoute = base;
+      if (isArchivesRoute(base)) {
+        const currentSearch = typeof window !== "undefined" ? window.location.search : "";
+        const searchChanged = currentSearch !== lastQuerySearch;
+        if (enteredRoute || searchChanged) {
+          applyQueryMode(searchChanged);
+        }
         applyStaged();
       }
     });
@@ -271,6 +307,7 @@
 
   function handleExtractSelected(files: File[]) {
     if (files.length === 0) return;
+    extractFiles = files;
     extractFile = files[0];
     extractedItems = [];
     errorMsg = null;
@@ -532,35 +569,60 @@
   }
 
   async function handleExtract() {
-    const targetFile = extractFile;
+    const targetFiles = extractFiles.length > 0 ? [...extractFiles] : extractFile ? [extractFile] : [];
+    const targetFile = targetFiles[0];
     if (!targetFile || isBusy) return;
     const selectedExtractPassword = normalizeArchivePassword(extractPassword);
 
     isBusy = true;
     progress = 0.05;
-    statusMessage = `Inspecting ${targetFile.name}...`;
+    statusMessage =
+      targetFiles.length > 1
+        ? `Extracting ${targetFiles.length} archives...`
+        : `Inspecting ${targetFile.name}...`;
     errorMsg = null;
     warnings = [];
     extractedItems = [];
 
     const releaseWake = await acquireWakeLock();
     try {
-      const items = await runScheduled(
-        { kind: "archive", label: targetFile.name, bytes: targetFile.size },
-        async () => {
-          const bytes = new Uint8Array(await targetFile.arrayBuffer());
-          progress = 0.25;
-          statusMessage = `Extracting ${targetFile.name}...`;
-          return await extractArchive(bytes, targetFile.name, {
-            password: selectedExtractPassword,
-            onProgress: (r, msg) => {
-              progress = 0.25 + r * 0.75;
-              statusMessage = msg;
+      const perArchive: Array<ArchiveFile[]> = new Array(targetFiles.length).fill([]);
+      let doneCount = 0;
+      await runBatch(
+        targetFiles,
+        async (arch, idx) => {
+          const items = await extractArchive(
+            new Uint8Array(await arch.arrayBuffer()),
+            arch.name,
+            {
+              password: selectedExtractPassword,
+              onProgress: (r, msg) => {
+                if (targetFiles.length === 1) {
+                  progress = 0.25 + r * 0.75;
+                  statusMessage = msg;
+                }
+              },
             },
-          });
+          );
+          const prefix =
+            targetFiles.length > 1
+              ? `${arch.name.replace(ARCHIVE_EXT_RE, "") || `archive-${idx + 1}`}/`
+              : "";
+          perArchive[idx] = items.map((it) => ({
+            ...it,
+            name: `${prefix}${it.name}`,
+          }));
+          doneCount++;
+          if (targetFiles.length > 1) {
+            progress = Math.min(0.99, doneCount / targetFiles.length);
+            statusMessage = `Extracted ${doneCount}/${targetFiles.length} archives...`;
+          }
         },
+        resolvedConcurrency(),
+        (arch) => ({ kind: "archive", label: arch.name, bytes: arch.size }),
       );
       if (extractFile !== targetFile) return;
+      const items = perArchive.flat();
       extractedItems = items;
       progress = 1;
       statusMessage = `Extracted ${items.length} file${items.length === 1 ? "" : "s"}.`;
@@ -787,8 +849,17 @@
     description="Create and extract ZIP (Zip64), 7-Zip (.7z), TAR, TAR.GZ, and GZIP archives locally in your browser with path-traversal protection and chunked streaming."
     icon="archive"
     tools={ARCHIVE_HUB_TOOLS}
-    activeToolId="tools/archives"
-    onSelectTool={(id) => navigate(id)}
+    activeToolId={mode === "recover" ? "tools/archives?mode=recover" : "tools/archives"}
+    onSelectTool={(id) => {
+      if (id === "tools/archives?mode=recover") {
+        mode = "recover";
+        errorMsg = null;
+      } else if (id === "tools/archives") {
+        mode = "pack";
+        errorMsg = null;
+      }
+      navigate(id);
+    }}
   />
 
   <div class="cz-arch-mode-bar" role="tablist" aria-label="Archive operation">
@@ -797,10 +868,7 @@
       role="tab"
       aria-selected={mode === "pack"}
       class="cz-seg-btn {mode === 'pack' ? 'is-active' : ''}"
-      onclick={() => {
-        mode = "pack";
-        errorMsg = null;
-      }}
+      onclick={() => setArchiveMode("pack")}
     >
       Create Archive (Pack)
     </button>
@@ -809,10 +877,7 @@
       role="tab"
       aria-selected={mode === "extract"}
       class="cz-seg-btn {mode === 'extract' ? 'is-active' : ''}"
-      onclick={() => {
-        mode = "extract";
-        errorMsg = null;
-      }}
+      onclick={() => setArchiveMode("extract")}
     >
       Extract Archive (Unpack)
     </button>
@@ -821,10 +886,7 @@
       role="tab"
       aria-selected={mode === "recover"}
       class="cz-seg-btn {mode === 'recover' ? 'is-active' : ''}"
-      onclick={() => {
-        mode = "recover";
-        errorMsg = null;
-      }}
+      onclick={() => setArchiveMode("recover")}
     >
       Verify &amp; Repair (.par2)
     </button>
@@ -1100,9 +1162,9 @@
     <FileDropzone
       accept=".zip,.7z,.tar,.gz,.tgz,.tar.gz,application/zip,application/x-7z-compressed,application/gzip,application/x-tar"
       icon="📂"
-      title="Drop a .zip, .7z, .tar, .tar.gz, or .gz archive"
-      subtitle="Zip-slip path traversal guards & decompression bomb limits enforced"
-      multiple={false}
+      title="Drop .zip, .7z, .tar, .tar.gz, or .gz archive(s)"
+      subtitle="Zip-slip path traversal guards & decompression bomb limits enforced · Single or multi-archive extract"
+      multiple={true}
       hasFiles={extractFile !== null}
       onFiles={handleExtractSelected}
     />
@@ -1111,8 +1173,13 @@
       <div class="cz-arch-panel">
         <div class="cz-arch-panel-head">
           <div>
-            <strong>{extractFile.name}</strong>
-            <span class="cz-muted">({formatBytes(extractFile.size)})</span>
+            {#if extractFiles.length > 1}
+              <strong>{extractFiles.length} archives queued</strong>
+              <span class="cz-muted">({formatBytes(extractFiles.reduce((s, f) => s + f.size, 0))})</span>
+            {:else}
+              <strong>{extractFile.name}</strong>
+              <span class="cz-muted">({formatBytes(extractFile.size)})</span>
+            {/if}
           </div>
           <div class="cz-arch-actions">
             <button
@@ -1121,6 +1188,7 @@
               disabled={isBusy}
               onclick={() => {
                 extractFile = null;
+                extractFiles = [];
                 extractedItems = [];
               }}
             >
@@ -1318,7 +1386,8 @@
 
 <style>
   .cz-tool-view {
-    max-width: 1060px;
+    width: 100%;
+    max-width: var(--cz-workbench-max-w, 1060px);
     margin: 0 auto;
     padding: 2rem 1.5rem 4rem;
     display: flex;

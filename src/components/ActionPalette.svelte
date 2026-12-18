@@ -1,6 +1,7 @@
 <script lang="ts">
   import {
     detectFileTypeAndActions,
+    filterFilesForRouteAction,
     readFileHeaderBytes,
     type DetectionResult,
     type FileAction,
@@ -16,12 +17,19 @@
 
   interface Props {
     file: File | null;
+    files?: File[];
     open: boolean;
     onClose: () => void;
     onActionSelected?: (action: FileAction) => void;
   }
 
-  let { file, open, onClose, onActionSelected }: Props = $props();
+  let { file, files, open, onClose, onActionSelected }: Props = $props();
+
+  const activeFiles = $derived(
+    files && files.length > 0 ? files : file ? [file] : [],
+  );
+  const primaryFile = $derived(activeFiles[0] ?? null);
+  const totalBytes = $derived(activeFiles.reduce((sum, item) => sum + item.size, 0));
 
   let detection = $state<DetectionResult | null>(null);
   let isLoading = $state(false);
@@ -49,23 +57,23 @@
   });
 
   $effect(() => {
-    if (file && open) {
-      const currentFile = file;
+    if (primaryFile && open) {
+      const currentFile = primaryFile;
       let cancelled = false;
       isLoading = true;
       readFileHeaderBytes(currentFile)
         .then((headerBytes) => {
-          if (!cancelled && file === currentFile && open) {
+          if (!cancelled && primaryFile === currentFile && open) {
             detection = detectFileTypeAndActions(currentFile, headerBytes);
           }
         })
         .catch(() => {
-          if (!cancelled && file === currentFile && open) {
+          if (!cancelled && primaryFile === currentFile && open) {
             detection = detectFileTypeAndActions(currentFile);
           }
         })
         .finally(() => {
-          if (!cancelled && file === currentFile && open) {
+          if (!cancelled && primaryFile === currentFile && open) {
             isLoading = false;
           }
         });
@@ -97,28 +105,44 @@
     return queryPart ? `${consumerPath}?${queryPart}` : consumerPath;
   }
 
-  function handleSelectAction(action: FileAction) {
-    if (!file) return;
+  function stageFilteredSelection(route: string, actionId: string, hub: FileAction["hub"]): File[] | null {
+    const { accepted, reason } = filterFilesForRouteAction(activeFiles, route, actionId);
+    if (accepted.length === 0) {
+      toast(reason || "Selected files are incompatible with this tool", "error");
+      return null;
+    }
+    if (reason) {
+      toast(reason, "warn");
+    }
     stagedUniversalFile.set({
-      file,
-      actionId: action.id,
-      sourceHub: action.hub,
-      targetRoute: normalizeTargetRouteForConsumer(action.route),
+      file: accepted[0],
+      files: accepted,
+      actionId,
+      sourceHub: hub,
+      targetRoute: normalizeTargetRouteForConsumer(route),
     });
+    return accepted;
+  }
+
+  function handleSelectAction(action: FileAction) {
+    if (!primaryFile) return;
+    const accepted = stageFilteredSelection(action.route, action.id, action.hub);
+    if (!accepted) return;
     onActionSelected?.(action);
     onClose();
     navigate(action.route);
-    toast(`Routing to ${action.name}`, "info");
+    toast(
+      accepted.length > 1
+        ? `Routing ${accepted.length} files to ${action.name}`
+        : `Routing to ${action.name}`,
+      "info",
+    );
   }
 
   function handleSelectTarget(target: ConversionTarget) {
-    if (!file) return;
-    stagedUniversalFile.set({
-      file,
-      actionId: target.id,
-      sourceHub: target.hub,
-      targetRoute: normalizeTargetRouteForConsumer(target.route),
-    });
+    if (!primaryFile) return;
+    const accepted = stageFilteredSelection(target.route, target.id, target.hub);
+    if (!accepted) return;
     onActionSelected?.({
       id: target.id,
       name: target.name,
@@ -129,7 +153,12 @@
     });
     onClose();
     navigate(target.route);
-    toast(`Routing to convert ${file.name} to ${target.format}`, "info");
+    toast(
+      accepted.length > 1
+        ? `Routing ${accepted.length} files to ${target.format}`
+        : `Routing to convert ${accepted[0].name} to ${target.format}`,
+      "info",
+    );
   }
 
   function handleKeydown(e: KeyboardEvent) {
@@ -193,7 +222,7 @@
       "pdf-to-rtf": "docs",
       "pdf-to-epub": "docs",
       "compress-image": "image",
-      "images-to-pdf": "pdf",
+      "images-to-pdf": "images-to-pdf",
       "convert-image": "convert",
       "ocr-image": "ocr",
       "compress-video": "video",
@@ -206,8 +235,8 @@
       "convert-svg-raster": "image",
       "extract-archive": "archive",
       "pack-archive": "archive",
-      "encrypt-vault": "security",
-      "decrypt-vault": "security",
+      "encrypt-vault": "vault",
+      "decrypt-vault": "vault",
       "repair-general": "repair",
       "convert-general": "convert",
     };
@@ -234,7 +263,7 @@
 
 <svelte:window onkeydown={handleKeydown} />
 
-{#if open && file}
+{#if open && primaryFile}
   <div class="cz-palette-portal" use:portal>
     <div class="cz-palette-backdrop" onclick={onClose} role="presentation"></div>
     <div
@@ -249,11 +278,21 @@
             <MacIcon name="upload" size={18} strokeWidth={2.4} />
           </span>
           <div>
-            <h2 id="cz-palette-title" class="cz-palette-filename" title={file.name}>
-              {file.name}
+            <h2 id="cz-palette-title" class="cz-palette-filename" title={primaryFile.name}>
+              {#if activeFiles.length > 1}
+                {primaryFile.name} (+{activeFiles.length - 1} more)
+              {:else}
+                {primaryFile.name}
+              {/if}
             </h2>
             <div class="cz-palette-meta">
-              <span class="cz-badge">{formatBytes(file.size)}</span>
+              <span class="cz-badge">
+                {#if activeFiles.length > 1}
+                  {activeFiles.length} files · {formatBytes(totalBytes)}
+                {:else}
+                  {formatBytes(primaryFile.size)}
+                {/if}
+              </span>
               {#if detection}
                 <span class="cz-badge is-highlight">{detection.label}</span>
               {/if}

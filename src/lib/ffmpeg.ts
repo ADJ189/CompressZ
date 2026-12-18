@@ -2,8 +2,9 @@
 // Uses multithreaded core when SharedArrayBuffer is available (requires COOP/COEP headers).
 
 import { EngineError, cleanLogLines, engineFailure, toErrorMessage } from "./engineError";
+import { beginEngineWarmup, endEngineWarmup, updateEngineWarmup } from "./engineWarmup";
 import { resolveExecutionProfile } from "./settings";
-import { fetchViaPagesOrCdn } from "./cfCdn";
+import { fetchViaPagesOrCdn, importCdnModule } from "./cfCdn";
 
 const FFMPEG_PKG = "https://esm.sh/@ffmpeg/ffmpeg@0.12.10";
 const FFMPEG_UTIL = "https://esm.sh/@ffmpeg/util@0.12.2";
@@ -119,12 +120,14 @@ export async function getFFmpeg(): Promise<unknown> {
   }
 
   _loading = (async () => {
+    beginEngineWarmup("ffmpeg", "Fetching FFmpeg.wasm controller…", 10);
     try {
       const [{ FFmpeg }] = await Promise.all([
-        import(/* @vite-ignore */ FFMPEG_PKG),
+        importCdnModule<any>(FFMPEG_PKG, { probeUrl: `${FFMPEG_CLASS_ESM}/worker.js` }),
       ]);
 
       let ff = new FFmpeg();
+      updateEngineWarmup("ffmpeg", 28, "Preparing FFmpeg worker script…");
       const workerBlob = await classWorkerURL();
 
       const tryLoadCore = async (
@@ -133,6 +136,11 @@ export async function getFFmpeg(): Promise<unknown> {
       ): Promise<boolean> => {
         const coreURLs: string[] = [];
         try {
+          updateEngineWarmup(
+            "ffmpeg",
+            52,
+            multiThread ? "Fetching FFmpeg multi-threaded WASM core…" : "Fetching FFmpeg WASM core…",
+          );
           const base = multiThread ? CORE_MT : CORE_ST;
           const fetches = [
             fetchBlobUrlViaPagesOrCdn(`${base}/ffmpeg-core.js`, "text/javascript"),
@@ -148,6 +156,7 @@ export async function getFFmpeg(): Promise<unknown> {
           for (const result of urls) {
             if (result.status === "rejected") throw result.reason;
           }
+          updateEngineWarmup("ffmpeg", 82, "Initializing FFmpeg WASM core…");
           let timer: ReturnType<typeof setTimeout> | undefined;
           try {
             await Promise.race([
@@ -211,6 +220,7 @@ export async function getFFmpeg(): Promise<unknown> {
       _instance = ff;
       return ff;
     } finally {
+      endEngineWarmup("ffmpeg");
       _loading = null;
     }
   })();
@@ -303,7 +313,7 @@ export async function ffFetch(file: File | Blob | string): Promise<Uint8Array> {
   if (typeof Blob !== "undefined" && file instanceof Blob) {
     return new Uint8Array(await file.arrayBuffer());
   }
-  const { fetchFile } = await import(/* @vite-ignore */ FFMPEG_UTIL);
+  const { fetchFile } = await importCdnModule<any>(FFMPEG_UTIL);
   return fetchFile(file);
 }
 

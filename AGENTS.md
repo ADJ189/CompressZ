@@ -52,7 +52,7 @@ GitHub re-review and Cloudflare Pages deployment specification, see
 
 ### Verification checklist (run all before calling work done)
 
-1. `npm test` (or `deno test --allow-read --allow-env` locally) — runs all suites offline (68 test files, 463 tests — run `npm test` to see the exact current count).
+1. `npm test` (or `deno test --allow-read --allow-env` locally) — runs all suites offline (73 test files, 498 tests — run `npm test` to see the exact current count).
 2. `npm run typecheck` — must be clean. This runs `tsc --noEmit` **and**
    `svelte-check`; `tsc` alone never inspects `.svelte` files, so a clean
    `tsc` is not evidence that the UI type-checks.
@@ -105,6 +105,7 @@ src/app/                   application shell components (Svelte 5)
   Header.svelte           status, theme toggle, settings/tools triggers
   Navigation.svelte       vertical navigation with active route state
   ToolsDialog.svelte      compact modal selector for tools
+  ShortcutsDialog.svelte  accessible keyboard shortcuts reference sheet
   SettingsDialog.svelte   sectioned preferences modal
 src/routes/                route components (Svelte 5)
   Home.svelte             workbench: search, filter, pins, queue panel
@@ -136,11 +137,14 @@ src/components/            reusable UI atoms (Svelte 5)
   FileQueue.svelte        ordered list of jobs with batch actions
   ProgressStatus.svelte   real-time progress bar and status line
   HubHeader.svelte        unified wrapped hub tool strip with zero sideways scrolling
-  CompressHubHeader.svelte compression hub quick switcher (Images/PDF/Video/Audio/GIF)
+  StudioShell.svelte      unified Studio & Labs window bar, collapsible inspector & mobile dock
+  CompressHubHeader.svelte compression hub quick switcher (Images/SVG/PDF/Video/Audio/GIF/Images→PDF)
   MacIcon.svelte          macOS-style vector icon glyphs & squircles
   ToolCard.svelte         rectangular interactive tool card with squircle icon
   ToolGrid.svelte         responsive CSS grid container for tool discovery
-  ActionPalette.svelte    CloudConvert-style universal upload modal with device acceleration & format matrix
+  ToolsMegaMenu.svelte    accessible desktop navigation mega menu
+  ToolLoadingView.svelte  adaptive skeleton loader for lazy tool routes
+  ActionPalette.svelte    CloudConvert-style universal upload modal with device acceleration & batch validation
   WarningBanner.svelte    accessible deduplicated EngineWarning banner with expandable details
 src/router.ts              History API router, dispatches to store
 src/store.ts               pure TypeScript reactive store (Svelte 5 contract)
@@ -162,6 +166,10 @@ src/lib/                   pure framework-independent TypeScript engines
   cfCdn.ts                 same-origin Cloudflare Pages `/cf-cdn/` proxy helper with direct CDN fallback
   cdnIntegrity.ts          SRI / SHA-256 asset pins (`CDN_ASSET_PINS`, `applyScriptSri`, `fetchVerifiedCdnBytes`)
   engineError.ts           typed EngineError diagnostic reports & bounded logging
+  engineWarmup.ts          concurrent per-engine CDN/WASM warmup progress tracker
+  clipboard.ts             DOM-free async clipboard helper with unavailable/failed discrimination
+  toolRegistry.ts          single catalog for Home cards, ToolsDialog, ToolsMegaMenu & loading skeletons
+  routePrefetch.ts         canonical lazy route loader table + intent/idle prefetcher
   warnings.ts              EngineWarning deduplication & merge helpers
   pdfToMarkdown.ts         column-aware PDF to Markdown + ZIP bundle
   markdownPreview.ts       safe Markdown & math preview renderer with XSS sanitization
@@ -175,6 +183,7 @@ src/lib/                   pure framework-independent TypeScript engines
   resourceManager.ts       Adaptive Resource Guard (admission, queue, snapshot)
   recommendations.ts       deterministic contextual suggestions + dismissals
   recents.ts               cz-recent-tools / cz-favourite-tools helpers
+  stagedQueue.ts / studioHub.ts  staged file intake & canonical Studio/AI/Archive hub tool lists
   workbench.ts             home search, pins, live queue panel
   theme.ts                 light / dark / system preference
   platform.ts              device detection + performance-tier recommendation
@@ -231,6 +240,7 @@ tests/                     test suite (verified 100% passing)
   phase2Studio.test.ts     filters, .cube LUT, curves, dithers, homography, masks & steganography tests
   phase3Labs.test.ts       collage, stitch, code cards, 42 palette formats, scopes, SVG tracer & dHash tests
   aiVision.test.ts         document quad detector, spot-heal inpaint, depth bokeh & mocked ONNX pipeline tests
+  chaosResilience.test.ts  Chaos Monkey storage/capability/corrupt-header fault injection & batch validation tests
 ```
 
 ## UI → engine options
@@ -475,7 +485,11 @@ match. Several were previously wrong; don't regress them.
 - Settings is a sectioned dialog (`src/app/SettingsDialog.svelte`): General,
   Appearance, Performance, AI engine, Suggestions, Compression, Privacy &
   data, Diagnostics, Support. Tests must click `#settings-nav` before asserting
-  section content.
+  section content. Its Appearance section includes `workspaceWidth`
+  (`standard` / `wide` / `fullscreen`, `Alt+Shift+F`) and `zenCompactChrome`
+  (`Ctrl/Cmd+\`) which expand all routed views via `--cz-workspace-max-w`,
+  `--cz-workbench-max-w`, and `--cz-prose-max-w` without changing the modal
+  Settings dialog layout.
 - Theme preference is three-way (`light`/`dark`/`system`) in `lib/theme.ts`
   under the existing `theme` key. `data-theme` always receives the *resolved*
   value (`light`/`dark`), so `[data-theme="dark"]` rules stay valid.

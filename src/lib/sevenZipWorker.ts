@@ -8,6 +8,7 @@
  */
 
 import { blobUrlFromVerifiedBytes, fetchVerifiedCdnBytes } from "./cdnIntegrity";
+import { importCdnModule } from "./cfCdn";
 
 export const SEVENZIP_ESM_URL =
   "https://cdn.jsdelivr.net/npm/7z-wasm@1.2.0/7zz.es6.js";
@@ -57,9 +58,9 @@ export async function getSevenZipModule(): Promise<SevenZipModuleLike> {
     try {
       wasmBlobUrl = await fetchCachedWasmBlobUrl();
       const resolvedWasmUrl = wasmBlobUrl;
-      const imported = (await import(/* @vite-ignore */ SEVENZIP_ESM_URL)) as {
+      const imported = await importCdnModule<{
         default?: (opts: Record<string, unknown>) => Promise<SevenZipModuleLike>;
-      };
+      }>(SEVENZIP_ESM_URL, { probeUrl: SEVENZIP_WASM_URL });
       const factory = imported?.default ?? (imported as unknown as (opts: Record<string, unknown>) => Promise<SevenZipModuleLike>);
       if (typeof factory !== "function") {
         throw new Error("7z-wasm ESM bundle did not export a factory function.");

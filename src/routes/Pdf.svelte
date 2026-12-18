@@ -7,18 +7,21 @@
   import { pdfOptions } from "../lib/options";
   import { runScheduled } from "../lib/resourceManager";
 import { entryError } from "../lib/engineError";
-  import { uid, type FileEntry, type PdfLevel, outputFilename } from "../lib/types";
+  import { isAbortError, uid, type FileEntry, type PdfLevel, outputFilename } from "../lib/types";
   import { downloadBatch } from "../lib/batchDownload";
+  import { runBatch } from "../lib/batch";
+  import ConcurrencyControl from "../components/ConcurrencyControl.svelte";
   import CompressHubHeader from "../components/CompressHubHeader.svelte";
   import { toast } from "../toast";
   import WarningBanner from "../components/WarningBanner.svelte";
   import BrowserCapabilityNotice from "../components/BrowserCapabilityNotice.svelte";
   import SmartOrganizerBar from "../components/SmartOrganizerBar.svelte";
-  import { getSettings } from "../lib/settings";
+  import { getSettings, resolvedConcurrency } from "../lib/settings";
   import { getToolPreference, saveToolPreference } from "../lib/toolPreferences";
 
   let pdfState = $state<PdfState>(pdfStore.get());
   let isBusy = $state(false);
+  const activeControllers = new Map<string, AbortController>();
   const queueWarnings = $derived(pdfState.files.flatMap((f) => f.warnings ?? []));
 
   $effect(() => {
@@ -52,8 +55,19 @@ import { entryError } from "../lib/engineError";
 
   function applyStagedFile() {
     const staged = consumeStagedUniversalFile("compress/pdf");
-    if (staged?.file) {
-      handleFilesAdded([staged.file]);
+    const stagedList = staged?.files?.length ? staged.files : staged?.file ? [staged.file] : [];
+    if (stagedList.length === 0) return;
+    const pdfs = stagedList.filter(
+      (f) => f.type === "application/pdf" || /\.pdf$/i.test(f.name),
+    );
+    if (pdfs.length < stagedList.length) {
+      toast(
+        `Skipped ${stagedList.length - pdfs.length} non-PDF file(s).`,
+        pdfs.length > 0 ? "warn" : "error",
+      );
+    }
+    if (pdfs.length > 0) {
+      handleFilesAdded(pdfs);
     }
   }
 
@@ -96,11 +110,14 @@ import { entryError } from "../lib/engineError";
       ),
     }));
 
+    const controller = new AbortController();
+    activeControllers.set(entry.id, controller);
     try {
       const options = pdfOptions(pdfStore.get());
       const res = await runScheduled(
         { kind: "pdf", label: entry.name, bytes: entry.file.size },
         () => compressPdf(entry.file, options),
+        { signal: controller.signal },
       );
 
       pdfStore.update((curr) => ({
@@ -127,6 +144,16 @@ import { entryError } from "../lib/engineError";
       }
       return true;
     } catch (err) {
+      if (isAbortError(err)) {
+        pdfStore.update((curr) => ({
+          ...curr,
+          files: curr.files.map((f) =>
+            f.id === entry.id ? { ...f, status: "idle", error: undefined } : f,
+          ),
+        }));
+        if (notify) toast(`Cancelled ${entry.name}`, "info");
+        return false;
+      }
       console.error("[pdfCompress] error:", err);
       const failure = entryError(err, "PDF compression failed");
       pdfStore.update((curr) => ({
@@ -148,6 +175,8 @@ import { entryError } from "../lib/engineError";
         });
       }
       return false;
+    } finally {
+      activeControllers.delete(entry.id);
     }
   }
 
@@ -160,14 +189,19 @@ import { entryError } from "../lib/engineError";
       const idleEntries = pdfStore
         .get()
         .files.filter((f) => f.status === "idle" || f.status === "error");
-      for (const entry of idleEntries) {
-        if (await compressSingle(entry, false)) {
-          ok++;
-          processedIds.add(entry.id);
-        } else {
-          fail++;
-        }
-      }
+      await runBatch(
+        idleEntries,
+        async (entry) => {
+          if (await compressSingle(entry, false)) {
+            ok++;
+            processedIds.add(entry.id);
+          } else if (!pdfStore.get().files.find((f) => f.id === entry.id && f.status === "idle")) {
+            fail++;
+          }
+        },
+        resolvedConcurrency(),
+        { schedule: false },
+      );
       const hasWarnings = pdfStore
         .get()
         .files.some(
@@ -215,11 +249,18 @@ import { entryError } from "../lib/engineError";
     await downloadBatch(items, "pdf-compressed.zip");
   }
 
+  function handleCancelSingle(id: string) {
+    activeControllers.get(id)?.abort();
+  }
+
   function handleRemove(id: string) {
+    activeControllers.get(id)?.abort();
     updateStore({ files: pdfState.files.filter((f) => f.id !== id) });
   }
 
   function handleClear() {
+    for (const c of activeControllers.values()) c.abort();
+    activeControllers.clear();
     updateStore({ files: [] });
   }
 </script>
@@ -311,6 +352,10 @@ import { entryError } from "../lib/engineError";
         </select>
       </div>
     </div>
+
+    <div class="cz-setting-item">
+      <ConcurrencyControl compact />
+    </div>
   </div>
 
   <BrowserCapabilityNotice tool="pdf" />
@@ -341,13 +386,15 @@ import { entryError } from "../lib/engineError";
       onCompressSingle={compressSingle}
       onDownloadSingle={handleDownloadSingle}
       onRemoveSingle={handleRemove}
+      onCancelSingle={handleCancelSingle}
     />
   {/if}
 </div>
 
 <style>
   .cz-tool-view {
-    max-width: 1060px;
+    width: 100%;
+    max-width: var(--cz-workbench-max-w, 1060px);
     margin: 0 auto;
     padding: 2rem 1.5rem 4rem;
     display: flex;

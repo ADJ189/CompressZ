@@ -20,6 +20,7 @@ import {
 } from "../src/lib/types.ts";
 import { resolvedAiModelTier, defaultSettings } from "../src/lib/settings.ts";
 import { convertVideo } from "../src/lib/convertMedia.ts";
+import { normalizeSvgForRasterization } from "../src/lib/imageDecode.ts";
 
 Deno.test("options: quality percentages map to the engines' 0–1 range", () => {
   assertEquals(qualityToUnit(82), 0.82);
@@ -415,6 +416,25 @@ Deno.test("options: videoOptions rejects trimEndSec collapsing onto trimStartSec
   );
   assertEquals(withOverride.imageEncoder, "imagequant");
   assertEquals(withOverride.resampleKernel, "mitchell");
+});
+
+Deno.test("imageDecode: normalizeSvgForRasterization injects concrete pixel dimensions from viewBox", () => {
+  const smallVb = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 120"><rect width="240" height="120"/></svg>';
+  const upscaled = normalizeSvgForRasterization(smallVb);
+  assertEquals(upscaled.width, 512);
+  assertEquals(upscaled.height, 256);
+  assert(upscaled.svg.includes('width="512"'), "Expected width attribute injection");
+  assert(upscaled.svg.includes('height="256"'), "Expected height attribute injection");
+
+  const largeVb = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 320"><rect width="640" height="320"/></svg>';
+  const normalized = normalizeSvgForRasterization(largeVb);
+  assertEquals(normalized.width, 640);
+  assertEquals(normalized.height, 320);
+
+  const alreadySized = '<svg xmlns="http://www.w3.org/2000/svg" width="80px" height="40px"><circle cx="20" cy="20" r="10"/></svg>';
+  const kept = normalizeSvgForRasterization(alreadySized);
+  assertEquals(kept.width, 80);
+  assertEquals(kept.height, 40);
 });
 
 

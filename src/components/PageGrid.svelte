@@ -228,7 +228,7 @@
 <style>
   .cz-page-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+    grid-template-columns: repeat(var(--cz-thumb-cols, 4), minmax(0, 1fr));
     gap: 1.15rem;
     padding: 1rem 0;
   }

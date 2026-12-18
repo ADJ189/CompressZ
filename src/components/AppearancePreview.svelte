@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { ColorScheme } from "../lib/theme";
+  import type { WorkspaceWidth } from "../lib/settings";
 
   interface Props {
     theme: "light" | "dark";
@@ -7,6 +8,7 @@
     density: "comfortable" | "compact";
     reduceTransparency: boolean;
     highContrastAccents: boolean;
+    workspaceWidth?: WorkspaceWidth;
   }
 
   let {
@@ -15,6 +17,7 @@
     density,
     reduceTransparency,
     highContrastAccents,
+    workspaceWidth = "standard",
   }: Props = $props();
 
   const schemeLabel = $derived(
@@ -25,6 +28,14 @@
         : colorScheme === "lime"
           ? "Lime"
           : "Soft Rose",
+  );
+
+  const widthLabel = $derived(
+    workspaceWidth === "fullscreen"
+      ? "Full Screen"
+      : workspaceWidth === "wide"
+        ? "Wide"
+        : "Standard",
   );
 </script>
 
@@ -78,7 +89,7 @@
 
   <div class="cz-pm-footer">
     <span>{theme === "dark" ? "Dark" : "Light"} · {schemeLabel}</span>
-    <span>{density === "compact" ? "Compact" : "Comfortable"}</span>
+    <span>{density === "compact" ? "Compact" : "Comfortable"} · {widthLabel}</span>
   </div>
 </div>
 

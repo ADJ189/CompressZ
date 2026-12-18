@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import FileDropzone from "../components/FileDropzone.svelte";
   import FileQueue from "../components/FileQueue.svelte";
-  import { imageStore, type ImageState, consumeStagedUniversalFile, currentRoute, stagedUniversalFile } from "../store";
+  import { imageStore, type ImageState, consumeStagedUniversalFile, currentRoute, currentRouteUrl, stagedUniversalFile } from "../store";
   import { compress } from "../lib/compress";
   import { compressImage } from "../lib/compressImage";
   import { imageOptions } from "../lib/options";
@@ -10,6 +10,8 @@
 import { entryError } from "../lib/engineError";
   import { uid, detectFileType, isAbortError, throwIfAborted, type FileEntry, type ImageEncoderEngine, type ImageFormat, type ResampleKernel, formatBytes, outputFilename } from "../lib/types";
   import { downloadBatch } from "../lib/batchDownload";
+  import { runBatch } from "../lib/batch";
+  import ConcurrencyControl from "../components/ConcurrencyControl.svelte";
   import { toast } from "../toast";
   import {
     recommendFor,
@@ -141,8 +143,9 @@ import { entryError } from "../lib/engineError";
       svgMode = new URLSearchParams(window.location.search).get("mode") === "svg";
     }
     const staged = consumeStagedUniversalFile("compress/images");
-    if (staged?.file) {
-      handleFilesAdded([staged.file]);
+    const stagedList = staged?.files?.length ? staged.files : staged?.file ? [staged.file] : [];
+    if (stagedList.length > 0) {
+      handleFilesAdded(stagedList);
     }
   }
 
@@ -175,8 +178,8 @@ import { entryError } from "../lib/engineError";
   });
 
   $effect(() => {
-    const unsubRoute = currentRoute.subscribe((r) => {
-      if (r === "compress/images") {
+    const unsubRoute = currentRouteUrl.subscribe((r) => {
+      if (r === "compress/images" || r.startsWith("compress/images?")) {
         applyStagedFile();
       }
     });
@@ -343,15 +346,20 @@ import { entryError } from "../lib/engineError";
       const idleEntries = imageStore
         .get()
         .files.filter((f) => f.status === "idle" || f.status === "error");
-      for (const entry of idleEntries) {
-        const outcome = await compressSingle(entry, false);
-        if (outcome === "done") {
-          ok++;
-          processedIds.add(entry.id);
-        } else if (outcome === "error") {
-          fail++;
-        }
-      }
+      await runBatch(
+        idleEntries,
+        async (entry) => {
+          const outcome = await compressSingle(entry, false);
+          if (outcome === "done") {
+            ok++;
+            processedIds.add(entry.id);
+          } else if (outcome === "error") {
+            fail++;
+          }
+        },
+        resolvedConcurrency(),
+        { schedule: false },
+      );
       const hasWarnings = imageStore
         .get()
         .files.some(
@@ -420,7 +428,7 @@ import { entryError } from "../lib/engineError";
 <div class="tool-wrap cz-apple-workbench">
   <div class="cz-workbench-hub">
     <CompressHubHeader
-      activeRoute="compress/images"
+      activeRoute={svgMode ? "compress/images?mode=svg" : "compress/images"}
       title="Image Compression & Conversion"
       description="SSIM-guarded WebP, AVIF, JPEG, PNG encoding plus SVG vector optimization."
       icon="image"
@@ -813,10 +821,9 @@ import { entryError } from "../lib/engineError";
             <span>Powerful</span>
           </button>
         </div>
-        <div class="cz-sidebar-meta">
+        <div class="cz-sidebar-meta" style="display:flex;align-items:center;justify-content:space-between;gap:0.5rem;flex-wrap:wrap;">
           <span>WebGL2: {platform?.webgl2 ? "Enabled" : "Off"}</span>
-          <span>·</span>
-          <span>Workers: {resolvedConcurrency(settings)}</span>
+          <ConcurrencyControl compact />
         </div>
       </div>
     </div>
@@ -1060,7 +1067,8 @@ import { entryError } from "../lib/engineError";
     padding: 0.5rem 0;
   }
   .cz-apple-workbench {
-    max-width: 1200px;
+    width: 100%;
+    max-width: var(--cz-workspace-max-w, 1200px);
     margin: 0 auto;
     padding: 2rem 1.5rem 4rem;
     display: grid;
