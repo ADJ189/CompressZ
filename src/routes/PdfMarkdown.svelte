@@ -247,7 +247,7 @@
   </div>
 
   {#if !bundleResult}
-    {#if !selectedFile}
+    <div hidden={Boolean(selectedFile)}>
       <FileDropzone
         accept="application/pdf,.pdf"
         icon="markdown"
@@ -256,7 +256,8 @@
         multiple={false}
         onFiles={handleFileSelected}
       />
-    {:else}
+    </div>
+    {#if selectedFile}
       <div class="cz-config-card">
         <!-- Selected File Banner -->
         <div class="cz-file-selected-row">

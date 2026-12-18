@@ -17,8 +17,10 @@
   import { runHandwritingOcr } from "../lib/ocrHandwriting";
   import { decodeImageBitmap } from "../lib/imageDecode";
   import { openPdfDocument, getPdfWorkerFallbackWarning } from "../lib/pdfLibs";
-  import { getSettings, resolveExecutionProfile } from "../lib/settings";
+  import { getSettings, resolveExecutionProfile, resolvedConcurrency } from "../lib/settings";
   import { clampCanvasDimensions } from "../lib/browserProfile";
+  import { runBatch } from "../lib/batch";
+  import ConcurrencyControl from "../components/ConcurrencyControl.svelte";
   import {
     createSearchablePdfBuilder,
     describeTextLayerGap,
@@ -38,6 +40,7 @@
   let sauvolaPreclean = $state(false);
   let isBusy = $state(false);
   let ocrAbort: AbortController | null = null;
+  const ocrMaxPool = $derived(resolveExecutionProfile().browserProfile.formFactor === "mobile" ? 1 : 3);
   const queueWarnings = $derived(ocrState.files.flatMap((f) => f.warnings ?? []));
 
   $effect(() => {
@@ -582,16 +585,22 @@
       const idleEntries = ocrStore
         .get()
         .files.filter((f) => f.status === "idle" || f.status === "error");
-      // Sequential by design: one OCR worker and one page raster in memory.
-      for (const entry of idleEntries) {
-        if (ocrAbort.signal.aborted) break;
-        if (await processOcrSingle(entry, false, gapNotes, ocrAbort.signal)) {
-          ok++;
-          processedIds.add(entry.id);
-        } else if (!ocrAbort.signal.aborted) {
-          fail++;
-        }
-      }
+      const signal = ocrAbort.signal;
+      const ocrWorkers = Math.max(1, Math.min(resolvedConcurrency(), ocrMaxPool));
+      await runBatch(
+        idleEntries,
+        async (entry) => {
+          if (signal.aborted) return;
+          if (await processOcrSingle(entry, false, gapNotes, signal)) {
+            ok++;
+            processedIds.add(entry.id);
+          } else if (!signal.aborted) {
+            fail++;
+          }
+        },
+        ocrWorkers,
+        { schedule: false },
+      );
       const uniqueGaps = [...new Set(gapNotes)];
       const gapSuffix = uniqueGaps.length > 0 ? ` — ${uniqueGaps.join(" ")}` : "";
       const hasWarnings = ocrStore
@@ -779,6 +788,10 @@
       />
       <span>Pre-clean shadows (Rust Sauvola)</span>
     </label>
+
+    <div class="cz-setting-item">
+      <ConcurrencyControl compact maxEffective={ocrMaxPool} />
+    </div>
   </div>
 
   <BrowserCapabilityNotice tool="ocr" />

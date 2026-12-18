@@ -6,6 +6,11 @@
   import { decodeImageBitmap } from "../lib/imageDecode";
   import { makeCanvas, get2D } from "../lib/gpu";
   import { encodeCanvasBlob } from "../lib/canvasEncode";
+  import { encodeAvifWasm } from "../lib/avifEncode";
+  import { supportsWebpCanvasEncode } from "../lib/browserProfile";
+  import { downloadBatch } from "../lib/batchDownload";
+  import { runBatch } from "../lib/batch";
+  import { resolvedConcurrency } from "../lib/settings";
   import {
     planCollageLayout,
     planStitchLayout,
@@ -74,6 +79,9 @@
   let presetSearch = $state("");
   let presetPlatform = $state("All");
   let presetFit = $state<"contain" | "cover">("contain");
+  let presetFormat = $state<"image/png" | "image/webp" | "image/jpeg" | "image/avif">("image/png");
+  let presetQuality = $state(90);
+  let batchPresetsBusy = $state(false);
   const presetPlatforms = $derived(["All", ...Array.from(new Set(SOCIAL_EXPORT_PRESETS.map((p) => p.platform)))]);
   let filteredPresets = $derived(
     SOCIAL_EXPORT_PRESETS.filter((p) => {
@@ -223,34 +231,120 @@
     }
   }
 
-  async function renderSocialResize() {
-    const file = files[0];
-    const preset = SOCIAL_EXPORT_PRESETS.find((p) => p.id === selectedPresetId);
-    if (!file || !preset || destroyed) return;
-    const myGen = ++renderGen.presets;
+  async function renderSingleSocialPreset(
+    file: File,
+    preset: (typeof SOCIAL_EXPORT_PRESETS)[number],
+    fit: "contain" | "cover",
+    bg: string,
+    format: "image/png" | "image/webp" | "image/jpeg" | "image/avif",
+    qualityPct: number,
+  ): Promise<{ blob: Blob; ext: string }> {
+    const extMap: Record<string, string> = {
+      "image/png": "png",
+      "image/webp": "webp",
+      "image/jpeg": "jpg",
+      "image/avif": "avif",
+    };
+    const qualityUnit = Math.max(0.1, Math.min(1, qualityPct / 100));
     const bmp = await decodeImageBitmap(file);
     try {
-      if (destroyed || myGen !== renderGen.presets) return;
       const c = makeCanvas(preset.width, preset.height);
       try {
         const ctx = get2D(c, "images");
-        ctx.fillStyle = collageBg;
+        ctx.fillStyle = bg;
         ctx.fillRect(0, 0, preset.width, preset.height);
         const scale =
-          presetFit === "cover"
+          fit === "cover"
             ? Math.max(preset.width / bmp.width, preset.height / bmp.height)
             : Math.min(preset.width / bmp.width, preset.height / bmp.height);
         const dw = bmp.width * scale;
         const dh = bmp.height * scale;
         ctx.drawImage(bmp, (preset.width - dw) / 2, (preset.height - dh) / 2, dw, dh);
-        const { blob } = await encodeCanvasBlob(c, "image/png");
-        commitTabPreview("presets", URL.createObjectURL(blob), myGen);
+
+        if (format === "image/avif") {
+          try {
+            const imgData = ctx.getImageData(0, 0, preset.width, preset.height);
+            const avifBlob = await encodeAvifWasm(imgData, qualityUnit);
+            return { blob: avifBlob, ext: "avif" };
+          } catch {
+            const fallback = supportsWebpCanvasEncode() ? "image/webp" : "image/jpeg";
+            const { blob } = await encodeCanvasBlob(c, fallback, qualityUnit);
+            return { blob, ext: extMap[blob.type || fallback] ?? "jpg" };
+          }
+        }
+        const target = format === "image/webp" && !supportsWebpCanvasEncode() ? "image/png" : format;
+        const { blob } = await encodeCanvasBlob(c, target, qualityUnit);
+        return { blob, ext: extMap[blob.type || target] ?? "png" };
       } finally {
         c.width = 0;
         c.height = 0;
       }
     } finally {
       bmp.close();
+    }
+  }
+
+  async function renderSocialResize() {
+    const file = files[0];
+    const preset = SOCIAL_EXPORT_PRESETS.find((p) => p.id === selectedPresetId);
+    if (!file || !preset || destroyed) return;
+    const myGen = ++renderGen.presets;
+    const { blob } = await renderSingleSocialPreset(
+      file,
+      preset,
+      presetFit,
+      collageBg,
+      presetFormat,
+      presetQuality,
+    );
+    if (destroyed || myGen !== renderGen.presets) return;
+    commitTabPreview("presets", URL.createObjectURL(blob), myGen);
+  }
+
+  async function batchRenderSocialResize() {
+    const preset = SOCIAL_EXPORT_PRESETS.find((p) => p.id === selectedPresetId);
+    if (!files.length || !preset || batchPresetsBusy || destroyed) return;
+    batchPresetsBusy = true;
+    const snapshot = [...files];
+    const out: Array<{ name: string; blob: Blob } | null> = new Array(snapshot.length).fill(null);
+    let failCount = 0;
+    try {
+      await runBatch(
+        snapshot,
+        async (file, i) => {
+          if (destroyed) return;
+          try {
+            const { blob, ext } = await renderSingleSocialPreset(
+              file,
+              preset,
+              presetFit,
+              collageBg,
+              presetFormat,
+              presetQuality,
+            );
+            const stem = file.name.replace(/\.[^.]+$/, "");
+            out[i] = { name: `${stem}-${preset.id}.${ext}`, blob };
+          } catch {
+            failCount++;
+          }
+        },
+        resolvedConcurrency(),
+        (file) => ({ kind: "image", label: `preset-${file.name}`, bytes: file.size }),
+      );
+      const ready = out.filter((x): x is { name: string; blob: Blob } => x !== null);
+      if (ready.length > 0) {
+        await downloadBatch(ready, `social-${preset.id}-batch.zip`);
+        toast(
+          failCount > 0
+            ? `Exported ${ready.length} framed image(s); ${failCount} failed`
+            : `Exported ${ready.length} framed image(s)`,
+          failCount > 0 ? "warn" : "success",
+        );
+      } else {
+        toast("Batch social preset export failed", "error");
+      }
+    } finally {
+      if (!destroyed) batchPresetsBusy = false;
     }
   }
 
@@ -261,37 +355,45 @@
     }
     scanningDupes = true;
     try {
-      const candidates: DuplicateCandidate[] = [];
-      for (let i = 0; i < files.length; i++) {
-        const f = files[i];
-        const bytes = new Uint8Array(await f.arrayBuffer());
-        const { sha256: sha } = await computeHashes(bytes, ["sha256"]);
-        const bmp = await decodeImageBitmap(f);
-        try {
-          const c = makeCanvas(64, 64);
+      const snapshot = [...files];
+      const candidates: Array<DuplicateCandidate | null> = new Array(snapshot.length).fill(null);
+      await runBatch(
+        snapshot,
+        async (f, i) => {
+          const bytes = new Uint8Array(await f.arrayBuffer());
+          const { sha256: sha } = await computeHashes(bytes, ["sha256"]);
+          const bmp = await decodeImageBitmap(f);
           try {
-            const ctx = get2D(c, "images");
-            ctx.drawImage(bmp, 0, 0, 64, 64);
-            const rgba = ctx.getImageData(0, 0, 64, 64).data;
-            const dhash64 = await computeDHash64Async(rgba, 64, 64);
-            candidates.push({
-              id: `${i}-${f.name}`,
-              name: f.name,
-              bytes: f.size,
-              width: bmp.width,
-              height: bmp.height,
-              sha256: sha,
-              dhash64,
-            });
+            const c = makeCanvas(64, 64);
+            try {
+              const ctx = get2D(c, "images");
+              ctx.drawImage(bmp, 0, 0, 64, 64);
+              const rgba = ctx.getImageData(0, 0, 64, 64).data;
+              const dhash64 = await computeDHash64Async(rgba, 64, 64);
+              candidates[i] = {
+                id: `${i}-${f.name}`,
+                name: f.name,
+                bytes: f.size,
+                width: bmp.width,
+                height: bmp.height,
+                sha256: sha,
+                dhash64,
+              };
+            } finally {
+              c.width = 0;
+              c.height = 0;
+            }
           } finally {
-            c.width = 0;
-            c.height = 0;
+            bmp.close();
           }
-        } finally {
-          bmp.close();
-        }
-      }
-      dupClusters = clusterDuplicates(candidates, maxHamming);
+        },
+        resolvedConcurrency(),
+        (f) => ({ kind: "image", label: `dhash-${f.name}`, bytes: f.size }),
+      );
+      dupClusters = clusterDuplicates(
+        candidates.filter((c): c is DuplicateCandidate => c !== null),
+        maxHamming,
+      );
     } finally {
       scanningDupes = false;
     }
@@ -428,7 +530,23 @@
           <option value="contain">Contain (Letterbox)</option>
           <option value="cover">Cover (Fill Crop)</option>
         </select>
-        <button type="button" class="cz-btn cz-btn-primary" disabled={!files.length || filteredPresets.length === 0} onclick={renderSocialResize}>Frame First Image</button>
+        <select bind:value={presetFormat} aria-label="Social export format">
+          <option value="image/png">PNG</option>
+          <option value="image/webp">WebP</option>
+          <option value="image/jpeg">JPEG</option>
+          <option value="image/avif">AVIF</option>
+        </select>
+        {#if presetFormat !== "image/png"}
+          <label style="flex-direction:row;align-items:center;gap:0.35rem;">Q {presetQuality}
+            <input type="range" min="30" max="100" bind:value={presetQuality} style="width:76px;" />
+          </label>
+        {/if}
+        <button type="button" class="cz-btn cz-btn-primary" disabled={!files.length || filteredPresets.length === 0 || batchPresetsBusy} onclick={renderSocialResize}>Frame First Image</button>
+        {#if files.length > 1}
+          <button type="button" class="cz-btn cz-btn-secondary" disabled={filteredPresets.length === 0 || batchPresetsBusy} onclick={batchRenderSocialResize}>
+            {batchPresetsBusy ? "Exporting…" : `Batch Resize All (.zip) (${files.length})`}
+          </button>
+        {/if}
       </div>
       {#if tabPreviews.presets}
         <img class="cz-out-img" src={tabPreviews.presets} alt="Framed social export" />

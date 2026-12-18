@@ -11,6 +11,8 @@
     type ImageMetadataReport,
   } from "../lib/exif";
   import { downloadBatch } from "../lib/batchDownload";
+  import { runBatch } from "../lib/batch";
+  import { resolvedConcurrency } from "../lib/settings";
   import { formatBytes, uid } from "../lib/types";
   import { consumeStagedUniversalFile, currentRoute, stagedUniversalFile } from "../store";
   import { navigate } from "../router";
@@ -40,28 +42,35 @@
   const selectedItem = $derived(items.find((i) => i.id === selectedId) ?? items[0] ?? null);
 
   async function addFiles(files: File[]) {
-    for (const file of files) {
-      const id = uid();
-      try {
-        const bytes = new Uint8Array(await file.arrayBuffer());
-        const report = inspectImageMetadata(bytes, file.type);
-        items = [...items, { id, file, name: file.name, size: file.size, report }];
-        if (!selectedId) {
-          selectItem(id, report);
-        }
-      } catch (err) {
-        items = [
-          ...items,
-          {
+    if (!files.length) return;
+    const added: Array<ExifQueueItem | null> = new Array(files.length).fill(null);
+    await runBatch(
+      files,
+      async (file, i) => {
+        const id = uid();
+        try {
+          const bytes = new Uint8Array(await file.arrayBuffer());
+          const report = inspectImageMetadata(bytes, file.type);
+          added[i] = { id, file, name: file.name, size: file.size, report };
+        } catch (err) {
+          added[i] = {
             id,
             file,
             name: file.name,
             size: file.size,
             report: null,
             error: err instanceof Error ? err.message : String(err),
-          },
-        ];
-      }
+          };
+        }
+      },
+      resolvedConcurrency(),
+      (file) => ({ kind: "image", label: `exif-${file.name}`, bytes: file.size }),
+    );
+    const validAdded = added.filter((x): x is ExifQueueItem => x !== null);
+    items = [...items, ...validAdded];
+    if (!selectedId) {
+      const firstWithReport = validAdded.find((x) => x.report) ?? validAdded[0];
+      if (firstWithReport) selectItem(firstWithReport.id, firstWithReport.report);
     }
   }
 
@@ -106,33 +115,40 @@
   async function stripAllFiles() {
     if (!items.length || isBusy) return;
     isBusy = true;
+    const stripIccSnapshot = stripIcc;
+    const snapshot = [...items];
     let ok = 0;
     try {
-      const next: ExifQueueItem[] = [];
-      for (const item of items) {
-        try {
-          const raw = new Uint8Array(await item.file.arrayBuffer());
-          const res = stripImageMetadataLossless(raw, item.file.type, { stripIcc });
-          const cleanedBlob = new Blob([res.bytes as BlobPart], {
-            type: item.file.type || "application/octet-stream",
-          });
-          const refreshed = inspectImageMetadata(res.bytes, item.file.type);
-          next.push({
-            ...item,
-            report: refreshed,
-            cleanedBlob,
-            strippedSegments: res.strippedSegments,
-            error: undefined,
-          });
-          ok++;
-        } catch (err) {
-          next.push({
-            ...item,
-            error: err instanceof Error ? err.message : String(err),
-          });
-        }
-      }
-      items = next;
+      const next: Array<ExifQueueItem | null> = new Array(snapshot.length).fill(null);
+      await runBatch(
+        snapshot,
+        async (item, i) => {
+          try {
+            const raw = new Uint8Array(await item.file.arrayBuffer());
+            const res = stripImageMetadataLossless(raw, item.file.type, { stripIcc: stripIccSnapshot });
+            const cleanedBlob = new Blob([res.bytes as BlobPart], {
+              type: item.file.type || "application/octet-stream",
+            });
+            const refreshed = inspectImageMetadata(res.bytes, item.file.type);
+            next[i] = {
+              ...item,
+              report: refreshed,
+              cleanedBlob,
+              strippedSegments: res.strippedSegments,
+              error: undefined,
+            };
+            ok++;
+          } catch (err) {
+            next[i] = {
+              ...item,
+              error: err instanceof Error ? err.message : String(err),
+            };
+          }
+        },
+        resolvedConcurrency(),
+        (item) => ({ kind: "image", label: `strip-${item.name}`, bytes: item.size }),
+      );
+      items = next.filter((x): x is ExifQueueItem => x !== null);
       toast(`Losslessly stripped metadata from ${ok} file(s)`, "success");
     } finally {
       isBusy = false;

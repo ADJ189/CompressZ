@@ -40,8 +40,12 @@
     type StudioSnapshot,
   } from "../lib/imageEdit/studioHistory";
   import { downloadBatch } from "../lib/batchDownload";
+  import { runBatch } from "../lib/batch";
   import { runScheduled } from "../lib/resourceManager";
-  import { getSettings, resolveExecutionProfile } from "../lib/settings";
+  import { encodeAvifWasm } from "../lib/avifEncode";
+  import { supportsWebpCanvasEncode } from "../lib/browserProfile";
+  import { getSettings, resolveExecutionProfile, resolvedConcurrency } from "../lib/settings";
+  import ConcurrencyControl from "../components/ConcurrencyControl.svelte";
   import { currentRouteUrl } from "../store";
   import { toast } from "../toast";
   import { navigate } from "../router";
@@ -103,6 +107,9 @@
   let stageZoom = $state<"fit" | "actual">("fit");
   let exportFormat = $state<"image/png" | "image/webp" | "image/jpeg" | "image/avif">("image/png");
   let exportQuality = $state(90);
+  let batchFiles = $state<File[]>([]);
+  let batchBusy = $state(false);
+  let batchProgress = $state<{ done: number; total: number }>({ done: 0, total: 0 });
 
   // Filters, Curves & LUT
   let filterCat = $state<"All" | FilterPresetMeta["category"]>("All");
@@ -338,8 +345,10 @@
   }
 
   async function loadSourceFile(files: FileList | File[] | null) {
-    const file = files?.[0];
+    const fileList = files ? Array.from(files) : [];
+    const file = fileList[0];
     if (!file || destroyed) return;
+    batchFiles = fileList;
     const myGen = ++imageGen;
     loadOrResetGen++;
     editGen++;
@@ -956,6 +965,69 @@
     void renderBufferToPreview(baseRgba, srcWidth, srcHeight, imageGen);
   }
 
+  async function encodeStudioBuffer(
+    rgba: Uint8ClampedArray,
+    w: number,
+    h: number,
+    format: "image/png" | "image/webp" | "image/jpeg" | "image/avif",
+    qualityPct: number,
+  ): Promise<{ blob: Blob; ext: string; fallbackNote?: string }> {
+    const extMap: Record<string, string> = {
+      "image/png": "png",
+      "image/webp": "webp",
+      "image/jpeg": "jpg",
+      "image/avif": "avif",
+    };
+    const qualityUnit = Math.max(0.1, Math.min(1, qualityPct / 100));
+
+    if (format === "image/avif") {
+      try {
+        const avifBlob = await encodeAvifWasm(
+          new ImageData(new Uint8ClampedArray(rgba), w, h),
+          qualityUnit,
+        );
+        return { blob: avifBlob, ext: "avif" };
+      } catch (err) {
+        const fallbackFormat: "image/webp" | "image/jpeg" = supportsWebpCanvasEncode()
+          ? "image/webp"
+          : "image/jpeg";
+        const c = makeCanvas(w, h);
+        try {
+          get2D(c, "images").putImageData(new ImageData(new Uint8ClampedArray(rgba), w, h), 0, 0);
+          const { blob } = await encodeCanvasBlob(c, fallbackFormat, qualityUnit);
+          const actualType = blob.type || fallbackFormat;
+          const fallbackExt = extMap[actualType] ?? "jpg";
+          return {
+            blob,
+            ext: fallbackExt,
+            fallbackNote: `AVIF WASM unavailable (${err instanceof Error ? err.message : "unsupported"}); exported as ${fallbackExt.toUpperCase()}`,
+          };
+        } finally {
+          c.width = 0;
+          c.height = 0;
+        }
+      }
+    }
+
+    const canvasTarget =
+      format === "image/webp" && !supportsWebpCanvasEncode() ? "image/png" : format;
+    const c = makeCanvas(w, h);
+    try {
+      get2D(c, "images").putImageData(new ImageData(new Uint8ClampedArray(rgba), w, h), 0, 0);
+      const { blob } = await encodeCanvasBlob(c, canvasTarget, qualityUnit);
+      const actualType = blob.type || canvasTarget;
+      const ext = extMap[actualType] ?? "png";
+      const fallbackNote =
+        canvasTarget !== format
+          ? `Native WebP encoder unavailable; exported as ${ext.toUpperCase()}`
+          : undefined;
+      return { blob, ext, fallbackNote };
+    } finally {
+      c.width = 0;
+      c.height = 0;
+    }
+  }
+
   async function downloadExport() {
     const target = workingRgba ?? baseRgba;
     if (!target || !srcWidth || !srcHeight) return;
@@ -968,32 +1040,136 @@
     await runScheduled(
       { kind: "image", label: `export-${snapFileName}`, pixels: snapW * snapH },
       async () => {
-        const c = makeCanvas(snapW, snapH);
-        try {
-          get2D(c, "images").putImageData(new ImageData(snapPixels, snapW, snapH), 0, 0);
-          const { blob } = await encodeCanvasBlob(c, snapFormat, snapQuality / 100);
-          const actualType = blob.type || snapFormat;
-          const extMap: Record<string, string> = {
-            "image/png": "png",
-            "image/webp": "webp",
-            "image/jpeg": "jpg",
-            "image/avif": "avif",
-          };
-          const ext = extMap[actualType] ?? "png";
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement("a");
-          a.href = url;
-          const stem = snapFileName.replace(/\.[^.]+$/, "");
-          a.download = `${stem}-studio.${ext}`;
-          a.click();
-          setTimeout(() => URL.revokeObjectURL(url), 1000);
-          if (!destroyed) toast(`Exported ${ext.toUpperCase()} (${snapW}×${snapH})`, "success");
-        } finally {
-          c.width = 0;
-          c.height = 0;
+        const { blob, ext, fallbackNote } = await encodeStudioBuffer(
+          snapPixels,
+          snapW,
+          snapH,
+          snapFormat,
+          snapQuality,
+        );
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        const stem = snapFileName.replace(/\.[^.]+$/, "");
+        a.download = `${stem}-studio.${ext}`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        if (!destroyed) {
+          if (fallbackNote) toast(fallbackNote, "warn");
+          else toast(`Exported ${ext.toUpperCase()} (${snapW}×${snapH})`, "success");
         }
       },
     );
+  }
+
+  async function batchApplyAndExport() {
+    if (batchFiles.length === 0 || batchBusy || busy) return;
+    batchBusy = true;
+    const filesSnapshot = [...batchFiles];
+    batchProgress = { done: 0, total: filesSnapshot.length };
+    const snapFormat = exportFormat;
+    const snapQuality = exportQuality;
+    const snapFilters = activeFilters.map((f) => ({ ...f }));
+    const snapLut = lutInfo;
+    const snapLutStrength = lutStrength;
+    const snapCurves = cloneCurveState(curveState);
+    const includeShader = activeTab === "shader";
+    const snapShaderSource = shaderSource;
+    const snapShaderIntensity = shaderIntensity;
+
+    const results: Array<{ name: string; blob: Blob } | null> = new Array(filesSnapshot.length).fill(null);
+    let failCount = 0;
+    let fallbackSeen: string | undefined;
+
+    try {
+      const bp = resolveExecutionProfile().browserProfile;
+      const maxDim = Math.min(2048, bp.canvas.maxCanvasDim);
+
+      await runBatch(
+        filesSnapshot,
+        async (file, idx) => {
+          if (destroyed) return;
+          try {
+            const bmp = await decodeImageBitmap(file);
+            let w: number;
+            let h: number;
+            let rawPx: Uint8ClampedArray;
+            try {
+              const scale = Math.min(1, maxDim / Math.max(bmp.width, bmp.height, 1));
+              w = Math.max(1, Math.round(bmp.width * scale));
+              h = Math.max(1, Math.round(bmp.height * scale));
+              const c = makeCanvas(w, h);
+              try {
+                const ctx = get2D(c, "images");
+                ctx.drawImage(bmp, 0, 0, w, h);
+                rawPx = new Uint8ClampedArray(ctx.getImageData(0, 0, w, h).data);
+              } finally {
+                c.width = 0;
+                c.height = 0;
+              }
+            } finally {
+              bmp.close();
+            }
+
+            const master = channelCurvePoints(snapCurves.master);
+            const red = channelCurvePoints(snapCurves.red);
+            const green = channelCurvePoints(snapCurves.green);
+            const blue = channelCurvePoints(snapCurves.blue);
+            const hasCurves = Boolean(master || red || green || blue);
+            const hasPipeline = snapFilters.length > 0 || Boolean(snapLut) || hasCurves || includeShader;
+
+            const graded = hasPipeline
+              ? pipeline.processRgba(
+                  rawPx,
+                  w,
+                  h,
+                  {
+                    filters: snapFilters,
+                    curves: hasCurves ? { master, red, green, blue } : undefined,
+                    cubeLut: snapLut,
+                    lutStrength: snapLutStrength,
+                  },
+                  includeShader ? { fragmentSource: snapShaderSource, intensity: snapShaderIntensity, time: 0.5 } : null,
+                ).rgba
+              : rawPx;
+
+            const { blob, ext, fallbackNote } = await encodeStudioBuffer(
+              graded,
+              w,
+              h,
+              snapFormat,
+              snapQuality,
+            );
+            if (fallbackNote) fallbackSeen = fallbackNote;
+            const stem = file.name.replace(/\.[^.]+$/, "");
+            results[idx] = { name: `${stem}-studio.${ext}`, blob };
+          } catch (err) {
+            failCount++;
+            console.error("[imageStudio batch]", file.name, err);
+          } finally {
+            batchProgress = { done: batchProgress.done + 1, total: filesSnapshot.length };
+          }
+        },
+        resolvedConcurrency(),
+        (file) => ({ kind: "image", label: `studio-${file.name}`, bytes: file.size }),
+      );
+
+      const ready = results.filter((r): r is { name: string; blob: Blob } => r !== null);
+      if (ready.length > 0) {
+        await downloadBatch(ready, "studio-batch.zip");
+        if (fallbackSeen) {
+          toast(`Exported ${ready.length} image(s) (${fallbackSeen})`, "warn");
+        } else if (failCount > 0) {
+          toast(`Exported ${ready.length} image(s); ${failCount} failed`, "warn");
+        } else {
+          toast(`Batch exported ${ready.length} ${ready.length === 1 ? "image" : "images"}`, "success");
+        }
+      } else {
+        toast("Batch export failed for all queued images", "error");
+      }
+    } finally {
+      if (!destroyed) batchBusy = false;
+    }
   }
 </script>
 
@@ -1020,10 +1196,14 @@
           accept="image/*,.jxl,.qoi,.tif,.tiff,.bmp,.heic"
           icon="🖼️"
           title="Open Image in Studio Pro"
-          subtitle="PNG, JPEG, WebP, JXL, QOI, TIFF, BMP, HEIC · Paste from clipboard"
-          multiple={false}
+          subtitle="PNG, JPEG, WebP, JXL, QOI, TIFF, BMP, HEIC · Single or batch queue"
+          multiple={true}
           hasFiles={Boolean(srcFile)}
-          compactLabel={srcFile ? `Loaded: ${srcFile.name} (${srcWidth}×${srcHeight}) · Change` : "Open another image"}
+          compactLabel={batchFiles.length > 1
+            ? `Loaded: ${batchFiles.length} images (previewing ${srcFile?.name}) · Change`
+            : srcFile
+              ? `Loaded: ${srcFile.name} (${srcWidth}×${srcHeight}) · Change`
+              : "Open another image"}
           onFiles={(files) => loadSourceFile(files)}
         />
       </div>
@@ -1040,9 +1220,20 @@
             <input type="range" min="30" max="100" bind:value={exportQuality} />
           </label>
         {/if}
-        <button type="button" class="cz-btn cz-btn-primary" disabled={!workingRgba || busy} onclick={downloadExport}>
+        <ConcurrencyControl compact />
+        <button type="button" class="cz-btn cz-btn-primary" disabled={!workingRgba || busy || batchBusy} onclick={downloadExport}>
           Export {exportFormat === "image/png" ? "PNG" : exportFormat.split("/")[1].toUpperCase()}
         </button>
+        {#if batchFiles.length > 1}
+          <button
+            type="button"
+            class="cz-btn cz-btn-secondary"
+            disabled={busy || batchBusy}
+            onclick={batchApplyAndExport}
+          >
+            {batchBusy ? `Batch (${batchProgress.done}/${batchProgress.total})…` : `Batch Export (.zip) (${batchFiles.length})`}
+          </button>
+        {/if}
       </div>
     </div>
   {/snippet}

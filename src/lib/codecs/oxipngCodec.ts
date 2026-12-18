@@ -2,6 +2,8 @@
  * oxipngCodec.ts — Lazy-loaded single-threaded OxiPNG lossless PNG optimizer (`@jsquash/oxipng`).
  */
 
+import { isAbortError, throwIfAborted } from "../types";
+import { canUseImageCodecWorker, getImageCodecPool } from "./imageCodecPool";
 import { createCdnModuleLoader } from "./workerBridge";
 import { optimizePngRustWasm } from "../wasm/codecsWasm";
 
@@ -16,8 +18,7 @@ interface OxipngModule {
 
 const getOxipngModule = createCdnModuleLoader<OxipngModule>(JSQUASH_OXIPNG_URL);
 
-/** Losslessly optimize PNG bytes via self-hosted Rust WASM (with `@jsquash/oxipng` fallback). */
-export async function optimizePngWasm(
+export async function optimizePngDirect(
   pngBytes: Uint8Array,
   level = 3,
 ): Promise<Uint8Array> {
@@ -35,4 +36,29 @@ export async function optimizePngWasm(
     optimiseAlpha: true,
   });
   return new Uint8Array(outBuf);
+}
+
+/** Losslessly optimize PNG bytes via pooled worker + Rust WASM (with `@jsquash/oxipng` fallback). */
+export async function optimizePngWasm(
+  pngBytes: Uint8Array,
+  level = 3,
+  signal?: AbortSignal,
+): Promise<Uint8Array> {
+  throwIfAborted(signal);
+  if (canUseImageCodecWorker()) {
+    try {
+      const copy = new Uint8Array(pngBytes.byteLength);
+      copy.set(pngBytes);
+      const res = await getImageCodecPool()(
+        { op: "oxipng", data: copy.buffer, level },
+        [copy.buffer],
+        signal,
+      );
+      return new Uint8Array(res.buffer);
+    } catch (err) {
+      if (isAbortError(err) || signal?.aborted) throw err;
+    }
+  }
+  throwIfAborted(signal);
+  return optimizePngDirect(pngBytes, level);
 }

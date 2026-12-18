@@ -10,6 +10,8 @@
 import { entryError } from "../lib/engineError";
   import { uid, detectFileType, isAbortError, throwIfAborted, type FileEntry, type ImageEncoderEngine, type ImageFormat, type ResampleKernel, formatBytes, outputFilename } from "../lib/types";
   import { downloadBatch } from "../lib/batchDownload";
+  import { runBatch } from "../lib/batch";
+  import ConcurrencyControl from "../components/ConcurrencyControl.svelte";
   import { toast } from "../toast";
   import {
     recommendFor,
@@ -344,15 +346,20 @@ import { entryError } from "../lib/engineError";
       const idleEntries = imageStore
         .get()
         .files.filter((f) => f.status === "idle" || f.status === "error");
-      for (const entry of idleEntries) {
-        const outcome = await compressSingle(entry, false);
-        if (outcome === "done") {
-          ok++;
-          processedIds.add(entry.id);
-        } else if (outcome === "error") {
-          fail++;
-        }
-      }
+      await runBatch(
+        idleEntries,
+        async (entry) => {
+          const outcome = await compressSingle(entry, false);
+          if (outcome === "done") {
+            ok++;
+            processedIds.add(entry.id);
+          } else if (outcome === "error") {
+            fail++;
+          }
+        },
+        resolvedConcurrency(),
+        { schedule: false },
+      );
       const hasWarnings = imageStore
         .get()
         .files.some(
@@ -814,10 +821,9 @@ import { entryError } from "../lib/engineError";
             <span>Powerful</span>
           </button>
         </div>
-        <div class="cz-sidebar-meta">
+        <div class="cz-sidebar-meta" style="display:flex;align-items:center;justify-content:space-between;gap:0.5rem;flex-wrap:wrap;">
           <span>WebGL2: {platform?.webgl2 ? "Enabled" : "Off"}</span>
-          <span>·</span>
-          <span>Workers: {resolvedConcurrency(settings)}</span>
+          <ConcurrencyControl compact />
         </div>
       </div>
     </div>

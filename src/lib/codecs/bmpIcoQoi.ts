@@ -4,6 +4,8 @@
  * Designed for headless execution in Node/Deno unit tests, Workers, and browsers.
  */
 
+import { isAbortError, throwIfAborted } from "../types";
+import { canUseImageCodecWorker, getImageCodecPool } from "./imageCodecPool";
 import { decodeQoiWasmSync, encodeQoiWasmSync, getImagingWasm } from "../wasm/imagingWasm";
 
 export interface DecodedRgbaImage {
@@ -249,7 +251,7 @@ export function decodeQoi(bytes: Uint8Array): DecodedRgbaImage {
   return { data: out, width, height, channels };
 }
 
-export async function encodeQoiAsync(
+export async function encodeQoiAsyncDirect(
   rgba: Uint8ClampedArray | Uint8Array,
   width: number,
   height: number,
@@ -259,9 +261,59 @@ export async function encodeQoiAsync(
   return encodeQoi(rgba, width, height, channels);
 }
 
-export async function decodeQoiAsync(bytes: Uint8Array): Promise<DecodedRgbaImage> {
+export async function decodeQoiAsyncDirect(bytes: Uint8Array): Promise<DecodedRgbaImage> {
   await getImagingWasm();
   return decodeQoi(bytes);
+}
+
+export async function encodeQoiAsync(
+  rgba: Uint8ClampedArray | Uint8Array,
+  width: number,
+  height: number,
+  channels: 3 | 4 = 4,
+  signal?: AbortSignal,
+): Promise<Uint8Array> {
+  throwIfAborted(signal);
+  if (canUseImageCodecWorker()) {
+    try {
+      const copy = new Uint8ClampedArray(rgba.byteLength);
+      copy.set(rgba);
+      const res = await getImageCodecPool()(
+        { op: "qoi-encode", data: copy.buffer, width, height, channels },
+        [copy.buffer],
+        signal,
+      );
+      return new Uint8Array(res.buffer);
+    } catch (err) {
+      if (isAbortError(err) || signal?.aborted) throw err;
+    }
+  }
+  throwIfAborted(signal);
+  return encodeQoiAsyncDirect(rgba, width, height, channels);
+}
+
+export async function decodeQoiAsync(bytes: Uint8Array): Promise<DecodedRgbaImage> {
+  if (canUseImageCodecWorker()) {
+    try {
+      const copy = new Uint8Array(bytes.byteLength);
+      copy.set(bytes);
+      const res = await getImageCodecPool()(
+        { op: "qoi-decode", data: copy.buffer },
+        [copy.buffer],
+      );
+      if (res.width && res.height) {
+        return {
+          data: new Uint8ClampedArray(res.buffer),
+          width: res.width,
+          height: res.height,
+          channels: 4,
+        };
+      }
+    } catch {
+      /* fall through to direct decode */
+    }
+  }
+  return decodeQoiAsyncDirect(bytes);
 }
 
 // ── BMP (Windows Bitmap 24/32-bit uncompressed) ────────────────────────

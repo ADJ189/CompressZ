@@ -1,6 +1,8 @@
 <script lang="ts">
   import FileDropzone from "../components/FileDropzone.svelte";
   import HubHeader, { type HubToolItem } from "../components/HubHeader.svelte";
+  import ConcurrencyControl from "../components/ConcurrencyControl.svelte";
+  import ImageCompareModal from "../components/ImageCompareModal.svelte";
   import { navigate } from "../router";
   import { convertVideo, extractAudioFromVideo, VIDEO_CODECS_BY_CONTAINER, type VideoContainer } from "../lib/convertMedia";
   import {
@@ -17,15 +19,31 @@
     type ConvertState,
   } from "../store";
   import { audioOptions, imageOptions } from "../lib/options";
+  import { runBatch } from "../lib/batch";
   import { runScheduled } from "../lib/resourceManager";
+  import { getSettings, resolvedConcurrency } from "../lib/settings";
   import { downloadBatch } from "../lib/batchDownload";
   import { entryError } from "../lib/engineError";
   import { naturalOrder } from "../lib/recommendations";
-  import { formatBytes, outputFilename } from "../lib/types";
+  import {
+    detectFileType,
+    formatBytes,
+    isAbortError,
+    outputFilename,
+    throwIfAborted,
+    type FileEntry,
+  } from "../lib/types";
   import MacIcon from "../components/MacIcon.svelte";
   import ToolGrid, { type ToolItem } from "../components/ToolGrid.svelte";
   import WarningBanner from "../components/WarningBanner.svelte";
-  import type { AudioFormat, EngineWarning, ImageFormat, VideoCodec } from "../lib/types";
+  import type {
+    AudioFormat,
+    EngineWarning,
+    ImageEncoderEngine,
+    ImageFormat,
+    ResampleKernel,
+    VideoCodec,
+  } from "../lib/types";
   import { toast } from "../toast";
   import { getPlatformInfo } from "../lib/platform";
   import { onMount, tick } from "svelte";
@@ -74,7 +92,7 @@
     image: {
       label: "Image",
       icon: "image",
-      accept: "image/*,.heic,.heif,.jxl,.qoi,.tif,.tiff,.bmp,.ico",
+      accept: "image/*,.heic,.heif,.jxl,.qoi,.tif,.tiff,.bmp,.ico,.svg,image/svg+xml",
       targets: [
         { value: "webp", label: "WebP" },
         { value: "jpeg", label: "JPEG" },
@@ -85,6 +103,7 @@
         { value: "tiff", label: "TIFF (.tiff)" },
         { value: "bmp", label: "BMP (.bmp)" },
         { value: "ico", label: "Multi-size ICO (.ico)" },
+        { value: "svg", label: "SVG (Optimize / Trace)" },
       ],
     },
     pdf2office: {
@@ -358,19 +377,30 @@
     return id;
   }
 
+  type ConvertResultRow = {
+    fileId: string;
+    name: string;
+    blob: Blob;
+    format?: string;
+    warnings?: EngineWarning[];
+  };
+
+  type RowRunState = {
+    status: "idle" | "queued" | "converting" | "done" | "error";
+    progress: number;
+    error?: string;
+    errorLog?: string[];
+  };
+
   let activeCat = $state<Category>("video");
   let selectedFiles = $state<File[]>([]);
   let targetFormat = $state<string>("mp4");
   let isConverting = $state(false);
-  let convertedResults = $state<
-    Array<{
-      fileId: string;
-      name: string;
-      blob: Blob;
-      format?: string;
-      warnings?: EngineWarning[];
-    }>
-  >([]);
+  let convertedResults = $state<ConvertResultRow[]>([]);
+  let rowStates = $state<Record<string, RowRunState>>({});
+  const activeControllers = new Map<string, AbortController>();
+  let compareEntry = $state<FileEntry | null>(null);
+  let compareTrigger = $state<HTMLElement | null>(null);
   const batchWarnings = $derived(convertedResults.flatMap((r) => r.warnings ?? []));
   let selectedEngine = $state<"vector-native" | "office-wasm">(
     isOfficeWasmAvailable() ? "office-wasm" : "vector-native",
@@ -468,10 +498,17 @@
     saveConvertProfile();
   }
 
-  // Rectangular Advanced Options Drawer state & profile persistence
+  // Rectangular Advanced Options Drawer & Image Compression State
   let convertDrawerOpen = $state(false);
   let convertQuality = $state(82);
   let convertScaleDpi = $state(150);
+  let convertImageMode = $state<"quality" | "targetSize">("quality");
+  let convertTargetSizeKB = $state(200);
+  let convertMaxDim = $state(0);
+  let convertImageEncoder = $state<ImageEncoderEngine>("auto");
+  let convertResampleKernel = $state<ResampleKernel>("auto");
+  let convertLinearScaling = $state(false);
+  let convertRasterizeSvg = $state(false);
 
   function loadConvertProfile() {
     const s = convertStore.get();
@@ -481,6 +518,17 @@
     if (typeof s.convertScaleDpi === "number" && Number.isFinite(s.convertScaleDpi)) {
       convertScaleDpi = Math.max(72, Math.min(600, Math.round(s.convertScaleDpi)));
     }
+    convertImageMode = s.convertImageMode === "targetSize" ? "targetSize" : "quality";
+    if (typeof s.convertTargetSizeKB === "number" && Number.isFinite(s.convertTargetSizeKB)) {
+      convertTargetSizeKB = Math.max(10, Math.min(100_000, Math.round(s.convertTargetSizeKB)));
+    }
+    if (typeof s.convertMaxDim === "number" && Number.isFinite(s.convertMaxDim)) {
+      convertMaxDim = Math.max(0, Math.min(16_384, Math.round(s.convertMaxDim)));
+    }
+    convertImageEncoder = s.convertImageEncoder ?? "auto";
+    convertResampleKernel = s.convertResampleKernel ?? "auto";
+    convertLinearScaling = Boolean(s.convertLinearScaling);
+    convertRasterizeSvg = Boolean(s.convertRasterizeSvg);
     if (s.activeCat && CATS[s.activeCat]) {
       activeCat = s.activeCat;
       if (s.targetFormat && CATS[activeCat].targets.some((t) => t.value === s.targetFormat)) {
@@ -497,9 +545,24 @@
       targetFormat,
       convertQuality,
       convertScaleDpi,
+      convertImageMode,
+      convertTargetSizeKB,
+      convertMaxDim,
+      convertImageEncoder,
+      convertResampleKernel,
+      convertLinearScaling,
+      convertRasterizeSvg,
     };
     convertStore.set(profile);
     saveStoreProfile(profile);
+  }
+
+  function invalidateResults() {
+    if (isConverting) return;
+    if (convertedResults.length > 0 || Object.keys(rowStates).length > 0) {
+      convertedResults = [];
+      rowStates = {};
+    }
   }
 
   const IMAGE_EXT_RE = /\.(png|jpe?g|webp|avif|bmp|tiff?|gif|svg|heic|heif|jxl|qoi|ico)$/i;
@@ -527,7 +590,8 @@
           fileMatchesCurrentCat(file, "ods") ||
           fileMatchesCurrentCat(file, "odp") ||
           fileMatchesCurrentCat(file, "rtf") ||
-          fileMatchesCurrentCat(file, "epub")
+          fileMatchesCurrentCat(file, "epub") ||
+          fileMatchesCurrentCat(file, "html")
         );
       case "docx":
         return name.endsWith(".docx") || type.includes("wordprocessingml");
@@ -605,10 +669,13 @@
 
     // Invalidate and cancel prior run so a new conversion can start for the staged file
     conversionGeneration++;
+    for (const c of activeControllers.values()) c.abort();
+    activeControllers.clear();
     isConverting = false;
 
     // C4: Staging a new file clears stale convertedResults
     convertedResults = [];
+    rowStates = {};
 
     let matchedCat: Category | null = null;
     let matchedTarget: string | null = null;
@@ -755,9 +822,12 @@
   function handleCatChange(cat: Category) {
     if (isConverting) return;
     conversionGeneration++;
+    for (const c of activeControllers.values()) c.abort();
+    activeControllers.clear();
     activeCat = cat;
     selectedFiles = [];
     convertedResults = [];
+    rowStates = {};
     targetFormat = CATS[cat].targets[0].value;
     saveConvertProfile();
   }
@@ -806,7 +876,10 @@
 
     if (validFiles.length > 0) {
       selectedFiles = [...selectedFiles, ...validFiles];
-      convertedResults = [];
+      if (activeCat === "img2pdf") {
+        convertedResults = [];
+        rowStates = {};
+      }
     }
   }
 
@@ -819,12 +892,566 @@
     toast("Reordered files numerically", "success");
   }
 
+  function patchRowState(fileId: string, patch: Partial<RowRunState>) {
+    const curr = rowStates[fileId] ?? { status: "idle", progress: 0 };
+    rowStates = { ...rowStates, [fileId]: { ...curr, ...patch } };
+  }
+
+  function formatDelta(orig: number, next: number): string {
+    if (!orig) return "";
+    const pct = Math.round(((orig - next) / orig) * 100);
+    if (pct > 0) return `-${pct}%`;
+    if (pct < 0) return `+${Math.abs(pct)}%`;
+    return "0%";
+  }
+
+  function openCompareForFile(file: File, res: ConvertResultRow, trigger: HTMLElement | null) {
+    compareTrigger = trigger;
+    compareEntry = {
+      id: res.fileId,
+      file,
+      name: file.name,
+      originalSize: file.size,
+      type: "image",
+      status: "done",
+      compressedBlob: res.blob,
+      compressedSize: res.blob.size,
+      result: {
+        blob: res.blob,
+        originalSize: file.size,
+        compressedSize: res.blob.size,
+        compressionRatio: file.size / Math.max(1, res.blob.size),
+        format: res.format ?? res.blob.type,
+        warnings: res.warnings,
+      },
+      warnings: res.warnings,
+    };
+  }
+
+  async function convertSingleFile(
+    file: File,
+    cat: Category,
+    target: string,
+    currentGen: number,
+    videoSettingsSnapshot: {
+      codec: VideoCodec;
+      crf: number;
+      resolution: "original" | "1080p" | "720p" | "480p";
+      fps: number;
+      muteAudio: boolean;
+      fastStart: boolean;
+      stripMetadata: boolean;
+      audioBitrate: string;
+      trimStartSec: number | undefined;
+      trimEndSec: number | undefined;
+    },
+    imageSettingsSnapshot: {
+      quality: number;
+      mode: "quality" | "targetSize";
+      targetSizeKB: number;
+      maxDim: number;
+      imageEncoder: ImageEncoderEngine;
+      resampleKernel: ResampleKernel;
+      linearScaling: boolean;
+    },
+    signal: AbortSignal,
+  ): Promise<{ ok: boolean; aborted?: boolean }> {
+    const fileId = getFileId(file);
+    patchRowState(fileId, { status: "converting", progress: 5, error: undefined, errorLog: undefined });
+
+    try {
+      throwIfAborted(signal);
+      let blob: Blob | null = null;
+      let suffix = "";
+      let formatNote: string | undefined;
+      let itemWarnings: EngineWarning[] | undefined;
+
+      if (cat === "video") {
+        if (VIDEO_AUDIO_ONLY_TARGETS.has(target)) {
+          const kbps = Number(videoSettingsSnapshot.audioBitrate.replace(/k$/i, ""));
+          const res = await runScheduled(
+            { kind: "audio", label: `Extract audio: ${file.name}`, bytes: file.size },
+            () =>
+              extractAudioFromVideo(
+                file,
+                target as AudioFormat,
+                {
+                  bitrateKbps: Number.isFinite(kbps) ? kbps : 192,
+                  stripMetadata: videoSettingsSnapshot.stripMetadata,
+                  trimStartSec: videoSettingsSnapshot.trimStartSec,
+                  trimEndSec: videoSettingsSnapshot.trimEndSec,
+                },
+                (p) => patchRowState(fileId, { progress: p }),
+              ),
+            { signal },
+          );
+          blob = res.blob;
+          suffix = "-audio";
+          formatNote = res.format;
+        } else {
+          const res = await runScheduled(
+            { kind: "video", label: file.name, bytes: file.size },
+            () =>
+              convertVideo(
+                file,
+                target as VideoContainer,
+                { ...videoSettingsSnapshot },
+                (p) => patchRowState(fileId, { progress: p }),
+              ),
+            { signal },
+          );
+          blob = res.blob;
+          formatNote = res.format;
+        }
+      } else if (cat === "audio") {
+        const { compressAudio } = await import("../lib/compressAudio");
+        const kbps = Number(videoSettingsSnapshot.audioBitrate.replace(/k$/i, ""));
+        const res = await runScheduled(
+          { kind: "audio", label: file.name, bytes: file.size },
+          () =>
+            compressAudio(
+              file,
+              audioOptions({
+                fmt: target as AudioFormat,
+                bitrate: Number.isFinite(kbps) ? kbps : 192,
+              }),
+              (p) => patchRowState(fileId, { progress: p }),
+            ),
+          { signal },
+        );
+        blob = res.blob;
+        formatNote = res.format;
+        itemWarnings = res.warnings;
+      } else if (cat === "image") {
+        if (target === "svg") {
+          if (detectFileType(file) === "svg") {
+            const { optimizeSvg } = await import("../lib/optimizeSvg");
+            const res = await runScheduled(
+              { kind: "image", label: file.name, bytes: file.size },
+              () => optimizeSvg(file, (p) => patchRowState(fileId, { progress: p })),
+              { signal },
+            );
+            blob = res.blob;
+            formatNote = res.format;
+            itemWarnings = res.warnings;
+          } else {
+            const { decodeImageBitmap } = await import("../lib/imageDecode");
+            const { makeCanvas, get2D } = await import("../lib/gpu");
+            const { traceRgbaToSvgAsync } = await import("../lib/vector/tracer");
+            const { optimizeSvg } = await import("../lib/optimizeSvg");
+            blob = await runScheduled(
+              { kind: "image", label: `Trace SVG: ${file.name}`, bytes: file.size },
+              async () => {
+                const bmp = await decodeImageBitmap(file);
+                try {
+                  throwIfAborted(signal);
+                  const maxSide = 384;
+                  const scale = Math.min(1, maxSide / Math.max(bmp.width, bmp.height, 1));
+                  const w = Math.max(1, Math.round(bmp.width * scale));
+                  const h = Math.max(1, Math.round(bmp.height * scale));
+                  const c = makeCanvas(w, h);
+                  try {
+                    const ctx = get2D(c, "images");
+                    ctx.drawImage(bmp, 0, 0, w, h);
+                    const rgba = new Uint8ClampedArray(ctx.getImageData(0, 0, w, h).data);
+                    patchRowState(fileId, { progress: 45 });
+                    const traced = await traceRgbaToSvgAsync(rgba, w, h, {
+                      colors: 8,
+                      smoothPasses: 1,
+                      simplifyEpsilon: 1.5,
+                      alphaThreshold: 16,
+                    });
+                    const rawFile = new File([traced.svg], "traced.svg", {
+                      type: "image/svg+xml",
+                    });
+                    const opt = await optimizeSvg(rawFile);
+                    patchRowState(fileId, { progress: 100 });
+                    return opt.blob;
+                  } finally {
+                    c.width = 0;
+                    c.height = 0;
+                  }
+                } finally {
+                  bmp.close();
+                }
+              },
+              { signal },
+            );
+            formatNote = "SVG · Vector Traced";
+          }
+        } else {
+          const { compressImage } = await import("../lib/compressImage");
+          const targetMimeMap: Record<string, ImageFormat> = {
+            jpeg: "image/jpeg",
+            png: "image/png",
+            avif: "image/avif",
+            jxl: "image/jxl",
+            qoi: "image/qoi",
+            tiff: "image/tiff",
+            bmp: "image/bmp",
+            ico: "image/x-icon",
+            webp: "image/webp",
+          };
+          const mime: ImageFormat = targetMimeMap[target] ?? "image/webp";
+          const builtOptions = {
+            ...imageOptions(
+              {
+                quality: imageSettingsSnapshot.quality,
+                format: mime,
+                mode: imageSettingsSnapshot.mode,
+                targetSizeKB: imageSettingsSnapshot.targetSizeKB,
+                maxDim: imageSettingsSnapshot.maxDim,
+                imageEncoder: imageSettingsSnapshot.imageEncoder,
+                resampleKernel: imageSettingsSnapshot.resampleKernel,
+                linearScaling: imageSettingsSnapshot.linearScaling,
+              },
+              getSettings().engines.images,
+            ),
+            signal,
+          };
+          const res = await runScheduled(
+            { kind: "image", label: file.name, bytes: file.size },
+            () =>
+              compressImage(file, builtOptions, (p) => patchRowState(fileId, { progress: p })),
+            { signal },
+          );
+          blob = res.blob;
+          formatNote = res.format;
+          itemWarnings = res.warnings;
+        }
+      } else if (cat === "pdf2office") {
+        if (target === "docx") {
+          const { convertPdfToWord } = await import("../lib/conversions/pdfToWord");
+          blob = await runScheduled(
+            { kind: "pdf", label: file.name, bytes: file.size },
+            () => convertPdfToWord(file),
+            { signal },
+          );
+        } else if (target === "xlsx") {
+          const { convertPdfToExcel } = await import("../lib/conversions/pdfToExcel");
+          blob = await runScheduled(
+            { kind: "pdf", label: file.name, bytes: file.size },
+            () => convertPdfToExcel(file),
+            { signal },
+          );
+        } else if (target === "pptx") {
+          const { convertPdfToPpt } = await import("../lib/conversions/pdfToPpt");
+          blob = await runScheduled(
+            { kind: "pdf", label: file.name, bytes: file.size },
+            () => convertPdfToPpt(file),
+            { signal },
+          );
+        } else if (target === "odt") {
+          const { pdfToOdt } = await import("../lib/conversions/odf");
+          blob = await runScheduled(
+            { kind: "pdf", label: file.name, bytes: file.size },
+            () => pdfToOdt(file),
+            { signal },
+          );
+        } else if (target === "ods") {
+          const { pdfToOds } = await import("../lib/conversions/odf");
+          blob = await runScheduled(
+            { kind: "pdf", label: file.name, bytes: file.size },
+            () => pdfToOds(file),
+            { signal },
+          );
+        } else if (target === "odp") {
+          const { pdfToOdp } = await import("../lib/conversions/odf");
+          blob = await runScheduled(
+            { kind: "pdf", label: file.name, bytes: file.size },
+            () => pdfToOdp(file),
+            { signal },
+          );
+        } else if (target === "rtf") {
+          const { pdfToRtf } = await import("../lib/conversions/rtf");
+          blob = await runScheduled(
+            { kind: "pdf", label: file.name, bytes: file.size },
+            () => pdfToRtf(file),
+            { signal },
+          );
+        } else if (target === "epub") {
+          const { pdfToEpub } = await import("../lib/conversions/epub");
+          blob = await runScheduled(
+            { kind: "pdf", label: file.name, bytes: file.size },
+            () => pdfToEpub(file, file.name.replace(/\.pdf$/i, "")),
+            { signal },
+          );
+        } else if (target === "md") {
+          const { convertPdfToMarkdown } = await import("../lib/pdfToMarkdown");
+          const bytes = new Uint8Array(await file.arrayBuffer());
+          const mdRes = await runScheduled(
+            { kind: "pdf", label: file.name, bytes: file.size },
+            () => convertPdfToMarkdown(bytes, file.name, { signal }),
+            { signal },
+          );
+          blob = new Blob([mdRes.markdown], { type: "text/markdown;charset=utf-8" });
+        }
+      } else if (cat === "pdf2img") {
+        const { pdfToImages } = await import("../lib/convertPdf");
+        const res = await runScheduled(
+          { kind: "pdf", label: file.name, bytes: file.size },
+          () =>
+            pdfToImages(
+              file,
+              target as "png" | "jpeg" | "webp",
+              convertScaleDpi,
+              (p) => patchRowState(fileId, { progress: p }),
+            ),
+          { signal },
+        );
+        blob = res.blob;
+        suffix = "-images";
+        itemWarnings = res.warnings;
+      } else if (
+        cat === "office" ||
+        cat === "docx" ||
+        cat === "xlsx" ||
+        cat === "pptx" ||
+        cat === "odt" ||
+        cat === "ods" ||
+        cat === "odp" ||
+        cat === "rtf" ||
+        cat === "epub"
+      ) {
+        const detectedCat = cat === "office" ? (detectCategoryForFile(file)?.cat ?? "docx") : cat;
+        if (detectedCat === "html") {
+          const { htmlToPdf } = await import("../lib/convertOffice");
+          const htmlText = await file.text();
+          blob = await runScheduled(
+            { kind: "document", label: file.name, bytes: file.size },
+            () => htmlToPdf(htmlText),
+            { signal },
+          );
+        } else {
+          const effectiveCat =
+            detectedCat === "docx" ||
+            detectedCat === "xlsx" ||
+            detectedCat === "pptx" ||
+            detectedCat === "odt" ||
+            detectedCat === "ods" ||
+            detectedCat === "odp" ||
+            detectedCat === "rtf" ||
+            detectedCat === "epub"
+              ? detectedCat
+              : "docx";
+          const convertOfficeViaSelectedEngine = async (
+            ext: "docx" | "xlsx" | "pptx" | "odt" | "ods" | "odp" | "rtf" | "epub",
+            vectorFallback: (onWarning: (w: EngineWarning) => void) => Promise<Blob>,
+          ): Promise<Blob> => {
+            const pushWarning = (w: EngineWarning) => {
+              itemWarnings = [...(itemWarnings ?? []), w];
+            };
+            if (selectedEngine === "office-wasm" && isOfficeWasmAvailable()) {
+              try {
+                const res = await runScheduled(
+                  { kind: "document", label: file.name, bytes: file.size },
+                  () => convertWithOfficeWasmDetailed(file, ext, "pdf"),
+                  { signal },
+                );
+                if (res.warnings.length > 0) {
+                  itemWarnings = [...(itemWarnings ?? []), ...res.warnings];
+                }
+                formatNote = "Typst WASM";
+                return new Blob([new Uint8Array(res.pdf)], { type: "application/pdf" });
+              } catch (wasmErr) {
+                if (isAbortError(wasmErr) || signal.aborted) throw wasmErr;
+                const detail = wasmErr instanceof Error ? wasmErr.message : String(wasmErr);
+                pushWarning({
+                  code: "office-wasm-fallback",
+                  engine: "office-wasm",
+                  severity: "warn",
+                  message:
+                    "Rust/Typst Office WASM fell back to the Fast Vector Native engine for this file.",
+                  detail,
+                });
+              }
+            }
+            formatNote = "Vector Native";
+            return await runScheduled(
+              { kind: "document", label: file.name, bytes: file.size },
+              () => vectorFallback(pushWarning),
+              { signal },
+            );
+          };
+
+          if (effectiveCat === "docx") {
+            if (target === "pdf") {
+              const { docxToPdf } = await import("../lib/convertOffice");
+              blob = await convertOfficeViaSelectedEngine("docx", (onWarning) =>
+                docxToPdf(file, { onWarning }),
+              );
+            } else if (target === "odt") {
+              const { docxToOdt } = await import("../lib/conversions/odf");
+              blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => docxToOdt(file), { signal });
+            } else if (target === "rtf") {
+              const { docxToRtf } = await import("../lib/conversions/rtf");
+              blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => docxToRtf(file), { signal });
+            } else if (target === "epub") {
+              const { docxToEpub } = await import("../lib/conversions/epub");
+              blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => docxToEpub(file, file.name.replace(/\.docx$/i, "")), { signal });
+            } else if (target === "html") {
+              const { docxToHtml } = await import("../lib/convertOffice");
+              const html = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => docxToHtml(file), { signal });
+              blob = new Blob([html], { type: "text/html" });
+            } else {
+              const { docxToText } = await import("../lib/convertOffice");
+              const txt = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => docxToText(file), { signal });
+              blob = new Blob([txt], { type: "text/plain" });
+            }
+          } else if (effectiveCat === "xlsx") {
+            if (target === "csv") {
+              const { convertExcelToCsv } = await import("../lib/conversions/excelToPdf");
+              blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => convertExcelToCsv(file), { signal });
+            } else if (target === "ods") {
+              const { xlsxToOds } = await import("../lib/conversions/odf");
+              blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => xlsxToOds(file), { signal });
+            } else {
+              const { convertExcelToPdf } = await import("../lib/conversions/excelToPdf");
+              blob = await convertOfficeViaSelectedEngine("xlsx", (onWarning) =>
+                convertExcelToPdf(file, { onWarning }),
+              );
+            }
+          } else if (effectiveCat === "pptx") {
+            if (target === "pdf") {
+              const { pptxToPdf } = await import("../lib/convertOffice");
+              blob = await convertOfficeViaSelectedEngine("pptx", (onWarning) =>
+                pptxToPdf(file, { onWarning }),
+              );
+            } else if (target === "odp") {
+              const { pptxToOdp } = await import("../lib/conversions/odf");
+              blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => pptxToOdp(file), { signal });
+            } else {
+              const { pptxToText } = await import("../lib/convertOffice");
+              const txt = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => pptxToText(file), { signal });
+              blob = new Blob([txt], { type: "text/plain" });
+            }
+          } else if (effectiveCat === "odt") {
+            const odfMod = await import("../lib/conversions/odf");
+            if (target === "pdf") {
+              blob = await convertOfficeViaSelectedEngine("odt", (onWarning) => odfMod.odtToPdf(file, { onWarning }));
+            } else if (target === "docx") {
+              blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => odfMod.odtToDocx(file), { signal });
+            } else if (target === "rtf") {
+              const { odtToRtf } = await import("../lib/conversions/rtf");
+              blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => odtToRtf(file), { signal });
+            } else if (target === "epub") {
+              const { odtToEpub } = await import("../lib/conversions/epub");
+              blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => odtToEpub(file), { signal });
+            } else if (target === "md") {
+              blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => odfMod.odtToMarkdown(file), { signal });
+            } else if (target === "html") {
+              blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => odfMod.odtToHtml(file), { signal });
+            } else {
+              blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => odfMod.odtToText(file), { signal });
+            }
+          } else if (effectiveCat === "ods") {
+            const odfMod = await import("../lib/conversions/odf");
+            if (target === "pdf") {
+              blob = await convertOfficeViaSelectedEngine("ods", (onWarning) => odfMod.odsToPdf(file, { onWarning }));
+            } else if (target === "xlsx") {
+              blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => odfMod.odsToXlsx(file), { signal });
+            } else {
+              blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => odfMod.odsToCsv(file), { signal });
+            }
+          } else if (effectiveCat === "odp") {
+            const odfMod = await import("../lib/conversions/odf");
+            if (target === "pdf") {
+              blob = await convertOfficeViaSelectedEngine("odp", (onWarning) => odfMod.odpToPdf(file, { onWarning }));
+            } else if (target === "pptx") {
+              blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => odfMod.odpToPptx(file), { signal });
+            } else {
+              blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => odfMod.odpToText(file), { signal });
+            }
+          } else if (effectiveCat === "rtf") {
+            const rtfMod = await import("../lib/conversions/rtf");
+            if (target === "pdf") {
+              blob = await convertOfficeViaSelectedEngine("rtf", (onWarning) => rtfMod.rtfToPdf(file, { onWarning }));
+            } else if (target === "docx") {
+              blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => rtfMod.rtfToDocx(file), { signal });
+            } else if (target === "odt") {
+              blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => rtfMod.rtfToOdt(file), { signal });
+            } else if (target === "html") {
+              blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => rtfMod.rtfToHtml(file), { signal });
+            } else {
+              blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => rtfMod.rtfToText(file), { signal });
+            }
+          } else {
+            const epubMod = await import("../lib/conversions/epub");
+            if (target === "pdf") {
+              blob = await convertOfficeViaSelectedEngine("epub", (onWarning) => epubMod.epubToPdf(file, { onWarning }));
+            } else if (target === "md") {
+              blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => epubMod.epubToMarkdown(file), { signal });
+            } else {
+              blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => epubMod.epubToText(file), { signal });
+            }
+          }
+        }
+      } else if (cat === "html") {
+        const { htmlToPdf } = await import("../lib/convertOffice");
+        const htmlText = await file.text();
+        blob = await runScheduled(
+          { kind: "document", label: file.name, bytes: file.size },
+          () => htmlToPdf(htmlText),
+          { signal },
+        );
+      }
+
+      if (currentGen !== conversionGeneration) return { ok: false, aborted: true };
+      if (blob) {
+        const row: ConvertResultRow = {
+          fileId,
+          name: outputFilename(file.name, blob, {
+            suffix,
+            fallbackExt: target === "jpeg" ? "jpg" : target,
+          }),
+          blob,
+          ...(formatNote ? { format: formatNote } : {}),
+          ...(itemWarnings && itemWarnings.length > 0 ? { warnings: itemWarnings } : {}),
+        };
+        convertedResults = [
+          ...convertedResults.filter((r) => r.fileId !== fileId),
+          row,
+        ];
+        patchRowState(fileId, { status: "done", progress: 100 });
+        return { ok: true };
+      }
+      patchRowState(fileId, { status: "error", progress: 0, error: "No output generated" });
+      return { ok: false };
+    } catch (err) {
+      if (isAbortError(err) || signal.aborted || currentGen !== conversionGeneration) {
+        if (currentGen === conversionGeneration) {
+          patchRowState(fileId, { status: "idle", progress: 0, error: undefined, errorLog: undefined });
+        }
+        return { ok: false, aborted: true };
+      }
+      console.error("[convert] error:", err);
+      const failure = entryError(err, "conversion failed");
+      patchRowState(fileId, {
+        status: "error",
+        progress: 0,
+        error: failure.error,
+        errorLog: failure.errorLog,
+      });
+      toast(`Failed to convert ${file.name}: ${failure.error}`, "error", undefined, {
+        log: failure.errorLog,
+      });
+      return { ok: false };
+    }
+  }
+
   async function handleConvertAll() {
     if (!selectedFiles.length || isConverting) return;
     const currentGen = ++conversionGeneration;
     const cat = activeCat;
     const target = targetFormat;
-    const filesToConvert = [...selectedFiles];
+    const doneIds = new Set(convertedResults.map((r) => r.fileId));
+    const pendingFiles = selectedFiles.filter((f) => !doneIds.has(getFileId(f)));
+    const filesToConvert =
+      cat === "img2pdf" || pendingFiles.length === 0 ? [...selectedFiles] : pendingFiles;
+    if (filesToConvert.length === selectedFiles.length) {
+      convertedResults = [];
+    }
+
     const startParsed =
       typeof trimStartSec === "number" && Number.isFinite(trimStartSec)
         ? Math.max(0, trimStartSec)
@@ -845,8 +1472,20 @@
       trimStartSec: Number.isFinite(startParsed) ? startParsed : undefined,
       trimEndSec: Number.isFinite(endParsed) ? endParsed : undefined,
     };
+    const imageSettingsSnapshot = {
+      quality: convertQuality,
+      mode: convertImageMode,
+      targetSizeKB: convertTargetSizeKB,
+      maxDim: convertMaxDim,
+      imageEncoder: convertImageEncoder,
+      resampleKernel: convertResampleKernel,
+      linearScaling: convertLinearScaling,
+    };
+
     isConverting = true;
-    convertedResults = [];
+    for (const f of filesToConvert) {
+      patchRowState(getFileId(f), { status: "queued", progress: 0, error: undefined, errorLog: undefined });
+    }
 
     try {
       // Images → PDF produces one ordered document, not one output per file.
@@ -874,10 +1513,14 @@
               blob,
             },
           ];
+          for (const f of files) patchRowState(getFileId(f), { status: "done", progress: 100 });
         } catch (err) {
           if (currentGen !== conversionGeneration) return;
           console.error("[convert] img2pdf error:", err);
           const failure = entryError(err, "conversion failed");
+          for (const f of files) {
+            patchRowState(getFileId(f), { status: "error", progress: 0, error: failure.error, errorLog: failure.errorLog });
+          }
           toast(`Failed to combine images: ${failure.error}`, "error", undefined, {
             log: failure.errorLog,
           });
@@ -888,360 +1531,44 @@
         return;
       }
 
-      for (const file of filesToConvert) {
-        if (currentGen !== conversionGeneration) return;
-        try {
-          let blob: Blob | null = null;
-          let suffix = "";
-          let formatNote: string | undefined;
-          let itemWarnings: EngineWarning[] | undefined;
+      let okCount = 0;
+      let failCount = 0;
+      const runIds = new Set(filesToConvert.map((f) => getFileId(f)));
 
-          if (cat === "video") {
-            if (VIDEO_AUDIO_ONLY_TARGETS.has(target)) {
-              const kbps = Number(audioBitrate.replace(/k$/i, ""));
-              const res = await runScheduled(
-                { kind: "audio", label: `Extract audio: ${file.name}`, bytes: file.size },
-                () =>
-                  extractAudioFromVideo(file, target as AudioFormat, {
-                    bitrateKbps: Number.isFinite(kbps) ? kbps : 192,
-                    stripMetadata: videoSettingsSnapshot.stripMetadata,
-                    trimStartSec: videoSettingsSnapshot.trimStartSec,
-                    trimEndSec: videoSettingsSnapshot.trimEndSec,
-                  }),
-              );
-              blob = res.blob;
-              suffix = "-audio";
-              formatNote = res.format;
-            } else {
-              const res = await runScheduled(
-                { kind: "video", label: file.name, bytes: file.size },
-                () => convertVideo(file, target as VideoContainer, { ...videoSettingsSnapshot }),
-              );
-              blob = res.blob;
-              formatNote = res.format;
-            }
-          } else if (cat === "audio") {
-            const { compressAudio } = await import("../lib/compressAudio");
-            const kbps = Number(audioBitrate.replace(/k$/i, ""));
-            const res = await runScheduled(
-              { kind: "audio", label: file.name, bytes: file.size },
-              () =>
-                compressAudio(
-                  file,
-                  audioOptions({
-                    fmt: target as AudioFormat,
-                    bitrate: Number.isFinite(kbps) ? kbps : 192,
-                  }),
-                ),
-            );
-            blob = res.blob;
-            formatNote = res.format;
-            itemWarnings = res.warnings;
-          } else if (cat === "image") {
-            const { compressImage } = await import("../lib/compressImage");
-            const targetMimeMap: Record<string, ImageFormat> = {
-              jpeg: "image/jpeg",
-              png: "image/png",
-              avif: "image/avif",
-              jxl: "image/jxl",
-              qoi: "image/qoi",
-              tiff: "image/tiff",
-              bmp: "image/bmp",
-              ico: "image/x-icon",
-              webp: "image/webp",
-            };
-            const mime: ImageFormat = targetMimeMap[target] ?? "image/webp";
-            const res = await runScheduled(
-              { kind: "image", label: file.name, bytes: file.size },
-              () =>
-                compressImage(file, imageOptions({ quality: convertQuality, format: mime })),
-            );
-            blob = res.blob;
-            formatNote = res.format;
-            itemWarnings = res.warnings;
-          } else if (cat === "pdf2office") {
-            if (target === "docx") {
-              const { convertPdfToWord } = await import("../lib/conversions/pdfToWord");
-              blob = await runScheduled(
-                { kind: "pdf", label: file.name, bytes: file.size },
-                () => convertPdfToWord(file),
-              );
-            } else if (target === "xlsx") {
-              const { convertPdfToExcel } = await import("../lib/conversions/pdfToExcel");
-              blob = await runScheduled(
-                { kind: "pdf", label: file.name, bytes: file.size },
-                () => convertPdfToExcel(file),
-              );
-            } else if (target === "pptx") {
-              const { convertPdfToPpt } = await import("../lib/conversions/pdfToPpt");
-              blob = await runScheduled(
-                { kind: "pdf", label: file.name, bytes: file.size },
-                () => convertPdfToPpt(file),
-              );
-            } else if (target === "odt") {
-              const { pdfToOdt } = await import("../lib/conversions/odf");
-              blob = await runScheduled(
-                { kind: "pdf", label: file.name, bytes: file.size },
-                () => pdfToOdt(file),
-              );
-            } else if (target === "ods") {
-              const { pdfToOds } = await import("../lib/conversions/odf");
-              blob = await runScheduled(
-                { kind: "pdf", label: file.name, bytes: file.size },
-                () => pdfToOds(file),
-              );
-            } else if (target === "odp") {
-              const { pdfToOdp } = await import("../lib/conversions/odf");
-              blob = await runScheduled(
-                { kind: "pdf", label: file.name, bytes: file.size },
-                () => pdfToOdp(file),
-              );
-            } else if (target === "rtf") {
-              const { pdfToRtf } = await import("../lib/conversions/rtf");
-              blob = await runScheduled(
-                { kind: "pdf", label: file.name, bytes: file.size },
-                () => pdfToRtf(file),
-              );
-            } else if (target === "epub") {
-              const { pdfToEpub } = await import("../lib/conversions/epub");
-              blob = await runScheduled(
-                { kind: "pdf", label: file.name, bytes: file.size },
-                () => pdfToEpub(file, file.name.replace(/\.pdf$/i, "")),
-              );
-            } else if (target === "md") {
-              const { convertPdfToMarkdown } = await import("../lib/pdfToMarkdown");
-              const bytes = new Uint8Array(await file.arrayBuffer());
-              const mdRes = await runScheduled(
-                { kind: "pdf", label: file.name, bytes: file.size },
-                () => convertPdfToMarkdown(bytes, file.name),
-              );
-              blob = new Blob([mdRes.markdown], { type: "text/markdown;charset=utf-8" });
-            }
-          } else if (cat === "pdf2img") {
-            const { pdfToImages } = await import("../lib/convertPdf");
-            const res = await runScheduled(
-              { kind: "pdf", label: file.name, bytes: file.size },
-              () =>
-                pdfToImages(
-                  file,
-                  target as "png" | "jpeg" | "webp",
-                  convertScaleDpi,
-                ),
-            );
-            blob = res.blob;
-            suffix = "-images";
-            itemWarnings = res.warnings;
-          } else if (
-            cat === "office" ||
-            cat === "docx" ||
-            cat === "xlsx" ||
-            cat === "pptx" ||
-            cat === "odt" ||
-            cat === "ods" ||
-            cat === "odp" ||
-            cat === "rtf" ||
-            cat === "epub"
-          ) {
-            const detectedCat = cat === "office" ? (detectCategoryForFile(file)?.cat ?? "docx") : cat;
-            const effectiveCat =
-              detectedCat === "docx" ||
-              detectedCat === "xlsx" ||
-              detectedCat === "pptx" ||
-              detectedCat === "odt" ||
-              detectedCat === "ods" ||
-              detectedCat === "odp" ||
-              detectedCat === "rtf" ||
-              detectedCat === "epub"
-                ? detectedCat
-                : "docx";
-            const convertOfficeViaSelectedEngine = async (
-              ext: "docx" | "xlsx" | "pptx" | "odt" | "ods" | "odp" | "rtf" | "epub",
-              vectorFallback: (onWarning: (w: EngineWarning) => void) => Promise<Blob>,
-            ): Promise<Blob> => {
-              const pushWarning = (w: EngineWarning) => {
-                itemWarnings = [...(itemWarnings ?? []), w];
-              };
-              if (selectedEngine === "office-wasm" && isOfficeWasmAvailable()) {
-                try {
-                  const res = await runScheduled(
-                    { kind: "document", label: file.name, bytes: file.size },
-                    () => convertWithOfficeWasmDetailed(file, ext, "pdf"),
-                  );
-                  if (res.warnings.length > 0) {
-                    itemWarnings = [...(itemWarnings ?? []), ...res.warnings];
-                  }
-                  formatNote = "Typst WASM";
-                  return new Blob([new Uint8Array(res.pdf)], { type: "application/pdf" });
-                } catch (wasmErr) {
-                  const detail = wasmErr instanceof Error ? wasmErr.message : String(wasmErr);
-                  pushWarning({
-                    code: "office-wasm-fallback",
-                    engine: "office-wasm",
-                    severity: "warn",
-                    message:
-                      "Rust/Typst Office WASM fell back to the Fast Vector Native engine for this file.",
-                    detail,
-                  });
-                }
-              }
-              formatNote = "Vector Native";
-              return await runScheduled(
-                { kind: "document", label: file.name, bytes: file.size },
-                () => vectorFallback(pushWarning),
-              );
-            };
-
-            if (effectiveCat === "docx") {
-              if (target === "pdf") {
-                const { docxToPdf } = await import("../lib/convertOffice");
-                blob = await convertOfficeViaSelectedEngine("docx", (onWarning) =>
-                  docxToPdf(file, { onWarning }),
-                );
-              } else if (target === "odt") {
-                const { docxToOdt } = await import("../lib/conversions/odf");
-                blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => docxToOdt(file));
-              } else if (target === "rtf") {
-                const { docxToRtf } = await import("../lib/conversions/rtf");
-                blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => docxToRtf(file));
-              } else if (target === "epub") {
-                const { docxToEpub } = await import("../lib/conversions/epub");
-                blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => docxToEpub(file, file.name.replace(/\.docx$/i, "")));
-              } else if (target === "html") {
-                const { docxToHtml } = await import("../lib/convertOffice");
-                const html = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => docxToHtml(file));
-                blob = new Blob([html], { type: "text/html" });
-              } else {
-                const { docxToText } = await import("../lib/convertOffice");
-                const txt = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => docxToText(file));
-                blob = new Blob([txt], { type: "text/plain" });
-              }
-            } else if (effectiveCat === "xlsx") {
-              if (target === "csv") {
-                const { convertExcelToCsv } = await import("../lib/conversions/excelToPdf");
-                blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => convertExcelToCsv(file));
-              } else if (target === "ods") {
-                const { xlsxToOds } = await import("../lib/conversions/odf");
-                blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => xlsxToOds(file));
-              } else {
-                const { convertExcelToPdf } = await import("../lib/conversions/excelToPdf");
-                blob = await convertOfficeViaSelectedEngine("xlsx", (onWarning) =>
-                  convertExcelToPdf(file, { onWarning }),
-                );
-              }
-            } else if (effectiveCat === "pptx") {
-              if (target === "pdf") {
-                const { pptxToPdf } = await import("../lib/convertOffice");
-                blob = await convertOfficeViaSelectedEngine("pptx", (onWarning) =>
-                  pptxToPdf(file, { onWarning }),
-                );
-              } else if (target === "odp") {
-                const { pptxToOdp } = await import("../lib/conversions/odf");
-                blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => pptxToOdp(file));
-              } else {
-                const { pptxToText } = await import("../lib/convertOffice");
-                const txt = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => pptxToText(file));
-                blob = new Blob([txt], { type: "text/plain" });
-              }
-            } else if (effectiveCat === "odt") {
-              const odfMod = await import("../lib/conversions/odf");
-              if (target === "pdf") {
-                blob = await convertOfficeViaSelectedEngine("odt", (onWarning) => odfMod.odtToPdf(file, { onWarning }));
-              } else if (target === "docx") {
-                blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => odfMod.odtToDocx(file));
-              } else if (target === "rtf") {
-                const { odtToRtf } = await import("../lib/conversions/rtf");
-                blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => odtToRtf(file));
-              } else if (target === "epub") {
-                const { odtToEpub } = await import("../lib/conversions/epub");
-                blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => odtToEpub(file));
-              } else if (target === "md") {
-                blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => odfMod.odtToMarkdown(file));
-              } else if (target === "html") {
-                blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => odfMod.odtToHtml(file));
-              } else {
-                blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => odfMod.odtToText(file));
-              }
-            } else if (effectiveCat === "ods") {
-              const odfMod = await import("../lib/conversions/odf");
-              if (target === "pdf") {
-                blob = await convertOfficeViaSelectedEngine("ods", (onWarning) => odfMod.odsToPdf(file, { onWarning }));
-              } else if (target === "xlsx") {
-                blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => odfMod.odsToXlsx(file));
-              } else {
-                blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => odfMod.odsToCsv(file));
-              }
-            } else if (effectiveCat === "odp") {
-              const odfMod = await import("../lib/conversions/odf");
-              if (target === "pdf") {
-                blob = await convertOfficeViaSelectedEngine("odp", (onWarning) => odfMod.odpToPdf(file, { onWarning }));
-              } else if (target === "pptx") {
-                blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => odfMod.odpToPptx(file));
-              } else {
-                blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => odfMod.odpToText(file));
-              }
-            } else if (effectiveCat === "rtf") {
-              const rtfMod = await import("../lib/conversions/rtf");
-              if (target === "pdf") {
-                blob = await convertOfficeViaSelectedEngine("rtf", (onWarning) => rtfMod.rtfToPdf(file, { onWarning }));
-              } else if (target === "docx") {
-                blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => rtfMod.rtfToDocx(file));
-              } else if (target === "odt") {
-                blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => rtfMod.rtfToOdt(file));
-              } else if (target === "html") {
-                blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => rtfMod.rtfToHtml(file));
-              } else {
-                blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => rtfMod.rtfToText(file));
-              }
-            } else {
-              const epubMod = await import("../lib/conversions/epub");
-              if (target === "pdf") {
-                blob = await convertOfficeViaSelectedEngine("epub", (onWarning) => epubMod.epubToPdf(file, { onWarning }));
-              } else if (target === "md") {
-                blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => epubMod.epubToMarkdown(file));
-              } else {
-                blob = await runScheduled({ kind: "document", label: file.name, bytes: file.size }, () => epubMod.epubToText(file));
-              }
-            }
-          } else if (cat === "html") {
-            const { htmlToPdf } = await import("../lib/convertOffice");
-            const htmlText = await file.text();
-            blob = await runScheduled(
-              { kind: "document", label: file.name, bytes: file.size },
-              () => htmlToPdf(htmlText),
-            );
-          }
-
+      await runBatch(
+        filesToConvert,
+        async (file) => {
           if (currentGen !== conversionGeneration) return;
-          if (blob) {
-            convertedResults = [
-              ...convertedResults,
-              {
-                fileId: getFileId(file),
-                name: outputFilename(file.name, blob, {
-                  suffix,
-                  fallbackExt: target === "jpeg" ? "jpg" : target,
-                }),
-                blob,
-                ...(formatNote ? { format: formatNote } : {}),
-                ...(itemWarnings && itemWarnings.length > 0 ? { warnings: itemWarnings } : {}),
-              },
-            ];
+          const fileId = getFileId(file);
+          const controller = new AbortController();
+          activeControllers.set(fileId, controller);
+          try {
+            const outcome = await convertSingleFile(
+              file,
+              cat,
+              target,
+              currentGen,
+              videoSettingsSnapshot,
+              imageSettingsSnapshot,
+              controller.signal,
+            );
+            if (outcome.ok) okCount++;
+            else if (!outcome.aborted) failCount++;
+          } finally {
+            activeControllers.delete(fileId);
           }
-        } catch (err) {
-          if (currentGen !== conversionGeneration) return;
-          console.error("[convert] error:", err);
-          const failure = entryError(err, "conversion failed");
-          toast(`Failed to convert ${file.name}: ${failure.error}`, "error", undefined, {
-            log: failure.errorLog,
-          });
-        }
-      }
+        },
+        resolvedConcurrency(),
+        { schedule: false },
+      );
 
-      if (currentGen === conversionGeneration && convertedResults.length > 0) {
+      if (currentGen === conversionGeneration && okCount > 0) {
         const hasFallbackWarnings = convertedResults.some(
-          (r) => r.warnings && r.warnings.length > 0,
+          (r) => runIds.has(r.fileId) && r.warnings && r.warnings.length > 0,
         );
-        if (hasFallbackWarnings) {
+        if (failCount > 0) {
+          toast(`Converted ${okCount} file(s) (${failCount} failed)`, "warn");
+        } else if (hasFallbackWarnings) {
           toast("Completed with codec/engine fallbacks — check warnings", "warn");
         } else {
           toast("Conversion completed", "success");
@@ -1252,6 +1579,11 @@
         isConverting = false;
       }
     }
+  }
+
+  function handleCancelSingle(file: File) {
+    const fileId = getFileId(file);
+    activeControllers.get(fileId)?.abort();
   }
 
   function downloadItem(item: { name: string; blob: Blob }) {
@@ -1266,8 +1598,11 @@
   function handleClear() {
     if (isConverting) return;
     conversionGeneration++;
+    for (const c of activeControllers.values()) c.abort();
+    activeControllers.clear();
     selectedFiles = [];
     convertedResults = [];
+    rowStates = {};
   }
 </script>
 
@@ -1416,6 +1751,7 @@
                       aria-pressed={targetFormat === t.value}
                       onclick={() => {
                         targetFormat = t.value;
+                        invalidateResults();
                         saveConvertProfile();
                       }}
                     >
@@ -1440,7 +1776,13 @@
                 <span>Conversion Profile & Engine Tuning</span>
               </span>
               <span class="cz-drawer-summary">
-                Quality: {convertQuality}% · Scale: {convertScaleDpi} DPI · Category: {CATS[activeCat].label}
+                {#if activeCat === "image" && convertImageMode === "targetSize"}
+                  Target: {convertTargetSizeKB} KB · Dim: {convertMaxDim ? `${convertMaxDim}px` : "Uncapped"} · {convertImageEncoder}
+                {:else if activeCat === "image"}
+                  Quality: {convertQuality}% · Dim: {convertMaxDim ? `${convertMaxDim}px` : "Uncapped"} · {convertImageEncoder}
+                {:else}
+                  Quality: {convertQuality}% · Scale: {convertScaleDpi} DPI · Category: {CATS[activeCat].label}
+                {/if}
               </span>
               <span class="cz-drawer-chevron" class:is-rotated={convertDrawerOpen}>
                 <MacIcon name="chevron-down" size={12} />
@@ -1450,33 +1792,143 @@
             {#if convertDrawerOpen}
               <div class="cz-advanced-drawer-body">
                 <div class="cz-drawer-grid">
-                  <div class="cz-drawer-field">
-                    <label for="conv-quality">Encoding Quality: {convertQuality}%</label>
-                    <input
-                      id="conv-quality"
-                      type="range"
-                      min="30"
-                      max="100"
-                      step="1"
-                      class="cz-range"
-                      bind:value={convertQuality}
-                      onchange={saveConvertProfile}
-                    />
-                  </div>
+                  {#if activeCat === "image"}
+                    <div class="cz-drawer-field">
+                      <span class="cz-opt-label">Compression Mode</span>
+                      <div class="cz-segmented-track" role="group" aria-label="Image compression mode">
+                        <button
+                          type="button"
+                          class="cz-segmented-item {convertImageMode === 'quality' ? 'is-active' : ''}"
+                          aria-pressed={convertImageMode === 'quality'}
+                          onclick={() => {
+                            convertImageMode = "quality";
+                            invalidateResults();
+                            saveConvertProfile();
+                          }}
+                        >
+                          Quality
+                        </button>
+                        <button
+                          type="button"
+                          class="cz-segmented-item {convertImageMode === 'targetSize' ? 'is-active' : ''}"
+                          aria-pressed={convertImageMode === 'targetSize'}
+                          onclick={() => {
+                            convertImageMode = "targetSize";
+                            invalidateResults();
+                            saveConvertProfile();
+                          }}
+                        >
+                          Target KB
+                        </button>
+                      </div>
+                    </div>
 
-                  <div class="cz-drawer-field">
-                    <label for="conv-dpi">PDF / Document Raster DPI</label>
-                    <select
-                      id="conv-dpi"
-                      class="cz-select cz-select-sm"
-                      bind:value={convertScaleDpi}
-                      onchange={saveConvertProfile}
-                    >
-                      <option value={96}>96 DPI (Web / Fast)</option>
-                      <option value={150}>150 DPI (Balanced)</option>
-                      <option value={300}>300 DPI (High-Res Print)</option>
-                    </select>
-                  </div>
+                    {#if convertImageMode === "targetSize"}
+                      <div class="cz-drawer-field">
+                        <label for="conv-target-kb">Target File Size (KB)</label>
+                        <input
+                          id="conv-target-kb"
+                          type="number"
+                          min="10"
+                          step="10"
+                          class="cz-select cz-select-sm"
+                          bind:value={convertTargetSizeKB}
+                          onchange={() => {
+                            convertTargetSizeKB = Math.max(10, Math.round(Number(convertTargetSizeKB) || 200));
+                            invalidateResults();
+                            saveConvertProfile();
+                          }}
+                        />
+                      </div>
+                    {:else}
+                      <div class="cz-drawer-field">
+                        <label for="conv-quality">Encoding Quality: {convertQuality}%</label>
+                        <input
+                          id="conv-quality"
+                          type="range"
+                          min="20"
+                          max="100"
+                          step="1"
+                          class="cz-range"
+                          bind:value={convertQuality}
+                          onchange={() => {
+                            invalidateResults();
+                            saveConvertProfile();
+                          }}
+                        />
+                      </div>
+                    {/if}
+
+                    <div class="cz-drawer-field">
+                      <label for="conv-img-dim">Max Dimension Ceiling</label>
+                      <select
+                        id="conv-img-dim"
+                        class="cz-select cz-select-sm"
+                        bind:value={convertMaxDim}
+                        onchange={() => {
+                          invalidateResults();
+                          saveConvertProfile();
+                        }}
+                      >
+                        <option value={0}>Uncapped</option>
+                        <option value={3840}>Cap 4K (3840px)</option>
+                        <option value={1920}>Cap Full HD (1920px)</option>
+                        <option value={1280}>Cap HD (1280px)</option>
+                      </select>
+                    </div>
+
+                    <div class="cz-drawer-field">
+                      <label for="conv-img-enc">Image Encoder</label>
+                      <select
+                        id="conv-img-enc"
+                        class="cz-select cz-select-sm"
+                        bind:value={convertImageEncoder}
+                        onchange={() => {
+                          invalidateResults();
+                          saveConvertProfile();
+                        }}
+                      >
+                        <option value="auto">Auto (Platform / Default)</option>
+                        <option value="mozjpeg">MozJPEG (Progressive JPEG)</option>
+                        <option value="oxipng">OxiPNG (Lossless PNG)</option>
+                        <option value="imagequant">Palette PNG (UPNG Quantized)</option>
+                      </select>
+                    </div>
+                  {:else}
+                    <div class="cz-drawer-field">
+                      <label for="conv-quality">Encoding Quality: {convertQuality}%</label>
+                      <input
+                        id="conv-quality"
+                        type="range"
+                        min="20"
+                        max="100"
+                        step="1"
+                        class="cz-range"
+                        bind:value={convertQuality}
+                        onchange={() => {
+                          invalidateResults();
+                          saveConvertProfile();
+                        }}
+                      />
+                    </div>
+
+                    <div class="cz-drawer-field">
+                      <label for="conv-dpi">PDF / Document Raster DPI</label>
+                      <select
+                        id="conv-dpi"
+                        class="cz-select cz-select-sm"
+                        bind:value={convertScaleDpi}
+                        onchange={() => {
+                          invalidateResults();
+                          saveConvertProfile();
+                        }}
+                      >
+                        <option value={96}>96 DPI (Web / Fast)</option>
+                        <option value={150}>150 DPI (Balanced)</option>
+                        <option value={300}>300 DPI (High-Res Print)</option>
+                      </select>
+                    </div>
+                  {/if}
                 </div>
                 <div class="cz-drawer-footer">
                   <small>Conversion preferences automatically saved to local profile.</small>
@@ -1544,8 +1996,10 @@
                   type="button"
                   class="cz-segmented-item {targetFormat === t.value ? 'is-active' : ''}"
                   aria-pressed={targetFormat === t.value}
+                  disabled={isConverting}
                   onclick={() => {
                     targetFormat = t.value;
+                    invalidateResults();
                     saveConvertProfile();
                   }}
                 >
@@ -1569,7 +2023,13 @@
               <span>Conversion Profile & Engine Tuning</span>
             </span>
             <span class="cz-drawer-summary">
-              Quality: {convertQuality}% · Scale: {convertScaleDpi} DPI · Category: {CATS[activeCat].label}
+              {#if activeCat === "image" && convertImageMode === "targetSize"}
+                Target: {convertTargetSizeKB} KB · Dim: {convertMaxDim ? `${convertMaxDim}px` : "Uncapped"} · {convertImageEncoder}
+              {:else if activeCat === "image"}
+                Quality: {convertQuality}% · Dim: {convertMaxDim ? `${convertMaxDim}px` : "Uncapped"} · {convertImageEncoder}
+              {:else}
+                Quality: {convertQuality}% · Scale: {convertScaleDpi} DPI · Category: {CATS[activeCat].label}
+              {/if}
             </span>
             <span class="cz-drawer-chevron" class:is-rotated={convertDrawerOpen}>
               <MacIcon name="chevron-down" size={12} />
@@ -1579,33 +2039,143 @@
           {#if convertDrawerOpen}
             <div class="cz-advanced-drawer-body">
               <div class="cz-drawer-grid">
-                <div class="cz-drawer-field">
-                  <label for="conv-quality">Encoding Quality: {convertQuality}%</label>
-                  <input
-                    id="conv-quality"
-                    type="range"
-                    min="30"
-                    max="100"
-                    step="1"
-                    class="cz-range"
-                    bind:value={convertQuality}
-                    onchange={saveConvertProfile}
-                  />
-                </div>
+                {#if activeCat === "image"}
+                  <div class="cz-drawer-field">
+                    <span class="cz-opt-label">Compression Mode</span>
+                    <div class="cz-segmented-track" role="group" aria-label="Image compression mode">
+                      <button
+                        type="button"
+                        class="cz-segmented-item {convertImageMode === 'quality' ? 'is-active' : ''}"
+                        aria-pressed={convertImageMode === 'quality'}
+                        onclick={() => {
+                          convertImageMode = "quality";
+                          invalidateResults();
+                          saveConvertProfile();
+                        }}
+                      >
+                        Quality
+                      </button>
+                      <button
+                        type="button"
+                        class="cz-segmented-item {convertImageMode === 'targetSize' ? 'is-active' : ''}"
+                        aria-pressed={convertImageMode === 'targetSize'}
+                        onclick={() => {
+                          convertImageMode = "targetSize";
+                          invalidateResults();
+                          saveConvertProfile();
+                        }}
+                      >
+                        Target KB
+                      </button>
+                    </div>
+                  </div>
 
-                <div class="cz-drawer-field">
-                  <label for="conv-dpi">PDF / Document Raster DPI</label>
-                  <select
-                    id="conv-dpi"
-                    class="cz-select cz-select-sm"
-                    bind:value={convertScaleDpi}
-                    onchange={saveConvertProfile}
-                  >
-                    <option value={96}>96 DPI (Web / Fast)</option>
-                    <option value={150}>150 DPI (Balanced)</option>
-                    <option value={300}>300 DPI (High-Res Print)</option>
-                  </select>
-                </div>
+                  {#if convertImageMode === "targetSize"}
+                    <div class="cz-drawer-field">
+                      <label for="conv-target-kb">Target File Size (KB)</label>
+                      <input
+                        id="conv-target-kb"
+                        type="number"
+                        min="10"
+                        step="10"
+                        class="cz-select cz-select-sm"
+                        bind:value={convertTargetSizeKB}
+                        onchange={() => {
+                          convertTargetSizeKB = Math.max(10, Math.round(Number(convertTargetSizeKB) || 200));
+                          invalidateResults();
+                          saveConvertProfile();
+                        }}
+                      />
+                    </div>
+                  {:else}
+                    <div class="cz-drawer-field">
+                      <label for="conv-quality">Encoding Quality: {convertQuality}%</label>
+                      <input
+                        id="conv-quality"
+                        type="range"
+                        min="20"
+                        max="100"
+                        step="1"
+                        class="cz-range"
+                        bind:value={convertQuality}
+                        onchange={() => {
+                          invalidateResults();
+                          saveConvertProfile();
+                        }}
+                      />
+                    </div>
+                  {/if}
+
+                  <div class="cz-drawer-field">
+                    <label for="conv-img-dim">Max Dimension Ceiling</label>
+                    <select
+                      id="conv-img-dim"
+                      class="cz-select cz-select-sm"
+                      bind:value={convertMaxDim}
+                      onchange={() => {
+                        invalidateResults();
+                        saveConvertProfile();
+                      }}
+                    >
+                      <option value={0}>Uncapped</option>
+                      <option value={3840}>Cap 4K (3840px)</option>
+                      <option value={1920}>Cap Full HD (1920px)</option>
+                      <option value={1280}>Cap HD (1280px)</option>
+                    </select>
+                  </div>
+
+                  <div class="cz-drawer-field">
+                    <label for="conv-img-enc">Image Encoder</label>
+                    <select
+                      id="conv-img-enc"
+                      class="cz-select cz-select-sm"
+                      bind:value={convertImageEncoder}
+                      onchange={() => {
+                        invalidateResults();
+                        saveConvertProfile();
+                      }}
+                    >
+                      <option value="auto">Auto (Platform / Default)</option>
+                      <option value="mozjpeg">MozJPEG (Progressive JPEG)</option>
+                      <option value="oxipng">OxiPNG (Lossless PNG)</option>
+                      <option value="imagequant">Palette PNG (UPNG Quantized)</option>
+                    </select>
+                  </div>
+                {:else}
+                  <div class="cz-drawer-field">
+                    <label for="conv-quality">Encoding Quality: {convertQuality}%</label>
+                    <input
+                      id="conv-quality"
+                      type="range"
+                      min="20"
+                      max="100"
+                      step="1"
+                      class="cz-range"
+                      bind:value={convertQuality}
+                      onchange={() => {
+                        invalidateResults();
+                        saveConvertProfile();
+                      }}
+                    />
+                  </div>
+
+                  <div class="cz-drawer-field">
+                    <label for="conv-dpi">PDF / Document Raster DPI</label>
+                    <select
+                      id="conv-dpi"
+                      class="cz-select cz-select-sm"
+                      bind:value={convertScaleDpi}
+                      onchange={() => {
+                        invalidateResults();
+                        saveConvertProfile();
+                      }}
+                    >
+                      <option value={96}>96 DPI (Web / Fast)</option>
+                      <option value={150}>150 DPI (Balanced)</option>
+                      <option value={300}>300 DPI (High-Res Print)</option>
+                    </select>
+                  </div>
+                {/if}
               </div>
               <div class="cz-drawer-footer">
                 <small>Conversion preferences automatically saved to local profile.</small>
@@ -1628,8 +2198,9 @@
     {#if selectedFiles.length > 0}
       <div class="cz-queue">
         <div class="cz-queue-toolbar">
-          <span class="cz-queue-count">{selectedFiles.length} files selected</span>
+          <span class="cz-queue-count">{selectedFiles.length} {selectedFiles.length === 1 ? "file" : "files"} selected</span>
           <div class="cz-queue-actions">
+            <ConcurrencyControl compact />
             <button
               type="button"
               class="cz-btn cz-btn-primary cz-btn-sm cz-btn-pill"
@@ -1671,6 +2242,7 @@
         <div id="file-list" class="cz-inset-table">
           {#each selectedFiles as file, idx}
             {@const fileId = getFileId(file)}
+            {@const row = rowStates[fileId]}
             {@const res = activeCat === "img2pdf" ? convertedResults[0] : convertedResults.find((r) => r.fileId === fileId)}
             <div class="cz-inset-row">
               <div class="cz-inset-row-left">
@@ -1680,6 +2252,9 @@
                   <span class="cz-inset-row-meta">{formatBytes(file.size)}</span>
                   {#if res?.format}
                     <span class="cz-card-format-note">{res.format}</span>
+                  {/if}
+                  {#if row?.status === "error" && row.error}
+                    <span class="cz-card-error-msg" role="alert">{row.error}</span>
                   {/if}
                   {#if res?.warnings && res.warnings.length > 0}
                     <div class="cz-card-warn-box" role="status">
@@ -1700,9 +2275,18 @@
               </div>
 
               <div class="cz-inset-row-right">
-                {#if isConverting}
-                  <div class="cz-status-pill is-busy">Converting...</div>
+                {#if row?.status === "converting"}
+                  <div class="cz-status-pill is-busy">Converting {row.progress}%</div>
+                  <button
+                    type="button"
+                    class="cz-btn cz-btn-ghost cz-btn-sm"
+                    title="Cancel this file"
+                    onclick={() => handleCancelSingle(file)}
+                  >
+                    Cancel
+                  </button>
                 {:else if res}
+                  {@const delta = formatDelta(file.size, res.blob.size)}
                   <div class="cz-status-pill {res.warnings && res.warnings.length > 0 ? 'is-warn' : 'is-done'}">
                     {#if res.warnings && res.warnings.length > 0}
                       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -1716,7 +2300,20 @@
                       </svg>
                     {/if}
                     <span>{formatBytes(res.blob.size)}</span>
+                    {#if delta && activeCat === "image"}
+                      <span class="cz-delta-tag">({delta})</span>
+                    {/if}
                   </div>
+                  {#if activeCat === "image" && targetFormat !== "svg"}
+                    <button
+                      type="button"
+                      class="cz-btn cz-btn-ghost cz-btn-sm"
+                      title="Compare original and converted image"
+                      onclick={(e) => openCompareForFile(file, res, e.currentTarget as HTMLElement)}
+                    >
+                      Compare
+                    </button>
+                  {/if}
                   <button
                     type="button"
                     class="cz-icon-btn-download"
@@ -1727,6 +2324,8 @@
                       <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>
                     </svg>
                   </button>
+                {:else if row?.status === "error"}
+                  <div class="cz-status-pill is-error">{row.error === "Cancelled" ? "Cancelled" : "Failed"}</div>
                 {/if}
               </div>
             </div>
@@ -1980,6 +2579,7 @@
                   return;
                 }
                 selectedEngine = 'office-wasm';
+                invalidateResults();
               }}
             >
               <div class="cz-engine-head">
@@ -1994,7 +2594,10 @@
               type="button"
               class="cz-engine-toggle {selectedEngine === 'vector-native' ? 'is-selected' : ''}"
               aria-pressed={selectedEngine === 'vector-native'}
-              onclick={() => (selectedEngine = 'vector-native')}
+              onclick={() => {
+                selectedEngine = 'vector-native';
+                invalidateResults();
+              }}
             >
               <div class="cz-engine-head">
                 <span class="cz-engine-icon"><MacIcon name="zap" size={14} /></span>
@@ -2010,6 +2613,185 @@
               Self-hosted Rust/Typst WASM (~16.7 MB gzipped, cached locally) running in a Web Worker when available, with main-thread fallback if workers are unavailable. 100% offline-capable.
             </div>
           {/if}
+        </div>
+      {:else if activeCat === "image"}
+        <div class="cz-mac-inspector-group">
+          <div class="cz-mac-prop-row">
+            <span class="cz-mac-prop-label">
+              <span class="cz-sf-icon"><MacIcon name="sliders" size={13} /></span> Mode
+            </span>
+            <div class="cz-segmented-track cz-segmented-mini" role="group" aria-label="Sidebar image compression mode">
+              <button
+                type="button"
+                class="cz-segmented-item {convertImageMode === 'quality' ? 'is-active' : ''}"
+                aria-pressed={convertImageMode === 'quality'}
+                onclick={() => {
+                  convertImageMode = "quality";
+                  invalidateResults();
+                  saveConvertProfile();
+                }}
+              >
+                Quality
+              </button>
+              <button
+                type="button"
+                class="cz-segmented-item {convertImageMode === 'targetSize' ? 'is-active' : ''}"
+                aria-pressed={convertImageMode === 'targetSize'}
+                onclick={() => {
+                  convertImageMode = "targetSize";
+                  invalidateResults();
+                  saveConvertProfile();
+                }}
+              >
+                Target KB
+              </button>
+            </div>
+          </div>
+
+          {#if convertImageMode === "targetSize"}
+            <div class="cz-mac-prop-row">
+              <label class="cz-mac-prop-label" for="side-conv-target-kb">
+                <span class="cz-sf-icon"><MacIcon name="hard-drive" size={13} /></span> Max KB
+              </label>
+              <input
+                id="side-conv-target-kb"
+                type="number"
+                min="10"
+                step="10"
+                class="cz-select-pill"
+                style="width:92px;"
+                bind:value={convertTargetSizeKB}
+                onchange={() => {
+                  convertTargetSizeKB = Math.max(10, Math.round(Number(convertTargetSizeKB) || 200));
+                  invalidateResults();
+                  saveConvertProfile();
+                }}
+              />
+            </div>
+          {:else}
+            <div class="cz-mac-prop-row">
+              <label class="cz-mac-prop-label" for="side-conv-quality">
+                <span class="cz-sf-icon"><MacIcon name="sparkles" size={13} /></span> Quality ({convertQuality}%)
+              </label>
+              <input
+                id="side-conv-quality"
+                type="range"
+                min="20"
+                max="100"
+                step="1"
+                class="cz-range"
+                style="max-width:128px;"
+                bind:value={convertQuality}
+                onchange={() => {
+                  invalidateResults();
+                  saveConvertProfile();
+                }}
+              />
+            </div>
+          {/if}
+
+          <div class="cz-mac-prop-row">
+            <label class="cz-mac-prop-label" for="side-conv-dim">
+              <span class="cz-sf-icon"><MacIcon name="monitor" size={13} /></span> Max Dim
+            </label>
+            <select
+              id="side-conv-dim"
+              class="cz-select-pill"
+              bind:value={convertMaxDim}
+              onchange={() => {
+                invalidateResults();
+                saveConvertProfile();
+              }}
+            >
+              <option value={0}>Uncapped</option>
+              <option value={3840}>Cap 4K (3840px)</option>
+              <option value={1920}>Cap Full HD (1920px)</option>
+              <option value={1280}>Cap HD (1280px)</option>
+            </select>
+          </div>
+
+          <div class="cz-mac-prop-row">
+            <label class="cz-mac-prop-label" for="side-conv-enc">
+              <span class="cz-sf-icon"><MacIcon name="cpu" size={13} /></span> Encoder
+            </label>
+            <select
+              id="side-conv-enc"
+              class="cz-select-pill"
+              bind:value={convertImageEncoder}
+              onchange={() => {
+                invalidateResults();
+                saveConvertProfile();
+              }}
+            >
+              <option value="auto">Auto</option>
+              <option value="mozjpeg">MozJPEG</option>
+              <option value="oxipng">OxiPNG</option>
+              <option value="imagequant">Palette PNG</option>
+            </select>
+          </div>
+
+          <div class="cz-mac-prop-row">
+            <label class="cz-mac-prop-label" for="side-conv-kernel">
+              <span class="cz-sf-icon"><MacIcon name="image" size={13} /></span> Resample
+            </label>
+            <select
+              id="side-conv-kernel"
+              class="cz-select-pill"
+              bind:value={convertResampleKernel}
+              onchange={() => {
+                invalidateResults();
+                saveConvertProfile();
+              }}
+            >
+              <option value="auto">Auto (WebGL2/2D)</option>
+              <option value="lanczos3">Lanczos 3</option>
+              <option value="lanczos2">Lanczos 2</option>
+              <option value="mitchell">Mitchell</option>
+              <option value="catmull-rom">Catmull-Rom</option>
+              <option value="bilinear">Bilinear</option>
+              <option value="nearest">Nearest</option>
+            </select>
+          </div>
+
+          <div class="cz-mac-toggle-row">
+            <label class="cz-mac-toggle-label" for="side-conv-linear">
+              <span class="cz-sf-icon"><MacIcon name="sun" size={13} /></span>
+              <span>Linear-light scaling</span>
+            </label>
+            <input
+              id="side-conv-linear"
+              type="checkbox"
+              class="cz-mac-switch"
+              bind:checked={convertLinearScaling}
+              onchange={() => {
+                invalidateResults();
+                saveConvertProfile();
+              }}
+            />
+          </div>
+
+          {#if targetFormat !== "svg"}
+            <div class="cz-mac-toggle-row">
+              <label class="cz-mac-toggle-label" for="side-conv-svg">
+                <span class="cz-sf-icon"><MacIcon name="image" size={13} /></span>
+                <span>Rasterize SVG to {targetFormat.toUpperCase()}</span>
+              </label>
+              <input
+                id="side-conv-svg"
+                type="checkbox"
+                class="cz-mac-switch"
+                bind:checked={convertRasterizeSvg}
+                onchange={() => {
+                  invalidateResults();
+                  saveConvertProfile();
+                }}
+              />
+            </div>
+          {/if}
+
+          <div class="cz-mac-prop-info">
+            Re-encoding strips EXIF/GPS metadata. Output respects max dimension ceiling (never upscaled).
+          </div>
         </div>
       {:else}
         <div class="cz-mac-prop-info">
@@ -2045,8 +2827,28 @@
         <div>Video: {platform?.webCodecs ? "WebCodecs + Mediabunny" : "FFmpeg.wasm"}</div>
         <div>Images: {platform?.webgl2 ? "WebGL2 + Canvas2D" : "Canvas2D"}</div>
       </div>
+      <div style="margin-top:0.5rem;">
+        <ConcurrencyControl compact />
+      </div>
     </div>
   </aside>
+
+  <ImageCompareModal
+    entry={compareEntry}
+    returnFocusTo={compareTrigger}
+    onClose={() => {
+      compareEntry = null;
+      compareTrigger = null;
+    }}
+    onDownload={(entry) => {
+      const match = convertedResults.find((r) => r.fileId === entry.id);
+      if (match) {
+        downloadItem(match);
+      } else if (entry.compressedBlob) {
+        downloadItem({ name: entry.name, blob: entry.compressedBlob });
+      }
+    }}
+  />
 </div>
 
 <style>
@@ -2333,6 +3135,7 @@
   .cz-queue-actions {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 0.5rem;
   }
   .cz-inset-table {
@@ -2389,6 +3192,7 @@
   .cz-inset-row-right {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 0.6rem;
   }
   .cz-status-pill {
@@ -2897,5 +3701,24 @@
       flex-basis: 100%;
       font-size: 0.72rem;
     }
+  }
+
+  .cz-status-pill.is-error {
+    background: color-mix(in srgb, #ef4444 14%, transparent);
+    color: #dc2626;
+    border-color: color-mix(in srgb, #ef4444 30%, transparent);
+  }
+
+  .cz-delta-tag {
+    font-weight: 700;
+    opacity: 0.9;
+  }
+
+  .cz-card-error-msg {
+    display: block;
+    font-size: 0.74rem;
+    color: #dc2626;
+    margin-top: 0.15rem;
+    word-break: break-word;
   }
 </style>

@@ -13,6 +13,8 @@
     type BarcodeScanResult,
   } from "../lib/barcodes";
   import { downloadBatch } from "../lib/batchDownload";
+  import { runBatch } from "../lib/batch";
+  import { resolvedConcurrency } from "../lib/settings";
   import { currentRouteUrl } from "../store";
   import { navigate } from "../router";
   import { copyTextWithToast, toast } from "../toast";
@@ -109,18 +111,54 @@
     if (!files.length || isWorking) return;
     isWorking = true;
     try {
-      const hits = await scanBarcodesFromImage(files[0]);
-      scanResults = hits;
-      if (hits.length === 0) {
-        toast("No QR codes or barcodes detected in this image", "warn");
+      const perFile: Array<Array<BarcodeScanResult & { sourceFile?: string }>> = new Array(files.length).fill([]);
+      await runBatch(
+        files,
+        async (file, i) => {
+          try {
+            const hits = await scanBarcodesFromImage(file);
+            perFile[i] = hits.map((h) => ({ ...h, sourceFile: files.length > 1 ? file.name : undefined }));
+          } catch {
+            perFile[i] = [];
+          }
+        },
+        resolvedConcurrency(),
+        (file) => ({ kind: "image", label: `scan-${file.name}`, bytes: file.size }),
+      );
+      const allHits = perFile.flat();
+      scanResults = allHits;
+      if (allHits.length === 0) {
+        toast(`No QR codes or barcodes detected across ${files.length} image(s)`, "warn");
       } else {
-        toast(`Decoded ${hits.length} barcode(s)`, "success");
+        toast(`Decoded ${allHits.length} barcode(s) from ${files.length} image(s)`, "success");
       }
     } catch (err) {
       toast(err instanceof Error ? err.message : "Barcode scan failed", "error");
     } finally {
       isWorking = false;
     }
+  }
+
+  function exportScannedJson() {
+    if (!scanResults.length) return;
+    const json = JSON.stringify(scanResults, null, 2);
+    void downloadBatch(
+      [{ name: "barcodes-decoded.json", blob: new Blob([json], { type: "application/json" }) }],
+      "barcodes-decoded.json",
+    );
+  }
+
+  function exportScannedCsv() {
+    if (!scanResults.length) return;
+    const esc = (s: string) => `"${s.replace(/"/g, '""')}"`;
+    const rows = ["file,format,kind,text"];
+    for (const r of scanResults as Array<BarcodeScanResult & { sourceFile?: string }>) {
+      rows.push([esc(r.sourceFile ?? ""), esc(r.format), esc(r.parsed.kind), esc(r.text)].join(","));
+    }
+    void downloadBatch(
+      [{ name: "barcodes-decoded.csv", blob: new Blob([rows.join("\n")], { type: "text/csv;charset=utf-8" }) }],
+      "barcodes-decoded.csv",
+    );
   }
 
   function downloadSvg() {
@@ -272,17 +310,26 @@
     <FileDropzone
       accept="image/*,.png,.jpg,.jpeg,.webp,.bmp"
       icon="📷"
-      title="Drop an image containing QR codes or 1D/2D barcodes"
-      subtitle="Decodes locally via native BarcodeDetector or lazy ZXing WASM — camera stays disabled for privacy"
+      title="Drop image(s) containing QR codes or 1D/2D barcodes"
+      subtitle="Decodes locally in parallel via native BarcodeDetector or lazy ZXing WASM — camera stays disabled"
+      multiple={true}
       hasFiles={scanResults.length > 0}
       onFiles={handleScanFiles}
     />
 
     {#if scanResults.length > 0}
       <div class="cz-card cz-scan-results">
+        <div style="display:flex;flex-wrap:wrap;gap:0.5rem;justify-content:flex-end;">
+          <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" onclick={() => copyTextWithToast(scanResults.map((r) => r.text).join("\n"), "Copied all decoded values")}>Copy All ({scanResults.length})</button>
+          <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" onclick={exportScannedJson}>Export JSON</button>
+          <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" onclick={exportScannedCsv}>Export CSV</button>
+        </div>
         {#each scanResults as res}
           <div class="cz-scan-row">
             <div class="cz-scan-meta">
+              {#if (res as BarcodeScanResult & { sourceFile?: string }).sourceFile}
+                <span class="cz-status-pill">{(res as BarcodeScanResult & { sourceFile?: string }).sourceFile}</span>
+              {/if}
               <span class="cz-status-pill">{res.format}</span>
               <span class="cz-status-pill is-ok">{res.parsed.kind}</span>
             </div>

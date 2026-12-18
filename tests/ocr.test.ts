@@ -1,5 +1,6 @@
 import { assert, assertEquals } from "./assert.ts";
 import { AI_MODEL_MANIFEST } from "../src/lib/ai/modelManifest.ts";
+import { resetSettings, updateSettings } from "../src/lib/settings.ts";
 import {
   isLanguageSupported,
   runPrintedOcr,
@@ -113,6 +114,9 @@ Deno.test("ocrEngines: overlapping runPrintedOcr jobs serialize worker switching
   };
 
   try {
+    updateSettings((s) => {
+      s.resourceLimits.concurrency = 1;
+    });
     const [resA, resB] = await Promise.all([
       runPrintedOcr({} as HTMLCanvasElement, {
         language: "eng",
@@ -133,6 +137,63 @@ Deno.test("ocrEngines: overlapping runPrintedOcr jobs serialize worker switching
     assertEquals(logB, [0.5, 1.0]);
   } finally {
     await terminateOcrWorkers();
+    resetSettings();
+    globalObj.window = origWindow;
+  }
+});
+
+Deno.test("ocrEngines: pooled workers execute concurrent jobs in parallel with isolated progress", async () => {
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const logA: number[] = [];
+  const logB: number[] = [];
+
+  const globalObj = globalThis as unknown as { window?: unknown };
+  const origWindow = globalObj.window;
+  globalObj.window = {
+    Tesseract: {
+      createWorker: async (
+        lang: string,
+        _oem: number,
+        opts: { logger?: (m: { status: string; progress?: number }) => void },
+      ) => ({
+        recognize: async () => {
+          inFlight++;
+          maxInFlight = Math.max(maxInFlight, inFlight);
+          opts.logger?.({ status: "recognizing text", progress: 0.4 });
+          await new Promise((r) => setTimeout(r, 30));
+          opts.logger?.({ status: "recognizing text", progress: 1.0 });
+          inFlight--;
+          return { data: { text: lang, confidence: 92, lines: [] } };
+        },
+        terminate: async () => {},
+      }),
+    },
+  };
+
+  try {
+    updateSettings((s) => {
+      s.resourceLimits.concurrency = 2;
+    });
+    const [resA, resB] = await Promise.all([
+      runPrintedOcr({} as HTMLCanvasElement, {
+        language: "eng",
+        onProgress: (p) => logA.push(p),
+      }),
+      runPrintedOcr({} as HTMLCanvasElement, {
+        language: "deu",
+        onProgress: (p) => logB.push(p),
+      }),
+    ]);
+
+    assertEquals(resA.text, "eng");
+    assertEquals(resB.text, "deu");
+    assertEquals(maxInFlight, 2);
+    assertEquals(logA, [0.4, 1.0]);
+    assertEquals(logB, [0.4, 1.0]);
+  } finally {
+    await terminateOcrWorkers();
+    resetSettings();
     globalObj.window = origWindow;
   }
 });

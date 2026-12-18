@@ -14,6 +14,8 @@
     type DataFormat,
   } from "../lib/structuredData";
   import { downloadBatch } from "../lib/batchDownload";
+  import { runBatch } from "../lib/batch";
+  import { resolvedConcurrency } from "../lib/settings";
   import { extensionForMime, formatBytes } from "../lib/types";
   import { currentRouteUrl } from "../store";
   import { navigate } from "../router";
@@ -81,6 +83,7 @@
   let hashInputText = $state("");
   let hashFileName = $state<string | null>(null);
   let hashResults = $state<Partial<Record<HashAlgoId, string>>>({});
+  let batchHashRows = $state<Array<{ name: string; size: number; hashes: Partial<Record<HashAlgoId, string>> }>>([]);
   let expectedHash = $state("");
 
   const hashMatch = $derived.by(() => {
@@ -91,28 +94,86 @@
 
   async function runHashBytes(bytes: Uint8Array, label: string | null) {
     hashFileName = label;
+    batchHashRows = [];
     hashResults = await computeHashes(bytes, ALL_ALGOS);
   }
 
   async function handleHashFile(files: File[]) {
     if (!files.length) return;
-    const buf = new Uint8Array(await files[0].arrayBuffer());
-    await runHashBytes(buf, `${files[0].name} (${formatBytes(files[0].size)})`);
+    const rows: Array<{ name: string; size: number; hashes: Partial<Record<HashAlgoId, string>> } | null> = new Array(files.length).fill(null);
+    await runBatch(
+      files,
+      async (file, i) => {
+        const buf = new Uint8Array(await file.arrayBuffer());
+        const hashes = await computeHashes(buf, ALL_ALGOS);
+        rows[i] = { name: file.name, size: file.size, hashes };
+      },
+      resolvedConcurrency(),
+      (file) => ({ kind: "document", label: `hash-${file.name}`, bytes: file.size }),
+    );
+    const valid = rows.filter((r): r is { name: string; size: number; hashes: Partial<Record<HashAlgoId, string>> } => r !== null);
+    batchHashRows = valid;
+    if (valid[0]) {
+      hashFileName =
+        valid.length === 1
+          ? `${valid[0].name} (${formatBytes(valid[0].size)})`
+          : `${valid.length} files hashed (showing ${valid[0].name})`;
+      hashResults = valid[0].hashes;
+    }
+  }
+
+  function downloadSha256Manifest() {
+    if (!batchHashRows.length) return;
+    const lines = batchHashRows
+      .filter((r) => r.hashes.sha256)
+      .map((r) => `${r.hashes.sha256}  ${r.name}`);
+    void downloadBatch(
+      [{ name: "CHECKSUMS.sha256", blob: new Blob([lines.join("\n") + "\n"], { type: "text/plain;charset=utf-8" }) }],
+      "CHECKSUMS.sha256",
+    );
   }
 
   // ── Base64 Studio ──────────────────────────────────────────────────
   let base64Text = $state("");
   let decodedMime = $state("");
   let decodedBytes = $state<Uint8Array | null>(null);
+  let batchBase64Items = $state<Array<{ name: string; dataUri: string }>>([]);
 
   async function handleEncodeFileToBase64(files: File[]) {
     if (!files.length) return;
-    const f = files[0];
-    const bytes = new Uint8Array(await f.arrayBuffer());
-    base64Text = bytesToDataUri(bytes, f.type || "application/octet-stream");
-    decodedBytes = bytes;
-    decodedMime = f.type || "application/octet-stream";
-    toast(`Encoded ${f.name} to Data URI`, "success");
+    const rows: Array<{ name: string; dataUri: string; bytes: Uint8Array; mime: string } | null> = new Array(files.length).fill(null);
+    await runBatch(
+      files,
+      async (f, i) => {
+        const bytes = new Uint8Array(await f.arrayBuffer());
+        const mime = f.type || "application/octet-stream";
+        rows[i] = { name: f.name, dataUri: bytesToDataUri(bytes, mime), bytes, mime };
+      },
+      resolvedConcurrency(),
+      (f) => ({ kind: "document", label: `base64-${f.name}`, bytes: f.size }),
+    );
+    const valid = rows.filter((r): r is { name: string; dataUri: string; bytes: Uint8Array; mime: string } => r !== null);
+    batchBase64Items = valid.map(({ name, dataUri }) => ({ name, dataUri }));
+    if (valid[0]) {
+      base64Text = valid[0].dataUri;
+      decodedBytes = valid[0].bytes;
+      decodedMime = valid[0].mime;
+      toast(
+        valid.length > 1
+          ? `Encoded ${valid.length} files to Data URIs`
+          : `Encoded ${valid[0].name} to Data URI`,
+        "success",
+      );
+    }
+  }
+
+  async function downloadBatchBase64Zip() {
+    if (!batchBase64Items.length) return;
+    const items = batchBase64Items.map((it) => ({
+      name: `${it.name}.base64.txt`,
+      blob: new Blob([it.dataUri], { type: "text/plain;charset=utf-8" }),
+    }));
+    await downloadBatch(items, "base64-encoded.zip");
   }
 
   function handleDecodeBase64() {
@@ -310,8 +371,9 @@
       <FileDropzone
         accept="*/*"
         icon="🔐"
-        title="Drop any file to compute SHA-256, SHA-512, BLAKE3, BLAKE2b, SHA3, MD5, CRC-32"
+        title="Drop file(s) to compute SHA-256, SHA-512, BLAKE3, BLAKE2b, SHA3, MD5, CRC-32"
         subtitle="Computed 100% locally via WebCrypto, WASM CRC-32 & @noble/hashes"
+        multiple={true}
         hasFiles={Boolean(hashFileName)}
         onFiles={handleHashFile}
       />
@@ -344,6 +406,28 @@
         {/if}
       </div>
 
+      {#if batchHashRows.length > 1}
+        <div class="cz-util-row" style="justify-content:space-between;align-items:center;">
+          <strong>{batchHashRows.length} Files Hashed (SHA-256 &amp; BLAKE3)</strong>
+          <button type="button" class="cz-btn cz-btn-secondary cz-btn-sm cz-btn-pill" onclick={downloadSha256Manifest}>
+            Download CHECKSUMS.sha256
+          </button>
+        </div>
+        <table class="cz-util-table">
+          <thead>
+            <tr><th>File</th><th>SHA-256</th></tr>
+          </thead>
+          <tbody>
+            {#each batchHashRows as row}
+              <tr>
+                <td>{row.name} ({formatBytes(row.size)})</td>
+                <td class="cz-mono">{row.hashes.sha256 ?? ""}</td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      {/if}
+
       {#if Object.keys(hashResults).length > 0}
         <table class="cz-util-table">
           <thead>
@@ -367,8 +451,9 @@
       <FileDropzone
         accept="*/*"
         icon="🧬"
-        title="Drop an image or file to encode as Base64 / Data URI"
+        title="Drop file(s) to encode as Base64 / Data URI"
         subtitle="Or paste Base64 / Data URI text below to decode and preview"
+        multiple={true}
         hasFiles={Boolean(base64Text)}
         onFiles={handleEncodeFileToBase64}
       />
@@ -382,6 +467,15 @@
         <button type="button" class="cz-btn cz-btn-primary cz-btn-sm cz-btn-pill" onclick={handleDecodeBase64}>
           Decode Base64
         </button>
+        {#if batchBase64Items.length > 1}
+          <button
+            type="button"
+            class="cz-btn cz-btn-secondary cz-btn-sm cz-btn-pill"
+            onclick={downloadBatchBase64Zip}
+          >
+            Download All (.zip) ({batchBase64Items.length})
+          </button>
+        {/if}
         {#if base64Text}
           <button
             type="button"

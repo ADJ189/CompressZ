@@ -16,6 +16,7 @@ import {
   type AvifEncodeOptions,
 } from "./avifWorker";
 import { createWorkerBridge } from "./codecs/workerBridge";
+import { isAbortError, throwIfAborted } from "./types";
 
 export { AVIF_DEFAULT_OPTIONS, JSQUASH_AVIF_ST_URL };
 
@@ -61,6 +62,7 @@ async function encodeInWorker(
   imageData: ImageData,
   cqLevel: number,
   speed: number,
+  signal?: AbortSignal,
 ): Promise<ArrayBuffer> {
   const pixels = new Uint8ClampedArray(imageData.data.byteLength);
   pixels.set(imageData.data);
@@ -73,6 +75,7 @@ async function encodeInWorker(
       speed,
     },
     [pixels.buffer],
+    signal,
   );
   return res.buffer;
 }
@@ -81,8 +84,9 @@ async function encodeInWorker(
 export async function encodeAvifWasm(
   imageData: ImageData,
   qualityUnit: number,
-  options?: { speed?: number },
+  options?: { speed?: number; signal?: AbortSignal },
 ): Promise<Blob> {
+  throwIfAborted(options?.signal);
   const cqLevel = avifCqLevelFromUnit(qualityUnit);
   const rawSpeed = options?.speed;
   const speed =
@@ -92,24 +96,29 @@ export async function encodeAvifWasm(
 
   if (_encoderOverrideForTesting) {
     const buffer = await _encoderOverrideForTesting(imageData, { cqLevel, speed });
+    throwIfAborted(options?.signal);
     return new Blob([buffer], { type: "image/avif" });
   }
 
   if (typeof Worker !== "undefined") {
     try {
-      const buffer = await encodeInWorker(imageData, cqLevel, speed);
+      const buffer = await encodeInWorker(imageData, cqLevel, speed, options?.signal);
+      throwIfAborted(options?.signal);
       return new Blob([buffer], { type: "image/avif" });
-    } catch {
+    } catch (err) {
+      if (isAbortError(err) || options?.signal?.aborted) throw err;
       // Fall through to main-thread fallback when module workers are unsupported
       // or restricted in the current runtime.
     }
   }
 
+  throwIfAborted(options?.signal);
   const buffer = _mainThreadEncoderOverrideForTesting
     ? await _mainThreadEncoderOverrideForTesting(imageData, { cqLevel, speed })
     : await encodeAvifBuffer(imageData.data, imageData.width, imageData.height, {
         cqLevel,
         speed,
       });
+  throwIfAborted(options?.signal);
   return new Blob([buffer], { type: "image/avif" });
 }

@@ -9,10 +9,11 @@
 import { entryError } from "../lib/engineError";
   import { uid, type FileEntry, outputFilename } from "../lib/types";
   import { downloadBatch } from "../lib/batchDownload";
+  import { runBatch } from "../lib/batch";
   import CompressHubHeader from "../components/CompressHubHeader.svelte";
   import QualityControl from "../components/QualityControl.svelte";
   import BrowserCapabilityNotice from "../components/BrowserCapabilityNotice.svelte";
-  import { getSettings } from "../lib/settings";
+  import { getSettings, resolvedConcurrency } from "../lib/settings";
   import { getToolPreference, saveToolPreference } from "../lib/toolPreferences";
   import { toast } from "../toast";
 
@@ -169,10 +170,15 @@ import { entryError } from "../lib/engineError";
       const idleEntries = gifStore
         .get()
         .files.filter((f) => f.status === "idle" || f.status === "error");
-      for (const entry of idleEntries) {
-        if (await compressSingle(entry, false)) ok++;
-        else fail++;
-      }
+      await runBatch(
+        idleEntries,
+        async (entry) => {
+          if (await compressSingle(entry, false)) ok++;
+          else fail++;
+        },
+        resolvedConcurrency(),
+        { schedule: false },
+      );
       if (ok > 0 && fail === 0) {
         toast(`Compressed ${ok} ${ok === 1 ? "GIF" : "GIFs"}`, "success");
       } else if (ok > 0 && fail > 0) {

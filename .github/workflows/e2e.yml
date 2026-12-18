@@ -49,7 +49,7 @@ jobs:
           retention-days: 30
 
   playwright:
-    name: Playwright (${{ matrix.browser }})
+    name: Playwright (${{ matrix.name }})
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -57,11 +57,20 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - browser: chromium
-            projects: --project=chromium-desktop --project=chromium-mobile
-          - browser: webkit
-            projects: --project=webkit-desktop --project=webkit-mobile
-          - browser: firefox
+          - name: chromium-desktop
+            browser: chromium
+            projects: --project=chromium-desktop
+          - name: chromium-mobile
+            browser: chromium
+            projects: --project=chromium-mobile
+          - name: webkit-desktop
+            browser: webkit
+            projects: --project=webkit-desktop
+          - name: webkit-mobile
+            browser: webkit
+            projects: --project=webkit-mobile
+          - name: firefox-desktop
+            browser: firefox
             projects: --project=firefox-desktop
     steps:
       - name: Checkout
@@ -110,13 +119,14 @@ jobs:
       - name: Run E2E tests
         env:
           PW_WEB_SERVER_CMD: node node_modules/vite/bin/vite.js preview --host 127.0.0.1 --port 4173 --strictPort
+          PW_WORKERS: "2"
         run: npx --no-install playwright test ${{ matrix.projects }}
 
       - name: Upload Playwright report
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: playwright-report-${{ matrix.browser }}
+          name: playwright-report-${{ matrix.name }}
           path: |
             playwright-report/
             test-results/
