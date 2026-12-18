@@ -54,7 +54,7 @@ FFmpeg's own are triggered by using it as a dynamically-loaded library.
 | Project | What it does here | License | Link |
 |---|---|---|---|
 | **Hugging Face Candle & Safetensors** | Memory-safe pure-Rust neural network framework executing ViT-Base, Depth-Anything-V2, and MobileSAM inside CompressZ's isolated WASM worker | Apache 2.0 / MIT | https://github.com/huggingface/candle |
-| **RTen & Tokenizers** | Pure-Rust ONNX runtime (`rten`) and `fancy-regex` BPE/WordPiece tokenizer running quantized MobileNetV2, TrOCR, PaddleOCR, RMBG-1.4, Swin2SR, and DETR safely without `onnxruntime-web` | MIT / Apache 2.0 | https://github.com/robertknight/rten |
+| **RTen & Tokenizers** | Pure-Rust ONNX runtime (`rten`) and `tokenizers` (`fancy-regex` backend) BPE/WordPiece tokenizer running quantized MobileNetV2, TrOCR, PaddleOCR, RMBG-1.4, Swin2SR, and DETR safely without `onnxruntime-web` | MIT / Apache 2.0 | https://github.com/robertknight/rten |
 | **MobileNetV2 q8 / ViT-Base Safetensors** | The two selectable classifier tiers (`Efficient`/`Powerful`) backing Smart Analyze | Apache 2.0 | https://huggingface.co/onnx-community/mobilenet_v2_1.0_224 |
 | **TrOCR Small Handwritten (ONNX q8)** | Line-oriented model powering client-side English handwriting recognition in `compressz_ai_ocr.wasm` | Apache 2.0 | https://huggingface.co/Xenova/trocr-small-handwritten |
 | **RMBG-1.4 / Depth Anything V2 Small / Swin2SR / MobileSAM / DETR** | Optional commit-pinned & SHA-256-verified models downloaded only on demand in AI Vision Lab | Apache 2.0 (see Hugging Face model card) | https://huggingface.co/briaai/RMBG-1.4 |

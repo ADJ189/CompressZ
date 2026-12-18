@@ -10,10 +10,10 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 compressz-ffi = { path = "../compressz-ffi" }
-office2pdf = { version = "0.11.1", default-features = false }
+office2pdf = { version = "0.12.1", default-features = false }
 roxmltree = "0.21"
 typst = { version = "0.15.1", default-features = false }
 typst-assets = { version = "0.15.1", features = ["fonts"] }
 typst-layout = "0.15.1"
 typst-pdf = "0.15.1"
-zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
+zip = { version = "9.10.0", default-features = false, features = ["deflate"] }

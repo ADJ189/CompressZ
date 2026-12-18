@@ -10,7 +10,7 @@ use compressz_ffi::{finish_status, nonempty_slice, run_rgba_status};
 use rten::{Dimension, Model as RtenModel, NodeId, Value, ValueOrView};
 use rten_tensor::{AsView, Layout, Tensor as RtenTensor};
 use serde::Serialize;
-use tokenizers::Tokenizer;
+use tokenizers::{DecodeOptions, Tokenizer};
 
 compressz_ffi::export_cz_allocator!();
 
@@ -99,7 +99,7 @@ pub unsafe extern "C" fn cz_ocr_init_trocr(
             .map_err(str::to_string)?;
         let encoder = unsafe { load_rten_model(enc_ptr, enc_len, "TrOCR encoder") }?;
         let decoder = unsafe { load_rten_model(dec_ptr, dec_len, "TrOCR decoder") }?;
-        let tokenizer = Tokenizer::from_bytes(tok_bytes)
+        let tokenizer = tokenizers::from_bytes(tok_bytes)
             .map_err(|e| format!("Tokenizer parse failed: {e}"))?;
 
         TROCR_STATE.with(|cell| {
@@ -192,7 +192,7 @@ pub unsafe extern "C" fn cz_ocr_run_trocr_line(
                 let u32_ids: Vec<u32> = token_ids.into_iter().skip(1).map(|v| v.max(0) as u32).collect();
                 trocr
                     .tokenizer
-                    .decode(&u32_ids, true)
+                    .decode(&u32_ids, &DecodeOptions::default())
                     .map_err(|e| format!("Tokenizer decode failed: {e}"))
             })?;
             Ok(text.into_bytes())
@@ -433,5 +433,39 @@ mod tests {
         assert_eq!(populated["text"], "Hello");
         assert_eq!(populated["lines"][0]["bbox"]["x"], 10);
         assert_eq!(populated["lines"][0]["bbox"]["w"], 50);
+    }
+
+    #[test]
+    fn trocr_tokenizer_parses_v1_bpe_and_decodes() {
+        let json = r#"{
+            "version": "1.0",
+            "truncation": null,
+            "padding": null,
+            "added_tokens": [
+                {"id": 0, "content": "<s>", "single_word": false, "lstrip": false, "rstrip": false, "normalized": false, "special": true},
+                {"id": 2, "content": "</s>", "single_word": false, "lstrip": false, "rstrip": false, "normalized": false, "special": true}
+            ],
+            "normalizer": null,
+            "pre_tokenizer": {"type": "ByteLevel", "add_prefix_space": false, "trim_offsets": true, "use_regex": true},
+            "post_processor": null,
+            "decoder": {"type": "ByteLevel", "add_prefix_space": true, "trim_offsets": true, "use_regex": true},
+            "model": {
+                "type": "BPE",
+                "dropout": null,
+                "unk_token": null,
+                "continuing_subword_prefix": null,
+                "end_of_word_suffix": null,
+                "fuse_unk": false,
+                "byte_fallback": false,
+                "ignore_merges": false,
+                "vocab": {"<s>": 0, "</s>": 2, "H": 3, "i": 4, "Hi": 5, "Ġ": 6, "world": 7, "Ġworld": 8},
+                "merges": ["H i", "Ġ world"]
+            }
+        }"#.as_bytes();
+        let tok = tokenizers::from_bytes(json).expect("v1.0 ByteLevel BPE tokenizer should parse");
+        let text = tok
+            .decode(&[0, 5, 8, 2], &DecodeOptions::default())
+            .expect("decode should succeed");
+        assert_eq!(text, "Hi world");
     }
 }
