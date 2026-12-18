@@ -1,6 +1,11 @@
 import { assert, assertEquals, assertRejects } from "./assert.ts";
 import { planVideoSize, buildFfmpegScaleFilter, getVideoMeta } from "../src/lib/videoMeta.ts";
 import { videoViaMediaRecorder } from "../src/lib/compressVideo.ts";
+import {
+  tryVideoViaWebCodecs,
+  videoViaWebCodecs,
+  webCodecsFallbackWarningFor,
+} from "../src/lib/webcodecsVideo.ts";
 
 interface MockVideoEnv {
   revokedUrls: string[];
@@ -348,4 +353,38 @@ Deno.test("videoMeta: planVideoSize constrains portrait video height when maxHei
   assertEquals(planned.width, 404);
   assertEquals(planned.height, 720);
   assertEquals(planned.resized, true);
+});
+
+Deno.test("webcodecsVideo: tryVideoViaWebCodecs distinguishes unsupported-request from unavailable capability (H-6)", async () => {
+  const file = new File(["dummy"], "sample.mp4", { type: "video/mp4" });
+
+  // Request shapes that intentionally bypass WebCodecs return unsupported-request with no warning
+  for (const opts of [
+    { videoTenBit: true },
+    { videoProxy: true },
+    { videoPreset: "slow" as const },
+  ]) {
+    const attempt = await tryVideoViaWebCodecs(file, opts);
+    assertEquals(attempt.status, "unsupported-request");
+    assertEquals(webCodecsFallbackWarningFor(attempt), null);
+    assertEquals(await videoViaWebCodecs(file, opts), null);
+  }
+
+  // Eligible request when VideoEncoder/VideoDecoder are missing returns unavailable + warning
+  const origEncoder = (globalThis as { VideoEncoder?: unknown }).VideoEncoder;
+  const origDecoder = (globalThis as { VideoDecoder?: unknown }).VideoDecoder;
+  try {
+    delete (globalThis as { VideoEncoder?: unknown }).VideoEncoder;
+    delete (globalThis as { VideoDecoder?: unknown }).VideoDecoder;
+    const attempt = await tryVideoViaWebCodecs(file, { videoCodec: "h264", videoPreset: "fast" });
+    assertEquals(attempt.status, "unavailable");
+    const warning = webCodecsFallbackWarningFor(attempt, "compressed");
+    assertEquals(warning?.code, "webcodecs-fallback");
+    assertEquals(warning?.engine, "video");
+    assert(Boolean(warning?.detail), "fallback warning should include reason detail");
+    assertEquals(await videoViaWebCodecs(file, { videoCodec: "h264", videoPreset: "fast" }), null);
+  } finally {
+    if (origEncoder !== undefined) (globalThis as { VideoEncoder?: unknown }).VideoEncoder = origEncoder;
+    if (origDecoder !== undefined) (globalThis as { VideoDecoder?: unknown }).VideoDecoder = origDecoder;
+  }
 });

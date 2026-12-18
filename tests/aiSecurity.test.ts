@@ -7,7 +7,6 @@ import {
   clearAiModelCache,
   computeSha256Hex,
   fetchVerifiedModelFile,
-  inspectAiModelCache,
 } from "../src/lib/ai/verifiedModelFetch.ts";
 import { createWasmShimImports, instantiateVerifiedWasm } from "../src/lib/wasm/verifiedWasm.ts";
 import { WASM_RAW_SHA256, type TrustedWasmUrl } from "../src/lib/wasm/wasmChecksums.ts";

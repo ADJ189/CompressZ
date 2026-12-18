@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { readFileSync, existsSync } from "node:fs";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -16,6 +16,15 @@ function isAtLeast1406(version: string): boolean {
   if (maj !== 14) return maj > 14;
   if (min !== 0) return min > 0;
   return pat >= 6;
+}
+
+function lockfileHasGlob(): boolean {
+  const lock = JSON.parse(readFileSync(resolve(process.cwd(), "package-lock.json"), "utf8")) as {
+    packages?: Record<string, { version?: string }>;
+  };
+  return Object.keys(lock.packages ?? {}).some(
+    (pkgPath) => pkgPath === "node_modules/glob" || pkgPath.endsWith("/node_modules/glob"),
+  );
 }
 
 Deno.test("security (GHSA-c6wh-w8c3-cv3g): package-lock.json contains no vulnerable glob <= 14.0.5", async () => {
@@ -41,8 +50,17 @@ const globEntryPath = resolve(process.cwd(), "node_modules/glob/dist/esm/index.j
 
 Deno.test({
   name: "security (GHSA-c6wh-w8c3-cv3g): absolute ignore excludes files when root/cwd contains braces",
-  ignore: !existsSync(globEntryPath),
+  ignore: false,
   fn: async () => {
+    if (!existsSync(globEntryPath)) {
+      // Only permit absence when `glob` is genuinely not in package-lock.json;
+      // if the lockfile declares `glob`, fail loudly instead of silently skipping.
+      assert(
+        !lockfileHasGlob(),
+        "package-lock.json includes glob, but node_modules/glob/dist/esm/index.js is missing",
+      );
+      return;
+    }
     const globMod = (await import(
       pathToFileURL(globEntryPath).href
     )) as {

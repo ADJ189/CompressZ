@@ -454,3 +454,72 @@ Deno.test("optimizeSvg: self-closing <g/> with attributes does not consume paren
   const { text } = await optimize(svg, "nested-self-closing-g.svg");
   assertSvgOutput(text, ['<g id="outer">', "</g>"]);
 });
+
+Deno.test("optimizeSvg: strips namespace-qualified script, foreignObject, and style tags (H-1)", async () => {
+  const nsHostile = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:svg="http://www.w3.org/2000/svg" width="10" height="10">
+    <svg:script>alert(1)</svg:script>
+    <svg:foreignObject><iframe xmlns="http://www.w3.org/1999/xhtml" src="https://evil.example/"></iframe></svg:foreignObject>
+    <svg:style>@import url(https://evil.example/x.css);</svg:style>
+    <script:rect id="keep-ns" x="1" y="1" width="5" height="5"/>
+  </svg>`;
+  const { text } = await optimize(nsHostile, "ns-bypass.svg");
+  assertSvgOutput(
+    text,
+    ['<script:rect id="keep-ns"'],
+    ["svg:script", "alert(1)", "svg:foreignObject", "<iframe", "svg:style", "@import", "evil.example"],
+  );
+});
+
+Deno.test("optimizeSvg: entity expansion preserves CDATA/comments and allows SYSTEM inside entity values (H-2)", async () => {
+  const cdataSvg = `<!DOCTYPE svg [
+    <!ENTITY x "EXPANDED">
+    <!ENTITY breakout "]]><g id='pwn'/>">
+    <!ENTITY label "SYSTEM">
+    <!ENTITY pub "PUBLIC note">
+  ]>
+  <svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">
+    <text><![CDATA[&x;&breakout;]]></text>
+    <!-- &x; &breakout; -->
+    <text>&label; - &pub;</text>
+  </svg>`;
+  const { text } = await optimize(cdataSvg, "entity-cdata.svg");
+  assertSvgOutput(
+    text,
+    ["<![CDATA[&x;&breakout;]]>", "<text>SYSTEM - PUBLIC note</text>"],
+    ["EXPANDED", "pwn"],
+  );
+
+  // Real external entity and parameter entity must still throw
+  for (const bad of [
+    `<!DOCTYPE svg [<!ENTITY ext SYSTEM "file:///etc/passwd">]><svg/>`,
+    `<!DOCTYPE svg [<!ENTITY ext PUBLIC "-//a//b" "http://evil.example/x">]><svg/>`,
+    `<!DOCTYPE svg [<!ENTITY % pe "test">]><svg/>`,
+  ]) {
+    let threw = false;
+    try {
+      await optimize(bad, "bad-dtd.svg");
+    } catch {
+      threw = true;
+    }
+    assertEquals(threw, true);
+  }
+});
+
+Deno.test("optimizeSvg: sanitizes inline style attributes and merged stylesheet declarations (H-3)", async () => {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
+    <style>.c { stroke-width: 2px; }</style>
+    <rect id="r1" width="10" height="10" style="fill:url(https://evil.example/x.svg#g)"/>
+    <rect id="r2" width="10" height="10" style="fill:red;filter:url(https://evil.example/x);background:data:text/html,hi;width:expression(alert(1));stroke:url(#grad)"/>
+    <rect id="r3" class="c" width="10" height="10" style="fill:url(https://evil.example/y.svg#g);opacity:0.5"/>
+    <rect id="r4" width="10" height="10" style=fill:url(https://evil.example/u.svg#g)>
+  </svg>`;
+  const { text } = await optimize(svg, "inline-style.svg");
+  assertSvgOutput(
+    text,
+    ['id="r1"', "fill:red", "stroke:url(#grad)", "stroke-width:2px", "opacity:0.5"],
+    ["evil.example", "expression(", "data:text/html", "background:"],
+  );
+  // r1 and r4 had only unsafe inline styles, so style attr must be dropped
+  assert(!/id="r1"[^>]*style=/i.test(text), "r1 style attribute must be dropped");
+  assert(!/id="r4"[^>]*style=/i.test(text), "r4 unquoted style attribute must be dropped");
+});
