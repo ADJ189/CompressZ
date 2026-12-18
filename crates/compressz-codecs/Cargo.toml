@@ -15,4 +15,4 @@ gif = "0.14.2"
 image-webp = "0.2.5"
 png = "0.18.1"
 tiff = { git = "https://github.com/image-rs/image-tiff", rev = "3302936b08e2260d4c66f40f51170efbb1fded4c" }
-zune-jpeg = "0.5.15"
+zune-jpeg = "0.5.17"
