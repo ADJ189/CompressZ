@@ -26,6 +26,14 @@ const EXACT_ALLOWED_HOSTS = new Set<string>([
 
 const MAX_REDIRECTS = 5;
 const PREFIX = "/cf-cdn/";
+const MAX_JS_REWRITE_BYTES = 2 * 1024 * 1024; // 2 MiB ceiling for in-memory JS rewriting
+const MAX_RESPONSE_BYTES = 512 * 1024 * 1024; // 512 MiB sanity cap on Content-Length
+
+const JS_REWRITE_HOSTS = new Set<string>(["esm.sh", "cdn.jsdelivr.net"]);
+
+function isJsRewriteHost(host: string): boolean {
+  return JS_REWRITE_HOSTS.has(host.trim().toLowerCase());
+}
 
 export function isAllowedUpstreamHost(host: string): boolean {
   const lower = host.trim().toLowerCase();
@@ -159,8 +167,7 @@ function isRootRelativeCdnAssetPath(path: string): boolean {
   return ROOT_RELATIVE_ASSET_PREFIXES.test(path) || ROOT_RELATIVE_SCRIPT_OR_WASM_EXT.test(path);
 }
 
-function rewriteProxiedJsBody(code: string, upstreamUrl: URL): string {
-  const host = upstreamUrl.hostname;
+function rewriteJsCodeSegment(code: string, host: string): string {
   return code
     .replace(
       /(\b(?:from|import)\s*|import\s*\(\s*)(['"])(\/(?!\/|cf-cdn\/)[^'"\s]+)\2/g,
@@ -183,11 +190,111 @@ function rewriteProxiedJsBody(code: string, upstreamUrl: URL): string {
         const rewritten = toProxyPath(urlStr, host);
         return rewritten ? `${quote}${rewritten}${quote}` : full;
       },
-    )
-    .replace(
-      /(\/\/#\s*sourceMappingURL=)(\/(?!\/|cf-cdn\/)\S+)/g,
-      (_m, prefix: string, path: string) => `${prefix}/cf-cdn/${host}${path}`,
     );
+}
+
+function rewriteProxiedJsBody(code: string, upstreamUrl: URL): string {
+  const host = upstreamUrl.hostname;
+  // Walk comments separately so `// ...` and `/* ... */` are never rewritten,
+  // while preserving `//# sourceMappingURL=/...` rewriting and keeping code intact.
+  let out = "";
+  let i = 0;
+  let segStart = 0;
+  const len = code.length;
+  let quote: '"' | "'" | "`" | null = null;
+
+  const flushCode = (end: number) => {
+    if (end > segStart) {
+      out += rewriteJsCodeSegment(code.slice(segStart, end), host);
+    }
+  };
+
+  while (i < len) {
+    const ch = code[i];
+    if (quote) {
+      if (ch === "\\") {
+        i += 2;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      i++;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") {
+      quote = ch;
+      i++;
+      continue;
+    }
+    if (ch === "/" && code[i + 1] === "/") {
+      flushCode(i);
+      const nl = code.indexOf("\n", i + 2);
+      const end = nl === -1 ? len : nl;
+      const line = code.slice(i, end);
+      out += line.replace(
+        /^(\/\/#\s*sourceMappingURL=)(\/(?!\/|cf-cdn\/)\S+)/,
+        (_m, prefix: string, path: string) => `${prefix}/cf-cdn/${host}${path}`,
+      );
+      i = end;
+      segStart = i;
+      continue;
+    }
+    if (ch === "/" && code[i + 1] === "*") {
+      flushCode(i);
+      const close = code.indexOf("*/", i + 2);
+      const end = close === -1 ? len : close + 2;
+      out += code.slice(i, end);
+      i = end;
+      segStart = i;
+      continue;
+    }
+    i++;
+  }
+  flushCode(len);
+  return out;
+}
+
+async function readUpToLimit(
+  body: ReadableStream<Uint8Array>,
+  limitBytes: number,
+): Promise<{ ok: true; text: string } | { ok: false; stream: ReadableStream<Uint8Array> }> {
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) {
+      const merged = new Uint8Array(total);
+      let offset = 0;
+      for (const chunk of chunks) {
+        merged.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+      return { ok: true, text: new TextDecoder("utf-8").decode(merged) };
+    }
+    if (!value || value.byteLength === 0) continue;
+    chunks.push(value);
+    total += value.byteLength;
+    if (total > limitBytes) {
+      const passthrough = new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (const chunk of chunks) controller.enqueue(chunk);
+        },
+        async pull(controller) {
+          const next = await reader.read();
+          if (next.done) {
+            controller.close();
+            return;
+          }
+          controller.enqueue(next.value);
+        },
+        cancel(reason) {
+          return reader.cancel(reason);
+        },
+      });
+      return { ok: false, stream: passthrough };
+    }
+  }
 }
 
 function isVersionPinnedPath(pathname: string): boolean {
@@ -358,12 +465,24 @@ export async function handleCfCdnRequest(
   const outHeaders = corsHeaders();
   outHeaders.set("Content-Type", resolvedContentType);
   const contentLength = upstreamResp.headers.get("Content-Length");
+  const parsedContentLength = contentLength ? Number.parseInt(contentLength, 10) : 0;
+  if (
+    method !== "HEAD" &&
+    Number.isFinite(parsedContentLength) &&
+    parsedContentLength > MAX_RESPONSE_BYTES
+  ) {
+    return new Response("Upstream response exceeds maximum allowed size", {
+      status: 413,
+      headers: corsHeaders({ "Cache-Control": "no-store" }),
+    });
+  }
   const contentEncoding = upstreamResp.headers.get("Content-Encoding");
   if (contentLength && !contentEncoding) outHeaders.set("Content-Length", contentLength);
   const etag = upstreamResp.headers.get("ETag");
   if (etag) outHeaders.set("ETag", etag);
 
-  outHeaders.set("X-CZ-Upstream-Url", currentUrl.toString());
+  // Never echo query strings or fragments (e.g. signed HF LFS/Xet tokens) in response headers.
+  outHeaders.set("X-CZ-Upstream-Url", `${currentUrl.origin}${currentUrl.pathname}`);
   outHeaders.set(
     "Cache-Control",
     upstreamResp.ok
@@ -380,10 +499,27 @@ export async function handleCfCdnRequest(
     cdnAssetPin(currentUrl.toString()) ||
       (initialUrl && cdnAssetPin(initialUrl.toString())),
   );
+  const withinJsRewriteCap =
+    !Number.isFinite(parsedContentLength) || parsedContentLength <= MAX_JS_REWRITE_BYTES;
 
-  if (method !== "HEAD" && upstreamResp.ok && upstreamResp.body && isJavaScript && !isDigestPinned) {
-    const rawText = await upstreamResp.text();
-    const rewrittenText = rewriteProxiedJsBody(rawText, currentUrl);
+  if (
+    method !== "HEAD" &&
+    upstreamResp.ok &&
+    upstreamResp.body &&
+    isJavaScript &&
+    !isDigestPinned &&
+    isJsRewriteHost(currentUrl.hostname) &&
+    withinJsRewriteCap
+  ) {
+    const readResult = await readUpToLimit(upstreamResp.body, MAX_JS_REWRITE_BYTES);
+    if (!readResult.ok) {
+      return new Response(readResult.stream, {
+        status: upstreamResp.status,
+        statusText: upstreamResp.statusText,
+        headers: outHeaders,
+      });
+    }
+    const rewrittenText = rewriteProxiedJsBody(readResult.text, currentUrl);
     const encoded = new TextEncoder().encode(rewrittenText);
     outHeaders.set("Content-Length", String(encoded.byteLength));
     return new Response(encoded, {
