@@ -214,7 +214,7 @@
 
   /** Draw an image file clamped to the active browser's safe canvas bounds (never upscaled). */
   async function rasteriseImage(file: File): Promise<HTMLCanvasElement> {
-    const bitmap = await decodeImageBitmap(file);
+    const bitmap = await decodeImageBitmap(file, (w) => toast(w.message, "warn"));
     const safe = clampCanvasDimensions(
       bitmap.width,
       bitmap.height,

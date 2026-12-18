@@ -152,7 +152,7 @@
 
     let bmp: ImageBitmap | null = null;
     try {
-      bmp = await decodeImageBitmap(f);
+      bmp = await decodeImageBitmap(f, (w) => toast(w.message, "warn"));
       if (destroyed || myGen !== fileGen) return;
       const maxDim = 1024;
       const scale = Math.min(1, maxDim / Math.max(bmp.width, bmp.height, 1));

@@ -362,7 +362,7 @@
       await runScheduled(
         { kind: "image", label: file.name, bytes: file.size },
         async () => {
-          const bmp = await decodeImageBitmap(file);
+          const bmp = await decodeImageBitmap(file, (w) => toast(w.message, "warn"));
           try {
             if (destroyed || myGen !== imageGen) return;
             const maxDim = 1400;
@@ -1090,7 +1090,7 @@
         async (file, idx) => {
           if (destroyed) return;
           try {
-            const bmp = await decodeImageBitmap(file);
+            const bmp = await decodeImageBitmap(file, (w) => toast(w.message, "warn"));
             let w: number;
             let h: number;
             let rawPx: Uint8ClampedArray;

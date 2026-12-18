@@ -191,7 +191,7 @@
     await runScheduled(
       { kind: "image", label: f.name, bytes: f.size },
       async () => {
-        const bmp = await decodeImageBitmap(f);
+        const bmp = await decodeImageBitmap(f, (w) => toast(w.message, "warn"));
         try {
           if (destroyed || myGen !== uploadGen) return;
           const w = Math.min(256, bmp.width);
@@ -271,7 +271,7 @@
         async (file, i) => {
           if (destroyed) return;
           try {
-            const bmp = await decodeImageBitmap(file);
+            const bmp = await decodeImageBitmap(file, (w) => toast(w.message, "warn"));
             try {
               const w = Math.min(256, bmp.width);
               const h = Math.max(1, Math.round((bmp.height / bmp.width) * w));

@@ -339,9 +339,6 @@ import { entryError } from "../lib/engineError";
     font-weight: 600;
     color: var(--text-2);
   }
-  .cz-range {
-    width: 110px;
-  }
   .cz-select {
     padding: 0.42rem 0.75rem;
     border: 1px solid var(--border);
@@ -368,7 +365,6 @@ import { entryError } from "../lib/engineError";
       gap: 0.35rem;
       width: 100%;
     }
-    .cz-range,
     .cz-select {
       width: 100%;
       max-width: 100%;

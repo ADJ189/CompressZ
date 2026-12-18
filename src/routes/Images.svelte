@@ -900,20 +900,6 @@ import { entryError } from "../lib/engineError";
     font-weight: 500;
     color: var(--text-3);
   }
-  .cz-quality-badge {
-    font-family: var(--mono);
-    font-size: 0.75rem;
-    font-weight: 700;
-    color: var(--accent);
-    background: var(--green-soft);
-    padding: 0.15rem 0.45rem;
-    border-radius: 9999px;
-  }
-  .cz-range-slider {
-    width: 90px;
-    accent-color: var(--accent);
-    height: 4px;
-  }
   .cz-select-pill {
     border: 1px solid var(--border);
     background: var(--surface);
@@ -1170,10 +1156,6 @@ import { entryError } from "../lib/engineError";
       justify-content: center;
       text-align: center;
       padding: 0.32rem 0.45rem;
-    }
-    .cz-range-slider {
-      flex: 1;
-      min-width: 0;
     }
     .cz-select-pill {
       flex: 1;
