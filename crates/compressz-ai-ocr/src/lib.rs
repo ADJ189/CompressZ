@@ -437,7 +437,7 @@ mod tests {
 
     #[test]
     fn trocr_tokenizer_parses_v1_bpe_and_decodes() {
-        let json = br#"{
+        let json = r#"{
             "version": "1.0",
             "truncation": null,
             "padding": null,
@@ -458,14 +458,14 @@ mod tests {
                 "fuse_unk": false,
                 "byte_fallback": false,
                 "ignore_merges": false,
-                "vocab": {"<s>": 0, "</s>": 2, "H": 3, "i": 4, "Hi": 5},
-                "merges": ["H i"]
+                "vocab": {"<s>": 0, "</s>": 2, "H": 3, "i": 4, "Hi": 5, "Ġ": 6, "world": 7, "Ġworld": 8},
+                "merges": ["H i", "Ġ world"]
             }
-        }"#;
+        }"#.as_bytes();
         let tok = tokenizers::from_bytes(json).expect("v1.0 ByteLevel BPE tokenizer should parse");
         let text = tok
-            .decode(&[0, 5, 2], &DecodeOptions::default())
+            .decode(&[0, 5, 8, 2], &DecodeOptions::default())
             .expect("decode should succeed");
-        assert_eq!(text, "Hi");
+        assert_eq!(text, "Hi world");
     }
 }
