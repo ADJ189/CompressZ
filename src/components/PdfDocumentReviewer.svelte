@@ -405,14 +405,24 @@
     </div>
 
     <div class="cz-rev-canvas-area">
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
       <div
         class="cz-rev-canvas-frame"
         class:is-redact={mode === "redact"}
+        role={mode === "redact" ? "application" : "region"}
+        aria-label={mode === "redact" ? "PDF redaction canvas. Drag to draw a redaction box, press Escape to cancel." : "PDF preview canvas"}
+        tabindex={mode === "redact" ? 0 : undefined}
         bind:this={stageWrapEl}
         onpointerdown={startRedactDraw}
         onpointermove={moveRedactDraw}
         onpointerup={finishRedactDraw}
         onpointercancel={() => (drawBox = null)}
+        onkeydown={(e) => {
+          if (e.key === "Escape" && drawBox) {
+            drawBox = null;
+            e.preventDefault();
+          }
+        }}
       >
         <canvas bind:this={canvasEl} class="cz-rev-canvas"></canvas>
         {#if isRendering}
