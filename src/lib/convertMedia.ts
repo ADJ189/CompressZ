@@ -13,7 +13,7 @@
 import { getFFmpeg, ffMountInput, ffHasMT, ffJob, setProgressHandler, ffExec } from "./ffmpeg";
 import { acquireWakeLock } from "./wakeLock";
 import { resolveExecutionProfile } from "./settings";
-import { videoViaWebCodecs } from "./webcodecsVideo";
+import { tryVideoViaWebCodecs, webCodecsFallbackWarningFor } from "./webcodecsVideo";
 import type { AudioFormat, EngineWarning, VideoCodec } from "./types";
 
 export type VideoContainer = "mp4" | "webm" | "mov" | "mkv" | "avi" | "gif";
@@ -110,7 +110,7 @@ export async function convertVideo(
                 : options?.resolution === "480p"
                   ? 480
                   : undefined;
-          const native = await videoViaWebCodecs(
+          const attempt = await tryVideoViaWebCodecs(
             file,
             {
               videoCodec: requestedCodec,
@@ -132,7 +132,8 @@ export async function convertVideo(
             },
             onProgress,
           );
-          if (native) {
+          if (attempt.status === "ok") {
+            const native = attempt.result;
             return {
               blob: native.blob,
               originalSize: file.size,
@@ -141,12 +142,7 @@ export async function convertVideo(
               ...(native.warnings ? { warnings: native.warnings } : {}),
             };
           }
-          webcodecsFallbackWarning = {
-            code: "webcodecs-fallback",
-            engine: "video",
-            severity: "info",
-            message: "WebCodecs fast path unavailable for this stream; converted with FFmpeg.wasm instead.",
-          };
+          webcodecsFallbackWarning = webCodecsFallbackWarningFor(attempt, "converted");
         } catch (err) {
           webcodecsFallbackWarning = {
             code: "webcodecs-fallback",

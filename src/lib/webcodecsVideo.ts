@@ -23,6 +23,7 @@ import {
   throwIfAborted,
   type CompressOptions,
   type CompressResult,
+  type EngineWarning,
   type VideoCodec,
 } from "./types";
 import { getVideoMeta, planVideoSize, type VideoMeta } from "./videoMeta";
@@ -229,26 +230,51 @@ function loadMediabunny(): Promise<MediabunnyModule> {
   return _module;
 }
 
+export type WebCodecsAttemptResult =
+  | { status: "ok"; result: CompressResult }
+  | { status: "unsupported-request" }
+  | { status: "unavailable"; reason: string };
+
 /**
- * Try the WebCodecs/Mediabunny route. Returns null when the request or the
- * browser is not eligible (caller falls through to FFmpeg), and throws only
- * when an eligible conversion was attempted and failed (caller still falls
- * through, but logs the error).
+ * Build a user-facing `webcodecs-fallback` warning when an eligible WebCodecs
+ * attempt could not run. Returns null for requests that intentionally bypass
+ * WebCodecs (e.g. 10-bit, two-pass, subtitle passthrough).
  */
-export async function videoViaWebCodecs(
+export function webCodecsFallbackWarningFor(
+  attempt: WebCodecsAttemptResult,
+  action: "compressed" | "converted" = "compressed",
+): EngineWarning | null {
+  if (attempt.status !== "unavailable") return null;
+  return {
+    code: "webcodecs-fallback",
+    engine: "video",
+    severity: "info",
+    message: `WebCodecs fast path unavailable for this stream; ${action} with FFmpeg.wasm instead.`,
+    detail: attempt.reason,
+  };
+}
+
+/**
+ * Try the WebCodecs/Mediabunny route with a discriminated outcome so callers
+ * distinguish intentionally FFmpeg-only options from capability rejections.
+ */
+export async function tryVideoViaWebCodecs(
   file: File,
   options: CompressOptions,
   onProgress?: (pct: number) => void,
   precomputedMeta?: VideoMeta,
-): Promise<CompressResult | null> {
+): Promise<WebCodecsAttemptResult> {
   throwIfAborted(options.signal);
   const route = webCodecsRouteFor(options);
-  if (!route) return null;
+  if (!route) return { status: "unsupported-request" };
   if (
     typeof VideoEncoder === "undefined" ||
     typeof VideoDecoder === "undefined"
   ) {
-    return null;
+    return {
+      status: "unavailable",
+      reason: "Browser does not expose WebCodecs VideoEncoder/VideoDecoder APIs.",
+    };
   }
 
   const meta = precomputedMeta ?? (await getVideoMeta(file));
@@ -267,14 +293,20 @@ export async function videoViaWebCodecs(
   let completed = false;
 
   try {
-    if (!(await input.canRead())) return null;
+    if (!(await input.canRead())) {
+      return { status: "unavailable", reason: "Input container could not be read by Mediabunny." };
+    }
 
     const videoTrack = await input.getPrimaryVideoTrack();
-    if (!videoTrack || !(await videoTrack.canDecode())) return null;
+    if (!videoTrack || !(await videoTrack.canDecode())) {
+      return { status: "unavailable", reason: "Video track is missing or cannot be decoded by WebCodecs." };
+    }
 
     const audioTracks = await input.getAudioTracks();
     const keepAudio = audioTracks.length > 0 && !options.muteAudio;
-    if (keepAudio && !(await audioTracks[0].canDecode())) return null;
+    if (keepAudio && !(await audioTracks[0].canDecode())) {
+      return { status: "unavailable", reason: "Audio track cannot be decoded by WebCodecs." };
+    }
 
     const trimStart =
       typeof options.trimStartSec === "number" && Number.isFinite(options.trimStartSec) && options.trimStartSec > 0
@@ -311,7 +343,12 @@ export async function videoViaWebCodecs(
       quality,
     };
     if (options.fps && options.fps > 0) videoProbe.frameRate = options.fps;
-    if (!(await mb.canEncodeVideo(route.videoCodec, videoProbe))) return null;
+    if (!(await mb.canEncodeVideo(route.videoCodec, videoProbe))) {
+      return {
+        status: "unavailable",
+        reason: `Browser cannot encode ${route.videoCodec.toUpperCase()} at ${size.width}×${size.height} via WebCodecs.`,
+      };
+    }
 
     const audioQuality = new mb.Quality({ bitrate: audioBitrateFor(route, options) });
     if (
@@ -321,7 +358,10 @@ export async function videoViaWebCodecs(
         ...(options.audioDownmixStereo ? { numberOfChannels: 2 } : {}),
       }))
     ) {
-      return null;
+      return {
+        status: "unavailable",
+        reason: `Browser cannot encode ${route.audioCodec.toUpperCase()} audio via WebCodecs.`,
+      };
     }
 
     const format =
@@ -366,11 +406,17 @@ export async function videoViaWebCodecs(
       copy: false,
     });
 
-    if (!conversion.isValid) return null;
+    if (!conversion.isValid) {
+      return { status: "unavailable", reason: "Mediabunny rejected the requested conversion configuration." };
+    }
 
     const used = new Set(conversion.utilizedTracks.map((track) => track.type));
-    if (!used.has("video")) return null;
-    if (keepAudio && !used.has("audio")) return null;
+    if (!used.has("video")) {
+      return { status: "unavailable", reason: "Mediabunny conversion did not include a video track." };
+    }
+    if (keepAudio && !used.has("audio")) {
+      return { status: "unavailable", reason: "Mediabunny conversion could not keep the audio track." };
+    }
     // Never silently drop the audio track because the chosen audio codec was
     // unavailable — fall back to FFmpeg, which can encode it.
     if (
@@ -380,7 +426,7 @@ export async function videoViaWebCodecs(
           (keepAudio && entry.track.type === "audio"),
       )
     ) {
-      return null;
+      return { status: "unavailable", reason: "Mediabunny discarded a required video or audio track." };
     }
 
     conversion.onProgress = (progress) => {
@@ -407,14 +453,17 @@ export async function videoViaWebCodecs(
     onProgress?.(100);
     completed = true;
     return {
-      blob,
-      originalSize: file.size,
-      compressedSize: blob.size,
-      compressionRatio: file.size / blob.size,
-      format: webCodecsRouteLabel(route),
-      width: size.width,
-      height: size.height,
-      duration: meta.duration,
+      status: "ok",
+      result: {
+        blob,
+        originalSize: file.size,
+        compressedSize: blob.size,
+        compressionRatio: file.size / blob.size,
+        format: webCodecsRouteLabel(route),
+        width: size.width,
+        height: size.height,
+        duration: meta.duration,
+      },
     };
   } finally {
     if (!completed) {
@@ -435,4 +484,20 @@ export async function videoViaWebCodecs(
       /* disposal is best-effort */
     }
   }
+}
+
+/**
+ * Try the WebCodecs/Mediabunny route. Returns null when the request or the
+ * browser is not eligible (caller falls through to FFmpeg), and throws only
+ * when an eligible conversion was attempted and failed (caller still falls
+ * through, but logs the error).
+ */
+export async function videoViaWebCodecs(
+  file: File,
+  options: CompressOptions,
+  onProgress?: (pct: number) => void,
+  precomputedMeta?: VideoMeta,
+): Promise<CompressResult | null> {
+  const attempt = await tryVideoViaWebCodecs(file, options, onProgress, precomputedMeta);
+  return attempt.status === "ok" ? attempt.result : null;
 }

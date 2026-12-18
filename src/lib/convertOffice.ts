@@ -117,13 +117,17 @@ function loadHtml2Canvas(): Promise<Html2CanvasRenderer> {
   return loadPinnedUmd(H2C_UMD, "html2canvas", "html2canvas renderer", isHtml2CanvasRenderer);
 }
 
+export function wrapExportedHtmlDocument(sanitizedBody: string): string {
+  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline';"></head><body>${sanitizedBody}</body></html>`;
+}
+
 // ── DOCX ─────────────────────────────────────────────────────
 export async function docxToHtml(file: File): Promise<string> {
   const mammoth = await loadMammoth();
   const { value } = await mammoth.convertToHtml({
     arrayBuffer: await file.arrayBuffer(),
   });
-  return value;
+  return wrapExportedHtmlDocument(sanitizeHtmlForRender(value));
 }
 
 export async function docxToText(file: File): Promise<string> {

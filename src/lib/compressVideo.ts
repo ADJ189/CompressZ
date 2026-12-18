@@ -21,7 +21,7 @@ import { get2D } from "./gpu";
 import { resolveExecutionProfile } from "./settings";
 import { clampCanvasDimensions } from "./browserProfile";
 import { buildFfmpegScaleFilter, getVideoMeta, planVideoSize } from "./videoMeta";
-import { videoViaWebCodecs } from "./webcodecsVideo";
+import { tryVideoViaWebCodecs, webCodecsFallbackWarningFor } from "./webcodecsVideo";
 
 export async function compressVideo(
   file: File,
@@ -36,8 +36,10 @@ export async function compressVideo(
     // It only runs for simple, verified codec configurations; every other
     // request — and every failed probe — falls through to FFmpeg.wasm below.
     try {
-      const native = await videoViaWebCodecs(file, options, onProgress);
-      if (native) return native;
+      const attempt = await tryVideoViaWebCodecs(file, options, onProgress);
+      if (attempt.status === "ok") return attempt.result;
+      const fallbackWarning = webCodecsFallbackWarningFor(attempt, "compressed");
+      if (fallbackWarning) warnings.push(fallbackWarning);
     } catch (e) {
       if (isAbortError(e)) throw e;
       console.warn(
