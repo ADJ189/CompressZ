@@ -334,3 +334,23 @@ Deno.test("telemetry: sanitizeSentryEvent allowlists fields and scrubs stack fra
     assertEquals(frame.in_app, true);
   });
 });
+
+Deno.test("telemetry: scrubDiagnosticText scrubs parenthesized URLs and queries while preserving prose parens", () => {
+  const inPath = scrubDiagnosticText("Failed at https://example.com/wiki/Foo_(bar)?token=secret#frag");
+  assertEquals(inPath.includes("token=secret"), false);
+  assertEquals(inPath.includes("Foo_"), false);
+  assertEquals(inPath.includes("(bar)"), false);
+  assertEquals(inPath, "Failed at [url]");
+
+  const wrappedProse = scrubDiagnosticText("Error (see https://example.com/wiki/Foo_(bar)?token=secret#frag)");
+  assertEquals(wrappedProse.includes("token=secret"), false);
+  assertEquals(wrappedProse, "Error (see [url])");
+
+  const simpleWrapped = scrubDiagnosticText("(https://example.com/api/v1?secret=xyz)");
+  assertEquals(simpleWrapped.includes("secret=xyz"), false);
+  assertEquals(simpleWrapped, "([url])");
+
+  const queryParens = scrubDiagnosticText("Ref (https://example.com/search?q=(a+b)&token=secret)");
+  assertEquals(queryParens.includes("token=secret"), false);
+  assertEquals(queryParens, "Ref ([url])");
+});

@@ -73,6 +73,36 @@ Deno.test("verifiedModelFetch verifies SHA-256 on download and cache hit, reject
     "exceeds",
   );
 
+  // Non-finite or non-positive Content-Length with null body must fail before calling arrayBuffer()
+  for (const [badLen, expected] of [
+    ["abc", "Content-Length"],
+    ["NaN", "Content-Length"],
+    ["Infinity", "exceeds"],
+    ["-5", "Content-Length"],
+    ["0", "Content-Length"],
+  ] as const) {
+    let abCalled = false;
+    await assertRejects(
+      () =>
+        fetchVerifiedModelFile(specFile, {
+          fetcher: async () =>
+            ({
+              ok: true,
+              status: 200,
+              url: buildPinnedHfUrl(specFile),
+              body: null,
+              headers: new Headers({ "content-length": badLen }),
+              arrayBuffer: async () => {
+                abCalled = true;
+                return payload.buffer;
+              },
+            }) as unknown as Response,
+        }),
+      expected,
+    );
+    assertEquals(abCalled, false, `arrayBuffer() must not be called for Content-Length=${badLen}`);
+  }
+
   // Disallowed redirect target must fail closed
   await assertRejects(
     () =>
