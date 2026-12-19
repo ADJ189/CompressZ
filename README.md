@@ -273,7 +273,9 @@ compressz/
 ├── index.html                # Minimal host with #app mount point
 ├── vite.config.ts            # Vite 8 + Svelte plugin, esnext, COOP/COEP
 ├── playwright.config.ts
-├── deno.json                 # Deno test runner configuration
+├── bun.lock                  # Bun text lockfile (synced with package-lock.json)
+├── bunfig.toml               # Bun config & test preload (scripts/bun-preload.ts)
+├── deno.json                 # Local Deno test runner configuration (gitignored)
 ├── lighthouserc.json         # Lighthouse CI config
 ├── tsconfig.json
 ├── package.json              # Canonical npm scripts (CI + Cloudflare Pages)
@@ -290,7 +292,7 @@ compressz/
 
 ## Local Development & Testing
 
-Requires **Node.js `>=26.0.0` (Node 26 LTS or better)** or **Deno** for running automated checks.
+Requires **Node.js `>=26.0.0` (Node 26 LTS or better)** for canonical CI/builds, with **Bun** (`bun.lock`, `bunfig.toml`) and **Deno** supported alongside it for fast local tests and scripts.
 
 ```bash
 npm ci             # reproducible install from package-lock.json
@@ -302,6 +304,9 @@ npm run lint       # ESLint
 
 # Run unit & anti-slop compliance checks (canonical Node/npm runner):
 npm test
+
+# Fast native Bun test runner (uses bunfig.toml + scripts/bun-preload.ts):
+bun test
 
 # Optional offline local Deno runner:
 deno test --allow-read --allow-env
@@ -318,9 +323,10 @@ The Playwright matrix is `chromium-desktop`, `chromium-mobile`,
 engine but **not** real Safari or iOS — verify physical Safari/iOS behavior
 against [LIMITATIONS.md](LIMITATIONS.md) before claiming Safari/iOS parity.
 
-Node/npm is the only supported runner. GitHub Actions, Cloudflare Pages,
-Playwright and Lighthouse all use these scripts; there is no second toolchain
-to keep in sync.
+Node/npm is the canonical runner for GitHub Actions, Cloudflare Pages,
+Playwright and Lighthouse. **Bun** (`bun.lock`, `bunfig.toml`) is committed
+alongside local **Deno** for tasks where Bun excels — such as running the full
+unit suite natively with `bun test` and executing scripts quickly via `bun run`.
 
 See [AGENTS.md](AGENTS.md) for the engine invariants and verification checklist.
 

@@ -9,7 +9,9 @@ This document specifies the technical standards, toolchain invariants, and deplo
 1. **Canonical npm Environment**:
    - `package.json` and `package-lock.json` are the sole canonical manifestations for GitHub Actions CI and Cloudflare Pages.
    - Zero mentions of `deno` are permitted inside `package.json` scripts or dependencies (enforced by `tests/hallmark.test.ts`).
-   - `.gitignore` must strictly isolate local developer tooling (`deno.json`, `deno.lock`, `.deno/`).
+   - `.gitignore` must strictly isolate local Deno developer tooling (`deno.json`, `deno.lock`, `.deno/`).
+   - `bun.lock` and `bunfig.toml` are committed for Bun workflows (`bun test`, `bun run`, fast local script execution) alongside Deno and Node.js. Keep `bun.lock` in parity with `package-lock.json` (`bun install --lockfile-only --save-text-lockfile`).
+   - Because `bun.lock` is committed, GitHub Actions workflows explicitly run `npm ci --ignore-scripts`, and Cloudflare Pages builds should pin the install command to `npm ci` (or Node 26) so npm stays canonical in deployment.
 2. **Runtime Engine Versions**:
    - Pinned `.node-version` (`26`) and `.nvmrc` (`26`) are required for CI workflows and Cloudflare Pages build compatibility.
    - Node engine constraint: `>=26.0.0` (Node 26 LTS or higher).
@@ -46,7 +48,7 @@ This document specifies the technical standards, toolchain invariants, and deplo
 
 ## 4. Pre-Upload Manual Re-Review Checklist
 
-- [ ] Run canonical unit & compliance suite: `npm test` (or `deno test --parallel --allow-read --allow-env tests/`).
+- [ ] Run canonical unit & compliance suite: `npm test` (or `bun test` / `deno test --parallel --allow-read --allow-env tests/`).
 - [ ] Run strict typecheck (TS + Svelte + Pages Functions): `npm run typecheck`.
 - [ ] Run ESLint (0 errors): `npm run lint`.
 - [ ] Run Playwright E2E matrix: `npm run test:e2e`.

@@ -45,14 +45,21 @@ One-time browser install for e2e:
 npx --no-install playwright install chromium webkit firefox
 ```
 
-There is no second toolchain to keep in sync: `package.json` is the canonical
-manifest for CI, Cloudflare Pages, Playwright and Lighthouse. For the full
-GitHub re-review and Cloudflare Pages deployment specification, see
-[STANDARDS.md](STANDARDS.md).
+There is no second CI toolchain to keep in sync: `package.json` and
+`package-lock.json` remain the canonical manifest for CI, Cloudflare Pages,
+Playwright and Lighthouse. **Bun** (`bun.lock`, `bunfig.toml`,
+`scripts/bun-preload.ts`) is committed alongside **Node.js** and local **Deno**
+(`deno.json`, gitignored) for tasks where Bun excels — native TypeScript unit
+tests (`bun test`), fast script execution (`bun run`), and offline lockfile
+checks. Keep `bun.lock` synced with `package-lock.json` via
+`bun install --lockfile-only --save-text-lockfile` whenever dependencies change,
+and note that Cloudflare Pages should keep an explicit `npm ci` install command
+so deployment does not auto-switch off npm. For the full GitHub re-review and
+Cloudflare Pages deployment specification, see [STANDARDS.md](STANDARDS.md).
 
 ### Verification checklist (run all before calling work done)
 
-1. `npm test` (or `deno test --allow-read --allow-env` locally) — runs all suites offline (73 test files, 513 tests — run `npm test` to see the exact current count).
+1. `npm test` (and optionally `bun test` / `deno test --allow-read --allow-env` locally) — runs all suites offline (73 test files, 517 tests — run `npm test` to see the exact current count).
 2. `npm run typecheck` — must be clean. This runs `tsc --noEmit` **and**
    `svelte-check`; `tsc` alone never inspects `.svelte` files, so a clean
    `tsc` is not evidence that the UI type-checks.
@@ -591,7 +598,7 @@ match. Several were previously wrong; don't regress them.
   all UI layers (`src/App.svelte`, `src/app/`, `src/routes/`, `src/components/`).
 - **Processing Architecture:** Pure, framework-independent TypeScript in
   `src/lib/`. Zero Svelte imports in `src/lib/`. Any engine module can be
-  exercised headlessly in unit test runners (e.g. Deno) without DOM or component
+  exercised headlessly in unit test runners (Node.js, Bun, Deno) without DOM or component
   lifecycles.
 - **Removed Libraries:** React and `animejs` have been completely removed.
   Motion uses native Web Animations API (`Element.prototype.animate`) in
