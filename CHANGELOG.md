@@ -10,6 +10,18 @@ The suffix is dropped on the release that ships it (`1.12.0`).
 
 ## [Unreleased]
 
+### Vector Icon System Consolidation, Dropzone Fix & Undefined CSS Token Fixes
+
+- **Icon Registry & Dropzone Fix (`src/lib/iconRegistry.ts`, `MacIcon.svelte`, `FileDropzone.svelte`, `HubHeader.svelte`, `tests/icons.test.ts`)**:
+  - Added canonical `src/lib/iconRegistry.ts` (`MAC_ICON_NAMES`, `isMacIconName()`) and refactored `MacIcon.svelte` to share a single CSP/Trusted-Types-safe `{#snippet iconPaths(...)}` across both `glyph` and `squircle` variants so every icon works in both styles with matching `.cz-sq-*` gradients.
+  - Added missing `hard-drive` icon (fixing the `Max KB` label in `Convert.svelte`) plus vector action icons (`arrow-left`, `arrow-right`, `arrow-up`, `arrow-down`, `arrow-up-down`, `chevron-left`, `plus`, `minus`, `trash`, `rotate-cw`, `refresh`, `warning`, `info`, `help-circle`, `save`, `play`, `pointer`, `type`, `pen`, `highlighter`, `keyboard`, `camera`, `tag`, `folder-open`, `clipboard`, `file-text`, `lock`, `unlock`, `film`, `hash`, `book-open`, `columns`, `ban`, `check-circle`, `x-circle`, `sort-asc`), and replaced the silent plain-circle fallback with an explicit dashed `?` missing-icon glyph + dev-mode warning.
+  - Fixed `FileDropzone.svelte` rendering icon names as raw text (which showed literal words like `video`, `word`, and `markdown` in Convert and PDF to Markdown), and upgraded every `FileDropzone` call site across all routes to canonical `MacIcon` names.
+  - Added `tests/icons.test.ts` guarding every registered icon, literal `<MacIcon name="...">`, `<FileDropzone icon="...">`, `toolRegistry.ts`, `studioHub.ts`, and `Convert.svelte` `CATS` entry.
+- **Shared Components, Routes & Undefined CSS Token Fixes (`FileCard`, `FileQueue`, `WarningBanner`, `ProgressStatus`, `BrowserCapabilityNotice`, `SmartOrganizerBar`, `QualityControl`, `PageGrid`, `PdfCanvasEditor`, `PdfCropEditor`, `PdfDocumentReviewer`, `SignaturePad`, `ImageCompareModal`, `ActionPalette`, `Header`, `SettingsDialog`, `Convert`, `Compare`, `ImagesToPdf`, `PdfSuite`, `Home`, `About`, `Privacy`, `Docs`, `PdfMarkdown`, `PassphraseMeter`)**:
+  - Replaced hand-rolled SVGs, raw Unicode symbols (`✕`, `×`, `▲`, `▼`, `◀`, `▶`, `←`, `→`, `−`, `+`, `✂`, `?`), and emoji badges/labels with canonical `MacIcon` glyphs while preserving all existing button labels and `aria-label` attributes.
+  - Fixed undefined CSS variables (`--r-md`, `--t-fast`, `--border-2`, `--border-hover`, `--surface-2`) in `ActionPalette.svelte`, `PageGrid.svelte`, `PassphraseMeter.svelte`, `SignaturePad.svelte`, `PdfMarkdown.svelte`, and `PdfSuite.svelte`.
+  - Added flex alignment rules to `.cz-segmented-item`, `.cz-action-btn`, `.cz-studio-btn`, `.cz-zoom-btn`, `.cz-sig-tab`, `.cz-privacy-note`, `.cz-org-badge`, and `.cz-tech-card h3` so vector icons sit centered alongside labels.
+
 ### Dark-Mode Accessibility, PR Review Fixes, Rust/WASM Safety & Multi-File Universal Drop
 
 - **Dark-Mode & Modal Accessibility (`ShortcutsDialog.svelte`, `ToolsDialog.svelte`, `ToolsMegaMenu.svelte`, `Header.svelte`, `Navigation.svelte`, `style.css`, `workbench.css`, `ACCESSIBILITY.md`, `e2e/theme-contrast.spec.ts`)**:
