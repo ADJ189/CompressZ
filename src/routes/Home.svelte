@@ -314,7 +314,7 @@
   </div>
 
   <div class="priv-highlight">
-    <div class="ph-title" style="display:flex;align-items:center;gap:0.45rem;"><MacIcon name="shield" size={18} /> Your files never leave your device</div>
+    <div class="ph-title" style="display:flex;align-items:center;justify-content:center;gap:0.45rem;"><MacIcon name="shield" size={18} /> Your files never leave your device</div>
     <p class="ph-sub">
       CompressZ has no backend servers. All compression, transcoding, and OCR processing takes place 100% locally using WebAssembly, WebCodecs, and HTML5 Web APIs. Files never leave your device, with zero ad tracking. When anonymous error diagnostics are enabled, crash reports are sent to Sentry (which receives the user's public IP address with HTTP requests) without any file contents.
     </p>

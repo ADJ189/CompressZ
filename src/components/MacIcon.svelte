@@ -525,10 +525,10 @@
   .cz-sq-home { background: linear-gradient(135deg, #0a84ff, #0066cc); }
   .cz-sq-tools { background: linear-gradient(135deg, #5e5ce6, #0a84ff); }
   .cz-sq-pdf, .cz-sq-pdf-suite { background: linear-gradient(135deg, #ff453a, #ff2d55); }
-  .cz-sq-file-text { background: linear-gradient(135deg, #0a84ff, #5e5ce6); }
+  .cz-sq-file-text { background: linear-gradient(135deg, #0a84ff, #0066cc); }
   .cz-sq-image, .cz-sq-images, .cz-sq-compress { background: linear-gradient(135deg, #0a84ff, #5e5ce6); }
   .cz-sq-svg { background: linear-gradient(135deg, #ff9f0a, #ff6b00); }
-  .cz-sq-video { background: linear-gradient(135deg, #5e5ce6, #bf5af2); }
+  .cz-sq-video { background: linear-gradient(135deg, #0a84ff, #0d9488); }
   .cz-sq-film { background: linear-gradient(135deg, #bf5af2, #ff375f); }
   .cz-sq-audio, .cz-sq-headphones { background: linear-gradient(135deg, #ff9f0a, #ff375f); }
   .cz-sq-convert { background: linear-gradient(135deg, #30d158, #0a84ff); }
@@ -536,8 +536,8 @@
   .cz-sq-gif { background: linear-gradient(135deg, #ff375f, #ff9f0a); }
   .cz-sq-merge { background: linear-gradient(135deg, #ff453a, #ff9f0a); }
   .cz-sq-split, .cz-sq-scissors { background: linear-gradient(135deg, #ff2d55, #ff375f); }
-  .cz-sq-page-numbers, .cz-sq-bates { background: linear-gradient(135deg, #0a84ff, #5e5ce6); }
-  .cz-sq-nup, .cz-sq-multi-page { background: linear-gradient(135deg, #5e5ce6, #bf5af2); }
+  .cz-sq-page-numbers, .cz-sq-bates { background: linear-gradient(135deg, #0a84ff, #0066cc); }
+  .cz-sq-nup, .cz-sq-multi-page { background: linear-gradient(135deg, #0066cc, #bf5af2); }
   .cz-sq-metadata, .cz-sq-info { background: linear-gradient(135deg, #64d2ff, #0a84ff); }
   .cz-sq-remove, .cz-sq-remove-pages, .cz-sq-delete-pages, .cz-sq-trash { background: linear-gradient(135deg, #ff453a, #d70015); }
   .cz-sq-organize { background: linear-gradient(135deg, #0a84ff, #30d158); }
@@ -556,12 +556,13 @@
   .cz-sq-excel { background: linear-gradient(135deg, #107c41, #0b5a2e); }
   .cz-sq-ppt { background: linear-gradient(135deg, #d83b01, #a82a00); }
   .cz-sq-markdown, .cz-sq-pdf-markdown { background: linear-gradient(135deg, #0a84ff, #30d158); }
-  .cz-sq-upload, .cz-sq-download { background: linear-gradient(135deg, #0a84ff, #5e5ce6); }
+  .cz-sq-upload { background: linear-gradient(135deg, #0a84ff, #5e5ce6); }
+  .cz-sq-download { background: linear-gradient(135deg, #0a84ff, #0066cc); }
   .cz-sq-archive, .cz-sq-folder-open { background: linear-gradient(135deg, #ff9f0a, #ff453a); }
   .cz-sq-compare, .cz-sq-columns { background: linear-gradient(135deg, #0a84ff, #30d158); }
   .cz-sq-qr { background: linear-gradient(135deg, #3a3a3c, #0a84ff); }
   .cz-sq-sparkles, .cz-sq-ai-vision { background: linear-gradient(135deg, #bf5af2, #0a84ff); }
-  .cz-sq-layers, .cz-sq-collage { background: linear-gradient(135deg, #5e5ce6, #ff375f); }
+  .cz-sq-layers, .cz-sq-collage { background: linear-gradient(135deg, #0066cc, #ff375f); }
   .cz-sq-palette { background: linear-gradient(135deg, #ff9f0a, #bf5af2); }
   .cz-sq-vector-trace { background: linear-gradient(135deg, #30d158, #64d2ff); }
   .cz-sq-utilities, .cz-sq-settings, .cz-sq-sliders { background: linear-gradient(135deg, #636366, #3a3a3c); }
@@ -575,14 +576,14 @@
   .cz-sq-hard-drive, .cz-sq-cpu, .cz-sq-monitor { background: linear-gradient(135deg, #48484a, #636366); }
   .cz-sq-search, .cz-sq-eye { background: linear-gradient(135deg, #0a84ff, #64d2ff); }
   .cz-sq-sun, .cz-sq-zap { background: linear-gradient(135deg, #ffd60a, #ff9f0a); }
-  .cz-sq-moon { background: linear-gradient(135deg, #5e5ce6, #1c1c1e); }
+  .cz-sq-moon { background: linear-gradient(135deg, #0066cc, #1c1c1e); }
   .cz-sq-warning, .cz-sq-alert-triangle { background: linear-gradient(135deg, #ff9f0a, #ff453a); }
   .cz-sq-check, .cz-sq-check-circle, .cz-sq-play, .cz-sq-save { background: linear-gradient(135deg, #30d158, #107c41); }
   .cz-sq-close, .cz-sq-x, .cz-sq-x-circle, .cz-sq-ban, .cz-sq-volume-x { background: linear-gradient(135deg, #ff453a, #d70015); }
   .cz-sq-camera { background: linear-gradient(135deg, #3a3a3c, #0a84ff); }
   .cz-sq-tag { background: linear-gradient(135deg, #ff9f0a, #ff375f); }
-  .cz-sq-hash { background: linear-gradient(135deg, #5e5ce6, #0a84ff); }
-  .cz-sq-copy, .cz-sq-shuffle, .cz-sq-clock, .cz-sq-help-circle, .cz-sq-keyboard, .cz-sq-pointer, .cz-sq-type, .cz-sq-sort-asc { background: linear-gradient(135deg, #0a84ff, #5e5ce6); }
+  .cz-sq-hash { background: linear-gradient(135deg, #0066cc, #0a84ff); }
+  .cz-sq-copy, .cz-sq-shuffle, .cz-sq-clock, .cz-sq-help-circle, .cz-sq-keyboard, .cz-sq-pointer, .cz-sq-type, .cz-sq-sort-asc { background: linear-gradient(135deg, #0a84ff, #0066cc); }
   .cz-sq-expand, .cz-sq-minimize, .cz-sq-sidebar, .cz-sq-plus, .cz-sq-minus,
   .cz-sq-arrow-left, .cz-sq-arrow-right, .cz-sq-arrow-up, .cz-sq-arrow-down,
   .cz-sq-arrow-up-down, .cz-sq-arrow-up-right,
