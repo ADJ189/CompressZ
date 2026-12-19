@@ -35,24 +35,25 @@ export async function compressVideo(
     // Fast path: browser-native WebCodecs encode/decode muxed by Mediabunny.
     // It only runs for simple, verified codec configurations; every other
     // request — and every failed probe — falls through to FFmpeg.wasm below.
+    let webcodecsFallback: {
+      attempt?: Awaited<ReturnType<typeof tryVideoViaWebCodecs>>;
+      errorDetail?: string;
+    } | null = null;
     try {
       const attempt = await tryVideoViaWebCodecs(file, options, onProgress);
       if (attempt.status === "ok") return attempt.result;
-      const fallbackWarning = webCodecsFallbackWarningFor(attempt, "compressed");
-      if (fallbackWarning) warnings.push(fallbackWarning);
+      if (attempt.status === "unavailable") {
+        webcodecsFallback = { attempt };
+      }
     } catch (e) {
       if (isAbortError(e)) throw e;
       console.warn(
         "[video] WebCodecs/Mediabunny route failed, falling back to FFmpeg:",
         e,
       );
-      warnings.push({
-        code: "webcodecs-fallback",
-        engine: "video",
-        severity: "info",
-        message: "WebCodecs encoding failed; fell back to FFmpeg.wasm.",
-        detail: toErrorMessage(e, "WebCodecs error"),
-      });
+      webcodecsFallback = {
+        errorDetail: toErrorMessage(e, "WebCodecs error"),
+      };
     }
 
     throwIfAborted(options.signal);
@@ -64,11 +65,43 @@ export async function compressVideo(
         return videoViaFFmpeg(file, options, onProgress);
       });
       throwIfAborted(options.signal);
+      if (webcodecsFallback?.attempt) {
+        const fallbackWarning = webCodecsFallbackWarningFor(
+          webcodecsFallback.attempt,
+          "compressed",
+        );
+        if (fallbackWarning) warnings.push(fallbackWarning);
+      } else if (webcodecsFallback?.errorDetail !== undefined) {
+        warnings.push({
+          code: "webcodecs-fallback",
+          engine: "video",
+          severity: "info",
+          message: "WebCodecs encoding failed; fell back to FFmpeg.wasm.",
+          detail: webcodecsFallback.errorDetail,
+        });
+      }
       const merged = mergeWarnings(ffRes.warnings, warnings);
       return merged ? { ...ffRes, warnings: merged } : ffRes;
     } catch (e) {
       if (isAbortError(e)) throw e;
       throwIfAborted(options.signal);
+      if (webcodecsFallback?.attempt?.status === "unavailable") {
+        warnings.push({
+          code: "webcodecs-fallback",
+          engine: "video",
+          severity: "info",
+          message: "WebCodecs fast path unavailable for this stream; attempted FFmpeg.wasm instead.",
+          detail: webcodecsFallback.attempt.reason,
+        });
+      } else if (webcodecsFallback?.errorDetail !== undefined) {
+        warnings.push({
+          code: "webcodecs-fallback",
+          engine: "video",
+          severity: "info",
+          message: "WebCodecs encoding failed; attempted FFmpeg.wasm instead.",
+          detail: webcodecsFallback.errorDetail,
+        });
+      }
       console.warn("[video] FFmpeg failed, falling back to MediaRecorder:", e);
       const ffDetail = toErrorMessage(e, "FFmpeg error");
       const mrRes = await videoViaMediaRecorder(file, options, onProgress);

@@ -156,6 +156,64 @@ const CONTEXT_PREFIX_WORDS =
 const KNOWN_FILE_EXTENSIONS =
   "heic|heif|mov|m4v|mp4|webm|mkv|avi|wav|mp3|flac|aac|ogg|pdf|docx|xlsx|pptx|odt|ods|odp|png|jpe?g|webp|gif|svg|tiff?|bmp|zip|tar|gz|7z|[a-zA-Z0-9]{2,6}";
 
+function replaceUrlsBalanced(
+  text: string,
+  startPattern: RegExp,
+  requireBody: boolean,
+): string {
+  let out = "";
+  let pos = 0;
+  startPattern.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = startPattern.exec(text)) !== null) {
+    const start = match.index;
+    const bodyStart = start + match[0].length;
+    if (start < pos) continue;
+    let i = bodyStart;
+    let openParens = 0;
+    while (i < text.length) {
+      const ch = text[i];
+      if (
+        ch === " " ||
+        ch === "\t" ||
+        ch === "\r" ||
+        ch === "\n" ||
+        ch === '"' ||
+        ch === "'" ||
+        ch === "<" ||
+        ch === ">"
+      ) {
+        break;
+      }
+      if (ch === "(") {
+        openParens++;
+        i++;
+        continue;
+      }
+      if (ch === ")") {
+        if (openParens > 0) {
+          openParens--;
+          i++;
+          continue;
+        }
+        break;
+      }
+      i++;
+    }
+    if (requireBody && i === bodyStart) {
+      out += text.slice(pos, bodyStart);
+      pos = bodyStart;
+      startPattern.lastIndex = bodyStart;
+      continue;
+    }
+    out += text.slice(pos, start) + "[url]";
+    pos = i;
+    startPattern.lastIndex = i;
+  }
+  if (pos < text.length) out += text.slice(pos);
+  return out;
+}
+
 /**
  * Thoroughly scrub filenames, system paths, and user-controlled strings from error text.
  * Handles Unicode, spaces, Windows/Unix paths, and unfamiliar extensions (e.g. HEIC, MOV, FLAC).
@@ -163,10 +221,14 @@ const KNOWN_FILE_EXTENSIONS =
 export function scrubDiagnosticText(text: string): string {
   if (!text) return "";
 
-  return text
-    // 0. Strip URLs (http/https/file/blob/data) including paths, query strings, and fragments
-    .replace(/\b(?:https?|file|blob):\/\/[^\s"'<>()]+/gi, "[url]")
-    .replace(/\bdata:[a-z0-9.+-]+\/[a-z0-9.+-]+[^\s"'<>()]*/gi, "[url]")
+  // 0. Strip URLs (http/https/file/blob/data) including balanced-paren paths, query strings, and fragments
+  const withoutUrls = replaceUrlsBalanced(
+    replaceUrlsBalanced(text, /\b(?:https?|file|blob):\/\//gi, true),
+    /\bdata:[a-z0-9.+-]+\/[a-z0-9.+-]+/gi,
+    false,
+  );
+
+  return withoutUrls
     // 1. Strip complete Windows filesystem paths with spaces (e.g. C:\Users\Jane Doe\Docs\My Tax 2024.pdf)
     .replace(/[a-zA-Z]:\\(?:[^"'\n\r\t<>:*?/|:\\]+\\)*[^"'\n\r\t<>:*?/|\\:]+/g, "[path]")
     // 2. Strip complete Unix filesystem paths with spaces (e.g. /Users/jane doe/docs/My Tax 2024.pdf)
@@ -192,7 +254,7 @@ export function scrubDiagnosticText(text: string): string {
     // 7. Collapse any redundant placeholders
     .replace(/(\[filename\]\s*)+/g, "[filename] ")
     .replace(/(\[path\]\s*)+/g, "[path] ")
-    .replace(/(\[url\]\s*)+/g, "[url] ")
+    .replace(/\[url\](?:\s*\[url\])+/g, "[url]")
     .trim();
 }
 

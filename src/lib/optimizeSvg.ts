@@ -465,37 +465,38 @@ function forEachUnprotectedSpan(
   input: string,
   fn: (segment: string, isProtected: boolean) => void,
 ): void {
-  let pos = 0;
   const len = input.length;
-  while (pos < len) {
-    const nextComment = input.indexOf("<!--", pos);
-    const nextCdata = input.indexOf("<![CDATA[", pos);
-    const nextPi = input.indexOf("<?", pos);
-    let next = -1;
-    let endMarker = "";
-    let markerLen = 0;
-    for (const [idx, openLen, end] of [
-      [nextComment, 4, "-->"],
-      [nextCdata, 9, "]]>"],
-      [nextPi, 2, "?>"],
-    ] as const) {
-      if (idx !== -1 && (next === -1 || idx < next)) {
-        next = idx;
-        markerLen = openLen;
-        endMarker = end;
-      }
+  let pos = 0;
+  let scan = 0;
+  while (scan < len) {
+    const lt = input.indexOf("<", scan);
+    if (lt === -1) break;
+    let openLen: number;
+    let endMarker: string;
+    if (input.startsWith("<!--", lt)) {
+      openLen = 4;
+      endMarker = "-->";
+    } else if (input.startsWith("<![CDATA[", lt)) {
+      openLen = 9;
+      endMarker = "]]>";
+    } else if (input.startsWith("<?", lt)) {
+      openLen = 2;
+      endMarker = "?>";
+    } else {
+      scan = lt + 1;
+      continue;
     }
-    if (next === -1) {
-      if (pos < len) fn(input.slice(pos), false);
-      break;
+    if (lt > pos) {
+      fn(input.slice(pos, lt), false);
     }
-    if (next > pos) {
-      fn(input.slice(pos, next), false);
-    }
-    const endIdx = input.indexOf(endMarker, next + markerLen);
+    const endIdx = input.indexOf(endMarker, lt + openLen);
     const endPos = endIdx === -1 ? len : endIdx + endMarker.length;
-    fn(input.slice(next, endPos), true);
+    fn(input.slice(lt, endPos), true);
     pos = endPos;
+    scan = endPos;
+  }
+  if (pos < len) {
+    fn(input.slice(pos), false);
   }
 }
 
@@ -908,12 +909,25 @@ function parseCssDeclarations(block: string): Map<string, string> {
   return decls;
 }
 
+function escapeXmlAttr(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+function parseInlineCssDeclarations(raw: string): Map<string, string> {
+  return parseCssDeclarations(stripCssComments(decodeEntities(raw)));
+}
+
 function sanitizeInlineStyle(raw: string): string | null {
-  const decls = parseCssDeclarations(raw);
+  const decls = parseInlineCssDeclarations(raw);
   if (decls.size === 0) return null;
-  return Array.from(decls.entries())
+  const serialized = Array.from(decls.entries())
     .map(([k, v]) => `${k}:${v}`)
     .join(";");
+  return escapeXmlAttr(serialized);
 }
 
 function parseSimpleSelector(rawSel: string): ParsedCssSelector | null {
@@ -1105,15 +1119,17 @@ function applyStyleRulesToTagAttrs(
   // Preserve inline style precedence over stylesheet rules, enforcing CSS allowlist
   const existingStyle = extractAttrValue(tagAttrs, "style");
   if (existingStyle) {
-    for (const [prop, val] of parseCssDeclarations(existingStyle)) {
+    for (const [prop, val] of parseInlineCssDeclarations(existingStyle)) {
       merged.set(prop, val);
     }
   }
 
   if (merged.size === 0) return tagAttrs;
-  const serialized = Array.from(merged.entries())
-    .map(([k, v]) => `${k}:${v}`)
-    .join(";");
+  const serialized = escapeXmlAttr(
+    Array.from(merged.entries())
+      .map(([k, v]) => `${k}:${v}`)
+      .join(";"),
+  );
 
   const styleAttrRx = /(\sstyle\s*=\s*)(?:"[^"]*"|'[^']*'|[^\s/>]+)/i;
   if (styleAttrRx.test(tagAttrs)) {
