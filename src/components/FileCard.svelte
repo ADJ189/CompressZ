@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { FileEntry } from "../lib/types";
   import { formatBytes } from "../lib/types";
+  import MacIcon from "./MacIcon.svelte";
 
   interface Props {
     entry: FileEntry;
@@ -64,7 +65,7 @@
       <div class="cz-inset-row-meta">
         <span>{formatBytes(entry.originalSize)}</span>
         {#if entry.status === "done" && entry.compressedSize}
-          <span class="cz-card-arrow" aria-hidden="true">→</span>
+          <span class="cz-card-arrow" aria-hidden="true"><MacIcon name="arrow-right" size={11} /></span>
           <span class="cz-comp-bold">{formatBytes(entry.compressedSize)}</span>
           {#if savingsPercent !== null && savingsPercent > 0}
             <span class="cz-card-badge">-{savingsPercent}%</span>
@@ -112,6 +113,7 @@
           class="cz-btn cz-btn-secondary cz-btn-sm cz-btn-pill"
           onclick={() => onEdit(entry)}
         >
+          <MacIcon name="sliders" size={12} />
           Options
         </button>
       {/if}
@@ -120,6 +122,7 @@
         class="cz-btn cz-btn-primary cz-btn-sm cz-btn-pill"
         onclick={() => onCompress(entry)}
       >
+        <MacIcon name="play" size={11} />
         {actionLabel}
       </button>
       <button
@@ -129,7 +132,7 @@
         title="Remove"
         onclick={() => onRemove(entry.id)}
       >
-        ✕
+        <MacIcon name="close" size={14} strokeWidth={2.2} />
       </button>
     {:else if entry.status === "compressing"}
       <div class="cz-status-pill is-busy">
@@ -142,21 +145,16 @@
           class="cz-btn cz-btn-ghost cz-btn-sm cz-btn-pill"
           onclick={() => onCancel(entry.id)}
         >
+          <MacIcon name="close" size={12} />
           Cancel
         </button>
       {/if}
     {:else if entry.status === "done"}
       <div class="cz-status-pill {entry.warnings && entry.warnings.length > 0 ? 'is-warn' : 'is-done'}">
         {#if entry.warnings && entry.warnings.length > 0}
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
-            <line x1="12" y1="9" x2="12" y2="13" />
-            <line x1="12" y1="17" x2="12.01" y2="17" />
-          </svg>
+          <MacIcon name="warning" size={12} strokeWidth={2.4} />
         {:else}
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <polyline points="20 6 9 17 4 12"/>
-          </svg>
+          <MacIcon name="check" size={12} strokeWidth={3} />
         {/if}
         <span>{doneLabel}</span>
       </div>
@@ -167,6 +165,7 @@
           title="Compare original vs compressed"
           onclick={(e) => onCompare(entry, e.currentTarget)}
         >
+          <MacIcon name="compare" size={12} />
           Compare
         </button>
       {/if}
@@ -177,9 +176,7 @@
         aria-label="Download"
         onclick={() => onDownload(entry)}
       >
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>
-        </svg>
+        <MacIcon name="download" size={15} />
       </button>
       <button
         type="button"
@@ -188,7 +185,7 @@
         title="Remove"
         onclick={() => onRemove(entry.id)}
       >
-        ✕
+        <MacIcon name="close" size={14} strokeWidth={2.2} />
       </button>
     {:else if entry.status === "error"}
       <div class="cz-status-pill is-err">Failed</div>
@@ -197,15 +194,17 @@
         class="cz-btn cz-btn-secondary cz-btn-sm cz-btn-pill"
         onclick={() => onCompress(entry)}
       >
+        <MacIcon name="refresh" size={12} />
         Retry
       </button>
       <button
         type="button"
         class="cz-icon-btn"
         aria-label="Remove file"
+        title="Remove"
         onclick={() => onRemove(entry.id)}
       >
-        ✕
+        <MacIcon name="close" size={14} strokeWidth={2.2} />
       </button>
     {/if}
   </div>

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { openPdfDocument } from "../lib/pdfLibs";
+  import MacIcon from "./MacIcon.svelte";
   import {
     detectContentBoundsWasm,
   } from "../lib/wasm/imagingWasm";
@@ -355,7 +356,8 @@
         onclick={() => (activePage = Math.max(0, activePage - 1))}
         disabled={activePage === 0}
       >
-        ← Prev
+        <MacIcon name="arrow-left" size={13} />
+        Prev
       </button>
       <span class="cz-crop-page-indicator">
         Page {activePage + 1} / {totalPages}
@@ -367,7 +369,8 @@
         onclick={() => (activePage = Math.min(totalPages - 1, activePage + 1))}
         disabled={activePage >= totalPages - 1}
       >
-        Next →
+        Next
+        <MacIcon name="arrow-right" size={13} />
       </button>
     </div>
 
@@ -379,6 +382,7 @@
         onclick={autoCropWhitespace}
         title="Tightly snap to page ink bounds using Rust WASM"
       >
+        <MacIcon name="sparkles" size={13} />
         Auto-Crop Whitespace
       </button>
       {#if !activeRect}
@@ -387,6 +391,7 @@
           class="cz-btn cz-btn-secondary cz-btn-sm"
           onclick={() => updatePageRect(activePage, DEFAULT_RECT)}
         >
+          <MacIcon name="crop" size={13} />
           Enable Crop Frame
         </button>
       {:else}
@@ -395,6 +400,7 @@
           class="cz-btn cz-btn-ghost cz-btn-sm"
           onclick={() => updatePageRect(activePage, null)}
         >
+          <MacIcon name="undo" size={13} />
           Keep Page Uncropped
         </button>
       {/if}
@@ -408,7 +414,7 @@
         onclick={() => (zoom = Math.max(0.75, +(zoom - 0.25).toFixed(2)))}
         aria-label="Zoom out"
       >
-        −
+        <MacIcon name="minus" size={13} strokeWidth={2.4} />
       </button>
       <span class="cz-crop-zoom-val">{Math.round(zoom * 100)}%</span>
       <button
@@ -418,7 +424,7 @@
         onclick={() => (zoom = Math.min(1.75, +(zoom + 0.25).toFixed(2)))}
         aria-label="Zoom in"
       >
-        +
+        <MacIcon name="plus" size={13} strokeWidth={2.4} />
       </button>
     </div>
   </div>
@@ -582,6 +588,7 @@
         disabled={isProcessing || isLoading || croppedCount === 0}
         onclick={onExecute}
       >
+        <MacIcon name="crop" size={14} />
         {#if isProcessing}
           Applying Per-Page Crop…
         {:else if outputScope === "reattach-all"}

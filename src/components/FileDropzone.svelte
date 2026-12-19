@@ -1,4 +1,7 @@
 <script lang="ts">
+  import MacIcon from "./MacIcon.svelte";
+  import { isMacIconName } from "../lib/iconRegistry";
+
   interface Props {
     accept: string;
     icon?: string;
@@ -13,7 +16,7 @@
 
   let {
     accept,
-    icon = "📄",
+    icon = "pdf",
     title,
     subtitle,
     multiple = true,
@@ -22,6 +25,8 @@
     compactLabel = "Add more files",
     onFiles,
   }: Props = $props();
+
+  let useMacIcon = $derived(isMacIconName(icon));
 
   let isDragActive = $state(false);
   let fileInput: HTMLInputElement;
@@ -178,9 +183,13 @@
 
   {#if !hasFiles}
     <div class="cz-dz-content">
-      <div class="cz-dz-squircle" aria-hidden="true">
-        <span class="cz-dz-squircle-icon">{icon}</span>
-      </div>
+      {#if useMacIcon}
+        <MacIcon name={icon} variant="squircle" squircleSize={54} strokeWidth={2.05} />
+      {:else}
+        <div class="cz-dz-squircle" aria-hidden="true">
+          <span class="cz-dz-squircle-icon">{icon}</span>
+        </div>
+      {/if}
       <div class="cz-dz-headings">
         <h3 class="cz-dz-title">{title}</h3>
         <p class="cz-dz-sub">{subtitle}</p>
@@ -198,6 +207,7 @@
           class="cz-btn cz-btn-primary cz-btn-pill"
           onclick={(e) => { e.stopPropagation(); triggerBrowse(); }}
         >
+          <MacIcon name="upload" size={14} />
           Choose Files
         </button>
         <button
@@ -206,6 +216,7 @@
           title="Paste an image or file from clipboard"
           onclick={handlePasteClick}
         >
+          <MacIcon name="clipboard" size={14} />
           Paste
         </button>
       </div>
@@ -213,9 +224,7 @@
   {:else}
     <div class="cz-dz-compact">
       <span class="cz-dz-compact-icon" aria-hidden="true">
-        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M12 5v14m-7-7h14"/>
-        </svg>
+        <MacIcon name="plus" size={16} strokeWidth={2.2} />
       </span>
       <span class="cz-dz-compact-text">{compactLabel}</span>
       <button

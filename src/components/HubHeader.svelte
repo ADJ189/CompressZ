@@ -2,6 +2,7 @@
   import { onMount, tick } from "svelte";
   import UniversalUpload from "./UniversalUpload.svelte";
   import MacIcon from "./MacIcon.svelte";
+  import { isMacIconName } from "../lib/iconRegistry";
 
   export interface HubToolItem {
     id: string;
@@ -126,7 +127,7 @@
 <div class="cz-hub-banner">
   <div class="cz-hub-main">
     <div class="cz-hub-heading">
-      {#if /^[a-z0-9_-]+$/.test(icon)}
+      {#if isMacIconName(icon)}
         <MacIcon name={icon} variant="squircle" squircleSize={44} strokeWidth={2.05} />
       {:else if icon === "📄"}
         <MacIcon name="pdf" variant="squircle" squircleSize={44} strokeWidth={2.05} />
@@ -153,7 +154,7 @@
           onkeydown={(e) => handleTabKeydown(e, idx)}
         >
           <span class="cz-hub-tool-icon" aria-hidden="true">
-            {#if /^[a-z0-9_-]+$/.test(tool.icon)}
+            {#if isMacIconName(tool.icon)}
               <MacIcon name={tool.icon} size={15} />
             {:else}
               {tool.icon}

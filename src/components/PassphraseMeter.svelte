@@ -45,7 +45,7 @@
   .cz-pw-meter-fill {
     height: 100%;
     border-radius: 999px;
-    transition: width var(--t-fast), background-color var(--t-fast);
+    transition: width var(--t), background-color var(--t);
   }
   .cz-pw-meter-fill.is-weak {
     background: #dc2626;

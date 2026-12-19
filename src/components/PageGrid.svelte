@@ -4,6 +4,7 @@
 
 <script lang="ts">
   import type { PageSpec } from "../lib/pdfTools/organizePdf";
+  import MacIcon from "./MacIcon.svelte";
 
   interface Props {
     pages: PageSpec[];
@@ -144,19 +145,21 @@
             type="button"
             class="cz-icon-btn"
             title="Move left"
+            aria-label="Move page left"
             disabled={idx === 0}
             onclick={() => handleMove(idx, idx - 1)}
           >
-            ◀
+            <MacIcon name="chevron-left" size={13} />
           </button>
           <button
             type="button"
             class="cz-icon-btn"
             title="Move right"
+            aria-label="Move page right"
             disabled={idx === pages.length - 1}
             onclick={() => handleMove(idx, idx + 1)}
           >
-            ▶
+            <MacIcon name="chevron-right" size={13} />
           </button>
         </div>
       </div>
@@ -174,10 +177,7 @@
             class="cz-page-blank-thumb"
             style="transform: rotate({page.rotation}deg);"
           >
-            <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
-              <polyline points="14 2 14 8 20 8"/>
-            </svg>
+            <MacIcon name="pdf" size={34} strokeWidth={1.5} />
             <span>{page.isBlank ? "Blank Page" : `Page ${page.originalIndex + 1}`}</span>
           </div>
         {/if}
@@ -200,7 +200,8 @@
           title="Rotate 90° clockwise"
           onclick={() => handleRotate(idx)}
         >
-          🔄 90°
+          <MacIcon name="rotate-cw" size={12} />
+          <span>90°</span>
         </button>
 
         <button
@@ -209,7 +210,8 @@
           title="Duplicate page"
           onclick={() => handleDuplicate(idx)}
         >
-          📑 Copy
+          <MacIcon name="copy" size={12} />
+          <span>Copy</span>
         </button>
 
         <button
@@ -218,7 +220,13 @@
           title={page.deleted ? "Restore page" : "Delete page"}
           onclick={() => handleDeleteToggle(idx)}
         >
-          {page.deleted ? "↩ Restore" : "🗑 Delete"}
+          {#if page.deleted}
+            <MacIcon name="undo" size={12} />
+            <span>Restore</span>
+          {:else}
+            <MacIcon name="trash" size={12} />
+            <span>Delete</span>
+          {/if}
         </button>
       </div>
     </div>
@@ -265,7 +273,7 @@
   .cz-page-card.is-deleted {
     opacity: 0.55;
     border-style: dashed;
-    border-color: var(--border-2);
+    border-color: var(--border-mid);
   }
 
   .cz-page-header {
@@ -400,6 +408,10 @@
 
   .cz-action-btn {
     flex: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.25rem;
     background: var(--surface2);
     border: 1px solid var(--border);
     border-radius: var(--r-sm);

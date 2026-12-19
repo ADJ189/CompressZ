@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { subscribeEngineWarmup, type EngineWarmupState } from "../lib/engineWarmup";
+  import MacIcon from "./MacIcon.svelte";
 
   interface Props {
     progress: number; // 0 to 1
@@ -64,6 +65,7 @@
         class="cz-btn cz-btn-ghost cz-btn-sm"
         onclick={onCancel}
       >
+        <MacIcon name="close" size={12} />
         Cancel
       </button>
     </div>

@@ -5,6 +5,7 @@
     type CapabilityToolId,
   } from "../lib/browserCapabilities";
   import { getSettings, onSettingsChange } from "../lib/settings";
+  import MacIcon from "./MacIcon.svelte";
 
   let { tool }: { tool: CapabilityToolId } = $props();
   let dismissedIds = $state<Set<string>>(new Set());
@@ -45,7 +46,7 @@
           aria-label={`Dismiss ${item.title}`}
           onclick={() => dismiss(item.id)}
         >
-          ×
+          <MacIcon name="close" size={14} strokeWidth={2.2} />
         </button>
       </div>
     {/each}
