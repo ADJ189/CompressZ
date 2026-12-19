@@ -2072,6 +2072,10 @@ input[type="range"].slider::-webkit-slider-thumb:hover {
   gap: 2px;
 }
 .cz-segmented-item {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
   border: none;
   background: transparent;
   color: var(--text-2);
