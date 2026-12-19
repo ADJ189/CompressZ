@@ -273,7 +273,9 @@ compressz/
 ├── index.html                # Minimal host with #app mount point
 ├── vite.config.ts            # Vite 8 + Svelte plugin, esnext, COOP/COEP
 ├── playwright.config.ts
-├── deno.json                 # Deno test runner configuration
+├── bun.lock                  # Bun text lockfile (parity enforced by tests/hallmark.test.ts)
+├── bunfig.toml               # Bun config & test preload (scripts/bun-preload.ts)
+├── deno.json                 # Legacy local Deno config (gitignored; slated for removal)
 ├── lighthouserc.json         # Lighthouse CI config
 ├── tsconfig.json
 ├── package.json              # Canonical npm scripts (CI + Cloudflare Pages)
@@ -290,7 +292,7 @@ compressz/
 
 ## Local Development & Testing
 
-Requires **Node.js `>=26.0.0` (Node 26 LTS or better)** or **Deno** for running automated checks.
+Requires **Node.js `>=26.0.0` (Node 26 LTS or better)** for canonical CI/builds, with **Bun** (`bun.lock`, `bunfig.toml`) and **Deno** supported alongside it for fast local tests and scripts.
 
 ```bash
 npm ci             # reproducible install from package-lock.json
@@ -303,7 +305,12 @@ npm run lint       # ESLint
 # Run unit & anti-slop compliance checks (canonical Node/npm runner):
 npm test
 
-# Optional offline local Deno runner:
+# Fast native Bun test runner (parallel, precompiled AOT, or type-checked):
+bun test --parallel
+bun test --aot     # experimental AOT precompilation
+bun test --check   # type-check + run tests
+
+# Legacy local Deno runner (slated for removal after a few months):
 deno test --allow-read --allow-env
 
 npx --no-install playwright install chromium webkit firefox   # once
@@ -318,9 +325,14 @@ The Playwright matrix is `chromium-desktop`, `chromium-mobile`,
 engine but **not** real Safari or iOS — verify physical Safari/iOS behavior
 against [LIMITATIONS.md](LIMITATIONS.md) before claiming Safari/iOS parity.
 
-Node/npm is the only supported runner. GitHub Actions, Cloudflare Pages,
-Playwright and Lighthouse all use these scripts; there is no second toolchain
-to keep in sync.
+Node/npm is the canonical runner for GitHub Actions, Cloudflare Pages,
+Playwright and Lighthouse (Cloudflare Pages **must** explicitly run `npm ci`,
+since pinning Node 26 alone does not prevent auto-detection of `bun.lock`).
+**Bun** (`bun.lock`, `bunfig.toml`) is committed alongside Node.js for tasks
+where Bun excels — `bun test --parallel`, `bun test --aot`, `bun test --check`,
+and fast `bun run` scripts — with lockfile parity automatically enforced by
+`tests/hallmark.test.ts`. Local **Deno** remains temporarily supported and is
+slated for removal after a few months.
 
 See [AGENTS.md](AGENTS.md) for the engine invariants and verification checklist.
 

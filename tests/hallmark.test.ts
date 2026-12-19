@@ -83,6 +83,352 @@ Deno.test("package standards: package.json has zero deno mentions in scripts & g
   assert(nodeVersionStr.trim().length > 0, ".node-version must exist to pin Node runtime for Cloudflare Pages");
 });
 
+function stripJsoncTrailingCommas(jsonc: string): string {
+  let out = "";
+  let inStr = false;
+  let escaped = false;
+  for (let i = 0; i < jsonc.length; i++) {
+    const ch = jsonc[i];
+    if (inStr) {
+      out += ch;
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inStr = false;
+      continue;
+    }
+    if (ch === '"') {
+      inStr = true;
+      out += ch;
+      continue;
+    }
+    if (ch === ",") {
+      let j = i + 1;
+      while (j < jsonc.length && /\s/.test(jsonc[j])) j++;
+      if (jsonc[j] === "}" || jsonc[j] === "]") continue;
+    }
+    out += ch;
+  }
+  return out;
+}
+
+function recordSpecIntegrity(
+  map: Map<string, string>,
+  spec: string,
+  integrity: string,
+  sourceLabel: string,
+  syncHint: string,
+): void {
+  assert(
+    integrity.length > 0,
+    `Missing integrity for ${spec} in ${sourceLabel}. ${syncHint}`,
+  );
+  const existing = map.get(spec);
+  if (existing !== undefined) {
+    assertEquals(
+      integrity,
+      existing,
+      `Conflicting integrity values for ${spec} in ${sourceLabel}. ${syncHint}`,
+    );
+    return;
+  }
+  map.set(spec, integrity);
+}
+
+function splitBunPackageKey(key: string): string[] {
+  const raw = key.split("/");
+  const segments: string[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    if (raw[i].startsWith("@") && i + 1 < raw.length) {
+      segments.push(`${raw[i]}/${raw[i + 1]}`);
+      i++;
+    } else {
+      segments.push(raw[i]);
+    }
+  }
+  return segments;
+}
+
+function resolveNpmEdge(
+  npmPackages: Record<string, { version?: string; integrity?: string; dependencies?: Record<string, string> }>,
+  fromPath: string,
+  depName: string,
+): { pathKey: string; version: string; integrity: string; dependencies?: Record<string, string> } | undefined {
+  const parts = fromPath
+    ? fromPath.split("node_modules/").filter(Boolean).map((s) => s.replace(/\/$/, ""))
+    : [];
+  for (let len = parts.length; len >= 0; len--) {
+    const prefix = len > 0 ? `${parts.slice(0, len).map((p) => `node_modules/${p}`).join("/")}/` : "";
+    const candidate = `${prefix}node_modules/${depName}`;
+    const meta = npmPackages[candidate];
+    if (meta?.version && meta?.integrity) {
+      return {
+        pathKey: candidate,
+        version: meta.version,
+        integrity: meta.integrity,
+        dependencies: meta.dependencies,
+      };
+    }
+  }
+  return undefined;
+}
+
+function resolveBunEdge(
+  bunPackages: Record<string, unknown[]>,
+  fromKey: string,
+  depName: string,
+): { key: string; entry: unknown[] } | undefined {
+  const segments = fromKey ? splitBunPackageKey(fromKey) : [];
+  for (let len = segments.length; len >= 0; len--) {
+    const candidate = len > 0 ? `${segments.slice(0, len).join("/")}/${depName}` : depName;
+    const entry = bunPackages[candidate];
+    if (entry) return { key: candidate, entry };
+  }
+  return undefined;
+}
+
+/**
+ * Explicitly validated nested transitive deduplication exceptions produced by
+ * `bun install --lockfile-only --save-text-lockfile --offline` when migrating
+ * from `package-lock.json`. Any version or integrity change invalidates the
+ * exception and fails CI.
+ */
+const EXPLICIT_NESTED_EDGE_EXCEPTIONS = [
+  {
+    npmPathKey: "node_modules/@puppeteer/browsers/node_modules/yargs-parser",
+    fromBunKey: "@puppeteer/browsers/yargs",
+    depName: "yargs-parser",
+    npmSpec: "yargs-parser@22.0.1",
+    npmIntegrity: "sha512-gkUDz4TQOR0uDZku22nSnyeaCEpfoKlTKLGH1T5dpNU25rDX185GjC0y2xupfLAX0V+cxwjAoqREmh9XWqv5vQ==",
+    bunSpec: "yargs-parser@22.0.0",
+    bunIntegrity: "sha512-rwu/ClNdSMpkSrUb+d6BRsSkLUq1fmfsY6TOpYzTwvwkg1/NRG85KBy3kq++A8LKQwX6lsu+aWad+2khvuXrqw==",
+  },
+] as const;
+
+Deno.test("package standards: bun.lock stays in parity with package.json and package-lock.json", async () => {
+  const pkg = JSON.parse(
+    await Deno.readTextFile(new URL("../package.json", import.meta.url)),
+  ) as {
+    dependencies?: Record<string, string>;
+    devDependencies?: Record<string, string>;
+    optionalDependencies?: Record<string, string>;
+    peerDependencies?: Record<string, string>;
+    overrides?: Record<string, string>;
+  };
+  const npmLock = JSON.parse(
+    await Deno.readTextFile(new URL("../package-lock.json", import.meta.url)),
+  ) as {
+    packages?: Record<string, { version?: string; integrity?: string; dependencies?: Record<string, string> }>;
+  };
+  const bunLockRaw = await Deno.readTextFile(new URL("../bun.lock", import.meta.url));
+  const bunLock = JSON.parse(stripJsoncTrailingCommas(bunLockRaw)) as {
+    workspaces?: Record<
+      string,
+      {
+        dependencies?: Record<string, string>;
+        devDependencies?: Record<string, string>;
+        optionalDependencies?: Record<string, string>;
+        peerDependencies?: Record<string, string>;
+      }
+    >;
+    overrides?: Record<string, string>;
+    packages?: Record<string, unknown[]>;
+  };
+
+  const syncHint = "Remove bun.lock first, then run: bun install --lockfile-only --save-text-lockfile --offline";
+  const bunRoot = bunLock.workspaces?.[""] ?? {};
+  const bunPackages = bunLock.packages ?? {};
+  const depSections = [
+    "dependencies",
+    "devDependencies",
+    "optionalDependencies",
+    "peerDependencies",
+  ] as const;
+
+  // 1. Root workspace dependency specs must match package.json exactly.
+  for (const section of depSections) {
+    const expected = Object.entries(pkg[section] ?? {}).sort(([a], [b]) => a.localeCompare(b));
+    const actual = Object.entries(bunRoot[section] ?? {}).sort(([a], [b]) => a.localeCompare(b));
+    assertEquals(
+      actual,
+      expected,
+      `bun.lock root ${section} drifted from package.json. ${syncHint}`,
+    );
+  }
+
+  // 2. Overrides must match package.json exactly.
+  const expectedOverrides = Object.entries(pkg.overrides ?? {}).sort(([a], [b]) => a.localeCompare(b));
+  const actualOverrides = Object.entries(bunLock.overrides ?? {}).sort(([a], [b]) => a.localeCompare(b));
+  assertEquals(
+    actualOverrides,
+    expectedOverrides,
+    `bun.lock overrides drifted from package.json. ${syncHint}`,
+  );
+
+  // Build resolved maps from package-lock.json and bun.lock without letting duplicates overwrite conflicts.
+  const npmPackages = npmLock.packages ?? {};
+  const npmBySpec = new Map<string, string>();
+  for (const [pathKey, meta] of Object.entries(npmPackages)) {
+    if (pathKey === "" || !meta.version || !meta.integrity) continue;
+    const parts = pathKey.split("node_modules/");
+    const name = parts[parts.length - 1];
+    recordSpecIntegrity(
+      npmBySpec,
+      `${name}@${meta.version}`,
+      meta.integrity,
+      `package-lock.json (${pathKey})`,
+      syncHint,
+    );
+  }
+
+  const bunBySpec = new Map<string, string>();
+  for (const [key, entry] of Object.entries(bunPackages)) {
+    if (!Array.isArray(entry) || entry.length < 4) {
+      throw new Error(`Unexpected bun.lock package tuple for "${key}". ${syncHint}`);
+    }
+    const spec = String(entry[0]);
+    const integrity = typeof entry[3] === "string" ? entry[3] : "";
+    recordSpecIntegrity(bunBySpec, spec, integrity, `bun.lock (${key})`, syncHint);
+  }
+
+  // 3. Every direct dependency and override must resolve at the top-level bunLock.packages[name] key.
+  const directNames = new Set<string>([
+    ...Object.keys(pkg.dependencies ?? {}),
+    ...Object.keys(pkg.devDependencies ?? {}),
+    ...Object.keys(pkg.optionalDependencies ?? {}),
+    ...Object.keys(pkg.peerDependencies ?? {}),
+    ...Object.keys(pkg.overrides ?? {}),
+  ]);
+  for (const name of directNames) {
+    const npmTop = npmPackages[`node_modules/${name}`];
+    if (!npmTop?.version || !npmTop?.integrity) continue;
+    const expectedSpec = `${name}@${npmTop.version}`;
+    const bunTop = bunPackages[name];
+    assert(
+      Array.isArray(bunTop) && bunTop.length >= 4,
+      `Top-level entry bun.lock packages["${name}"] is missing or malformed for ${expectedSpec}. ${syncHint}`,
+    );
+    assertEquals(
+      String(bunTop[0]),
+      expectedSpec,
+      `Top-level spec mismatch for ${name} between package-lock.json and bun.lock. ${syncHint}`,
+    );
+    assertEquals(
+      typeof bunTop[3] === "string" ? bunTop[3] : "",
+      npmTop.integrity,
+      `Top-level integrity mismatch for ${expectedSpec} between package-lock.json and bun.lock. ${syncHint}`,
+    );
+  }
+
+  // 4. Every package in bun.lock must exist in package-lock.json with identical integrity.
+  for (const [spec, bunIntegrity] of bunBySpec.entries()) {
+    const npmIntegrity = npmBySpec.get(spec);
+    assert(
+      npmIntegrity !== undefined,
+      `bun.lock contains ${spec} which is absent from package-lock.json. ${syncHint}`,
+    );
+    assertEquals(
+      bunIntegrity,
+      npmIntegrity,
+      `Integrity mismatch for ${spec} between bun.lock and package-lock.json. ${syncHint}`,
+    );
+  }
+
+  // 5. Every package-lock.json entry must exist in bun.lock with exact version + integrity
+  //    unless covered by an explicitly pinned exception.
+  const matchedPathExceptions = new Set<string>();
+  for (const [pathKey, meta] of Object.entries(npmPackages)) {
+    if (pathKey === "" || !meta.version || !meta.integrity) continue;
+    const parts = pathKey.split("node_modules/");
+    const name = parts[parts.length - 1];
+    const spec = `${name}@${meta.version}`;
+    const bunIntegrity = bunBySpec.get(spec);
+    if (bunIntegrity !== undefined) {
+      assertEquals(
+        bunIntegrity,
+        meta.integrity,
+        `Integrity mismatch for ${spec} (${pathKey}) between package-lock.json and bun.lock. ${syncHint}`,
+      );
+      continue;
+    }
+    const exc = EXPLICIT_NESTED_EDGE_EXCEPTIONS.find(
+      (e) =>
+        e.npmPathKey === pathKey &&
+        e.npmSpec === spec &&
+        e.npmIntegrity === meta.integrity &&
+        bunBySpec.get(e.bunSpec) === e.bunIntegrity,
+    );
+    assert(
+      exc !== undefined,
+      `package-lock.json entry ${spec} (${pathKey}) is missing from bun.lock. ${syncHint}`,
+    );
+    matchedPathExceptions.add(exc.npmPathKey);
+  }
+
+  // 6. Verify every reachable dependency edge resolves to the exact same version + integrity
+  //    in both lockfiles (catching nested patch drift even when another branch holds the older copy).
+  const matchedEdgeExceptions = new Set<string>();
+  const visited = new Set<string>();
+  const queue: Array<{ npmPath: string; bunKey: string; depName: string }> = [];
+  for (const section of depSections) {
+    for (const depName of Object.keys(bunRoot[section] ?? {})) {
+      queue.push({ npmPath: "", bunKey: "", depName });
+    }
+  }
+  while (queue.length > 0) {
+    const { npmPath, bunKey, depName } = queue.shift()!;
+    const npmRes = resolveNpmEdge(npmPackages, npmPath, depName);
+    const bunRes = resolveBunEdge(bunPackages, bunKey, depName);
+    if (!npmRes || !bunRes) {
+      if (!npmRes && bunRes) continue;
+      throw new Error(
+        `Dependency edge ${bunKey || "<root>"} -> ${depName} does not resolve in both lockfiles. ${syncHint}`,
+      );
+    }
+    const npmSpec = `${depName}@${npmRes.version}`;
+    const bunSpec = String(bunRes.entry[0]);
+    const bunIntegrity = typeof bunRes.entry[3] === "string" ? bunRes.entry[3] : "";
+    if (npmSpec !== bunSpec || npmRes.integrity !== bunIntegrity) {
+      const fromBunKey = bunKey || "<root>";
+      const exc = EXPLICIT_NESTED_EDGE_EXCEPTIONS.find(
+        (e) =>
+          e.fromBunKey === fromBunKey &&
+          e.depName === depName &&
+          e.npmPathKey === npmRes.pathKey &&
+          e.npmSpec === npmSpec &&
+          e.npmIntegrity === npmRes.integrity &&
+          e.bunSpec === bunSpec &&
+          e.bunIntegrity === bunIntegrity,
+      );
+      assert(
+        exc !== undefined,
+        `Dependency edge ${fromBunKey} -> ${depName} drifted: npm=${npmSpec} (${npmRes.pathKey}) vs bun=${bunSpec} (${bunRes.key}). ${syncHint}`,
+      );
+      matchedEdgeExceptions.add(`${exc.fromBunKey}->${exc.depName}`);
+    }
+
+    const pairKey = `${npmRes.pathKey}=>${bunRes.key}`;
+    if (visited.has(pairKey)) continue;
+    visited.add(pairKey);
+
+    const bunMeta = bunRes.entry[2] as { dependencies?: Record<string, string> } | undefined;
+    const childDeps = new Set<string>([
+      ...Object.keys(npmRes.dependencies ?? {}),
+      ...Object.keys(bunMeta?.dependencies ?? {}),
+    ]);
+    for (const child of childDeps) {
+      queue.push({ npmPath: npmRes.pathKey, bunKey: bunRes.key, depName: child });
+    }
+  }
+
+  for (const exc of EXPLICIT_NESTED_EDGE_EXCEPTIONS) {
+    assert(
+      matchedPathExceptions.has(exc.npmPathKey) &&
+        matchedEdgeExceptions.has(`${exc.fromBunKey}->${exc.depName}`),
+      `Stale EXPLICIT_NESTED_EDGE_EXCEPTIONS entry for ${exc.fromBunKey} -> ${exc.depName}; remove it from tests/hallmark.test.ts.`,
+    );
+  }
+});
+
 Deno.test("ci standards: GitHub Actions workflows are resource-efficient and non-redundant", async () => {
   const ciYml = await Deno.readTextFile(new URL("../.github/workflows/ci.yml", import.meta.url));
   const e2eYml = await Deno.readTextFile(new URL("../.github/workflows/e2e.yml", import.meta.url));

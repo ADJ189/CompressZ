@@ -185,87 +185,96 @@ Deno.test("conversions: excelToPdf shared strings, sheet parser, and XSS sanitiz
 });
 
 Deno.test("conversions: officeWasm loads self-hosted compressz_office.wasm.gz and converts DOCX/XLSX/PPTX to PDF", async () => {
-  resetOfficeWasmForTesting();
-  assertEquals(isOfficeWasmAvailable(), typeof WebAssembly !== "undefined");
-  assertEquals(isOfficeWasmLoaded(), false);
-  const initial = getOfficeWasmStatus();
-  assertEquals(initial.loaded, false);
-  assertEquals(initial.loading, false);
+  // Runtimes with global Web Worker (e.g. Bun) would otherwise spawn officeWorker.ts
+  // instead of using the in-process instance initialized below.
+  const g = globalThis as { Worker?: typeof Worker };
+  const savedWorker = g.Worker;
+  g.Worker = undefined;
+  try {
+    resetOfficeWasmForTesting();
+    assertEquals(isOfficeWasmAvailable(), typeof WebAssembly !== "undefined");
+    assertEquals(isOfficeWasmLoaded(), false);
+    const initial = getOfficeWasmStatus();
+    assertEquals(initial.loaded, false);
+    assertEquals(initial.loading, false);
 
-  const gzBytes = await readFile(join(process.cwd(), "public", "wasm", "compressz_office.wasm.gz"));
-  const exp = await initOfficeWasmFromBytes(gzBytes, true);
-  if (!exp) {
-    throw new Error("Expected compressz_office.wasm.gz to instantiate");
+    const gzBytes = await readFile(join(process.cwd(), "public", "wasm", "compressz_office.wasm.gz"));
+    const exp = await initOfficeWasmFromBytes(gzBytes, true);
+    if (!exp) {
+      throw new Error("Expected compressz_office.wasm.gz to instantiate");
+    }
+    assertEquals(isOfficeWasmLoaded(), true);
+
+    const enc = new TextEncoder();
+    const docx = await writeZip([
+      {
+        name: "[Content_Types].xml",
+        data: enc.encode(
+          '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
+        ),
+      },
+      {
+        name: "_rels/.rels",
+        data: enc.encode(
+          '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
+        ),
+      },
+      {
+        name: "word/document.xml",
+        data: enc.encode(
+          '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>CompressZ Typst Office WASM Test</w:t></w:r></w:p></w:body></w:document>',
+        ),
+      },
+    ]);
+
+    const pdfFromDocx = await convertWithOfficeWasm(docx, "docx", "pdf");
+    const docxHdr = new TextDecoder().decode(pdfFromDocx.subarray(0, 5));
+    assertEquals(docxHdr, "%PDF-");
+
+    const xlsx = await packageXlsx([
+      ["Product", "Qty"],
+      ["Widget", "12"],
+    ]);
+    const pdfFromXlsx = await convertWithOfficeWasm(xlsx, "xlsx", "pdf");
+    const xlsxHdr = new TextDecoder().decode(pdfFromXlsx.subarray(0, 5));
+    assertEquals(xlsxHdr, "%PDF-");
+
+    const pptx = await packagePptx([
+      [{ type: "heading" as const, text: "Deck Title", readingOrder: 0, pageNumber: 1, source: "native" as const }],
+    ]);
+    const pdfFromPptx = await convertWithOfficeWasm(pptx, "pptx", "pdf");
+    const pptxHdr = new TextDecoder().decode(pdfFromPptx.subarray(0, 5));
+    assertEquals(pptxHdr, "%PDF-");
+
+    // Warnings from office2pdf (e.g. unsupported section vertical justification) survive ABI with valid PDF
+    const docxWithWarning = await writeZip([
+      {
+        name: "[Content_Types].xml",
+        data: enc.encode(
+          '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
+        ),
+      },
+      {
+        name: "_rels/.rels",
+        data: enc.encode(
+          '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
+        ),
+      },
+      {
+        name: "word/document.xml",
+        data: enc.encode(
+          '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Warning ABI test</w:t></w:r></w:p><w:sectPr><w:vAlign w:val="both"/><w:pgSz w:w="12240" w:h="15840"/></w:sectPr></w:body></w:document>',
+        ),
+      },
+    ]);
+    const detailed = await convertWithOfficeWasmDetailed(docxWithWarning, "docx", "pdf");
+    assertEquals(new TextDecoder().decode(detailed.pdf.subarray(0, 5)), "%PDF-");
+    assertEquals(detailed.warnings.length, 1);
+    assertEquals(detailed.warnings[0].code, "office-wasm-partial");
+    assertEquals(detailed.warnings[0].detail?.includes("vertical justification"), true);
+  } finally {
+    g.Worker = savedWorker;
   }
-  assertEquals(isOfficeWasmLoaded(), true);
-
-  const enc = new TextEncoder();
-  const docx = await writeZip([
-    {
-      name: "[Content_Types].xml",
-      data: enc.encode(
-        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
-      ),
-    },
-    {
-      name: "_rels/.rels",
-      data: enc.encode(
-        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
-      ),
-    },
-    {
-      name: "word/document.xml",
-      data: enc.encode(
-        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>CompressZ Typst Office WASM Test</w:t></w:r></w:p></w:body></w:document>',
-      ),
-    },
-  ]);
-
-  const pdfFromDocx = await convertWithOfficeWasm(docx, "docx", "pdf");
-  const docxHdr = new TextDecoder().decode(pdfFromDocx.subarray(0, 5));
-  assertEquals(docxHdr, "%PDF-");
-
-  const xlsx = await packageXlsx([
-    ["Product", "Qty"],
-    ["Widget", "12"],
-  ]);
-  const pdfFromXlsx = await convertWithOfficeWasm(xlsx, "xlsx", "pdf");
-  const xlsxHdr = new TextDecoder().decode(pdfFromXlsx.subarray(0, 5));
-  assertEquals(xlsxHdr, "%PDF-");
-
-  const pptx = await packagePptx([
-    [{ type: "heading" as const, text: "Deck Title", readingOrder: 0, pageNumber: 1, source: "native" as const }],
-  ]);
-  const pdfFromPptx = await convertWithOfficeWasm(pptx, "pptx", "pdf");
-  const pptxHdr = new TextDecoder().decode(pdfFromPptx.subarray(0, 5));
-  assertEquals(pptxHdr, "%PDF-");
-
-  // Warnings from office2pdf (e.g. unsupported section vertical justification) survive ABI with valid PDF
-  const docxWithWarning = await writeZip([
-    {
-      name: "[Content_Types].xml",
-      data: enc.encode(
-        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
-      ),
-    },
-    {
-      name: "_rels/.rels",
-      data: enc.encode(
-        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
-      ),
-    },
-    {
-      name: "word/document.xml",
-      data: enc.encode(
-        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Warning ABI test</w:t></w:r></w:p><w:sectPr><w:vAlign w:val="both"/><w:pgSz w:w="12240" w:h="15840"/></w:sectPr></w:body></w:document>',
-      ),
-    },
-  ]);
-  const detailed = await convertWithOfficeWasmDetailed(docxWithWarning, "docx", "pdf");
-  assertEquals(new TextDecoder().decode(detailed.pdf.subarray(0, 5)), "%PDF-");
-  assertEquals(detailed.warnings.length, 1);
-  assertEquals(detailed.warnings[0].code, "office-wasm-partial");
-  assertEquals(detailed.warnings[0].detail?.includes("vertical justification"), true);
 });
 
 Deno.test("conversions: gridToCsv formats 2D grid into properly escaped CSV and neutralizes formulas", () => {
