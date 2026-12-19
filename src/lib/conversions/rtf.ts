@@ -6,7 +6,6 @@
  * and feeds CompressZ's vector PDF, DOCX, ODT, HTML, and TXT pipelines.
  */
 
-import type { ExtractedBlock } from "../pdfToMarkdown";
 import { escapeHtml, extractPdfPageBlocks } from "./common";
 import {
   docBlocksToHtmlBody,

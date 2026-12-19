@@ -559,7 +559,7 @@ const ENGINE_HINT: Partial<Record<JobKind, string>> = {
   image: 'Canvas/OffscreenCanvas',
   pdf: 'PDF.js + pdf-lib',
   ocr: 'Tesseract.js / PaddleOCR',
-  ai: 'Transformers.js (local)',
+  ai: 'Rust/WASM (Candle/RTen)',
   video: 'WebCodecs / Mediabunny → FFmpeg.wasm',
   audio: 'FFmpeg.wasm',
   gif: 'FFmpeg.wasm',

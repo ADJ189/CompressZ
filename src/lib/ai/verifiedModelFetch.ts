@@ -87,6 +87,12 @@ async function readStreamWithLimit(
     );
   }
   if (!res.body) {
+    if (!Number.isFinite(contentLen) || contentLen <= 0) {
+      throw new EngineError(
+        `Model asset "${filePath}" returned a null body without a valid Content-Length.`,
+        "ai",
+      );
+    }
     const ab = await res.arrayBuffer();
     throwIfAborted(signal);
     if (ab.byteLength > maxBytes) {

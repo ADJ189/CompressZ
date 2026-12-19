@@ -277,6 +277,15 @@ function cleanElementAttributes(tagAttrs: string): string {
       }
     }
 
+    // Sanitize inline style attributes using the same allowlist as <style> blocks
+    if (lowerAttrName === "style") {
+      const sanitized = sanitizeInlineStyle(rawVal);
+      if (sanitized !== null) {
+        out += `${rawAttrName}="${sanitized}"`;
+      }
+      continue;
+    }
+
     // Compact path data inside d attributes deterministically without backtracking
     if (lowerAttrName === "d" && quoteChar) {
       out += `${rawAttrName}=${quoteChar}${compactPathData(rawVal)}${quoteChar}`;
@@ -359,10 +368,16 @@ const DISCARD_TAGS = new Set([
   "mpath",
 ]);
 
+function localSvgName(tagName: string): string {
+  const idx = tagName.indexOf(":");
+  return (idx >= 0 ? tagName.slice(idx + 1) : tagName).toLowerCase();
+}
+
 function shouldDiscardElement(tagName: string): boolean {
   const lower = tagName.toLowerCase();
+  const local = localSvgName(lower);
   return (
-    DISCARD_TAGS.has(lower) ||
+    DISCARD_TAGS.has(local) ||
     lower.startsWith("sodipodi:") ||
     lower.startsWith("inkscape:")
   );
@@ -411,6 +426,80 @@ export const MAX_EXPANDED_SVG_BYTES = 4 * 1024 * 1024; // 4 MiB safety ceiling
  * ensuring the resulting SVG remains valid XML that can open without error.
  * Rejects external entities (SYSTEM/PUBLIC) to prevent XXE.
  */
+/**
+ * Detects external DTD declarations (SYSTEM/PUBLIC) or parameter entities
+ * outside comments and quoted attribute/entity string literals.
+ */
+function hasExternalOrParamDtdDeclaration(internalSubset: string): "external" | "param" | null {
+  let out = "";
+  let i = 0;
+  const len = internalSubset.length;
+  while (i < len) {
+    if (internalSubset.startsWith("<!--", i)) {
+      const end = internalSubset.indexOf("-->", i + 4);
+      i = end === -1 ? len : end + 3;
+      continue;
+    }
+    const ch = internalSubset[i];
+    if (ch === '"' || ch === "'") {
+      const quote = ch;
+      i++;
+      while (i < len && internalSubset[i] !== quote) i++;
+      if (i < len) i++;
+      out += '""';
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+  if (/\b(?:SYSTEM|PUBLIC)\b/i.test(out)) return "external";
+  if (/<!ENTITY\s+%/i.test(out)) return "param";
+  return null;
+}
+
+/**
+ * Runs a transform strictly outside XML comments, CDATA sections, and
+ * processing instructions so protected spans stay byte-for-byte unchanged.
+ */
+function forEachUnprotectedSpan(
+  input: string,
+  fn: (segment: string, isProtected: boolean) => void,
+): void {
+  const len = input.length;
+  let pos = 0;
+  let scan = 0;
+  while (scan < len) {
+    const lt = input.indexOf("<", scan);
+    if (lt === -1) break;
+    let openLen: number;
+    let endMarker: string;
+    if (input.startsWith("<!--", lt)) {
+      openLen = 4;
+      endMarker = "-->";
+    } else if (input.startsWith("<![CDATA[", lt)) {
+      openLen = 9;
+      endMarker = "]]>";
+    } else if (input.startsWith("<?", lt)) {
+      openLen = 2;
+      endMarker = "?>";
+    } else {
+      scan = lt + 1;
+      continue;
+    }
+    if (lt > pos) {
+      fn(input.slice(pos, lt), false);
+    }
+    const endIdx = input.indexOf(endMarker, lt + openLen);
+    const endPos = endIdx === -1 ? len : endIdx + endMarker.length;
+    fn(input.slice(lt, endPos), true);
+    pos = endPos;
+    scan = endPos;
+  }
+  if (pos < len) {
+    fn(input.slice(pos), false);
+  }
+}
+
 export function resolveAndStripDocTypeEntities(svg: string): string {
   const docTypeMatch = svg.match(/<!doctype\b/i);
   if (!docTypeMatch || docTypeMatch.index === undefined) {
@@ -448,9 +537,13 @@ export function resolveAndStripDocTypeEntities(svg: string): string {
 
   const internalSubset = rawDocType.slice(bracketStart + 1, bracketEnd);
 
-  // Reject unsupported external entities (SYSTEM or PUBLIC) to prevent XXE
-  if (/\b(SYSTEM|PUBLIC)\b/i.test(internalSubset)) {
+  // Reject unsupported external entities (SYSTEM/PUBLIC) and parameter entities to prevent XXE
+  const dtdDanger = hasExternalOrParamDtdDeclaration(internalSubset);
+  if (dtdDanger === "external") {
     throw new Error("External DTD entities (SYSTEM/PUBLIC) are not supported in SVG");
+  }
+  if (dtdDanger === "param") {
+    throw new Error("Parameter DTD entities are not supported in SVG");
   }
 
   // Parse supported internal <!ENTITY name "value">
@@ -495,16 +588,20 @@ export function resolveAndStripDocTypeEntities(svg: string): string {
 
   // Calculate projected total size of all entity reference replacements before allocating strings.
   // Rejects billion laughs and repeated reference expansion attacks before large memory allocations.
+  // Only counts references outside comments, CDATA, and processing instructions.
   let projectedSize = before.length + cleanDocType.length + after.length;
 
   for (const text of [before, after]) {
-    for (const m of text.matchAll(/&([a-zA-Z0-9_.-]+);/g)) {
-      const refName = m[1];
-      if (entities.has(refName) && !STANDARD_XML_ENTITIES.has(refName)) {
-        const val = entities.get(refName)!;
-        projectedSize += val.length - m[0].length;
+    forEachUnprotectedSpan(text, (segment, isProtected) => {
+      if (isProtected) return;
+      for (const m of segment.matchAll(/&([a-zA-Z0-9_.-]+);/g)) {
+        const refName = m[1];
+        if (entities.has(refName) && !STANDARD_XML_ENTITIES.has(refName)) {
+          const val = entities.get(refName)!;
+          projectedSize += val.length - m[0].length;
+        }
       }
-    }
+    });
   }
 
   if (projectedSize > MAX_EXPANDED_SVG_BYTES) {
@@ -513,15 +610,23 @@ export function resolveAndStripDocTypeEntities(svg: string): string {
     );
   }
 
-  // Resolve supported entity references in a single pass across document body
+  // Resolve supported entity references in a single pass outside comments, CDATA, and PIs
   const replaceRefs = (text: string): string => {
-    return text.replace(/&([a-zA-Z0-9_.-]+);/g, (ref, refName) => {
-      if (STANDARD_XML_ENTITIES.has(refName)) return ref;
-      if (entities.has(refName)) {
-        return entities.get(refName)!;
+    let result = "";
+    forEachUnprotectedSpan(text, (segment, isProtected) => {
+      if (isProtected) {
+        result += segment;
+        return;
       }
-      return ref;
+      result += segment.replace(/&([a-zA-Z0-9_.-]+);/g, (ref, refName) => {
+        if (STANDARD_XML_ENTITIES.has(refName)) return ref;
+        if (entities.has(refName)) {
+          return entities.get(refName)!;
+        }
+        return ref;
+      });
     });
+    return result;
   };
 
   before = replaceRefs(before);
@@ -804,6 +909,27 @@ function parseCssDeclarations(block: string): Map<string, string> {
   return decls;
 }
 
+function escapeXmlAttr(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+function parseInlineCssDeclarations(raw: string): Map<string, string> {
+  return parseCssDeclarations(stripCssComments(decodeEntities(raw)));
+}
+
+function sanitizeInlineStyle(raw: string): string | null {
+  const decls = parseInlineCssDeclarations(raw);
+  if (decls.size === 0) return null;
+  const serialized = Array.from(decls.entries())
+    .map(([k, v]) => `${k}:${v}`)
+    .join(";");
+  return escapeXmlAttr(serialized);
+}
+
 function parseSimpleSelector(rawSel: string): ParsedCssSelector | null {
   const sel = rawSel.trim();
   if (!sel || /[\s>+~:,[\]*]/.test(sel)) return null;
@@ -937,12 +1063,14 @@ function collectStyleBodies(svg: string): string[] {
     const isClose = rawTag.startsWith("/");
     const isSelfClosing = !isClose && rawTag.trimEnd().endsWith("/");
     const nameMatch = rawTag.match(/^([a-z0-9:-]+)/i);
-    if (!isClose && !isSelfClosing && nameMatch && nameMatch[1].toLowerCase() === "style") {
+    if (!isClose && !isSelfClosing && nameMatch && localSvgName(nameMatch[1]) === "style") {
+      const openLower = nameMatch[1].toLowerCase();
+      const closeToken = `</${openLower}>`;
       const lowerRest = svg.slice(tagEnd + 1).toLowerCase();
-      const closeRel = lowerRest.indexOf("</style>");
+      const closeRel = lowerRest.indexOf(closeToken);
       if (closeRel !== -1) {
         bodies.push(svg.slice(tagEnd + 1, tagEnd + 1 + closeRel));
-        pos = tagEnd + 1 + closeRel + 8;
+        pos = tagEnd + 1 + closeRel + closeToken.length;
         continue;
       }
     }
@@ -988,22 +1116,20 @@ function applyStyleRulesToTagAttrs(
     }
   }
 
-  // Preserve inline style precedence over stylesheet rules
+  // Preserve inline style precedence over stylesheet rules, enforcing CSS allowlist
   const existingStyle = extractAttrValue(tagAttrs, "style");
   if (existingStyle) {
-    for (const rawDecl of existingStyle.split(";")) {
-      const colonIdx = rawDecl.indexOf(":");
-      if (colonIdx <= 0) continue;
-      const prop = rawDecl.slice(0, colonIdx).trim().toLowerCase();
-      const val = rawDecl.slice(colonIdx + 1).trim().replace(/"/g, "'");
-      if (prop && val) merged.set(prop, val);
+    for (const [prop, val] of parseInlineCssDeclarations(existingStyle)) {
+      merged.set(prop, val);
     }
   }
 
   if (merged.size === 0) return tagAttrs;
-  const serialized = Array.from(merged.entries())
-    .map(([k, v]) => `${k}:${v}`)
-    .join(";");
+  const serialized = escapeXmlAttr(
+    Array.from(merged.entries())
+      .map(([k, v]) => `${k}:${v}`)
+      .join(";"),
+  );
 
   const styleAttrRx = /(\sstyle\s*=\s*)(?:"[^"]*"|'[^']*'|[^\s/>]+)/i;
   if (styleAttrRx.test(tagAttrs)) {
@@ -1136,7 +1262,7 @@ function processSvgLinear(rawSvg: string): string {
       !isClose && styleRules.length > 0
         ? applyStyleRulesToTagAttrs(lowerName, rawTagAttrs, styleRules)
         : rawTagAttrs;
-    if (!isClose && lowerName !== "svg" && isElementHidden(tagAttrs)) {
+    if (!isClose && localSvgName(lowerName) !== "svg" && isElementHidden(tagAttrs)) {
       if (!isSelfClosing) {
         discardDepth = 1;
         discardTag = lowerName;

@@ -43,7 +43,7 @@ function safeImgSrc(escapedUrl: string): string | null {
     return null;
   }
   if (
-    /^data:image\/(?:png|jpeg|jpg|webp|gif|svg\+xml);base64,[A-Za-z0-9+/=]+$/i.test(
+    /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(
       url,
     )
   ) {

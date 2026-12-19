@@ -1,4 +1,4 @@
-import { test, expect, type Browser, type Download, type Page } from "@playwright/test";
+import { test, expect, type Browser, type Download } from "@playwright/test";
 import { readZip } from "../src/lib/zip";
 
 async function makeImageBuffer(

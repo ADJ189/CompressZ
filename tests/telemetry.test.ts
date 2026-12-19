@@ -238,3 +238,119 @@ Deno.test("telemetry: isLocalPreviewOrigin detects loopback hosts and initTeleme
     else (globalThis as Record<string, unknown>).window = origWindow;
   }
 });
+
+Deno.test("telemetry: sanitizeSentryEvent allowlists fields and scrubs stack frames, breadcrumbs, request extras, and URLs (H-4)", () => {
+  withMockStorage((_store) => {
+    const dirtyEvent = {
+      event_id: "abc123",
+      level: "error",
+      server_name: "private-host.local",
+      transaction: "/secret/tax-return.pdf",
+      fingerprint: ["user-secret-id"],
+      logentry: { formatted: "leaked logentry" },
+      modules: { privatePkg: "1.0.0" },
+      breadcrumbs: [{ message: "clicked Confidential.pdf", category: "ui" }],
+      contexts: {
+        state: { filename: "secret.pdf" },
+        os: { name: "Windows", version: "11" },
+        device: { model: "Personal-PC" },
+      },
+      request: {
+        url: "https://compressz.pages.dev/convert?file=secret.pdf&token=xyz",
+        headers: { Cookie: "a=b" },
+        data: { secret: "payload" },
+        cookies: "session=123",
+        query_string: "file=secret.pdf",
+        env: { REMOTE_ADDR: "10.0.0.1" },
+      },
+      exception: {
+        values: [
+          {
+            type: "Error",
+            value: "Failed fetching https://example.com/private/tax.pdf?token=secret from file:///C:/Users/Jane/tax.pdf",
+            mechanism: { type: "generic", handled: true, data: { leak: "nope" } },
+            stacktrace: {
+              frames: [
+                {
+                  filename: "/Users/jane/Documents/secret.pdf",
+                  abs_path: "file:///Users/jane/Documents/secret.pdf",
+                  module: "secretModule",
+                  package: "secretPkg",
+                  context_line: "const token = 'hunter2';",
+                  pre_context: ["line1"],
+                  post_context: ["line3"],
+                  vars: { password: "secret" },
+                  function: 'parse("My Taxes 2026.pdf")',
+                  lineno: 42,
+                  colno: 7,
+                  in_app: true,
+                },
+              ],
+            },
+          },
+        ],
+      },
+      unknownSecretProp: "must-be-dropped",
+    } as unknown as NonNullable<Parameters<typeof sanitizeSentryEvent>[0]>;
+
+    const clean = sanitizeSentryEvent(dirtyEvent) as Record<string, unknown> | null;
+    assertEquals(clean !== null, true);
+    assertEquals(clean?.event_id, "abc123");
+    assertEquals(clean?.server_name, undefined);
+    assertEquals(clean?.transaction, undefined);
+    assertEquals(clean?.fingerprint, undefined);
+    assertEquals(clean?.logentry, undefined);
+    assertEquals(clean?.modules, undefined);
+    assertEquals(clean?.breadcrumbs, undefined);
+    assertEquals(clean?.contexts, undefined);
+    assertEquals(clean?.unknownSecretProp, undefined);
+
+    const req = clean?.request as Record<string, unknown>;
+    assertEquals(req?.url, "https://compressz.pages.dev/");
+    assertEquals(req?.data, undefined);
+    assertEquals(req?.cookies, undefined);
+    assertEquals(req?.query_string, undefined);
+    assertEquals(req?.env, undefined);
+    assertEquals(req?.headers, undefined);
+
+    const exc = (clean?.exception as { values: Array<Record<string, unknown>> }).values[0];
+    const excVal = String(exc.value ?? "");
+    assertEquals(excVal.includes("token=secret"), false);
+    assertEquals(excVal.includes("tax.pdf"), false);
+    assertEquals(excVal.includes("[url]"), true);
+
+    const frame = ((exc.stacktrace as { frames: Array<Record<string, unknown>> }).frames)[0];
+    assertEquals(frame.filename, "[app]");
+    assertEquals(frame.abs_path, "[app]");
+    assertEquals(frame.module, undefined);
+    assertEquals(frame.package, undefined);
+    assertEquals(frame.context_line, undefined);
+    assertEquals(frame.pre_context, undefined);
+    assertEquals(frame.post_context, undefined);
+    assertEquals(frame.vars, undefined);
+    assertEquals(String(frame.function ?? "").includes("My Taxes"), false);
+    assertEquals(frame.lineno, 42);
+    assertEquals(frame.colno, 7);
+    assertEquals(frame.in_app, true);
+  });
+});
+
+Deno.test("telemetry: scrubDiagnosticText scrubs parenthesized URLs and queries while preserving prose parens", () => {
+  const inPath = scrubDiagnosticText("Failed at https://example.com/wiki/Foo_(bar)?token=secret#frag");
+  assertEquals(inPath.includes("token=secret"), false);
+  assertEquals(inPath.includes("Foo_"), false);
+  assertEquals(inPath.includes("(bar)"), false);
+  assertEquals(inPath, "Failed at [url]");
+
+  const wrappedProse = scrubDiagnosticText("Error (see https://example.com/wiki/Foo_(bar)?token=secret#frag)");
+  assertEquals(wrappedProse.includes("token=secret"), false);
+  assertEquals(wrappedProse, "Error (see [url])");
+
+  const simpleWrapped = scrubDiagnosticText("(https://example.com/api/v1?secret=xyz)");
+  assertEquals(simpleWrapped.includes("secret=xyz"), false);
+  assertEquals(simpleWrapped, "([url])");
+
+  const queryParens = scrubDiagnosticText("Ref (https://example.com/search?q=(a+b)&token=secret)");
+  assertEquals(queryParens.includes("token=secret"), false);
+  assertEquals(queryParens, "Ref ([url])");
+});

@@ -52,7 +52,7 @@ GitHub re-review and Cloudflare Pages deployment specification, see
 
 ### Verification checklist (run all before calling work done)
 
-1. `npm test` (or `deno test --allow-read --allow-env` locally) — runs all suites offline (73 test files, 498 tests — run `npm test` to see the exact current count).
+1. `npm test` (or `deno test --allow-read --allow-env` locally) — runs all suites offline (73 test files, 513 tests — run `npm test` to see the exact current count).
 2. `npm run typecheck` — must be clean. This runs `tsc --noEmit` **and**
    `svelte-check`; `tsc` alone never inspects `.svelte` files, so a clean
    `tsc` is not evidence that the UI type-checks.

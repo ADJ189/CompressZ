@@ -51,6 +51,9 @@ export function captureStartupError(err: unknown): void {
   if (_earlyErrorQueue.length < 16) {
     _earlyErrorQueue.push(err);
   }
+  if (!_hasInitPending && !isInitialized) {
+    initTelemetry();
+  }
 }
 
 export function installEarlyErrorCapture(): void {
@@ -153,6 +156,64 @@ const CONTEXT_PREFIX_WORDS =
 const KNOWN_FILE_EXTENSIONS =
   "heic|heif|mov|m4v|mp4|webm|mkv|avi|wav|mp3|flac|aac|ogg|pdf|docx|xlsx|pptx|odt|ods|odp|png|jpe?g|webp|gif|svg|tiff?|bmp|zip|tar|gz|7z|[a-zA-Z0-9]{2,6}";
 
+function replaceUrlsBalanced(
+  text: string,
+  startPattern: RegExp,
+  requireBody: boolean,
+): string {
+  let out = "";
+  let pos = 0;
+  startPattern.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = startPattern.exec(text)) !== null) {
+    const start = match.index;
+    const bodyStart = start + match[0].length;
+    if (start < pos) continue;
+    let i = bodyStart;
+    let openParens = 0;
+    while (i < text.length) {
+      const ch = text[i];
+      if (
+        ch === " " ||
+        ch === "\t" ||
+        ch === "\r" ||
+        ch === "\n" ||
+        ch === '"' ||
+        ch === "'" ||
+        ch === "<" ||
+        ch === ">"
+      ) {
+        break;
+      }
+      if (ch === "(") {
+        openParens++;
+        i++;
+        continue;
+      }
+      if (ch === ")") {
+        if (openParens > 0) {
+          openParens--;
+          i++;
+          continue;
+        }
+        break;
+      }
+      i++;
+    }
+    if (requireBody && i === bodyStart) {
+      out += text.slice(pos, bodyStart);
+      pos = bodyStart;
+      startPattern.lastIndex = bodyStart;
+      continue;
+    }
+    out += text.slice(pos, start) + "[url]";
+    pos = i;
+    startPattern.lastIndex = i;
+  }
+  if (pos < text.length) out += text.slice(pos);
+  return out;
+}
+
 /**
  * Thoroughly scrub filenames, system paths, and user-controlled strings from error text.
  * Handles Unicode, spaces, Windows/Unix paths, and unfamiliar extensions (e.g. HEIC, MOV, FLAC).
@@ -160,7 +221,14 @@ const KNOWN_FILE_EXTENSIONS =
 export function scrubDiagnosticText(text: string): string {
   if (!text) return "";
 
-  return text
+  // 0. Strip URLs (http/https/file/blob/data) including balanced-paren paths, query strings, and fragments
+  const withoutUrls = replaceUrlsBalanced(
+    replaceUrlsBalanced(text, /\b(?:https?|file|blob):\/\//gi, true),
+    /\bdata:[a-z0-9.+-]+\/[a-z0-9.+-]+/gi,
+    false,
+  );
+
+  return withoutUrls
     // 1. Strip complete Windows filesystem paths with spaces (e.g. C:\Users\Jane Doe\Docs\My Tax 2024.pdf)
     .replace(/[a-zA-Z]:\\(?:[^"'\n\r\t<>:*?/|:\\]+\\)*[^"'\n\r\t<>:*?/|\\:]+/g, "[path]")
     // 2. Strip complete Unix filesystem paths with spaces (e.g. /Users/jane doe/docs/My Tax 2024.pdf)
@@ -186,12 +254,38 @@ export function scrubDiagnosticText(text: string): string {
     // 7. Collapse any redundant placeholders
     .replace(/(\[filename\]\s*)+/g, "[filename] ")
     .replace(/(\[path\]\s*)+/g, "[path] ")
+    .replace(/\[url\](?:\s*\[url\])+/g, "[url]")
     .trim();
 }
 
+function sanitizeStackFrames(frames: unknown): Sentry.StackFrame[] | undefined {
+  if (!Array.isArray(frames)) return undefined;
+  return frames
+    .filter((f): f is Record<string, unknown> => Boolean(f) && typeof f === "object")
+    .map((frame) => {
+      const clean: Sentry.StackFrame = {
+        filename: "[app]",
+        abs_path: "[app]",
+      };
+      if (typeof frame.function === "string" && frame.function) {
+        clean.function = scrubDiagnosticText(frame.function);
+      }
+      if (typeof frame.lineno === "number" && Number.isFinite(frame.lineno)) {
+        clean.lineno = frame.lineno;
+      }
+      if (typeof frame.colno === "number" && Number.isFinite(frame.colno)) {
+        clean.colno = frame.colno;
+      }
+      if (typeof frame.in_app === "boolean") {
+        clean.in_app = frame.in_app;
+      }
+      return clean;
+    });
+}
+
 /**
- * Sanitize a Sentry event before sending.
- * Drops the event completely if the user opted out or if the event cannot be safely anonymized.
+ * Sanitize a Sentry event using a strict allowlist before sending.
+ * Drops the event completely if the user opted out.
  */
 export function sanitizeSentryEvent(event: Sentry.Event): Sentry.Event | null {
   // 1. Dynamic opt-out check: drop immediately if opted out at runtime
@@ -199,44 +293,68 @@ export function sanitizeSentryEvent(event: Sentry.Event): Sentry.Event | null {
     return null;
   }
 
-  // 2. Strip request URLs to root origin only
+  // 2. Build a fresh minimal event from allowlisted fields only so user data,
+  //    breadcrumbs, server_name, transaction, request cookies/data/headers,
+  //    contexts, logentry, modules, fingerprint, and frame paths/vars can never leak.
+  const sanitized: Sentry.Event = {
+    extra: {},
+    tags: {},
+  };
+
+  if (typeof event.event_id === "string") sanitized.event_id = event.event_id;
+  if (typeof event.timestamp === "number" && Number.isFinite(event.timestamp)) {
+    sanitized.timestamp = event.timestamp;
+  }
+  if (typeof event.platform === "string") sanitized.platform = event.platform;
+  if (typeof event.level === "string") sanitized.level = event.level;
+  if (typeof event.release === "string") sanitized.release = event.release;
+  if (typeof event.environment === "string") sanitized.environment = event.environment;
+  if (typeof event.type === "string") sanitized.type = event.type;
+
+  // 3. Strip request to origin-only URL (drop headers, data, cookies, query_string, env)
   if (event.request?.url) {
+    let safeUrl: string;
     try {
       const parsed = new URL(event.request.url);
-      event.request.url = `${parsed.origin}/`;
+      safeUrl = `${parsed.origin}/`;
     } catch {
-      event.request.url = "[redacted]";
+      safeUrl = "[redacted]";
     }
+    sanitized.request = { url: safeUrl };
   }
 
-  // 3. Remove all user identifiers, IP addresses, cookies, and HTTP headers
-  delete event.user;
-  if (event.request?.headers) {
-    delete event.request.headers;
+  // 4. Scrub error message
+  if (typeof event.message === "string" && event.message) {
+    sanitized.message = scrubDiagnosticText(event.message);
   }
 
-  // 4. Scrub custom contexts, tags, and extra data to prevent accidental leakage
-  event.extra = {};
-  event.tags = {};
-  if (event.contexts) {
-    delete (event.contexts as Record<string, unknown>).state;
+  // 5. Scrub exception values and stack frames (dropping paths, vars, context_line, module, package)
+  if (Array.isArray(event.exception?.values)) {
+    sanitized.exception = {
+      values: event.exception.values.map((val) => {
+        const cleanVal: Sentry.Exception = {};
+        if (typeof val.type === "string" && val.type) {
+          cleanVal.type = scrubDiagnosticText(val.type);
+        }
+        if (typeof val.value === "string" && val.value) {
+          cleanVal.value = scrubDiagnosticText(val.value);
+        }
+        if (val.mechanism && typeof val.mechanism === "object") {
+          const mech: { type?: string; handled?: boolean } = {};
+          if (typeof val.mechanism.type === "string") mech.type = val.mechanism.type;
+          if (typeof val.mechanism.handled === "boolean") mech.handled = val.mechanism.handled;
+          cleanVal.mechanism = mech as NonNullable<Sentry.Exception["mechanism"]>;
+        }
+        const frames = sanitizeStackFrames(val.stacktrace?.frames);
+        if (frames) {
+          cleanVal.stacktrace = { frames };
+        }
+        return cleanVal;
+      }),
+    };
   }
 
-  // 5. Scrub error message
-  if (event.message) {
-    event.message = scrubDiagnosticText(event.message);
-  }
-
-  // 6. Scrub exception values
-  if (event.exception?.values) {
-    for (const val of event.exception.values) {
-      if (val.value) {
-        val.value = scrubDiagnosticText(val.value);
-      }
-    }
-  }
-
-  return event;
+  return sanitized;
 }
 
 declare const __APP_VERSION__: string | undefined;
@@ -358,6 +476,8 @@ export async function initTelemetryAsync(dsnOverride?: string): Promise<boolean>
       dsn,
       sendDefaultPii: false,
       sendClientReports: false,
+      attachStacktrace: false,
+      maxBreadcrumbs: 0,
       release: `compressz@${appVersion}`,
       environment: envMode,
       // Drop session tracking, breadcrumb scraping, and console interceptors so zero telemetry is sent during normal usage

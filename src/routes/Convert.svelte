@@ -1042,7 +1042,9 @@
             blob = await runScheduled(
               { kind: "image", label: `Trace SVG: ${file.name}`, bytes: file.size },
               async () => {
-                const bmp = await decodeImageBitmap(file);
+                const bmp = await decodeImageBitmap(file, (w) => {
+                  itemWarnings = [...(itemWarnings ?? []), w];
+                });
                 try {
                   throwIfAborted(signal);
                   const maxSide = 384;

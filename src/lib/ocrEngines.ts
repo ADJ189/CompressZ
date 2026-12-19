@@ -3,7 +3,7 @@
  *
  * Distinguishes:
  *   - Native PDF text extraction (always tried first for digital PDFs)
- *   - Printed-text OCR (Tesseract.js 5 LSTM default, optional experimental PaddleOCR PP-OCRv3)
+ *   - Printed-text OCR (Tesseract.js 5 LSTM default, optional experimental PaddleOCR PP-OCRv4 via Rust/WASM RTen ONNX; PP-OCRv5 is not shipped)
  *   - Handwriting recognition (TrOCR candidate via ocrHandwriting.ts)
  *
  * Core principles:

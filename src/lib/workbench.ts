@@ -6,8 +6,8 @@
  *   2. pinned + recently-used tools (`cz-favourite-tools`, `cz-recent-tools`),
  *   3. the live processing-queue summary fed by the Adaptive Resource Guard.
  *
- * The static markup lives in `index.html` (`#tpl-home`) so the page is useful
- * before this module runs; every hook here is progressive enhancement.
+ * Mounted by Svelte 5 inside `#app`; every hook here keeps tool discovery,
+ * pins, recents, and the live queue summary synchronized locally.
  */
 import {
   getResourceSnapshot,

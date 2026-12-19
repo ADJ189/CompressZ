@@ -60,9 +60,23 @@ async function classWorkerURL(): Promise<string> {
   const constCode = await constRes.text();
   const errorsCode = await errorsRes.text();
 
+  const constImportRe = /import\s*\{[^}]*\}\s*from\s*['"][^'"]*const\.js['"];?/;
+  const errorsImportRe = /import\s*\{[^}]*\}\s*from\s*['"][^'"]*errors\.js['"];?/;
+  if (!constImportRe.test(source) || !errorsImportRe.test(source)) {
+    throw new EngineError(
+      "FFmpeg worker shim format changed upstream (expected const.js/errors.js imports).",
+      "ffmpeg",
+    );
+  }
   source = source
-    .replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]*const\.js['"];?/, "")
-    .replace(/import\s*\{[^}]*\}\s*from\s*['"][^'"]*errors\.js['"];?/, "");
+    .replace(constImportRe, "")
+    .replace(errorsImportRe, "");
+  if (/\bfrom\s*['"]\.\/[^'"]+['"]/.test(source)) {
+    throw new EngineError(
+      "FFmpeg worker shim contains unexpected relative ESM imports after inlining.",
+      "ffmpeg",
+    );
+  }
 
   const inlinedConst = constCode.replace(/export\s+/g, "");
   const inlinedErrors = errorsCode.replace(/export\s+/g, "");

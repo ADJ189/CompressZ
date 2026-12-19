@@ -8,8 +8,10 @@
  */
 import { assert } from "./assert.ts";
 import {
+  isSafeElementId,
   isSafeImageSource,
   isSafeLinkTarget,
+  wrapExportedHtmlDocument,
 } from "../src/lib/convertOffice.ts";
 
 Deno.test("html sanitizer: link targets allow only web, mail and relative URLs", () => {
@@ -58,5 +60,42 @@ Deno.test("html sanitizer: only inline data images are allowed to render", () =>
   ];
   for (const src of blocked) {
     assert(!isSafeImageSource(src), `Expected image source to be blocked: ${src}`);
+  }
+});
+
+Deno.test("html export: wrapExportedHtmlDocument includes doctype, charset, and restrictive CSP (M-4)", () => {
+  const doc = wrapExportedHtmlDocument("<p>Hello</p>");
+  assert(doc.startsWith("<!doctype html>"), "Exported HTML must start with doctype");
+  assert(doc.includes('<meta charset="utf-8">'), "Exported HTML must declare UTF-8 charset");
+  assert(doc.includes("default-src 'none'"), "Exported HTML must include restrictive CSP meta tag");
+  assert(doc.includes("<body><p>Hello</p></body>"), "Exported HTML must wrap sanitized body");
+});
+
+Deno.test("html sanitizer: isSafeElementId keeps safe bookmark/note targets and blocks unsafe IDs", () => {
+  const allowed = [
+    "_Toc12345",
+    "footnote-1",
+    "footnote-ref-1",
+    "endnote-2",
+    "endnote-ref-2",
+    "section.1:intro",
+  ];
+  const blocked = [
+    "",
+    " leading-space",
+    "has space",
+    'x"onclick="1',
+    "a<script>",
+    "__proto__",
+    "constructor",
+    "location",
+    "document",
+    "a".repeat(129),
+  ];
+  for (const id of allowed) {
+    assert(isSafeElementId(id), `Expected element id to be allowed: ${id}`);
+  }
+  for (const id of blocked) {
+    assert(!isSafeElementId(id), `Expected element id to be blocked: ${id}`);
   }
 });

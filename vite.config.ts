@@ -79,7 +79,4 @@ export default defineConfig(({ mode }) => ({
       "Content-Security-Policy": CSP,
     },
   },
-  optimizeDeps: {
-    exclude: ["pdfjs-dist"],
-  },
 }));

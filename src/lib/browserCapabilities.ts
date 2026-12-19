@@ -168,7 +168,7 @@ export function getToolCapabilityNotices(
         level: "info",
         title: "Mobile Memory Guard Active",
         detail: `OCR render DPI is capped around ${profile.wasm.ocrMaxRenderDpi} DPI on mobile to keep memory within browser limits.`,
-        fallbackPath: "Tesseract.js tuned tile pass",
+        fallbackPath: "Reduced OCR render DPI (mobile memory guard)",
       });
     }
   }

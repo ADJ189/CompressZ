@@ -369,8 +369,18 @@ export async function decodeImageBitmapWithInfo(file: File): Promise<DecodedImag
  * user-facing error (not a raw browser exception) when the file truly can't
  * be read, including a clear explanation for the HEIC-specific failure mode.
  */
-export async function decodeImageBitmap(file: File): Promise<ImageBitmap> {
-  const { bitmap } = await decodeImageBitmapWithInfo(file);
+export async function decodeImageBitmap(
+  file: File,
+  onWarning?: (warning: EngineWarning) => void,
+): Promise<ImageBitmap> {
+  const { bitmap, fallbackWarning } = await decodeImageBitmapWithInfo(file);
+  if (fallbackWarning) {
+    if (onWarning) {
+      onWarning(fallbackWarning);
+    } else {
+      console.warn("[imageDecode]", fallbackWarning.message);
+    }
+  }
   return bitmap;
 }
 

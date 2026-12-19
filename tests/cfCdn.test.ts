@@ -347,8 +347,88 @@ Deno.test("cf-cdn Pages Function: rewrites unscoped esm.sh imports, sets trained
   assertEquals(seenCalls[0]?.cf?.cacheEverything, false);
   assertEquals(seenCalls[0]?.cf?.cacheTtlByStatus?.["300-399"], 0);
   assertEquals(seenCalls[0]?.cf?.cacheTtlByStatus?.["400-599"], 0);
+  const upstreamHeader = hfRes.headers.get("x-cz-upstream-url") ?? "";
   assert(
-    hfRes.headers.get("x-cz-upstream-url")?.startsWith("https://cas-bridge.xethub.hf.co/"),
-    "x-cz-upstream-url should reflect final allowlisted LFS host",
+    upstreamHeader === "https://cas-bridge.xethub.hf.co/xet-bridge-us/model.onnx",
+    `x-cz-upstream-url must strip signed query strings, got: ${upstreamHeader}`,
   );
+  assert(!upstreamHeader.includes("?"), "x-cz-upstream-url must never contain query parameters");
+  assert(!upstreamHeader.includes("Signature"), "x-cz-upstream-url must never expose signatures");
+});
+
+Deno.test("cf-cdn Pages Function: preserves JS comments, caps JS rewrite buffering, rejects >512MiB, and skips non-module hosts (H-5)", async () => {
+  // 1. Comments must not be rewritten while sourceMappingURL still is
+  const commentedJs = [
+    '// import "/should-stay-commented.mjs";',
+    '/* from "/also-commented.mjs" */',
+    'export * from "/pkg@1.0.0/index.mjs";',
+    '//# sourceMappingURL=/pkg@1.0.0/index.mjs.map',
+  ].join("\n");
+  const commentRes = await handleCfCdnRequest(
+    new Request("https://compressz.pages.dev/cf-cdn/esm.sh/pkg@1.0.0/index.js"),
+    undefined,
+    (async () =>
+      new Response(commentedJs, {
+        status: 200,
+        headers: { "Content-Type": "application/javascript; charset=utf-8" },
+      })) as unknown as typeof fetch,
+  );
+  const commentBody = await commentRes.text();
+  assert(commentBody.includes('// import "/should-stay-commented.mjs";'));
+  assert(commentBody.includes('/* from "/also-commented.mjs" */'));
+  assert(commentBody.includes('export * from "/cf-cdn/esm.sh/pkg@1.0.0/index.mjs";'));
+  assert(commentBody.includes("//# sourceMappingURL=/cf-cdn/esm.sh/pkg@1.0.0/index.mjs.map"));
+
+  // 2. Non-module host JS (e.g. huggingface.co) must not be rewritten
+  const hfJs = 'export * from "/raw/path.mjs";';
+  const hfJsRes = await handleCfCdnRequest(
+    new Request("https://compressz.pages.dev/cf-cdn/huggingface.co/org/repo/resolve/0123456789abcdef0123456789abcdef01234567/mod.js"),
+    undefined,
+    (async () =>
+      new Response(hfJs, {
+        status: 200,
+        headers: { "Content-Type": "application/javascript; charset=utf-8" },
+      })) as unknown as typeof fetch,
+  );
+  assertEquals(await hfJsRes.text(), hfJs);
+
+  // 3. Content-Length > 2 MiB JS bypasses rewrite and passes through unmodified
+  const bigJs = 'export const a = "/pkg@1.0.0/raw.mjs";\n' + "x".repeat(2 * 1024 * 1024 + 32);
+  const bigRes = await handleCfCdnRequest(
+    new Request("https://compressz.pages.dev/cf-cdn/esm.sh/pkg@1.0.0/big.js"),
+    undefined,
+    (async () =>
+      new Response(bigJs, {
+        status: 200,
+        headers: {
+          "Content-Type": "application/javascript; charset=utf-8",
+          "Content-Length": String(bigJs.length),
+        },
+      })) as unknown as typeof fetch,
+  );
+  assertEquals(await bigRes.text(), bigJs);
+
+  // 4. Streamed JS > 2 MiB without Content-Length streams through unmodified without dropping bytes
+  const streamRes = await handleCfCdnRequest(
+    new Request("https://compressz.pages.dev/cf-cdn/esm.sh/pkg@1.0.0/stream.js"),
+    undefined,
+    (async () =>
+      new Response(bigJs, {
+        status: 200,
+        headers: { "Content-Type": "application/javascript; charset=utf-8" },
+      })) as unknown as typeof fetch,
+  );
+  assertEquals(await streamRes.text(), bigJs);
+
+  // 5. Absurd Content-Length > 512 MiB rejected with 413
+  const hugeRes = await handleCfCdnRequest(
+    new Request("https://compressz.pages.dev/cf-cdn/cdn.jsdelivr.net/npm/a@1.0.0/huge.wasm"),
+    undefined,
+    (async () =>
+      new Response(null, {
+        status: 200,
+        headers: { "Content-Length": String(600 * 1024 * 1024) },
+      })) as unknown as typeof fetch,
+  );
+  assertEquals(hugeRes.status, 413);
 });

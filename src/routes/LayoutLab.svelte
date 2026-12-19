@@ -174,7 +174,7 @@
 
       for (let i = 0; i < slots.length && i < files.length; i++) {
         const s = slots[i];
-        const bmp = await decodeImageBitmap(files[i]);
+        const bmp = await decodeImageBitmap(files[i], (w) => toast(w.message, "warn"));
         try {
           if (destroyed || myGen !== renderGen.collage) return;
           ctx.save();
@@ -201,7 +201,7 @@
   async function renderStitch() {
     if (!files.length || destroyed) return;
     const myGen = ++renderGen.stitch;
-    const bitmaps = await Promise.all(files.map((f) => decodeImageBitmap(f)));
+    const bitmaps = await Promise.all(files.map((f) => decodeImageBitmap(f, (w) => toast(w.message, "warn"))));
     try {
       if (destroyed || myGen !== renderGen.stitch) return;
       const plan = planStitchLayout(
@@ -246,7 +246,7 @@
       "image/avif": "avif",
     };
     const qualityUnit = Math.max(0.1, Math.min(1, qualityPct / 100));
-    const bmp = await decodeImageBitmap(file);
+    const bmp = await decodeImageBitmap(file, (w) => toast(w.message, "warn"));
     try {
       const c = makeCanvas(preset.width, preset.height);
       try {
@@ -362,7 +362,7 @@
         async (f, i) => {
           const bytes = new Uint8Array(await f.arrayBuffer());
           const { sha256: sha } = await computeHashes(bytes, ["sha256"]);
-          const bmp = await decodeImageBitmap(f);
+          const bmp = await decodeImageBitmap(f, (w) => toast(w.message, "warn"));
           try {
             const c = makeCanvas(64, 64);
             try {

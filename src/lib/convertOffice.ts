@@ -117,13 +117,17 @@ function loadHtml2Canvas(): Promise<Html2CanvasRenderer> {
   return loadPinnedUmd(H2C_UMD, "html2canvas", "html2canvas renderer", isHtml2CanvasRenderer);
 }
 
+export function wrapExportedHtmlDocument(sanitizedBody: string): string {
+  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline';"></head><body>${sanitizedBody}</body></html>`;
+}
+
 // ── DOCX ─────────────────────────────────────────────────────
 export async function docxToHtml(file: File): Promise<string> {
   const mammoth = await loadMammoth();
   const { value } = await mammoth.convertToHtml({
     arrayBuffer: await file.arrayBuffer(),
   });
-  return value;
+  return wrapExportedHtmlDocument(sanitizeHtmlForRender(value, { allowIds: true }));
 }
 
 export async function docxToText(file: File): Promise<string> {
@@ -343,7 +347,23 @@ export function isSafeImageSource(value: string): boolean {
   return /^data:image\/(?:png|jpe?g|gif|webp|bmp);base64,/i.test(value.trim());
 }
 
-export function sanitizeHtmlForRender(html: string): string {
+const UNSAFE_ELEMENT_IDS = new Set([
+  "__proto__", "constructor", "prototype", "top", "parent", "self", "frames",
+  "window", "document", "location", "navigator", "history", "opener",
+  "localstorage", "sessionstorage", "cookie", "domain", "eval", "function",
+  "alert", "fetch",
+]);
+
+export function isSafeElementId(value: string): boolean {
+  if (!value || value.length > 128) return false;
+  if (!/^[A-Za-z0-9_][A-Za-z0-9_.:-]*$/.test(value)) return false;
+  return !UNSAFE_ELEMENT_IDS.has(value.toLowerCase());
+}
+
+export function sanitizeHtmlForRender(
+  html: string,
+  options?: { allowIds?: boolean },
+): string {
   if (typeof DOMParser === "undefined") {
     // This is a browser-only path; failing loudly beats emitting a blank PDF.
     throw new Error("sanitizeHtmlForRender() requires a DOM (DOMParser)");
@@ -367,6 +387,12 @@ export function sanitizeHtmlForRender(html: string): string {
       }
       if (name === "src") {
         if (!isSafeImageSource(attr.value)) el.removeAttribute(attr.name);
+        continue;
+      }
+      if (name === "id") {
+        if (!options?.allowIds || !isSafeElementId(attr.value)) {
+          el.removeAttribute(attr.name);
+        }
         continue;
       }
       if (!ALLOWED_ATTRS.has(name)) el.removeAttribute(attr.name);

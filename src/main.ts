@@ -4,7 +4,7 @@ import { mount } from "svelte";
 import App from "./App.svelte";
 import { init as initRouter, navigate } from "./router";
 import { initTheme } from "./lib/theme";
-import { initTelemetry, installEarlyErrorCapture } from "./lib/telemetry";
+import { initTelemetry, installEarlyErrorCapture, isTelemetryOptedOut } from "./lib/telemetry";
 import {
   applyAppearanceSettingsDom,
   getSettings,
@@ -36,7 +36,12 @@ onSettingsChange(() => {
 initRouter();
 
 // Export navigate for any global callers or inline references
-(window as any).navigate = navigate;
+declare global {
+  interface Window {
+    navigate?: typeof navigate;
+  }
+}
+window.navigate = navigate;
 
 // Capture synchronous startup/mount exceptions before mount runs
 installEarlyErrorCapture();
@@ -53,17 +58,19 @@ if (appTarget) {
   }
 }
 
-// Defer Sentry telemetry initialization until after first paint
-const scheduleTelemetry = () => {
-  initTelemetry();
-};
-if (typeof window !== "undefined" && "requestIdleCallback" in window) {
-  (window as Window & { requestIdleCallback: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback(
-    scheduleTelemetry,
-    { timeout: 1500 },
-  );
-} else {
-  setTimeout(scheduleTelemetry, 1);
+// Defer Sentry telemetry initialization until after first paint (skip if opted out)
+if (!isTelemetryOptedOut()) {
+  const scheduleTelemetry = () => {
+    if (!isTelemetryOptedOut()) initTelemetry();
+  };
+  if (typeof window !== "undefined" && "requestIdleCallback" in window) {
+    (window as Window & { requestIdleCallback: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback(
+      scheduleTelemetry,
+      { timeout: 1500 },
+    );
+  } else {
+    setTimeout(scheduleTelemetry, 1);
+  }
 }
 
 // Dismiss initial splash after a crisp Apple-calibrated 250ms minimum beat

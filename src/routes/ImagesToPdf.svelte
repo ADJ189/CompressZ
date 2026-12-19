@@ -579,22 +579,6 @@
     flex-direction: column;
     gap: 1.5rem;
   }
-  .cz-tool-header {
-    display: flex;
-    flex-direction: column;
-    gap: 0.35rem;
-  }
-  .cz-tool-title {
-    font-family: var(--display);
-    font-size: 1.85rem;
-    font-weight: 800;
-    color: var(--text);
-  }
-  .cz-tool-desc {
-    font-size: 0.95rem;
-    color: var(--text-3);
-    max-width: 65ch;
-  }
   .cz-tool-settings-bar {
     display: flex;
     flex-wrap: wrap;
@@ -635,9 +619,6 @@
     color: var(--accent);
     font-weight: 600;
     box-shadow: var(--shadow-xs);
-  }
-  .cz-range {
-    accent-color: var(--accent);
   }
   .cz-merge-queue {
     display: flex;
@@ -859,12 +840,6 @@
     .cz-tool-view {
       padding: 1rem 0.85rem 2.5rem;
       gap: 1.1rem;
-    }
-    .cz-tool-title {
-      font-size: 1.45rem;
-    }
-    .cz-tool-desc {
-      font-size: 0.86rem;
     }
     .cz-tool-settings-bar {
       flex-direction: column;

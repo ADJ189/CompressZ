@@ -1657,7 +1657,7 @@ input[type="range"].slider::-webkit-slider-thumb:hover {
 .cz-toast-close { padding: .1rem .35rem; margin-left: auto; }
 .cz-toast-action:hover,
 .cz-toast-close:hover { background: color-mix(in srgb, currentColor 14%, transparent); }
-/* Entrance/exit are driven by anime.js (lib/motion.ts toastIn/toastOut) so
+/* Entrance/exit are driven by native WAAPI (lib/motion.ts toastIn/toastOut) so
    they can spring/overshoot and be awaited before removal; the old CSS
    @keyframes + transition entrance is gone to avoid double-animating. */
 

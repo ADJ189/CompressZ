@@ -112,7 +112,7 @@ export function toast(
 
   container.appendChild(el);
 
-  // anime.js pop-in/out is a progressive enhancement — the CSS class still
+  // Native WAAPI pop-in/out (lib/motion.ts) is a progressive enhancement — the CSS class still
   // gives the toast its base styling either way, so a failed/slow dynamic
   // import just means an instant show/hide instead of a broken toast.
   // Deliberately fire-and-forget (the toast is synchronous API); `void` marks

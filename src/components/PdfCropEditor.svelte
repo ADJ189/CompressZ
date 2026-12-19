@@ -43,6 +43,7 @@
   let zoom = $state(1);
   let canvasEl = $state<HTMLCanvasElement | null>(null);
   let stageWrapEl = $state<HTMLDivElement | null>(null);
+  let cropFrameEl = $state<HTMLDivElement | null>(null);
   let pageSizePt = $state<{ width: number; height: number; rotate: number }>({
     width: 612,
     height: 792,
@@ -263,6 +264,7 @@
   function startDrag(e: PointerEvent, mode: DragMode) {
     e.preventDefault();
     e.stopPropagation();
+    cropFrameEl?.focus({ preventScroll: true });
     const base = activeRect ?? DEFAULT_RECT;
     if (!activeRect) updatePageRect(activePage, base);
     dragMode = mode;
@@ -300,6 +302,38 @@
 
   function endDrag() {
     dragMode = null;
+  }
+
+  function handleCropKeydown(e: KeyboardEvent) {
+    if (e.key === "Escape") {
+      if (dragMode) {
+        dragMode = null;
+        e.preventDefault();
+      }
+      return;
+    }
+    const base = activeRect;
+    if (!base) return;
+    const step = e.shiftKey ? 0.05 : 0.01;
+    const r = { ...base };
+    let handled = true;
+    if (e.altKey) {
+      if (e.key === "ArrowRight") r.width = Math.min(1 - r.x, r.width + step);
+      else if (e.key === "ArrowLeft") r.width = Math.max(0.08, r.width - step);
+      else if (e.key === "ArrowDown") r.height = Math.min(1 - r.y, r.height + step);
+      else if (e.key === "ArrowUp") r.height = Math.max(0.08, r.height - step);
+      else handled = false;
+    } else {
+      if (e.key === "ArrowRight") r.x = Math.min(1 - r.width, r.x + step);
+      else if (e.key === "ArrowLeft") r.x = Math.max(0, r.x - step);
+      else if (e.key === "ArrowDown") r.y = Math.min(1 - r.height, r.y + step);
+      else if (e.key === "ArrowUp") r.y = Math.max(0, r.y - step);
+      else handled = false;
+    }
+    if (handled) {
+      e.preventDefault();
+      updatePageRect(activePage, r);
+    }
   }
 
   let activeDimensionsPt = $derived.by(() => {
@@ -441,6 +475,8 @@
 
     <div
       class="cz-crop-stage"
+      role="region"
+      aria-label="PDF crop stage"
       onpointermove={handlePointerMove}
       onpointerup={endDrag}
       onpointercancel={endDrag}
@@ -453,10 +489,16 @@
 
         {#if activeRect}
           <!-- Dimmed outside mask + interactive 8-handle crop rect -->
+          <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
           <div
+            bind:this={cropFrameEl}
             class="cz-crop-overlay-frame"
+            role="application"
+            aria-label="Crop region. Use arrow keys to move, Alt plus arrow keys to resize, Shift for larger steps."
+            tabindex="0"
             style={`left:${activeRect.x * 100}%;top:${activeRect.y * 100}%;width:${activeRect.width * 100}%;height:${activeRect.height * 100}%;`}
             onpointerdown={(e) => startDrag(e, "move")}
+            onkeydown={handleCropKeydown}
           >
             <div class="cz-crop-hud-badge">
               {activeDimensionsPt.w} × {activeDimensionsPt.h} pt

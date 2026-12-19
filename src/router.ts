@@ -42,6 +42,7 @@ function getRouteWithQueryFromPath(path: string): string {
 }
 
 import { getSettings } from "./lib/settings";
+import { recordWorkflowUse } from "./lib/aiOrganizer";
 
 export function dispatch(path: string) {
   const route = getRouteFromPath(path);
@@ -51,9 +52,11 @@ export function dispatch(path: string) {
   trackRecent(routeWithQuery);
   const trackHabits = getSettings().ai.trackWorkflowHabits;
   if (trackHabits) {
-    void import("./lib/aiOrganizer").then(({ recordWorkflowUse }) => {
+    try {
       recordWorkflowUse("/" + route, true);
-    }).catch(() => { /* ignore non-critical telemetry failure */ });
+    } catch {
+      /* ignore non-critical telemetry failure */
+    }
   }
 
   // Validate route pattern and safely invoke registered handler (allow empty route for home)

@@ -384,7 +384,7 @@ function ocrRules(input: RecommendationInput): Recommendation[] {
           'PaddleOCR ships dedicated Chinese/Japanese/Korean recognition models; Tesseract\u2019s Latin model often mis-reads CJK glyphs.',
         actionLabel: 'Use PaddleOCR',
         tradeoff:
-          'PaddleOCR PP-OCRv3 is experimental and downloads ~25 MB of weights on first use.',
+          'PaddleOCR PP-OCRv4 is experimental and downloads weights on first use.',
         confidence: 'likely',
         reversible: true,
         action: { type: 'ocr-engine', engine: 'paddle' },

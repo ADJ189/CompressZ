@@ -279,7 +279,10 @@
       let bmpA: ImageBitmap | null = null;
       let bmpB: ImageBitmap | null = null;
       try {
-        [bmpA, bmpB] = await Promise.all([decodeImageBitmap(snapA), decodeImageBitmap(snapB)]);
+        [bmpA, bmpB] = await Promise.all([
+          decodeImageBitmap(snapA, (w) => toast(w.message, "warn")),
+          decodeImageBitmap(snapB, (w) => toast(w.message, "warn")),
+        ]);
         if (myGen !== compareGen) return;
         const maxSide = 768;
         const scale = Math.min(1, maxSide / Math.max(bmpA.width, bmpA.height, 1));

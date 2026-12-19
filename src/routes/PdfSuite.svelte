@@ -3313,78 +3313,6 @@
     transform: scale(0.97);
   }
 
-  /* Rectangular Collapsible Advanced Options Drawer */
-  .cz-advanced-drawer {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--r-md, 8px);
-    overflow: hidden;
-    box-shadow: var(--shadow-sm);
-    transition: border-color var(--t), box-shadow var(--t);
-  }
-  .cz-advanced-drawer.is-open {
-    border-color: var(--brand);
-    box-shadow: 0 0 0 1px var(--brand-glow), var(--shadow-sm);
-  }
-  .cz-advanced-drawer-toggle {
-    width: 100%;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 0.65rem 1rem;
-    background: var(--surface2);
-    border: none;
-    cursor: pointer;
-    color: var(--text);
-    font-size: 0.82rem;
-    text-align: left;
-    transition: background-color var(--t);
-  }
-  .cz-advanced-drawer-toggle:hover {
-    background: var(--surface3, var(--surface2));
-  }
-  .cz-drawer-title {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    font-weight: 600;
-    color: var(--text);
-  }
-  .cz-drawer-summary {
-    font-size: 0.75rem;
-    color: var(--text-3);
-    font-weight: 500;
-  }
-  .cz-drawer-chevron {
-    display: flex;
-    align-items: center;
-    transition: transform var(--t);
-    color: var(--text-3);
-  }
-  .cz-drawer-chevron.is-rotated {
-    transform: rotate(180deg);
-  }
-  .cz-advanced-drawer-body {
-    padding: 1rem 1.25rem;
-    border-top: 1px solid var(--border);
-    background: var(--surface);
-  }
-  .cz-drawer-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
-    gap: 1rem;
-    align-items: end;
-  }
-  .cz-drawer-field {
-    display: flex;
-    flex-direction: column;
-    gap: 0.35rem;
-  }
-  .cz-drawer-field label {
-    font-size: 0.78rem;
-    font-weight: 600;
-    color: var(--text-2);
-  }
   .cz-select-sm {
     padding: 0.45rem 0.65rem;
     font-size: 0.8rem;
@@ -3393,26 +3321,6 @@
     border: 1px solid var(--border);
     color: var(--text);
     outline: none;
-  }
-  .cz-drawer-field-checks {
-    flex-direction: row;
-    gap: 1rem;
-    padding-bottom: 0.4rem;
-  }
-  .cz-check-label {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.4rem;
-    font-size: 0.78rem;
-    color: var(--text-2);
-    cursor: pointer;
-  }
-  .cz-drawer-footer {
-    margin-top: 0.75rem;
-    padding-top: 0.5rem;
-    border-top: 1px solid var(--border);
-    color: var(--text-3);
-    font-size: 0.72rem;
   }
 
   .cz-btn-ghost {
@@ -3816,14 +3724,6 @@
     .cz-permissions-box {
       flex-direction: column;
       gap: 0.6rem;
-    }
-    .cz-advanced-drawer-toggle {
-      flex-wrap: wrap;
-      gap: 0.35rem;
-    }
-    .cz-drawer-summary {
-      order: 3;
-      flex-basis: 100%;
     }
     .cz-action-footer,
     .cz-action-dual {
