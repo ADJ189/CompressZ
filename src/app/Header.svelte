@@ -128,7 +128,7 @@
         title="Keyboard shortcuts (?)"
         onclick={(e) => onOpenShortcuts(e.currentTarget)}
       >
-        <span aria-hidden="true" style="font-weight:700;font-size:0.85rem;line-height:1;">?</span>
+        <MacIcon name="help-circle" size={16} />
       </button>
     {/if}
 
