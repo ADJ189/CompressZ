@@ -184,7 +184,7 @@
 
   <FileDropzone
     accept="application/pdf,.pdf"
-    icon="🧷"
+    icon="merge"
     title="Drop PDF documents to merge"
     subtitle="Select two or more PDF files"
     hasFiles={mergeState.files.length > 0}

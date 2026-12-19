@@ -1966,7 +1966,8 @@
             disabled={isConverting}
             onclick={handleClear}
           >
-            ← Change Converter
+            <MacIcon name="arrow-left" size={13} />
+            Change Converter
           </button>
         </div>
 
@@ -2209,6 +2210,7 @@
               disabled={isConverting}
               onclick={handleConvertAll}
             >
+              <MacIcon name={isConverting ? "refresh" : "play"} size={12} />
               {isConverting ? "Converting…" : "Convert All"}
             </button>
             {#if convertedResults.length > 0 && !isConverting}
@@ -2222,9 +2224,7 @@
                   )
                 }
               >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>
-                </svg>
+                <MacIcon name="download" size={14} strokeWidth={2.3} />
                 <span>{convertedResults.length >= 2 ? "Download All (.zip)" : "Download"}</span>
               </button>
             {/if}
@@ -2234,6 +2234,7 @@
               disabled={isConverting}
               onclick={handleClear}
             >
+              <MacIcon name="trash" size={12} />
               Clear
             </button>
           </div>
@@ -2285,21 +2286,16 @@
                     title="Cancel this file"
                     onclick={() => handleCancelSingle(file)}
                   >
+                    <MacIcon name="close" size={12} />
                     Cancel
                   </button>
                 {:else if res}
                   {@const delta = formatDelta(file.size, res.blob.size)}
                   <div class="cz-status-pill {res.warnings && res.warnings.length > 0 ? 'is-warn' : 'is-done'}">
                     {#if res.warnings && res.warnings.length > 0}
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
-                        <line x1="12" y1="9" x2="12" y2="13" />
-                        <line x1="12" y1="17" x2="12.01" y2="17" />
-                      </svg>
+                      <MacIcon name="warning" size={12} strokeWidth={2.4} />
                     {:else}
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <polyline points="20 6 9 17 4 12"/>
-                      </svg>
+                      <MacIcon name="check" size={12} strokeWidth={3} />
                     {/if}
                     <span>{formatBytes(res.blob.size)}</span>
                     {#if delta && activeCat === "image"}
@@ -2313,6 +2309,7 @@
                       title="Compare original and converted image"
                       onclick={(e) => openCompareForFile(file, res, e.currentTarget as HTMLElement)}
                     >
+                      <MacIcon name="compare" size={12} />
                       Compare
                     </button>
                   {/if}
@@ -2320,11 +2317,10 @@
                     type="button"
                     class="cz-icon-btn-download"
                     title="Download converted file"
+                    aria-label="Download converted file"
                     onclick={() => downloadItem(res)}
                   >
-                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>
-                    </svg>
+                    <MacIcon name="download" size={15} />
                   </button>
                 {:else if row?.status === "error"}
                   <div class="cz-status-pill is-error">{row.error === "Cancelled" ? "Cancelled" : "Failed"}</div>
@@ -2347,9 +2343,7 @@
                 )
               }
             >
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>
-              </svg>
+              <MacIcon name="download" size={15} strokeWidth={2.3} />
               <span>{convertedResults.length >= 2 ? "Download All (.zip)" : "Download"}</span>
             </button>
           </div>
@@ -2805,7 +2799,10 @@
     <!-- Quick PDF to Markdown shortcut -->
     <div class="cz-sidebar-card">
       <div class="cz-sidebar-header">
-        <span class="cz-sidebar-title">PDF to Markdown</span>
+        <div class="cz-mac-header-title">
+          <span class="cz-mac-apple-icon"><MacIcon name="markdown" size={15} /></span>
+          <span class="cz-sidebar-title">PDF to Markdown</span>
+        </div>
       </div>
       <p class="cz-sidebar-meta">
         Extract column-aware text, tables, formulas, and visual figures into a clean Markdown ZIP bundle.
@@ -2815,6 +2812,7 @@
         class="cz-btn cz-btn-secondary cz-btn-sm cz-btn-pill"
         onclick={() => navigate("convert/pdf-markdown")}
       >
+        <MacIcon name="markdown" size={13} />
         Open PDF to Markdown
       </button>
     </div>
@@ -2822,7 +2820,10 @@
     <!-- Engine Diagnostics -->
     <div class="cz-sidebar-card">
       <div class="cz-sidebar-header">
-        <span class="cz-sidebar-title">Active Engines</span>
+        <div class="cz-mac-header-title">
+          <span class="cz-mac-apple-icon"><MacIcon name="cpu" size={15} /></span>
+          <span class="cz-sidebar-title">Active Engines</span>
+        </div>
         <span class="cz-tier-tag">{platform?.tier ?? "balanced"}</span>
       </div>
       <div class="cz-sidebar-meta">

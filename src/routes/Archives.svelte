@@ -1008,7 +1008,7 @@
 
     <FileDropzone
       accept="*/*"
-      icon="📦"
+      icon="archive"
       title="Drop any files to bundle into {outputExtFor(format)}"
       subtitle={format === "gz" ? "Single file for .gz compression" : "Multiple files, documents, media, or folders' contents"}
       hasFiles={packFiles.length > 0}
@@ -1161,7 +1161,7 @@
 
     <FileDropzone
       accept=".zip,.7z,.tar,.gz,.tgz,.tar.gz,application/zip,application/x-7z-compressed,application/gzip,application/x-tar"
-      icon="📂"
+      icon="folder-open"
       title="Drop .zip, .7z, .tar, .tar.gz, or .gz archive(s)"
       subtitle="Zip-slip path traversal guards & decompression bomb limits enforced · Single or multi-archive extract"
       multiple={true}
@@ -1240,7 +1240,7 @@
 
     <FileDropzone
       accept=".par2,*/*"
-      icon="🩹"
+      icon="repair"
       title="Drop .par2 recovery file(s) and protected file(s)"
       subtitle="Cleanroom GF(2^16) PAR2 verification & repair — compatible with par2cmdline and MultiPar"
       multiple={true}

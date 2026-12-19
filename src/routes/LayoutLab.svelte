@@ -434,7 +434,7 @@
       <div style="flex: 1 1 320px;">
         <FileDropzone
           accept="image/*"
-          icon="🧩"
+          icon="collage"
           title="Drop multiple images to Collage, Stitch, Social-Resize or Find Duplicates"
           subtitle="Or paste from clipboard · Perceptual dHash64 runs locally in Rust WASM"
           multiple={true}

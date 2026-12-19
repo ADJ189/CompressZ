@@ -401,7 +401,7 @@
       <div style="flex: 1 1 320px;">
         <FileDropzone
           accept="image/*"
-          icon="✨"
+          icon="ai-vision"
           title={srcFile ? `${srcFile.name} (${srcW}×${srcH})` : "Drop a photo or document scan"}
           subtitle="Instant 0 MB document quad scan & spot-heal, or local Rust/WASM ONNX & Safetensors vision tools"
           multiple={false}

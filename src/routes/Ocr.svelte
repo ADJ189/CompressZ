@@ -806,7 +806,7 @@
 
   <FileDropzone
     accept="application/pdf,.pdf,image/*"
-    icon="🔍"
+    icon="ocr"
     title="Drop PDFs or images for OCR"
     subtitle="Scanned documents, screenshots and photographs · PDF, PNG, JPEG, WebP"
     hasFiles={ocrState.files.length > 0}

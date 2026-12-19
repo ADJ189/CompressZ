@@ -1194,7 +1194,7 @@
       <div style="flex: 1 1 320px;">
         <FileDropzone
           accept="image/*,.jxl,.qoi,.tif,.tiff,.bmp,.heic"
-          icon="🖼️"
+          icon="studio"
           title="Open Image in Studio Pro"
           subtitle="PNG, JPEG, WebP, JXL, QOI, TIFF, BMP, HEIC · Single or batch queue"
           multiple={true}

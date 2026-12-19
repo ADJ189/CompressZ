@@ -1,11 +1,10 @@
 <script lang="ts">
-  // Static content page: no reactive state, but the empty script block keeps
-  // Svelte's generated module declaration available to TypeScript.
+  import MacIcon from "../components/MacIcon.svelte";
 </script>
 
 <div class="page-enter cz-content-page">
   <div class="cz-content-header">
-    <span class="cz-content-badge" aria-hidden="true">🔒</span>
+    <MacIcon name="shield" variant="squircle" squircleSize={38} />
     <h1 class="cz-content-title">Privacy Policy</h1>
   </div>
   <p class="cz-content-sub">Last updated: December 2026</p>
@@ -95,9 +94,6 @@
     display: flex;
     align-items: center;
     gap: 0.75rem;
-  }
-  .cz-content-badge {
-    font-size: 1.6rem;
   }
   .cz-content-title {
     font-family: var(--display);
