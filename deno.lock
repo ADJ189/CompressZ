@@ -3135,23 +3135,23 @@
     "packageJson": {
       "dependencies": [
         "npm:@eslint/js@^10.0.1",
-        "npm:@lhci/cli@0.17",
+        "npm:@lhci/cli@0.18",
         "npm:@noble/ciphers@^2.5.0",
-        "npm:@noble/hashes@^2.5.0",
-        "npm:@playwright/test@^1.66.0",
-        "npm:@sentry/svelte@^11.27.0",
+        "npm:@noble/hashes@^2.5.1",
+        "npm:@playwright/test@^1.66.1",
+        "npm:@sentry/svelte@^11.28.0",
         "npm:@sveltejs/vite-plugin-svelte@^7.3.3",
         "npm:eslint@^10.17.0",
-        "npm:svelte-check@^4.8.0",
-        "npm:svelte@^5.61.0",
-        "npm:typescript-eslint@^8.75.0",
+        "npm:svelte-check@^4.8.1",
+        "npm:svelte@^5.61.1",
+        "npm:typescript-eslint@^8.76.0",
         "npm:typescript@~5.9.3",
-        "npm:vite@^8.4.2"
+        "npm:vite@^8.4.4"
       ],
       "overrides": {
         "basic-ftp": "^6.2.6",
         "js-yaml": "^5.6.0",
-        "minimatch": "^11.0.13",
+        "minimatch": "^11.0.18",
         "chrome-launcher": "^1.2.3"
       }
     }
