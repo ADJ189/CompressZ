@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import FileDropzone from "../components/FileDropzone.svelte";
+  import MacIcon from "../components/MacIcon.svelte";
   import { imagesToPdfStore, type ImagesToPdfState, consumeStagedUniversalFile, stagedUniversalFile, currentRoute } from "../store";
   import { imagesToPdf } from "../lib/imagesToPdf";
   import { imagesToPdfOptions } from "../lib/options";
@@ -432,7 +433,7 @@
   {/if}
   <FileDropzone
     accept="image/*"
-    icon="🧩"
+    icon="images-to-pdf"
     title="Drop images to compile into PDF"
     subtitle="JPEG, PNG, WebP, AVIF photos"
     hasFiles={imagesToPdfState.files.length > 0}
@@ -454,6 +455,7 @@
             onclick={sortNatural}
             title="Sort images numerically by filename"
           >
+            <MacIcon name="sort-asc" size={13} />
             Sort 1-9
           </button>
           <button
@@ -462,6 +464,7 @@
             onclick={reverseOrder}
             title="Reverse sequence order"
           >
+            <MacIcon name="arrow-up-down" size={13} />
             Reverse
           </button>
           {#if aiEnabled}
@@ -472,7 +475,8 @@
               onclick={handleAiSmartSort}
               title="Sort images by predicted content class using on-device AI"
             >
-              {isAiSorting ? "AI Sorting…" : "✨ AI Sort"}
+              <MacIcon name="sparkles" size={13} />
+              {isAiSorting ? "AI Sorting…" : "AI Sort"}
             </button>
           {/if}
           <button
@@ -481,6 +485,7 @@
             disabled={isConverting}
             onclick={handleConvert}
           >
+            <MacIcon name="images-to-pdf" size={13} />
             {isConverting ? "Creating PDF..." : "Create PDF"}
           </button>
           {#if convertedBlob}
@@ -489,6 +494,7 @@
               class="cz-btn cz-btn-success cz-btn-sm"
               onclick={handleDownload}
             >
+              <MacIcon name="download" size={13} />
               Download PDF
             </button>
           {/if}
@@ -498,6 +504,7 @@
             onclick={handleClear}
             disabled={isConverting}
           >
+            <MacIcon name="trash" size={12} />
             Clear
           </button>
         </div>
@@ -539,7 +546,7 @@
                 aria-label="Move earlier"
                 title="Move earlier"
               >
-                ▲
+                <MacIcon name="chevron-up" size={13} />
               </button>
               <button
                 type="button"
@@ -549,7 +556,7 @@
                 aria-label="Move later"
                 title="Move later"
               >
-                ▼
+                <MacIcon name="chevron-down" size={13} />
               </button>
               <button
                 type="button"
@@ -559,7 +566,7 @@
                 aria-label="Remove image"
                 title="Remove"
               >
-                ✕
+                <MacIcon name="close" size={13} strokeWidth={2.2} />
               </button>
             </div>
           </div>

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { openPdfDocument } from "../lib/pdfLibs";
+  import MacIcon from "./MacIcon.svelte";
   import {
     formatPageNumber,
     type PageNumberFormat,
@@ -305,10 +306,11 @@
       <button
         type="button"
         class="cz-btn cz-btn-secondary cz-btn-sm"
+        aria-label="Previous page"
         disabled={activePage === 0}
         onclick={() => (activePage = Math.max(0, activePage - 1))}
       >
-        ←
+        <MacIcon name="arrow-left" size={13} />
       </button>
       <span class="cz-rev-label">
         Preview · Page {activePage + 1} / {totalPages}
@@ -317,10 +319,11 @@
       <button
         type="button"
         class="cz-btn cz-btn-secondary cz-btn-sm"
+        aria-label="Next page"
         disabled={activePage >= totalPages - 1}
         onclick={() => (activePage = Math.min(totalPages - 1, activePage + 1))}
       >
-        →
+        <MacIcon name="arrow-right" size={13} />
       </button>
     </div>
 
@@ -342,17 +345,19 @@
       <button
         type="button"
         class="cz-btn cz-btn-ghost cz-btn-sm"
+        aria-label="Zoom out"
         onclick={() => (zoom = Math.max(0.75, +(zoom - 0.25).toFixed(2)))}
       >
-        −
+        <MacIcon name="minus" size={13} strokeWidth={2.4} />
       </button>
       <span>{Math.round(zoom * 100)}%</span>
       <button
         type="button"
         class="cz-btn cz-btn-ghost cz-btn-sm"
+        aria-label="Zoom in"
         onclick={() => (zoom = Math.min(1.5, +(zoom + 0.25).toFixed(2)))}
       >
-        +
+        <MacIcon name="plus" size={13} strokeWidth={2.4} />
       </button>
     </div>
   </div>
@@ -398,7 +403,7 @@
             title={cutActive ? `Remove cut after page ${idx + 1}` : `Split after page ${idx + 1}`}
             onclick={() => onToggleSplitCut?.(idx + 1)}
           >
-            ✂
+            <MacIcon name="scissors" size={12} />
           </button>
         {/if}
       {/each}

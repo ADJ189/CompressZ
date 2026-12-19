@@ -309,7 +309,7 @@
   {:else}
     <FileDropzone
       accept="image/*,.png,.jpg,.jpeg,.webp,.bmp"
-      icon="📷"
+      icon="camera"
       title="Drop image(s) containing QR codes or 1D/2D barcodes"
       subtitle="Decodes locally in parallel via native BarcodeDetector or lazy ZXing WASM — camera stays disabled"
       multiple={true}

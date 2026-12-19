@@ -319,7 +319,7 @@
           <!-- Hardware Acceleration / Device Profile Banner -->
           <div class="cz-palette-accel">
             <div class="cz-palette-accel-left">
-              <span class="cz-accel-icon" aria-hidden="true">⚡</span>
+              <span class="cz-accel-icon" aria-hidden="true"><MacIcon name="zap" size={13} /></span>
               <span class="cz-accel-text">{accelSummary}</span>
             </div>
             <span class="cz-accel-tier">{profile.mode.toUpperCase()} TIER</span>
@@ -383,7 +383,8 @@
 
       <div class="cz-palette-footer">
         <span class="cz-privacy-note">
-          🔒 100% Client-Side · Processed in your browser memory · Zero file uploads
+          <MacIcon name="shield" size={12} />
+          100% Client-Side · Processed in your browser memory · Zero file uploads
         </span>
       </div>
     </div>
@@ -439,7 +440,7 @@
     justify-content: center;
     width: 36px;
     height: 36px;
-    border-radius: var(--r-md);
+    border-radius: var(--r-sm);
     background: var(--brand-glow);
     color: var(--brand);
     font-size: 1.15rem;
@@ -475,7 +476,7 @@
     padding: 0.55rem 0.85rem;
     background: var(--surface2);
     border: 1px solid var(--border);
-    border-radius: var(--r-md);
+    border-radius: var(--r-sm);
     font-size: 0.78rem;
     gap: 0.5rem;
   }
@@ -549,10 +550,10 @@
     padding: 0.35rem 0.65rem;
     background: var(--surface2);
     border: 1px solid var(--border);
-    border-radius: var(--r-md);
+    border-radius: var(--r-sm);
     cursor: pointer;
     text-align: left;
-    transition: transform var(--t-fast), border-color var(--t-fast), background var(--t-fast), box-shadow var(--t-fast);
+    transition: transform var(--t), border-color var(--t), background var(--t), box-shadow var(--t);
   }
   .cz-matrix-pill:hover {
     border-color: var(--brand);
@@ -590,12 +591,12 @@
     flex-direction: column;
     align-items: flex-start;
     padding: 0.85rem;
-    border-radius: var(--r-md);
+    border-radius: var(--r-sm);
     background: var(--surface2);
     border: 1px solid var(--border);
     cursor: pointer;
     text-align: left;
-    transition: transform var(--t-fast), border-color var(--t-fast), background var(--t-fast), box-shadow var(--t-fast);
+    transition: transform var(--t), border-color var(--t), background var(--t), box-shadow var(--t);
   }
   .cz-palette-card:hover {
     border-color: var(--brand);
@@ -651,6 +652,9 @@
     justify-content: center;
   }
   .cz-privacy-note {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
     font-size: 0.74rem;
     color: var(--text-3);
     font-weight: 500;

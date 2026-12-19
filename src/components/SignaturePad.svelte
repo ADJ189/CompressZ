@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import MacIcon from "./MacIcon.svelte";
 
   interface Props {
     onSave: (dataUrl: string) => void;
@@ -176,19 +177,23 @@
         class="cz-sig-tab {mode === 'draw' ? 'is-active' : ''}"
         onclick={() => switchMode('draw')}
       >
-        ✏️ Draw Signature
+        <MacIcon name="pen" size={13} />
+        <span>Draw Signature</span>
       </button>
       <button
         type="button"
         class="cz-sig-tab {mode === 'type' ? 'is-active' : ''}"
         onclick={() => switchMode('type')}
       >
-        ⌨️ Type Signature
+        <MacIcon name="keyboard" size={13} />
+        <span>Type Signature</span>
       </button>
     </div>
 
     {#if onCancel}
-      <button type="button" class="cz-btn-ghost cz-btn-sm" onclick={onCancel}>✕</button>
+      <button type="button" class="cz-btn-ghost cz-btn-sm" aria-label="Close" onclick={onCancel}>
+        <MacIcon name="close" size={14} strokeWidth={2.2} />
+      </button>
     {/if}
   </div>
 
@@ -253,6 +258,7 @@
           onclick={handleClear}
           disabled={!hasInk}
         >
+          <MacIcon name="trash" size={12} />
           Clear
         </button>
       </div>
@@ -300,6 +306,7 @@
     <div class="cz-sig-footer-actions">
       {#if onCancel}
         <button type="button" class="cz-btn-ghost cz-btn-sm" onclick={onCancel}>
+          <MacIcon name="close" size={12} />
           Cancel
         </button>
       {/if}
@@ -309,6 +316,7 @@
         disabled={mode === "draw" ? !hasInk : !typedName.trim()}
         onclick={handleConfirm}
       >
+        <MacIcon name="sign" size={13} />
         Adopt & Stamp Signature
       </button>
     </div>
@@ -344,6 +352,10 @@
   }
 
   .cz-sig-tab {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.35rem;
     padding: 0.35rem 0.85rem;
     font-size: 0.82rem;
     font-weight: 500;
@@ -364,7 +376,7 @@
 
   .cz-sig-canvas-container {
     position: relative;
-    border: 1px dashed var(--border-2);
+    border: 1px dashed var(--border-mid);
     border-radius: var(--r-sm);
     background: #ffffff;
     overflow: hidden;

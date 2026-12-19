@@ -371,7 +371,7 @@
           <h3 id="cz-cmp-title" class="cz-cmp-title">{entry.name}</h3>
           <div class="cz-cmp-stats">
             <span>Original: <strong>{formatBytes(entry.originalSize)}</strong></span>
-            <span aria-hidden="true">→</span>
+            <span aria-hidden="true"><MacIcon name="arrow-right" size={12} /></span>
             <span>Compressed: <strong>{formatBytes(entry.compressedSize ?? entry.originalSize)}</strong></span>
             {#if savedPct > 0}
               <span class="cz-cmp-pill">-{savedPct}%</span>
@@ -401,7 +401,7 @@
             aria-label="Close comparison"
             onclick={requestClose}
           >
-            ✕
+            <MacIcon name="close" size={15} strokeWidth={2.2} />
           </button>
         </div>
       </div>

@@ -367,7 +367,7 @@ import { entryError } from "../lib/engineError";
   />
   <FileDropzone
     accept="application/pdf,.pdf"
-    icon="📄"
+    icon="pdf"
     title="Drop PDF documents here"
     subtitle="Single or multi-page documents"
     hasFiles={pdfState.files.length > 0}

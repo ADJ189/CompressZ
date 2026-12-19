@@ -1018,14 +1018,14 @@
   .cz-markdown-rendered :global(code) {
     font-family: var(--mono);
     font-size: 0.84rem;
-    background: var(--surface-2);
+    background: var(--surface2);
     padding: 0.15rem 0.35rem;
     border-radius: var(--r-xs);
   }
   .cz-markdown-rendered :global(pre.cz-code-block) {
-    background: var(--surface-2);
+    background: var(--surface2);
     border: 1px solid var(--border);
-    border-radius: var(--r-md);
+    border-radius: var(--r-sm);
     padding: 1rem;
     overflow-x: auto;
     margin: 1rem 0;
@@ -1033,7 +1033,7 @@
   .cz-markdown-rendered :global(.cz-rendered-math-block) {
     background: var(--accent-soft);
     border: 1px solid var(--border);
-    border-radius: var(--r-md);
+    border-radius: var(--r-sm);
     padding: 0.75rem 1rem;
     text-align: center;
     margin: 1rem 0;
@@ -1054,7 +1054,7 @@
     text-align: left;
   }
   .cz-markdown-rendered :global(table.cz-rendered-table th) {
-    background: var(--surface-2);
+    background: var(--surface2);
     font-weight: 600;
   }
   .cz-markdown-rendered :global(pre) {

@@ -312,7 +312,7 @@ import { entryError } from "../lib/engineError";
   <BrowserCapabilityNotice tool="audio" />
   <FileDropzone
     accept="audio/*"
-    icon="🎵"
+    icon="audio"
     title="Drop audio files here"
     subtitle="MP3, AAC, OGG, Opus, FLAC, WAV, M4A"
     hasFiles={audioState.files.length > 0}

@@ -2,6 +2,7 @@
   import { onDestroy, onMount } from "svelte";
   import StudioShell, { type StudioTabItem } from "../components/StudioShell.svelte";
   import FileDropzone from "../components/FileDropzone.svelte";
+  import MacIcon from "../components/MacIcon.svelte";
   import { STUDIO_LABS_HUB_TOOLS } from "../lib/studioHub";
   import { decodeImageBitmap } from "../lib/imageDecode";
   import { computeComparisonMetricsAsync, renderPixelDiffRgbaAsync, type CompareMetrics } from "../lib/imageCompare";
@@ -353,16 +354,16 @@
 >
   {#snippet toolbarActions()}
     {#if compareKind === "pdf" && fileA && fileB}
-      <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" disabled={busy || pdfPageNum <= 1} onclick={() => { pdfPageNum--; void computeDiff(); }}>← Prev</button>
+      <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" disabled={busy || pdfPageNum <= 1} onclick={() => { pdfPageNum--; void computeDiff(); }}><MacIcon name="arrow-left" size={13} /> Prev</button>
       <span class="cz-opt-label">Page {pdfPageNum} / {pdfMaxPages}</span>
-      <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" disabled={busy || pdfPageNum >= pdfMaxPages} onclick={() => { pdfPageNum++; void computeDiff(); }}>Next →</button>
+      <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" disabled={busy || pdfPageNum >= pdfMaxPages} onclick={() => { pdfPageNum++; void computeDiff(); }}>Next <MacIcon name="arrow-right" size={13} /></button>
     {/if}
   {/snippet}
 
   <div class="cz-cmp-pickers">
     <FileDropzone
       accept={compareKind === "pdf" ? "application/pdf,.pdf" : "image/*,.heic,.heif,.jxl,.qoi,.tif,.tiff,.bmp"}
-      icon={compareKind === "pdf" ? "📄" : "🖼️"}
+      icon={compareKind === "pdf" ? "pdf" : "image"}
       title={fileA ? `Reference A: ${fileA.name}` : compareKind === "pdf" ? "Drop Reference PDF A" : "Drop Reference Image A"}
       subtitle={fileA ? formatBytes(fileA.size) : "Baseline file"}
       multiple={false}
@@ -372,7 +373,7 @@
     />
     <FileDropzone
       accept={compareKind === "pdf" ? "application/pdf,.pdf" : "image/*,.heic,.heif,.jxl,.qoi,.tif,.tiff,.bmp"}
-      icon={compareKind === "pdf" ? "📑" : "🖼️"}
+      icon={compareKind === "pdf" ? "pdf-suite" : "images"}
       title={fileB ? `Candidate B: ${fileB.name}` : compareKind === "pdf" ? "Drop Candidate PDF B" : "Drop Candidate Image B"}
       subtitle={fileB ? formatBytes(fileB.size) : "Modified / compressed file"}
       multiple={false}
@@ -386,7 +387,7 @@
     {#if urlA && urlB}
       <div class="cz-options-pill-bar">
         <div class="cz-segmented-track" role="tablist" aria-label="Comparison view mode">
-          {#each [["slide", "Slide"], ["toggle", "Toggle"], ["onion", "Opacity"], ["side", "Side-by-Side"], ["diff", "Pixel Diff"]] as [id, label]}
+          {#each [["slide", "Slide", "compare"], ["toggle", "Toggle", "refresh"], ["onion", "Opacity", "layers"], ["side", "Side-by-Side", "columns"], ["diff", "Pixel Diff", "eye"]] as [id, label, iconName]}
             <button
               type="button"
               role="tab"
@@ -394,7 +395,8 @@
               class="cz-segmented-item {mode === id ? 'is-active' : ''}"
               onclick={() => (mode = id as ViewMode)}
             >
-              {label}
+              <MacIcon name={iconName} size={13} />
+              <span>{label}</span>
             </button>
           {/each}
         </div>
@@ -457,6 +459,7 @@
           />
         {:else if mode === "toggle"}
           <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" onclick={() => (toggleA = !toggleA)}>
+            <MacIcon name="refresh" size={12} />
             Showing {toggleA ? "Image A" : "Image B"} — Toggle
           </button>
         {:else}
@@ -510,9 +513,9 @@
 
   {#snippet bottomDock()}
     {#if compareKind === "pdf" && fileA && fileB}
-      <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" disabled={busy || pdfPageNum <= 1} onclick={() => { pdfPageNum--; void computeDiff(); }}>← Prev</button>
+      <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" disabled={busy || pdfPageNum <= 1} onclick={() => { pdfPageNum--; void computeDiff(); }}><MacIcon name="arrow-left" size={13} /> Prev</button>
       <span class="cz-opt-label">Page {pdfPageNum}/{pdfMaxPages}</span>
-      <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" disabled={busy || pdfPageNum >= pdfMaxPages} onclick={() => { pdfPageNum++; void computeDiff(); }}>Next →</button>
+      <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" disabled={busy || pdfPageNum >= pdfMaxPages} onclick={() => { pdfPageNum++; void computeDiff(); }}>Next <MacIcon name="arrow-right" size={13} /></button>
     {:else if urlA && urlB}
       <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm {mode === 'slide' ? 'cz-btn-primary' : ''}" aria-pressed={mode === "slide"} onclick={() => (mode = "slide")}>Slide</button>
       <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm {mode === 'side' ? 'cz-btn-primary' : ''}" aria-pressed={mode === "side"} onclick={() => (mode = "side")}>Side</button>

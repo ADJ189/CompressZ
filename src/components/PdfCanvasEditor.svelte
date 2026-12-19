@@ -9,6 +9,7 @@
   } from "../lib/pdfTools/redactPdf";
   import { sanitizeWinAnsi } from "../lib/pdfTools/watermarkPdf";
   import SignaturePad from "./SignaturePad.svelte";
+  import MacIcon from "./MacIcon.svelte";
 
   interface Props {
     pdfBytes: Uint8Array;
@@ -587,7 +588,8 @@
         title="Select & Move"
         onclick={() => (activeTool = 'select')}
       >
-        👆 Select
+        <MacIcon name="pointer" size={13} />
+        <span>Select</span>
       </button>
 
       <button
@@ -597,7 +599,8 @@
         title="Add FreeText annotation"
         onclick={() => (activeTool = 'text')}
       >
-        🔤 Text
+        <MacIcon name="type" size={13} />
+        <span>Text</span>
       </button>
 
       <button
@@ -607,7 +610,8 @@
         title="Ink freehand pen"
         onclick={() => (activeTool = 'ink')}
       >
-        ✏️ Ink Pen
+        <MacIcon name="pen" size={13} />
+        <span>Ink Pen</span>
       </button>
 
       <button
@@ -617,7 +621,8 @@
         title="Highlighter tool"
         onclick={() => (activeTool = 'highlighter')}
       >
-        🖍️ Highlight
+        <MacIcon name="highlighter" size={13} />
+        <span>Highlight</span>
       </button>
 
       <button
@@ -627,7 +632,8 @@
         title="Sign or Stamp"
         onclick={() => (isSigModalOpen = true)}
       >
-        🖋️ Signature / Stamp
+        <MacIcon name="sign" size={13} />
+        <span>Signature / Stamp</span>
       </button>
 
       <button
@@ -637,7 +643,8 @@
         title="Redaction block"
         onclick={() => (activeTool = 'redact')}
       >
-        ⬛ Redact
+        <MacIcon name="redact" size={13} />
+        <span>Redact</span>
       </button>
     </div>
 
@@ -649,7 +656,7 @@
         disabled={zoomLevel <= 0.6}
         onclick={() => (zoomLevel = Math.max(0.5, zoomLevel - 0.2))}
       >
-        −
+        <MacIcon name="minus" size={13} strokeWidth={2.4} />
       </button>
       <span class="cz-zoom-label">{Math.round(zoomLevel * 100)}%</span>
       <button
@@ -659,7 +666,7 @@
         disabled={zoomLevel >= 2.0}
         onclick={() => (zoomLevel = Math.min(2.0, zoomLevel + 0.2))}
       >
-        +
+        <MacIcon name="plus" size={13} strokeWidth={2.4} />
       </button>
     </div>
 
@@ -669,7 +676,8 @@
       disabled={isExporting}
       onclick={handleExportPdf}
     >
-      {isExporting ? "Exporting..." : "💾 Save & Export PDF"}
+      <MacIcon name="save" size={13} />
+      <span>{isExporting ? "Exporting..." : "Save & Export PDF"}</span>
     </button>
   </div>
   {#if editorError}
@@ -801,6 +809,10 @@
   }
 
   .cz-studio-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.32rem;
     padding: 0.35rem 0.65rem;
     border-radius: 100px;
     font-size: 0.8rem;
@@ -835,6 +847,9 @@
   }
 
   .cz-zoom-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     background: none;
     border: none;
     font-size: 1rem;

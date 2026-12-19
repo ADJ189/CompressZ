@@ -245,7 +245,7 @@
 
   <FileDropzone
     accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
-    icon="🏷️"
+    icon="tag"
     title="Drop JPEG, PNG, or WebP images to inspect or strip EXIF"
     subtitle="Lossless container editing — compressed pixel streams stay untouched"
     hasFiles={items.length > 0}

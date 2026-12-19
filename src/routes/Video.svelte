@@ -549,7 +549,7 @@ import { entryError } from "../lib/engineError";
   <BrowserCapabilityNotice tool="video" />
   <FileDropzone
     accept="video/*"
-    icon="🎬"
+    icon="video"
     title="Drop video files here"
     subtitle="MP4, WebM, MOV, MKV, AVI"
     hasFiles={videoState.files.length > 0}

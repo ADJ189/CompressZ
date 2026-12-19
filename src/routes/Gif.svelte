@@ -288,7 +288,7 @@ import { entryError } from "../lib/engineError";
   <BrowserCapabilityNotice tool="gif" />
   <FileDropzone
     accept="image/gif,.gif"
-    icon="🎞️"
+    icon="gif"
     title="Drop animated GIF files here"
     subtitle="Standard animated GIF files"
     hasFiles={gifState.files.length > 0}

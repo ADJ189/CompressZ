@@ -1,11 +1,10 @@
 <script lang="ts">
-  // Static content page: no reactive state, but the empty script block keeps
-  // Svelte's generated module declaration available to TypeScript.
+  import MacIcon from "../components/MacIcon.svelte";
 </script>
 
 <div class="page-enter cz-content-page">
   <div class="cz-content-header">
-    <span class="cz-content-badge" aria-hidden="true">ℹ️</span>
+    <MacIcon name="info" variant="squircle" squircleSize={38} />
     <h1 class="cz-content-title">About CompressZ</h1>
   </div>
   <p class="cz-content-sub">
@@ -34,27 +33,27 @@
     <h2 class="cz-content-heading">Technology Stack</h2>
     <div class="cz-tech-grid">
       <div class="cz-tech-card">
-        <h3>⚡ Svelte 5 + TypeScript</h3>
+        <h3><MacIcon name="zap" size={16} /> Svelte 5 + TypeScript</h3>
         <p>Compiled, reactive UI layer with framework-independent TypeScript processing engines.</p>
       </div>
       <div class="cz-tech-card">
-        <h3>📝 PDF to Markdown</h3>
+        <h3><MacIcon name="markdown" size={16} /> PDF to Markdown</h3>
         <p>High-fidelity extraction preserving native text, reading order, tables, equations, and visual references.</p>
       </div>
       <div class="cz-tech-card">
-        <h3>🦀 FFmpeg.wasm</h3>
+        <h3><MacIcon name="cpu" size={16} /> FFmpeg.wasm</h3>
         <p>WebAssembly audio, video, and GIF processing with multithreading via SharedArrayBuffer.</p>
       </div>
       <div class="cz-tech-card">
-        <h3>🎞️ Mediabunny + WebCodecs</h3>
+        <h3><MacIcon name="film" size={16} /> Mediabunny + WebCodecs</h3>
         <p>Browser-native encoding for MP4 and WebM containers (browser picks HW/SW) with FFmpeg.wasm fallback.</p>
       </div>
       <div class="cz-tech-card">
-        <h3>🔤 Tesseract.js 5</h3>
+        <h3><MacIcon name="ocr" size={16} /> Tesseract.js 5</h3>
         <p>LSTM neural OCR compiled to SIMD-accelerated WASM covering 100+ languages locally.</p>
       </div>
       <div class="cz-tech-card">
-        <h3>✍️ TrOCR Handwriting</h3>
+        <h3><MacIcon name="handwriting" size={16} /> TrOCR Handwriting</h3>
         <p>Dedicated on-device English handwriting recognition via self-hosted Rust/WASM (RTen + tokenizers).</p>
       </div>
     </div>
@@ -84,9 +83,6 @@
     display: flex;
     align-items: center;
     gap: 0.75rem;
-  }
-  .cz-content-badge {
-    font-size: 1.6rem;
   }
   .cz-content-title {
     font-family: var(--display);
@@ -129,6 +125,9 @@
     gap: 0.35rem;
   }
   .cz-tech-card h3 {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
     font-size: 0.95rem;
     font-weight: 600;
     color: var(--text);

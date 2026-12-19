@@ -423,7 +423,7 @@
     <div class="cz-card cz-color-top">
       <FileDropzone
         accept="image/*"
-        icon="🎨"
+        icon="palette"
         title="Drop image(s) for Palette Extraction, RGB/Luma Scopes &amp; SVG Tracing"
         subtitle="Or paste from clipboard · Extracted &amp; traced locally via Rust WASM"
         multiple={true}

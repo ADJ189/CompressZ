@@ -812,7 +812,7 @@
 
   <FileDropzone
     accept={mode === "decrypt" ? ".cz26,.cz25,*/*" : "*/*"}
-    icon={mode === "encrypt" ? "🔒" : "🔓"}
+    icon={mode === "encrypt" ? "lock" : "unlock"}
     title={mode === "encrypt" ? "Drop any file to lock with Argon2id + 256-bit AEAD" : "Drop a .cz26 or .cz25 vault file to unlock"}
     subtitle="CZ26 uses 4 MiB HKDF-separated chunks, Argon2id key derivation, and optional Reed-Solomon FEC; legacy CZ25/CZ25S vaults remain unlockable."
     multiple={false}

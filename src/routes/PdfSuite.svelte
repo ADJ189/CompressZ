@@ -1580,6 +1580,7 @@
                 class="cz-btn cz-btn-primary cz-btn-sm"
                 onclick={inspectLastOutputInReviewer}
               >
+                <MacIcon name="eye" size={13} />
                 Review Output in Viewer
               </button>
               <button
@@ -1587,21 +1588,24 @@
                 class="cz-btn cz-btn-secondary cz-btn-sm"
                 onclick={() => sendLastOutputTo("compress")}
               >
-                → Compress PDF
+                <MacIcon name="compress" size={13} />
+                Compress PDF
               </button>
               <button
                 type="button"
                 class="cz-btn cz-btn-secondary cz-btn-sm"
                 onclick={() => sendLastOutputTo("security")}
               >
-                → Protect
+                <MacIcon name="security" size={13} />
+                Protect
               </button>
               <button
                 type="button"
                 class="cz-btn cz-btn-secondary cz-btn-sm"
                 onclick={() => sendLastOutputTo("compare")}
               >
-                → Compare PDF
+                <MacIcon name="compare" size={13} />
+                Compare PDF
               </button>
             </div>
           </div>
@@ -2571,8 +2575,9 @@
               </div>
 
               {#if formFields.length === 0}
-                <div class="cz-empty-form-notice">
-                  ℹ️ This PDF does not contain interactive form fields.
+                <div class="cz-empty-form-notice" style="display:flex;align-items:center;gap:0.45rem;">
+                  <MacIcon name="info" size={15} />
+                  <span>This PDF does not contain interactive form fields.</span>
                 </div>
               {:else}
                 <div class="cz-forms-list">
@@ -2873,7 +2878,8 @@
                         activeTool = "studio";
                       }}
                     >
-                      ✏️ Draw in Studio Editor
+                      <MacIcon name="pen" size={13} />
+                      Draw in Studio Editor
                     </button>
                   </div>
                 </div>
@@ -3500,7 +3506,7 @@
   }
   .cz-remove-card:hover {
     transform: translateY(-2px);
-    border-color: var(--border-hover, var(--text-3));
+    border-color: var(--border-mid);
   }
   .cz-remove-card:focus-visible {
     outline: 2px solid var(--accent);
@@ -3595,7 +3601,7 @@
     transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
   }
   .cz-pos-btn:hover {
-    border-color: var(--border-hover, var(--text-3));
+    border-color: var(--border-mid);
     color: var(--text);
   }
   .cz-pos-btn.active {

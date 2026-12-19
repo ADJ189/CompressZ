@@ -343,7 +343,7 @@
 
       <FileDropzone
         accept="*/*"
-        icon="📝"
+        icon="file-text"
         title="Drop files to rename by pattern"
         subtitle="Collision-free live preview; exports cleanly as ZIP or single file"
         hasFiles={renameFiles.length > 0}
@@ -370,7 +370,7 @@
     <div class="cz-card cz-util-card">
       <FileDropzone
         accept="*/*"
-        icon="🔐"
+        icon="hash"
         title="Drop file(s) to compute SHA-256, SHA-512, BLAKE3, BLAKE2b, SHA3, MD5, CRC-32"
         subtitle="Computed 100% locally via WebCrypto, WASM CRC-32 & @noble/hashes"
         multiple={true}
@@ -450,7 +450,7 @@
     <div class="cz-card cz-util-card">
       <FileDropzone
         accept="*/*"
-        icon="🧬"
+        icon="html"
         title="Drop file(s) to encode as Base64 / Data URI"
         subtitle="Or paste Base64 / Data URI text below to decode and preview"
         multiple={true}
@@ -509,7 +509,7 @@
       {#if dataMode === "format"}
         <FileDropzone
           accept=".json,.csv,.yaml,.yml,.xml,application/json,text/csv,text/xml"
-          icon="🧾"
+          icon="docs"
           title="Drop JSON, CSV, YAML, or XML file (or paste below)"
           subtitle="Validates, prettifies, minifies & cross-converts offline"
           multiple={false}

@@ -753,7 +753,7 @@ import { entryError } from "../lib/engineError";
     {/if}
     <FileDropzone
       accept="image/*,.heic,.heif,.jxl,.qoi,.tif,.tiff,.bmp,.ico,.svg,image/svg+xml"
-      icon={svgMode ? "✨" : "🖼️"}
+      icon={svgMode ? "svg" : "image"}
       title={svgMode ? "Click or drag SVG or image files here" : "Click or drag image files here"}
       subtitle="Supports PNG, JPG, WebP, AVIF, JXL, QOI, TIFF, BMP, HEIC/HEIF, SVG"
       hasFiles={imageState.files.length > 0}

@@ -553,7 +553,7 @@
         aria-label="Close dialog"
         onclick={handleClose}
       >
-        ✕
+        <MacIcon name="close" size={15} strokeWidth={2.2} />
       </button>
     </div>
 
@@ -600,7 +600,7 @@
             aria-label="Back to settings categories"
             onclick={handleMobileBack}
           >
-            <span aria-hidden="true">←</span>
+            <span aria-hidden="true"><MacIcon name="arrow-left" size={14} /></span>
             <span>Settings</span>
           </button>
           <div class="cz-settings-pane-heading">
@@ -1454,7 +1454,7 @@
             </div>
             {#if optOutArmed}
               <div class="cz-warning-banner" role="alert">
-                ⚠️ <strong>Warning:</strong> Disabling anonymous error diagnostics stops crash reports from being sent. Bugs and unexpected failures you encounter cannot be automatically detected or fixed by the team.
+                <MacIcon name="warning" size={14} strokeWidth={2.2} /> <strong>Warning:</strong> Disabling anonymous error diagnostics stops crash reports from being sent. Bugs and unexpected failures you encounter cannot be automatically detected or fixed by the team.
               </div>
             {/if}
 

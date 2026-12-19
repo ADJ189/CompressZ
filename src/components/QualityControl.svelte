@@ -1,4 +1,6 @@
 <script lang="ts">
+  import MacIcon from "./MacIcon.svelte";
+
   export interface QualityPresetItem {
     label: string;
     value: number;
@@ -57,7 +59,7 @@
           disabled={Boolean(losslessNote) || value <= min}
           onclick={() => commit(value - step)}
         >
-          −
+          <MacIcon name="minus" size={12} strokeWidth={2.4} />
         </button>
         <input
           type="number"
@@ -78,7 +80,7 @@
           disabled={Boolean(losslessNote) || value >= max}
           onclick={() => commit(value + step)}
         >
-          +
+          <MacIcon name="plus" size={12} strokeWidth={2.4} />
         </button>
       </span>
     </span>
