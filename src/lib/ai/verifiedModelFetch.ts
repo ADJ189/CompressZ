@@ -87,9 +87,9 @@ async function readStreamWithLimit(
     );
   }
   if (!res.body) {
-    if (contentLen <= 0) {
+    if (!Number.isFinite(contentLen) || contentLen <= 0) {
       throw new EngineError(
-        `Model asset "${filePath}" returned a null body without Content-Length.`,
+        `Model asset "${filePath}" returned a null body without a valid Content-Length.`,
         "ai",
       );
     }
