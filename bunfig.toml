@@ -1,0 +1,11 @@
+# Bun configuration for CompressZ
+# npm / Node.js remain canonical for GitHub Actions CI and Cloudflare Pages.
+# Bun is used alongside Deno and Node.js where it excels: fast native TypeScript
+# unit tests (`bun test`), fast script execution (`bun run`), and lockfile parity.
+
+[install]
+saveTextLockfile = true
+
+[test]
+root = "tests"
+preload = ["./scripts/bun-preload.ts"]
