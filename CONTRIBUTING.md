@@ -78,8 +78,10 @@ Node.js for tasks where Bun excels (fast native `bun test --parallel`, targeted
 single-file runs, `bun test --aot`, `bun test --check`, and `bun run` scripts).
 `bun.lock` parity with `package.json` and `package-lock.json` is enforced
 automatically by `tests/hallmark.test.ts` on every `npm test` CI run; resync
-with `bun install --lockfile-only --save-text-lockfile --offline` after
-dependency changes. Cloudflare Pages **must** explicitly run `npm ci` (pinning
+after dependency changes by removing `bun.lock` first so Bun re-imports
+`package-lock.json` (`rm -f bun.lock && bun install --lockfile-only --save-text-lockfile --offline`,
+or on PowerShell `Remove-Item bun.lock -ErrorAction SilentlyContinue; bun install --lockfile-only --save-text-lockfile --offline`).
+Cloudflare Pages **must** explicitly run `npm ci` (pinning
 Node 26 alone does not stop auto-detection of `bun.lock`). Local Deno remains
 temporarily supported and is slated for removal after a few months.
 

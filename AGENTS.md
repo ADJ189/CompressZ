@@ -55,8 +55,10 @@ precompiled test runs (`bun test --aot`), type-checked test runs
 (`bun test --check`), fast script execution (`bun run`), and offline lockfile
 migration. Parity between `bun.lock`, `package.json`, and `package-lock.json`
 is enforced automatically by `tests/hallmark.test.ts` (run on every CI `npm test`
-job); resync after dependency changes with
-`bun install --lockfile-only --save-text-lockfile --offline`. Because
+job); resync after dependency changes by removing `bun.lock` first so Bun
+re-imports `package-lock.json`:
+`rm -f bun.lock && bun install --lockfile-only --save-text-lockfile --offline`
+(on PowerShell: `Remove-Item bun.lock -ErrorAction SilentlyContinue; bun install --lockfile-only --save-text-lockfile --offline`). Because
 `bun.lock` is committed, Cloudflare Pages **must** configure an explicit
 `npm ci` install step (pinning Node 26 / `.node-version` alone does **not**
 stop Pages from auto-detecting `bun.lock`). Local **Deno** (`deno.json`,
