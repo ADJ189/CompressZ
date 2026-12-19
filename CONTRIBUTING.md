@@ -50,9 +50,11 @@ npm run build      # production build → dist/ (+ oversized-asset strip)
 npm run preview    # serve the production build locally
 npm run typecheck  # tsc --noEmit + svelte-check
 npm run lint       # ESLint
-npm test           # unit & compliance test suite (node scripts/test.mjs)
-bun test           # fast native Bun test runner (uses bunfig.toml + scripts/bun-preload.ts)
-deno test --allow-read --allow-env # optional local offline Deno runner
+npm test           # canonical unit & compliance suite (node scripts/test.mjs, ~5.7s)
+bun test --parallel # fast native Bun runner (bunfig.toml + scripts/bun-preload.ts, ~6.8s)
+bun test --aot     # ahead-of-time precompiled Bun test run (experimental; warns on dynamic query imports / prototype patches)
+bun test --check   # type-check + run tests in Bun
+deno test --allow-read --allow-env # legacy local Deno runner (slated for removal after a few months)
 npm run test:rust  # Rust/WASM workspace tests + clippy -D warnings (when crates/* change)
 npm run test:e2e   # Playwright matrix (Chromium + WebKit + Firefox)
 npm run test:webcodecs # opt-in real MP4 encode (esm.sh + WebCodecs)
@@ -71,10 +73,15 @@ or iOS; changes affecting Safari/iOS behavior require real-hardware validation
 (see [LIMITATIONS.md](LIMITATIONS.md)).
 
 Node/npm is the canonical runner used by CI and Cloudflare Pages. Bun
-(`bun.lock`, `bunfig.toml`, `scripts/bun-preload.ts`) is also committed
-alongside local Deno for tasks where Bun excels (fast native `bun test` runs
-and `bun run` scripts). Keep `bun.lock` aligned with `package-lock.json` via
-`bun install --lockfile-only --save-text-lockfile` when changing dependencies.
+(`bun.lock`, `bunfig.toml`, `scripts/bun-preload.ts`) is committed alongside
+Node.js for tasks where Bun excels (fast native `bun test --parallel`, targeted
+single-file runs, `bun test --aot`, `bun test --check`, and `bun run` scripts).
+`bun.lock` parity with `package.json` and `package-lock.json` is enforced
+automatically by `tests/hallmark.test.ts` on every `npm test` CI run; resync
+with `bun install --lockfile-only --save-text-lockfile --offline` after
+dependency changes. Cloudflare Pages **must** explicitly run `npm ci` (pinning
+Node 26 alone does not stop auto-detection of `bun.lock`). Local Deno remains
+temporarily supported and is slated for removal after a few months.
 
 Heavy third-party engines are fetched from CDNs at runtime, so a fully offline
 dev server only exercises the parts you have already cached.
@@ -118,7 +125,7 @@ src/
     filters/*, imageEdit/*, layout/*, color/*, vector/*, ai/*, wasm/*
 crates/              # 10 self-hosted Rust/WASM crates -> public/wasm/
 functions/           # Cloudflare Pages Functions (cf-cdn/[[path]].ts same-origin proxy)
-tests/               # Node / Bun / Deno offline test suite (73 suites, 517 tests)
+tests/               # Node / Bun / legacy Deno offline test suite (73 suites, 518 tests)
   assert.ts, hallmark.test.ts, ocr.test.ts, pdfToMarkdown.test.ts,
   qualityGuard.test.ts, recommendations.test.ts, resourceManager.test.ts,
   settings.test.ts, zip.test.ts, cfCdn.test.ts, …

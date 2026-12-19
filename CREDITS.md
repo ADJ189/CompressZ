@@ -94,8 +94,8 @@ FFmpeg's own are triggered by using it as a dynamically-loaded library.
 | **Vite** | Dev server and production bundler | MIT | https://github.com/vitejs/vite |
 | **TypeScript** | Language and type checking | Apache 2.0 | https://github.com/microsoft/TypeScript |
 | **Node.js** | Canonical runtime and npm toolchain for CI, Cloudflare Pages builds, Playwright, ESLint, and `scripts/test.mjs` | MIT | https://github.com/nodejs/node |
-| **Bun** | Fast JavaScript/TypeScript runtime, native test runner (`bun test` via `bunfig.toml` & `scripts/bun-preload.ts`), script runner (`bun run`), and text lockfile (`bun.lock`) used alongside Deno and Node.js where Bun excels | MIT | https://github.com/oven-sh/bun |
-| **Deno** | Fast headless test runner executing offline unit & Hallmark compliance test suites | MIT | https://github.com/denoland/deno |
+| **Bun** | Fast JavaScript/TypeScript runtime, native parallel/AOT/type-checked test runner (`bun test` via `bunfig.toml` & `scripts/bun-preload.ts`), script runner (`bun run`), and text lockfile (`bun.lock`, parity enforced by `tests/hallmark.test.ts`) | MIT | https://github.com/oven-sh/bun |
+| **Deno** | Legacy headless test runner executing offline unit & Hallmark compliance test suites (transitional; slated for removal) | MIT | https://github.com/denoland/deno |
 
 ## Fonts & hosting
 
