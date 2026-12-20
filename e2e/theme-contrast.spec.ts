@@ -1,6 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 
-const SCHEMES = ["polished", "origin", "lime", "soft-rose"] as const;
+const SCHEMES = ["polished", "origin", "lime", "soft-rose", "christmas", "retro", "arcade"] as const;
 const THEMES = ["light", "dark"] as const;
 
 type Rgb = [number, number, number];
