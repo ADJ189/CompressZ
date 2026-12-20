@@ -243,7 +243,7 @@
     padding: 0.35rem 0.65rem;
     background: var(--surface);
     border: 1px solid var(--border);
-    border-radius: var(--r-pill);
+    border-radius: var(--r-chip, 9999px);
     font-size: 0.78rem;
     font-weight: 600;
     color: var(--text-2);
@@ -328,8 +328,8 @@
       display: none;
     }
     .cz-hub-tool-chip {
-      min-height: 36px;
-      padding: 0.35rem 0.7rem;
+      min-height: 40px;
+      padding: 0.35rem 0.72rem;
     }
     .cz-hub-action-box {
       align-items: stretch;

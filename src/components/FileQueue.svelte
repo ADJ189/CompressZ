@@ -1,6 +1,9 @@
 <script lang="ts">
   import type { FileEntry } from "../lib/types";
   import { formatBytes } from "../lib/types";
+  import { getColorScheme, COLOR_SCHEME_EVENT, type ColorScheme } from "../lib/theme";
+  import { getThemePersona } from "../lib/themePersona";
+  import { onMount } from "svelte";
   import FileCard from "./FileCard.svelte";
   import MacIcon from "./MacIcon.svelte";
 
@@ -46,6 +49,29 @@
   const pendingCount = $derived(
     files.filter((f) => f.status === "idle" || f.status === "error").length,
   );
+  const avgPct = $derived.by(() => {
+    if (files.length === 0) return 0;
+    const sum = files.reduce((acc, f) => {
+      if (f.status === "done") return acc + 100;
+      if (f.status === "compressing") return acc + Math.max(0, Math.min(100, Math.round(f.progress ?? 0)));
+      return acc;
+    }, 0);
+    return Math.min(100, Math.round(sum / files.length));
+  });
+
+  let activeScheme = $state<ColorScheme>(getColorScheme());
+  onMount(() => {
+    const sync = () => (activeScheme = getColorScheme());
+    document.addEventListener(COLOR_SCHEME_EVENT, sync);
+    return () => document.removeEventListener(COLOR_SCHEME_EVENT, sync);
+  });
+  const effectiveDoneLabel = $derived(
+    doneLabel === "Converted" && activeScheme === "christmas"
+      ? getThemePersona("christmas").doneLabel
+      : doneLabel === "Converted" && activeScheme === "arcade"
+        ? getThemePersona("arcade").doneLabel
+        : doneLabel,
+  );
 </script>
 
 <div class="cz-queue">
@@ -56,6 +82,12 @@
       <span class="cz-queue-size">({formatBytes(totalOriginalBytes)})</span>
       {#if doneCount > 0}
         <span class="cz-queue-done">{doneCount} ready</span>
+      {/if}
+      {#if activeScheme === "arcade" && doneCount >= 2}
+        <span class="cz-arcade-combo">COMBO ×{doneCount}</span>
+      {/if}
+      {#if isBusy}
+        <span class="cz-queue-batch-pct">{avgPct}%</span>
       {/if}
     </div>
 
@@ -109,7 +141,7 @@
         onCancel={onCancelSingle}
         {actionLabel}
         {busyLabel}
-        {doneLabel}
+        doneLabel={effectiveDoneLabel}
       />
     {/each}
   </div>
@@ -135,6 +167,25 @@
 </div>
 
 <style>
+  .cz-arcade-combo {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.1rem 0.42rem;
+    border-radius: 2px;
+    background: #fbbf24;
+    color: #090616;
+    font-family: var(--mono);
+    font-size: 0.7rem;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    border: 1px solid #090616;
+  }
+  .cz-queue-batch-pct {
+    font-family: var(--mono);
+    font-size: 0.76rem;
+    font-weight: 700;
+    color: var(--accent-ink, var(--accent));
+  }
   .cz-queue {
     display: flex;
     flex-direction: column;

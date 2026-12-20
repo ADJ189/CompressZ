@@ -1,6 +1,7 @@
 <script lang="ts">
   import { SCHEME_LABELS, type ColorScheme } from "../lib/theme";
   import type { NavLayout, NavSide, WorkspaceWidth } from "../lib/settings";
+  import BrandMark from "./BrandMark.svelte";
 
   interface Props {
     theme: "light" | "dark";
@@ -12,6 +13,7 @@
     navLayout?: NavLayout;
     navSide?: NavSide;
     navCollapsed?: boolean;
+    themeEffects?: boolean;
   }
 
   let {
@@ -24,6 +26,7 @@
     navLayout = "horizontal",
     navSide = "left",
     navCollapsed = false,
+    themeEffects = true,
   }: Props = $props();
 
   const schemeLabel = $derived(SCHEME_LABELS[colorScheme]);
@@ -54,7 +57,7 @@
   <div class="cz-pm-frame">
     <div class="cz-pm-chrome">
       <div class="cz-pm-brand">
-        <span class="cz-pm-logo"></span>
+        <BrandMark size={16} scheme={colorScheme} effects={themeEffects} decorative />
         <span class="cz-pm-title">CompressZ</span>
       </div>
       <div class="cz-pm-pills">
@@ -104,35 +107,13 @@
     aspect-ratio: 16 / 10;
     width: 100%;
     overflow: hidden;
-    border-radius: var(--r, 16px);
+    border-radius: var(--r-card, 14px);
     border: 1px solid var(--border);
     background: var(--bg);
     color: var(--text);
     box-shadow: var(--shadow-sm);
     font-size: 10px;
     user-select: none;
-  }
-  .cz-preview-mock[data-theme="light"] {
-    --bg: #f4f4f2;
-    --bg2: #ebebe8;
-    --surface: #ffffff;
-    --surface2: #f9f9f7;
-    --material-chrome: rgba(255, 255, 255, 0.78);
-    --border: #e0e0da;
-    --border-strong: #b0b0a8;
-    --text: #18181b;
-    --text-3: #68686f;
-  }
-  .cz-preview-mock[data-theme="dark"] {
-    --bg: #0c0c0f;
-    --bg2: #111115;
-    --surface: #141418;
-    --surface2: #1c1c22;
-    --material-chrome: rgba(20, 20, 26, 0.78);
-    --border: #21212a;
-    --border-strong: #3a3a48;
-    --text: #fafafa;
-    --text-3: #a1a1aa;
   }
   .cz-pm-frame {
     flex: 1;
@@ -187,12 +168,14 @@
     border-bottom-color: #b91c1c;
   }
   .cz-preview-mock[data-color-scheme="retro"] {
-    border-radius: 3px;
+    border-radius: 2px;
+    box-shadow: inset -1px -1px #0a0a0a, inset 1px 1px #dfdfdf;
   }
   .cz-preview-mock[data-color-scheme="arcade"] {
-    border-radius: 6px;
+    border-radius: 4px;
     border-width: 2px;
     border-color: var(--accent);
+    box-shadow: 3px 3px 0 var(--border-strong);
   }
   .cz-preview-mock[data-high-contrast="true"] {
     --border: var(--border-strong);
@@ -217,13 +200,6 @@
     display: flex;
     align-items: center;
     gap: 0.45em;
-  }
-  .cz-pm-logo {
-    width: 1.25em;
-    height: 1.25em;
-    border-radius: 0.35em;
-    background: var(--accent);
-    display: block;
   }
   .cz-pm-title {
     font-family: var(--display);

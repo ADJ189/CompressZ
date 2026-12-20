@@ -179,33 +179,35 @@
   }
   :global(:root[data-theme="dark"]) .cz-fx-crt {
     display: block;
-    z-index: 120;
+    z-index: 4;
     background:
       repeating-linear-gradient(
         to bottom,
         transparent 0px,
         transparent 2px,
-        rgba(0, 0, 0, 0.16) 2px,
-        rgba(0, 0, 0, 0.16) 4px
+        rgba(0, 0, 0, 0.06) 2px,
+        rgba(0, 0, 0, 0.06) 4px
       ),
       radial-gradient(
         ellipse at 50% 50%,
-        transparent 62%,
-        rgba(0, 8, 2, 0.34) 100%
+        transparent 68%,
+        rgba(0, 8, 2, 0.18) 100%
       );
   }
   .cz-fx-arcade-grid {
     z-index: 0;
-    opacity: 0.22;
+    opacity: 0.14;
     background-image:
-      linear-gradient(to right, color-mix(in oklab, var(--accent) 18%, transparent) 1px, transparent 1px),
-      linear-gradient(to bottom, color-mix(in oklab, var(--accent) 18%, transparent) 1px, transparent 1px);
+      linear-gradient(to right, color-mix(in oklab, var(--accent) 16%, transparent) 1px, transparent 1px),
+      linear-gradient(to bottom, color-mix(in oklab, var(--accent) 16%, transparent) 1px, transparent 1px);
     background-size: 36px 36px;
-    mask-image: radial-gradient(ellipse at 50% 0%, black 20%, transparent 78%);
-    -webkit-mask-image: radial-gradient(ellipse at 50% 0%, black 20%, transparent 78%);
+    mask-image: radial-gradient(ellipse at 50% 0%, black 18%, transparent 75%);
+    -webkit-mask-image: radial-gradient(ellipse at 50% 0%, black 18%, transparent 75%);
   }
   @media (prefers-reduced-motion: reduce) {
-    .cz-fx-snow {
+    .cz-fx-snow,
+    .cz-fx-crt,
+    .cz-fx-arcade-grid {
       display: none !important;
     }
   }

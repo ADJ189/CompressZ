@@ -494,22 +494,25 @@
       scroll-snap-align: start;
       min-height: 38px;
     }
+    .cz-studio-shell {
+      padding-bottom: calc(4.75rem + env(safe-area-inset-bottom, 0px));
+    }
     .cz-studio-mobile-dock {
-      position: sticky;
-      bottom: calc(0.5rem + env(safe-area-inset-bottom, 0px));
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
       z-index: 45;
       display: flex;
       flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
       gap: 0.5rem;
-      padding: 0.6rem 0.75rem;
-      border-radius: var(--r-xl, 20px);
-      background: var(--material-elevated, var(--surface));
-      backdrop-filter: blur(var(--chrome-blur, 14px)) saturate(var(--cz-backdrop-saturate, 160%));
-      -webkit-backdrop-filter: blur(var(--chrome-blur, 14px)) saturate(var(--cz-backdrop-saturate, 160%));
-      border: 1px solid var(--border-mid);
-      box-shadow: var(--hairline), var(--shadow-lg);
+      padding: 0.65rem 0.85rem calc(0.65rem + env(safe-area-inset-bottom, 0px));
+      border-radius: 0;
+      background: var(--surface);
+      border-top: 1px solid var(--border-mid);
+      box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.08);
     }
   }
 
