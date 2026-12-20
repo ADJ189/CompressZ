@@ -1,9 +1,12 @@
 import "./style.css";
+import "./styles/themes.css";
 import "./styles/workbench.css";
 import { mount } from "svelte";
 import App from "./App.svelte";
 import { init as initRouter, navigate } from "./router";
-import { initTheme } from "./lib/theme";
+import { initTheme, getColorScheme } from "./lib/theme";
+import { getThemePersona } from "./lib/themePersona";
+import { markBootIntroSeen, shouldShowBootIntro, syncThemedFavicon } from "./lib/themeEasterEggs";
 import { initTelemetry, installEarlyErrorCapture, isTelemetryOptedOut } from "./lib/telemetry";
 import {
   applyAppearanceSettingsDom,
@@ -73,12 +76,35 @@ if (!isTelemetryOptedOut()) {
   }
 }
 
-// Dismiss initial splash after a crisp Apple-calibrated 250ms minimum beat
+// Dismiss initial splash (250ms classic, up to ~1.15s first-session themed boot; instant skip)
 const splash = document.getElementById("splash");
 if (splash) {
+  const activeScheme = getColorScheme();
+  const effectsOn = initialSettings.appearance.themeEffects;
+  const reducedMotion =
+    typeof window !== "undefined" &&
+    Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
+  syncThemedFavicon(activeScheme, effectsOn);
+
+  const playBoot = shouldShowBootIntro(activeScheme, effectsOn, reducedMotion);
+  const targetMs = playBoot ? getThemePersona(activeScheme).bootDurationMs : 250;
   const elapsed = (typeof performance !== "undefined" ? performance.now() : Date.now()) - startupStartMs;
-  const remaining = Math.max(0, 250 - elapsed);
-  setTimeout(() => {
+  const remaining = Math.max(0, targetMs - elapsed);
+
+  let dismissed = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const dismiss = () => {
+    if (dismissed) return;
+    dismissed = true;
+    if (timer) clearTimeout(timer);
+    if (playBoot) markBootIntroSeen();
+    window.removeEventListener("pointerdown", dismiss);
+    window.removeEventListener("keydown", dismiss);
     requestAnimationFrame(() => splash.classList.add("done"));
-  }, remaining);
+  };
+  if (playBoot) {
+    window.addEventListener("pointerdown", dismiss, { once: true });
+    window.addEventListener("keydown", dismiss, { once: true });
+  }
+  timer = setTimeout(dismiss, remaining);
 }
