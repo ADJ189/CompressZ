@@ -38,21 +38,22 @@
     route: string;
     label: string;
     icon: string;
+    group: "Workspace" | "Workbenches" | "Resources";
     badge?: string;
     isDropdown?: boolean;
     isNew?: boolean;
   }
 
   const TABS: TabItem[] = [
-    { route: "", label: "Home", icon: "home" },
-    { route: "tools", label: "Tools", icon: "tools", isDropdown: true },
-    { route: "pdf", label: "PDF Suite", icon: "pdf", badge: "Studio" },
-    { route: "compress/images", label: "Compress", icon: "compress" },
-    { route: "convert", label: "Convert", icon: "convert" },
-    { route: "studio/image", label: "Studio & Labs", icon: "studio", isNew: true },
-    { route: "tools/archives", label: "Archives", icon: "archive" },
-    { route: "compress/ocr", label: "AI & OCR", icon: "ocr" },
-    { route: "docs", label: "Docs", icon: "docs" },
+    { route: "", label: "Home", icon: "home", group: "Workspace" },
+    { route: "tools", label: "Tools", icon: "tools", group: "Workspace", isDropdown: true },
+    { route: "pdf", label: "PDF Suite", icon: "pdf", group: "Workbenches", badge: "Studio" },
+    { route: "compress/images", label: "Compress", icon: "compress", group: "Workbenches" },
+    { route: "convert", label: "Convert", icon: "convert", group: "Workbenches" },
+    { route: "studio/image", label: "Studio & Labs", icon: "studio", group: "Workbenches", isNew: true },
+    { route: "tools/archives", label: "Archives", icon: "archive", group: "Workbenches" },
+    { route: "compress/ocr", label: "AI & OCR", icon: "ocr", group: "Workbenches" },
+    { route: "docs", label: "Docs", icon: "docs", group: "Resources" },
   ];
 
   function isRouteActive(tabRoute: string, current: string): boolean {
@@ -278,12 +279,15 @@
     <div class="cz-tabbar-scroll" bind:this={scrollContainer}>
       <span class="cz-tabbar-thumb" bind:this={thumbEl} aria-hidden="true"></span>
 
-      {#each TABS as tab}
+      {#each TABS as tab, i}
         {@const active = isRouteActive(tab.route, activeRoute)}
+        {#if verticalMode && !navCollapsed && (i === 0 || TABS[i - 1].group !== tab.group)}
+          <div class="cz-nav-group-label" aria-hidden="true">{tab.group}</div>
+        {/if}
         {#if tab.isDropdown}
           <button
             type="button"
-            class="cz-tab cz-tab-dropdown {active ? 'is-active active' : ''}"
+            class="cz-tab cz-tab-dropdown cz-tab-hide-vertical {active ? 'is-active active' : ''}"
             aria-label="All features & tools"
             title={navCollapsed ? "Tools" : undefined}
             aria-expanded={megaMenuOpen}
@@ -368,7 +372,22 @@
     font-size: 0.8rem;
     box-shadow: var(--shadow-md);
   }
+  .cz-nav-group-label {
+    display: none;
+  }
   @media (min-width: 769px) {
+    .cz-tabbar.is-vertical .cz-nav-group-label {
+      display: block;
+      padding: 0.65rem 0.72rem 0.2rem;
+      font-size: 0.66rem;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--text-3);
+    }
+    .cz-tabbar.is-vertical .cz-tab-hide-vertical {
+      display: none !important;
+    }
     .cz-tabbar.is-vertical {
       order: 2;
       position: static;
@@ -421,7 +440,7 @@
       height: 38px;
       justify-content: flex-start;
       padding: 0 0.72rem;
-      border-radius: var(--r-sm);
+      border-radius: var(--r-tab, var(--r-sm));
       flex-shrink: 0;
     }
     .cz-tabbar.is-vertical .cz-tab-badge {
@@ -491,7 +510,7 @@
     font-weight: 500;
     color: var(--text-2);
     white-space: nowrap;
-    border-radius: 100px;
+    border-radius: var(--r-tab, 100px);
     transition: color var(--t), background var(--t), border-color var(--t), box-shadow var(--t), transform var(--t);
     text-decoration: none;
     border: 1px solid transparent;

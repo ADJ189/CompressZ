@@ -8,6 +8,8 @@
   import { onMount } from "svelte";
   import { getSettings, onSettingsChange, resolveExecutionProfile, updateSettings, type NavLayout, type NavSide } from "../lib/settings";
   import { getColorScheme, normalizeColorScheme, COLOR_SCHEME_EVENT, schemeHasEffects, type ColorScheme } from "../lib/theme";
+  import { createKonamiTracker, syncThemedFavicon } from "../lib/themeEasterEggs";
+  import { toast } from "../toast";
   import { getRouteLoader, prefetchRoute, preloadModule, scheduleIdlePrefetch } from "../lib/routePrefetch";
   import Home from "../routes/Home.svelte";
 
@@ -16,11 +18,19 @@
   const loadActionPalette = () => import("../components/ActionPalette.svelte");
   const loadShortcutsDialog = () => import("./ShortcutsDialog.svelte");
   const loadSeasonalEffects = () => import("../components/SeasonalEffects.svelte");
+  const loadQuickAppearance = () => import("../components/QuickAppearancePopover.svelte");
+  const loadThemeBootScreen = () => import("../components/ThemeBootScreen.svelte");
+  const loadRetroWinverDialog = () => import("../components/RetroWinverDialog.svelte");
 
   let activeRoute = $state("");
   let toolsOpen = $state(false);
   let settingsOpen = $state(false);
   let shortcutsOpen = $state(false);
+  let quickAppearanceOpen = $state(false);
+  let bootReplayOpen = $state(false);
+  let winverOpen = $state(false);
+  let freePlayUnlocked = $state(false);
+  const konamiTracker = createKonamiTracker();
   let toolsReturnFocusEl = $state<HTMLElement | null>(null);
   let settingsReturnFocusEl = $state<HTMLElement | null>(null);
   let shortcutsReturnFocusEl = $state<HTMLElement | null>(null);
@@ -83,6 +93,12 @@
   }
 
   function handleWindowKeydown(e: KeyboardEvent) {
+    if (colorScheme === "arcade" && themeEffects && !isTypingTarget(e.target)) {
+      if (konamiTracker.pushKey(e.key)) {
+        freePlayUnlocked = true;
+        toast("FREE PLAY UNLOCKED · CREDIT 99", "success");
+      }
+    }
     if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "k") {
       e.preventDefault();
       if (toolsOpen) {
@@ -246,6 +262,23 @@
   const effectsPromise = $derived(
     themeEffects && schemeHasEffects(colorScheme) ? loadSeasonalEffects() : null,
   );
+  const quickAppearancePromise = $derived(quickAppearanceOpen ? loadQuickAppearance() : null);
+  const bootReplayPromise = $derived(bootReplayOpen ? loadThemeBootScreen() : null);
+  const winverPromise = $derived(winverOpen ? loadRetroWinverDialog() : null);
+
+  $effect(() => {
+    syncThemedFavicon(colorScheme, themeEffects);
+  });
+
+  function handleOpenWinver() {
+    settingsOpen = false;
+    winverOpen = true;
+  }
+
+  function handleReplayIntro() {
+    settingsOpen = false;
+    bootReplayOpen = true;
+  }
 
   function openSettings(opener?: HTMLElement | null) {
     toolsOpen = false;
@@ -271,6 +304,14 @@
       if (route) prefetchRoute(route);
     };
 
+    const handleOpenWinverEvent = () => {
+      winverOpen = true;
+    };
+    const handleReplayBootEvent = () => {
+      bootReplayOpen = true;
+    };
+    document.addEventListener("cz-open-winver", handleOpenWinverEvent);
+    document.addEventListener("cz-replay-boot", handleReplayBootEvent);
     document.addEventListener("pointerenter", handleNavHoverOrFocus, true);
     document.addEventListener("focusin", handleNavHoverOrFocus, true);
 
@@ -298,6 +339,8 @@
     window.addEventListener("scroll", handleScroll, { passive: true });
 
     return () => {
+      document.removeEventListener("cz-open-winver", handleOpenWinverEvent);
+      document.removeEventListener("cz-replay-boot", handleReplayBootEvent);
       document.removeEventListener("pointerenter", handleNavHoverOrFocus, true);
       document.removeEventListener("focusin", handleNavHoverOrFocus, true);
       window.removeEventListener("scroll", handleScroll);
@@ -400,6 +443,8 @@
       navPinnedCollapsed={navCollapsed}
       {navSide}
       onToggleNavCollapse={toggleNavCollapse}
+      onOpenQuickAppearance={() => (quickAppearanceOpen = !quickAppearanceOpen)}
+      {freePlayUnlocked}
     />
 
     <Navigation
@@ -518,6 +563,34 @@
   {#if effectsPromise}
     {#await effectsPromise then EffectsMod}
       <EffectsMod.default scheme={colorScheme} enabled={themeEffects} />
+    {/await}
+  {/if}
+
+  {#if quickAppearancePromise}
+    {#await quickAppearancePromise then QaMod}
+      <QaMod.default
+        open={quickAppearanceOpen}
+        {colorScheme}
+        effectsEnabled={themeEffects}
+        onClose={() => (quickAppearanceOpen = false)}
+        onOpenSettings={() => openSettings()}
+      />
+    {/await}
+  {/if}
+
+  {#if bootReplayPromise}
+    {#await bootReplayPromise then BootMod}
+      <BootMod.default
+        open={bootReplayOpen}
+        scheme={colorScheme}
+        onClose={() => (bootReplayOpen = false)}
+      />
+    {/await}
+  {/if}
+
+  {#if winverPromise}
+    {#await winverPromise then WinverMod}
+      <WinverMod.default open={winverOpen} onClose={() => (winverOpen = false)} />
     {/await}
   {/if}
 
@@ -643,6 +716,8 @@
         open={settingsOpen}
         returnFocusTo={settingsReturnFocusEl}
         onClose={() => (settingsOpen = false)}
+        onReplayIntro={handleReplayIntro}
+        onOpenWinver={handleOpenWinver}
       />
     {:catch err}
       {@render lazyModalFallback(

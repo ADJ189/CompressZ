@@ -33,6 +33,7 @@
     THEME_EVENT,
     getColorScheme,
     setColorScheme,
+    normalizeColorScheme,
     COLOR_SCHEME_META,
     SCHEME_LABELS,
     schemeHasEffects,
@@ -40,6 +41,7 @@
     type ResolvedTheme,
     COLOR_SCHEME_EVENT,
   } from "../lib/theme";
+  import { getThemePersona } from "../lib/themePersona";
   import {
     clearDismissedRecommendations,
     dismissedRecommendationCount,
@@ -48,6 +50,9 @@
   import { onMount, tick, untrack } from "svelte";
   import MacIcon from "../components/MacIcon.svelte";
   import AppearancePreview from "../components/AppearancePreview.svelte";
+  import BrandMark from "../components/BrandMark.svelte";
+  import ThemePickerPills from "../components/ThemePickerPills.svelte";
+  import OfflineCachePanel from "../components/OfflineCachePanel.svelte";
   import {
     getResourceSnapshot,
     subscribeResource,
@@ -67,9 +72,11 @@
     open: boolean;
     onClose: () => void;
     returnFocusTo?: HTMLElement | null;
+    onReplayIntro?: () => void;
+    onOpenWinver?: () => void;
   }
 
-  let { open, onClose, returnFocusTo = null }: Props = $props();
+  let { open, onClose, returnFocusTo = null, onReplayIntro, onOpenWinver }: Props = $props();
 
   let settings = $state<Settings>(getSettings());
   let themePref = $state<"light" | "dark" | "system">(getThemePreference());
@@ -84,6 +91,7 @@
     | "suggestions"
     | "compression"
     | "privacy"
+    | "offline"
     | "diagnostics"
     | "support";
 
@@ -154,6 +162,14 @@
       widthTier: "compact",
     },
     {
+      id: "offline",
+      label: "Cache & Offline",
+      hint: "Pre-download & re-verify WASM/OCR engines on disk",
+      icon: "download",
+      group: "Data & System",
+      widthTier: "medium",
+    },
+    {
       id: "diagnostics",
       label: "Diagnostics",
       hint: "Hardware capabilities, browser limits & UI profile",
@@ -192,13 +208,29 @@
   let resourceSnap = $state<ResourceSnapshot>(getResourceSnapshot());
   let dialogEl: HTMLElement | undefined = $state();
 
+  function readDomColorScheme(): ColorScheme {
+    if (typeof document !== "undefined") {
+      const attr = document.documentElement.getAttribute("data-color-scheme");
+      if (attr !== null) return normalizeColorScheme(attr);
+    }
+    return getColorScheme();
+  }
+
+  function readDomResolvedTheme(nextPref: "light" | "dark" | "system"): ResolvedTheme {
+    if (typeof document !== "undefined") {
+      const attr = document.documentElement.getAttribute("data-theme");
+      if (attr === "light" || attr === "dark") return attr;
+    }
+    return resolveThemePreference(nextPref);
+  }
+
   function syncTheme(e?: Event) {
     const detail = (
       e as CustomEvent<{ preference?: "light" | "dark" | "system"; resolved?: ResolvedTheme }> | undefined
     )?.detail;
     const nextPref = detail?.preference ?? getThemePreference();
     themePref = nextPref;
-    resolvedTheme = detail?.resolved ?? resolveThemePreference(nextPref);
+    resolvedTheme = detail?.resolved ?? readDomResolvedTheme(nextPref);
     systemTheme =
       nextPref === "system" && detail?.resolved
         ? detail.resolved
@@ -208,12 +240,14 @@
   function reloadSettings() {
     settings = getSettings();
     syncTheme();
-    colorScheme = getColorScheme();
+    colorScheme = readDomColorScheme();
     dismissedCount = dismissedRecommendationCount();
     telemetrySuppressed = isTelemetryLocallySuppressed();
     telemetryEnabled = isTelemetryActive();
     optOutArmed = false;
   }
+
+  const activePersona = $derived(getThemePersona(colorScheme));
 
   let telemetryTransitionId = 0;
 
@@ -542,17 +576,41 @@
     >
     <div class="cz-dialog-header">
       <div class="cz-dialog-title-group">
-        <h2 id="settings-dialog-title" class="cz-dialog-title">System Settings</h2>
+        <div class="cz-dialog-title-row">
+          <BrandMark size={20} scheme={colorScheme} effects={settings.appearance.themeEffects} decorative />
+          <h2 id="settings-dialog-title" class="cz-dialog-title">{activePersona.settingsTitle}</h2>
+        </div>
         <span class="cz-dialog-sub">Adaptive workspace &amp; engine configuration</span>
       </div>
-      <button
-        type="button"
-        class="cz-dialog-close"
-        aria-label="Close dialog"
-        onclick={handleClose}
-      >
-        <MacIcon name="close" size={15} strokeWidth={2.2} />
-      </button>
+      <div class="cz-dialog-header-right">
+        <button
+          type="button"
+          class="cz-settings-themes-pill"
+          aria-label="Jump to themes and appearance"
+          title="Switch theme ({SCHEME_LABELS[colorScheme]})"
+          onclick={() => selectSection("appearance")}
+        >
+          <span class="cz-stp-dot" style="background: {COLOR_SCHEME_META.find((m) => m.id === colorScheme)?.swatch};" aria-hidden="true"></span>
+          <span>Themes: {SCHEME_LABELS[colorScheme]}</span>
+        </button>
+        {#if colorScheme === "christmas" && settings.appearance.themeEffects}
+          <svg class="cz-holly-sprig" width="22" height="18" viewBox="0 0 24 20" fill="none" aria-hidden="true">
+            <path d="M12 10C9 4 4 3 1 6C4 8 6 12 12 10Z" fill="#15803d"/>
+            <path d="M12 10C15 4 20 3 23 6C20 8 18 12 12 10Z" fill="#166534"/>
+            <circle cx="10.2" cy="11.2" r="2.2" fill="#dc2626"/>
+            <circle cx="13.8" cy="11.2" r="2.2" fill="#dc2626"/>
+            <circle cx="12" cy="8.8" r="2.1" fill="#b91c1c"/>
+          </svg>
+        {/if}
+        <button
+          type="button"
+          class="cz-dialog-close"
+          aria-label="Close dialog"
+          onclick={handleClose}
+        >
+          <MacIcon name="close" size={15} strokeWidth={2.2} />
+        </button>
+      </div>
     </div>
 
     <div class="cz-settings-body" data-mobile-view={mobileView}>
@@ -711,7 +769,7 @@
             <div class="cz-settings-row">
               <div>
                 <div class="cz-settings-label">Theme Mode</div>
-                <div class="cz-settings-desc">Currently: {resolvedThemeLabel}</div>
+                <div class="cz-settings-desc">Currently: {resolvedTheme === "dark" ? "Dark" : "Light"}</div>
               </div>
               <div class="cz-segmented-track" role="group" aria-label="Theme selection">
                 <button
@@ -742,27 +800,13 @@
             </div>
 
             <div class="cz-settings-row cz-settings-row-stack">
-              <div>
-                <div class="cz-settings-label">Color Scheme</div>
-                <div class="cz-settings-desc">Palette aesthetic, seasonal &amp; retro modes</div>
-              </div>
-              <div class="cz-segmented-track cz-scheme-track" role="group" aria-label="Color scheme selection">
-                {#each COLOR_SCHEME_META as meta (meta.id)}
-                  <button
-                    type="button"
-                    class="cz-segmented-item cz-scheme-btn {colorScheme === meta.id ? 'is-active' : ''}"
-                    aria-pressed={colorScheme === meta.id ? "true" : "false"}
-                    title={meta.hint}
-                    onclick={() => handleColorSchemeChange(meta.id)}
-                  >
-                    <span class="cz-scheme-swatch" style="background: {meta.swatch};" aria-hidden="true"></span>
-                    <span>{meta.label}</span>
-                    {#if meta.seasonal}
-                      <span class="cz-scheme-tag">Temp</span>
-                    {/if}
-                  </button>
-                {/each}
-              </div>
+              <ThemePickerPills
+                {colorScheme}
+                effectsEnabled={settings.appearance.themeEffects}
+                onSelect={handleColorSchemeChange}
+                {onReplayIntro}
+                {onOpenWinver}
+              />
             </div>
 
             {#if schemeHasEffects(colorScheme)}
@@ -1015,6 +1059,7 @@
               navLayout={settings.appearance.navLayout}
               navSide={settings.appearance.navSide}
               navCollapsed={settings.appearance.navCollapsed}
+              themeEffects={settings.appearance.themeEffects}
             />
             <p class="cz-appearance-aside-hint">
               Updates immediately for theme mode, palette, density, transparency, and high-contrast borders.
@@ -1685,6 +1730,9 @@
             </div>
           </div>
 
+        {:else if activeSection === "offline"}
+          <OfflineCachePanel ocrLang={settings.engines.ocr.lang} />
+
         {:else if activeSection === "support"}
           <div class="cz-settings-group">
             <div class="cz-settings-row">
@@ -1835,6 +1883,140 @@
     border-bottom: 1px solid var(--border);
     background: var(--surface2);
     flex-shrink: 0;
+  }
+  .cz-dialog-title-row {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+  }
+  .cz-dialog-header-right {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-shrink: 0;
+  }
+  .cz-settings-themes-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.38rem;
+    padding: 0.28rem 0.68rem;
+    min-height: 30px;
+    border-radius: var(--r-chip, 9999px);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    color: var(--text-2);
+    font-size: 0.74rem;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .cz-settings-themes-pill:hover {
+    border-color: var(--accent);
+    color: var(--accent-ink, var(--accent));
+  }
+  .cz-stp-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 9999px;
+    flex-shrink: 0;
+  }
+  .cz-holly-sprig {
+    flex-shrink: 0;
+  }
+  /* ── Theme-Native Settings Dialog Chrome ─────────────────── */
+  :global(:root[data-color-scheme="christmas"]) .cz-dialog-header {
+    border-bottom: 2px solid color-mix(in oklab, var(--accent) 52%, var(--accent-2));
+  }
+  :global(:root[data-color-scheme="retro"][data-theme="light"]) .cz-settings-dialog {
+    background: #d4d0c8;
+    border: 2px solid #0a0a0a;
+    border-radius: 0;
+    box-shadow: inset -1px -1px #0a0a0a, inset 1px 1px #dfdfdf, inset -2px -2px #808080, inset 2px 2px #fff, 4px 4px 0 rgba(0, 0, 0, 0.35);
+    padding: 3px;
+  }
+  :global(:root[data-color-scheme="retro"][data-theme="light"]) .cz-dialog-header {
+    background: #000080;
+    color: #ffffff;
+    border-bottom: 1px solid #0a0a0a;
+  }
+  :global(:root[data-color-scheme="retro"][data-theme="light"]) .cz-dialog-title,
+  :global(:root[data-color-scheme="retro"][data-theme="light"]) .cz-dialog-sub {
+    color: #ffffff;
+  }
+  :global(:root[data-color-scheme="retro"][data-theme="light"]) .cz-dialog-close {
+    background: #d4d0c8;
+    color: #0a0a0a;
+    border-radius: 0;
+    box-shadow: inset -1px -1px #0a0a0a, inset 1px 1px #fff, inset -2px -2px #808080, inset 2px 2px #dfdfdf;
+  }
+  :global(:root[data-color-scheme="retro"][data-theme="light"]) .cz-settings-nav,
+  :global(:root[data-color-scheme="retro"][data-theme="light"]) .cz-settings-pane-header {
+    background: #d4d0c8;
+  }
+  :global(:root[data-color-scheme="retro"][data-theme="light"]) .cz-settings-group {
+    border-radius: 0;
+    background: #eceae4;
+    border: 1px solid #808080;
+    box-shadow: inset 1px 1px #fff, inset -1px -1px #dfdfdf;
+  }
+  :global(:root[data-color-scheme="retro"][data-theme="dark"]) .cz-settings-dialog {
+    border: 2px solid #4ade80;
+    outline: 1px solid #166534;
+    outline-offset: -5px;
+    border-radius: 0;
+  }
+  :global(:root[data-color-scheme="retro"][data-theme="dark"]) .cz-dialog-header {
+    background: #14532d;
+    border-bottom: 1px solid #4ade80;
+  }
+  :global(:root[data-color-scheme="retro"][data-theme="dark"]) .cz-dialog-title {
+    font-family: var(--mono);
+    letter-spacing: 0.04em;
+    color: #ecfdf5;
+  }
+  :global(:root[data-color-scheme="retro"][data-theme="dark"]) .cz-settings-nav-btn.is-active::before {
+    content: "►";
+    font-size: 0.68rem;
+    margin-right: 0.1rem;
+  }
+  :global(:root[data-color-scheme="arcade"]) .cz-settings-dialog {
+    border: 2px solid var(--border-strong);
+    border-radius: 4px;
+    box-shadow: 6px 6px 0 var(--border-strong);
+  }
+  :global(:root[data-color-scheme="arcade"]) .cz-dialog-header {
+    border-bottom: 2px solid var(--accent);
+  }
+  :global(:root[data-color-scheme="arcade"]) .cz-dialog-title {
+    font-family: var(--mono);
+    letter-spacing: 0.06em;
+  }
+  :global(:root[data-color-scheme="arcade"]) .cz-settings-nav {
+    counter-reset: cz-arc-nav;
+  }
+  :global(:root[data-color-scheme="arcade"]) .cz-settings-nav-btn {
+    counter-increment: cz-arc-nav;
+  }
+  :global(:root[data-color-scheme="arcade"]) .cz-settings-nav-btn.is-active {
+    border: 1px solid var(--accent);
+    box-shadow: 2px 2px 0 var(--border-strong);
+  }
+  :global(:root[data-color-scheme="arcade"]) .cz-settings-themes-pill,
+  :global(:root[data-color-scheme="retro"]) .cz-settings-themes-pill {
+    border-radius: 2px;
+  }
+  @media (max-width: 680px) {
+    .cz-settings-themes-pill {
+      display: none;
+    }
+    .cz-nav-btn-desc {
+      white-space: normal;
+      display: -webkit-box;
+      line-clamp: 2;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
   }
   .cz-dialog-title {
     font-family: var(--display);
