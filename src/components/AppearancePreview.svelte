@@ -1,6 +1,6 @@
 <script lang="ts">
-  import type { ColorScheme } from "../lib/theme";
-  import type { WorkspaceWidth } from "../lib/settings";
+  import { SCHEME_LABELS, type ColorScheme } from "../lib/theme";
+  import type { NavLayout, NavSide, WorkspaceWidth } from "../lib/settings";
 
   interface Props {
     theme: "light" | "dark";
@@ -9,6 +9,9 @@
     reduceTransparency: boolean;
     highContrastAccents: boolean;
     workspaceWidth?: WorkspaceWidth;
+    navLayout?: NavLayout;
+    navSide?: NavSide;
+    navCollapsed?: boolean;
   }
 
   let {
@@ -18,17 +21,12 @@
     reduceTransparency,
     highContrastAccents,
     workspaceWidth = "standard",
+    navLayout = "horizontal",
+    navSide = "left",
+    navCollapsed = false,
   }: Props = $props();
 
-  const schemeLabel = $derived(
-    colorScheme === "polished"
-      ? "Polished"
-      : colorScheme === "origin"
-        ? "Origin"
-        : colorScheme === "lime"
-          ? "Lime"
-          : "Soft Rose",
-  );
+  const schemeLabel = $derived(SCHEME_LABELS[colorScheme]);
 
   const widthLabel = $derived(
     workspaceWidth === "fullscreen"
@@ -41,55 +39,61 @@
 
 <div
   class="cz-preview-mock"
+  class:is-vertical={navLayout === "vertical"}
+  class:is-right={navLayout === "vertical" && navSide === "right"}
+  class:is-collapsed={navLayout === "vertical" && navCollapsed}
   data-testid="appearance-preview"
   data-theme={theme}
   data-color-scheme={colorScheme}
+  data-nav-layout={navLayout}
   data-density={density}
   data-reduce-transparency={reduceTransparency ? "true" : "false"}
   data-high-contrast={highContrastAccents ? "true" : "false"}
   aria-hidden="true"
 >
-  <div class="cz-pm-chrome">
-    <div class="cz-pm-brand">
-      <span class="cz-pm-logo"></span>
-      <span class="cz-pm-title">CompressZ</span>
-    </div>
-    <div class="cz-pm-pills">
-      <span class="cz-pm-pill is-active">Home</span>
-      <span class="cz-pm-pill">PDF</span>
-      <span class="cz-pm-pill">Convert</span>
-    </div>
-  </div>
-
-  <div class="cz-pm-body">
-    <div class="cz-pm-drop">
-      <span class="cz-pm-drop-icon"></span>
-      <div class="cz-pm-drop-lines">
-        <span class="cz-pm-line cz-pm-line-strong"></span>
-        <span class="cz-pm-line cz-pm-line-sub"></span>
+  <div class="cz-pm-frame">
+    <div class="cz-pm-chrome">
+      <div class="cz-pm-brand">
+        <span class="cz-pm-logo"></span>
+        <span class="cz-pm-title">CompressZ</span>
       </div>
-      <span class="cz-pm-cta">Compress</span>
+      <div class="cz-pm-pills">
+        <span class="cz-pm-pill is-active">Home</span>
+        <span class="cz-pm-pill">PDF</span>
+        <span class="cz-pm-pill">Convert</span>
+      </div>
     </div>
 
-    <div class="cz-pm-cards">
-      <div class="cz-pm-card is-selected">
-        <span class="cz-pm-swatch"></span>
-        <span class="cz-pm-line"></span>
+    <div class="cz-pm-body">
+      <div class="cz-pm-drop">
+        <span class="cz-pm-drop-icon"></span>
+        <div class="cz-pm-drop-lines">
+          <span class="cz-pm-line cz-pm-line-strong"></span>
+          <span class="cz-pm-line cz-pm-line-sub"></span>
+        </div>
+        <span class="cz-pm-cta">Compress</span>
       </div>
-      <div class="cz-pm-card">
-        <span class="cz-pm-swatch is-muted"></span>
-        <span class="cz-pm-line"></span>
-      </div>
-      <div class="cz-pm-card">
-        <span class="cz-pm-swatch is-muted"></span>
-        <span class="cz-pm-line"></span>
+
+      <div class="cz-pm-cards">
+        <div class="cz-pm-card is-selected">
+          <span class="cz-pm-swatch"></span>
+          <span class="cz-pm-line"></span>
+        </div>
+        <div class="cz-pm-card">
+          <span class="cz-pm-swatch is-muted"></span>
+          <span class="cz-pm-line"></span>
+        </div>
+        <div class="cz-pm-card">
+          <span class="cz-pm-swatch is-muted"></span>
+          <span class="cz-pm-line"></span>
+        </div>
       </div>
     </div>
   </div>
 
   <div class="cz-pm-footer">
     <span>{theme === "dark" ? "Dark" : "Light"} · {schemeLabel}</span>
-    <span>{density === "compact" ? "Compact" : "Comfortable"} · {widthLabel}</span>
+    <span>{navLayout === "vertical" ? (navCollapsed ? "Rail" : "Sidebar") : "Top Tabs"} · {widthLabel}</span>
   </div>
 </div>
 
@@ -129,6 +133,59 @@
     --border-strong: #3a3a48;
     --text: #fafafa;
     --text-3: #a1a1aa;
+  }
+  .cz-pm-frame {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .cz-preview-mock.is-vertical .cz-pm-frame {
+    flex-direction: row;
+  }
+  .cz-preview-mock.is-vertical.is-right .cz-pm-frame {
+    flex-direction: row-reverse;
+  }
+  .cz-preview-mock.is-vertical .cz-pm-chrome {
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-start;
+    width: 28%;
+    border-bottom: none;
+    border-right: 1px solid var(--border);
+    gap: 0.7em;
+  }
+  .cz-preview-mock.is-vertical.is-right .cz-pm-chrome {
+    border-right: none;
+    border-left: 1px solid var(--border);
+  }
+  .cz-preview-mock.is-vertical.is-collapsed .cz-pm-chrome {
+    width: 14%;
+    align-items: center;
+    padding: 0.55em 0.25em;
+  }
+  .cz-preview-mock.is-vertical.is-collapsed .cz-pm-title {
+    display: none;
+  }
+  .cz-preview-mock.is-vertical .cz-pm-pills {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .cz-preview-mock.is-vertical.is-collapsed .cz-pm-pill {
+    font-size: 0;
+    height: 1.1em;
+    padding: 0;
+  }
+  .cz-preview-mock[data-color-scheme="christmas"] .cz-pm-chrome {
+    border-bottom-color: #b91c1c;
+  }
+  .cz-preview-mock[data-color-scheme="retro"] {
+    border-radius: 3px;
+  }
+  .cz-preview-mock[data-color-scheme="arcade"] {
+    border-radius: 6px;
+    border-width: 2px;
+    border-color: var(--accent);
   }
   .cz-preview-mock[data-high-contrast="true"] {
     --border: var(--border-strong);

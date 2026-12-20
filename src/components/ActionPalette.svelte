@@ -555,11 +555,13 @@
     text-align: left;
     transition: transform var(--t), border-color var(--t), background var(--t), box-shadow var(--t);
   }
-  .cz-matrix-pill:hover {
-    border-color: var(--brand);
-    background: var(--surface3, var(--surface2));
-    transform: translateY(-1px);
-    box-shadow: var(--shadow-sm);
+  @media (hover: hover) and (pointer: fine) {
+    .cz-matrix-pill:hover {
+      border-color: var(--brand);
+      background: var(--surface3, var(--surface2));
+      transform: translateY(-1px);
+      box-shadow: var(--shadow-sm);
+    }
   }
   .cz-pill-fmt {
     font-family: var(--mono);
@@ -598,11 +600,13 @@
     text-align: left;
     transition: transform var(--t), border-color var(--t), background var(--t), box-shadow var(--t);
   }
-  .cz-palette-card:hover {
-    border-color: var(--brand);
-    background: var(--surface3, var(--surface2));
-    transform: translateY(-2px);
-    box-shadow: var(--shadow-md);
+  @media (hover: hover) and (pointer: fine) {
+    .cz-palette-card:hover {
+      border-color: var(--brand);
+      background: var(--surface3, var(--surface2));
+      transform: translateY(-2px);
+      box-shadow: var(--shadow-md);
+    }
   }
   .cz-palette-card-top {
     display: flex;
