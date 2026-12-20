@@ -173,8 +173,15 @@
   }
   .cz-preview-mock.is-vertical.is-collapsed .cz-pm-pill {
     font-size: 0;
-    height: 1.1em;
+    width: 14px;
+    height: 14px;
     padding: 0;
+    margin: 0 auto;
+    border-radius: 4px;
+    background: var(--border-mid);
+  }
+  .cz-preview-mock.is-vertical.is-collapsed .cz-pm-pill.is-active {
+    background: var(--accent);
   }
   .cz-preview-mock[data-color-scheme="christmas"] .cz-pm-chrome {
     border-bottom-color: #b91c1c;

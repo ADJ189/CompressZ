@@ -113,20 +113,29 @@
       }
     }
   }
+  function portal(node: HTMLElement) {
+    document.body.appendChild(node);
+    return {
+      destroy() {
+        node.parentNode?.removeChild(node);
+      },
+    };
+  }
 </script>
 
 <svelte:window onkeydown={handleKeydown} />
 
 {#if open}
-  <div
-    class="cz-mega-backdrop"
-    onclick={closeMenu}
-    role="presentation"
-  ></div>
+  <div class="cz-mega-portal" use:portal>
+    <div
+      class="cz-mega-backdrop"
+      onclick={closeMenu}
+      role="presentation"
+    ></div>
 
-  <div
-    bind:this={trayEl}
-    class="cz-mega-tray"
+    <div
+      bind:this={trayEl}
+      class="cz-mega-tray"
     role="dialog"
     aria-modal="true"
     aria-label="All Tools & Features"
@@ -209,10 +218,14 @@
         </div>
       {/if}
     </div>
+    </div>
   </div>
 {/if}
 
 <style>
+  .cz-mega-portal {
+    display: contents;
+  }
   .cz-mega-backdrop {
     position: fixed;
     inset: 0;
