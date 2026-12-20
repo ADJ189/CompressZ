@@ -23,6 +23,12 @@ Deno.test("settings: defaultSettings contains valid engine defaults", () => {
   assertEquals(s.appearance.highContrastAccents, false);
   assertEquals(s.appearance.workspaceWidth, "standard");
   assertEquals(s.appearance.zenCompactChrome, false);
+  assertEquals(s.appearance.navLayout, "horizontal");
+  assertEquals(s.appearance.navSide, "left");
+  assertEquals(s.appearance.navCollapsed, false);
+  assertEquals(s.appearance.navExpandOnHover, false);
+  assertEquals(s.appearance.mobileScrollCompact, true);
+  assertEquals(s.appearance.themeEffects, true);
   assertEquals(s.ai.trackWorkflowHabits, true);
   assertEquals(s.ai.showFileAnalysisTips, true);
   assertEquals(s.resourceLimits.ffmpegThreads, "auto");
@@ -101,4 +107,46 @@ Deno.test("settings: resolveExecutionProfile honors resourceMode overrides", () 
   });
   assertEquals(malformed.engines.pdf.defaultRedactDpi, 150);
   assertEquals(malformed.engines.ocr.defaultDpi, 200);
+
+  // mergeSettings sanitizes invalid vertical-nav and theme-effect fields
+  const badNav = mergeSettings(defaultSettings(), {
+    appearance: {
+      navLayout: "diagonal",
+      navSide: "top",
+      navCollapsed: "yes",
+      navExpandOnHover: 1,
+      mobileScrollCompact: "nope",
+      themeEffects: null,
+    },
+  });
+  assertEquals(badNav.appearance.navLayout, "horizontal");
+  assertEquals(badNav.appearance.navSide, "left");
+  assertEquals(badNav.appearance.navCollapsed, false);
+  assertEquals(badNav.appearance.navExpandOnHover, false);
+  assertEquals(badNav.appearance.mobileScrollCompact, true);
+  assertEquals(badNav.appearance.themeEffects, true);
+
+  const validNav = mergeSettings(defaultSettings(), {
+    appearance: {
+      navLayout: "vertical",
+      navSide: "right",
+      navCollapsed: true,
+      navExpandOnHover: true,
+      mobileScrollCompact: false,
+      themeEffects: false,
+    },
+  });
+  assertEquals(validNav.appearance.navLayout, "vertical");
+  assertEquals(validNav.appearance.navSide, "right");
+  assertEquals(validNav.appearance.navCollapsed, true);
+  assertEquals(validNav.appearance.navExpandOnHover, true);
+  assertEquals(validNav.appearance.mobileScrollCompact, false);
+  assertEquals(validNav.appearance.themeEffects, false);
+
+  // Mobile profile uses lighter compositor effects and smaller snowflake/DPR budgets
+  assertEquals(phoneProfile.browserProfile.ui.maxSnowflakes < 25, true);
+  assertEquals(phoneProfile.browserProfile.ui.canvasEffectDprCap, 1);
+  assertEquals(phoneProfile.browserProfile.ui.overscrollBehavior, "contain");
+  assertEquals(phoneProfile.browserProfile.ui.backdropSaturatePct, 135);
+  assertEquals(phoneProfile.browserProfile.ui.scrollCompactThresholdPx, 72);
 });

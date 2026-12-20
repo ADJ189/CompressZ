@@ -5,6 +5,10 @@ import {
   setColorScheme,
   applyThemePreference,
   COLOR_SCHEME_KEY,
+  COLOR_SCHEME_META,
+  SCHEME_LABELS,
+  isSeasonalScheme,
+  schemeHasEffects,
 } from "../src/lib/theme.ts";
 
 Deno.test("theme: resolves explicit light and dark preferences", () => {
@@ -47,6 +51,28 @@ Deno.test("theme: color schemes persist and default to polished", () => {
     // Test setting soft-rose
     assertEquals(setColorScheme("soft-rose"), "soft-rose");
     assertEquals(getColorScheme(), "soft-rose");
+
+    // Test new schemes: christmas, retro, arcade
+    assertEquals(setColorScheme("christmas"), "christmas");
+    assertEquals(getColorScheme(), "christmas");
+    assertEquals(isSeasonalScheme("christmas"), true);
+    assertEquals(schemeHasEffects("christmas"), true);
+
+    assertEquals(setColorScheme("retro"), "retro");
+    assertEquals(getColorScheme(), "retro");
+    assertEquals(isSeasonalScheme("retro"), false);
+    assertEquals(schemeHasEffects("retro"), true);
+
+    assertEquals(setColorScheme("arcade"), "arcade");
+    assertEquals(getColorScheme(), "arcade");
+    assertEquals(schemeHasEffects("arcade"), true);
+    assertEquals(schemeHasEffects("polished"), false);
+
+    // Every metadata entry maps cleanly to SCHEME_LABELS
+    assertEquals(COLOR_SCHEME_META.length, Object.keys(SCHEME_LABELS).length);
+    for (const meta of COLOR_SCHEME_META) {
+      assertEquals(SCHEME_LABELS[meta.id], meta.label);
+    }
 
     // Test legacy blood-moon migrates cleanly to soft-rose
     localStorage.setItem(COLOR_SCHEME_KEY, "blood-moon");
@@ -119,6 +145,25 @@ Deno.test("theme: meta theme-color reflects applied scheme/theme regardless of o
     // Switching back to dark preserves applied soft-rose even with disabled storage
     applyThemePreference("dark");
     assertEquals(metaAttrs["content"], "#121012");
+
+    // New schemes update meta theme-color in both light and dark
+    setColorScheme("christmas");
+    applyThemePreference("light");
+    assertEquals(metaAttrs["content"], "#b91c1c");
+    applyThemePreference("dark");
+    assertEquals(metaAttrs["content"], "#08120e");
+
+    setColorScheme("retro");
+    applyThemePreference("light");
+    assertEquals(metaAttrs["content"], "#008080");
+    applyThemePreference("dark");
+    assertEquals(metaAttrs["content"], "#070d08");
+
+    setColorScheme("arcade");
+    applyThemePreference("light");
+    assertEquals(metaAttrs["content"], "#1d4ed8");
+    applyThemePreference("dark");
+    assertEquals(metaAttrs["content"], "#090616");
   } finally {
     if (origStorageDesc) {
       Object.defineProperty(globalThis, "localStorage", origStorageDesc);
