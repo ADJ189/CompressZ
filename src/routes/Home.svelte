@@ -5,6 +5,9 @@
   import { getWorkflowInsights, onWorkflowMemoryChange, type WorkflowInsight } from "../lib/aiOrganizer";
   import { HOME_TOOL_ENTRIES, getRouteLoadingMeta } from "../lib/toolRegistry";
   import { prefetchRoute } from "../lib/routePrefetch";
+  import { getColorScheme } from "../lib/theme";
+  import { matchRetroCommand } from "../lib/themeEasterEggs";
+  import { toast } from "../toast";
   import MacIcon from "../components/MacIcon.svelte";
   import UniversalUpload from "../components/UniversalUpload.svelte";
 
@@ -225,6 +228,24 @@
         }}
         onkeydown={(e) => {
           if (e.key !== "Enter") return;
+          if (getColorScheme() === "retro") {
+            const cmd = matchRetroCommand(searchQuery);
+            if (cmd === "winver") {
+              e.preventDefault();
+              document.dispatchEvent(new CustomEvent("cz-open-winver"));
+              return;
+            }
+            if (cmd === "bios") {
+              e.preventDefault();
+              document.dispatchEvent(new CustomEvent("cz-replay-boot"));
+              return;
+            }
+            if (cmd === "dir") {
+              e.preventDefault();
+              toast(`Directory of C:\\COMPRESSZ — ${HOME_TOOL_ENTRIES.length} local tool(s), 0 byte(s) uploaded`, "info");
+              return;
+            }
+          }
           const first = visibleTools[0];
           if (!first) return;
           e.preventDefault();
