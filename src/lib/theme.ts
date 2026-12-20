@@ -29,12 +29,12 @@ export interface ColorSchemeMeta {
 }
 
 export const COLOR_SCHEME_META: readonly ColorSchemeMeta[] = [
-  { id: 'polished', label: 'Polished', swatch: '#059669', hint: 'Emerald glass' },
-  { id: 'origin', label: 'Origin', swatch: '#5b5fc7', hint: 'Classic indigo' },
-  { id: 'lime', label: 'Lime', swatch: '#65a30d', hint: 'Botanical lime' },
-  { id: 'soft-rose', label: 'Soft Rose', swatch: '#fb7185', hint: 'Airy rose' },
-  { id: 'christmas', label: 'Christmas', swatch: '#b91c1c', hint: 'Snow & evergreen', seasonal: true },
-  { id: 'retro', label: 'Retro', swatch: '#008080', hint: 'Bevel 98 / CRT P1' },
+  { id: 'polished', label: 'Polished', swatch: '#047857', hint: 'Emerald glass' },
+  { id: 'origin', label: 'Origin', swatch: '#4347b5', hint: 'Classic indigo' },
+  { id: 'lime', label: 'Lime', swatch: '#4d7c0f', hint: 'Botanical sage' },
+  { id: 'soft-rose', label: 'Soft Rose', swatch: '#be185d', hint: 'Airy blush' },
+  { id: 'christmas', label: 'Christmas', swatch: '#b91c1c', hint: 'Seasonal pine & holly', seasonal: true },
+  { id: 'retro', label: 'Retro', swatch: '#000080', hint: 'Win98 / C64 BIOS' },
   { id: 'arcade', label: 'Arcade', swatch: '#22d3ee', hint: '8-bit cabinet' },
 ];
 
@@ -72,13 +72,13 @@ const VALID_COLOR_SCHEMES = new Set<ColorScheme>([
 ]);
 
 const THEME_META_COLORS: Record<ColorScheme, { light: string; dark: string }> = {
-  polished: { light: '#059669', dark: '#0c0c0f' },
-  origin: { light: '#5b5fc7', dark: '#0c0c0f' },
-  lime: { light: '#3f6212', dark: '#090c06' },
-  'soft-rose': { light: '#d63864', dark: '#121012' },
+  polished: { light: '#047857', dark: '#0a0f0d' },
+  origin: { light: '#4347b5', dark: '#0c0e14' },
+  lime: { light: '#3f6212', dark: '#0a0e07' },
+  'soft-rose': { light: '#be185d', dark: '#130d11' },
   christmas: { light: '#b91c1c', dark: '#08120e' },
-  retro: { light: '#008080', dark: '#070d08' },
-  arcade: { light: '#1d4ed8', dark: '#090616' },
+  retro: { light: '#000080', dark: '#08100a' },
+  arcade: { light: '#1d4ed8', dark: '#0d0b1a' },
 };
 
 export function normalizeColorScheme(raw: unknown): ColorScheme {
@@ -151,13 +151,13 @@ export function applyColorScheme(scheme: ColorScheme | string): ColorScheme {
 }
 
 export function setColorScheme(scheme: ColorScheme | string): ColorScheme {
-  const chosen = applyColorScheme(scheme);
+  const chosen = normalizeColorScheme(scheme);
   try {
     localStorage.setItem(COLOR_SCHEME_KEY, chosen);
   } catch {
     /* ignore */
   }
-  return chosen;
+  return applyColorScheme(chosen);
 }
 
 function darkQuery(): MediaQueryList | null {

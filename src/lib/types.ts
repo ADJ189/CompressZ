@@ -113,6 +113,11 @@ export interface FileEntry {
   type: FileType;
   status: "idle" | "compressing" | "done" | "error";
   progress?: number;
+  statusMessage?: string;
+  engineLog?: string[];
+  startedAtMs?: number;
+  pageCurrent?: number;
+  pageTotal?: number;
   result?: CompressResult;
   compressedBlob?: Blob;
   compressedSize?: number;

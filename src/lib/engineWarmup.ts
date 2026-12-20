@@ -5,6 +5,8 @@
  * or prematurely clear another engine's visible status inside ProgressStatus and ToolLoadingView.
  */
 
+import { appendEngineLog } from "./engineLog";
+
 export interface EngineWarmupState {
   engine: string;
   label: string;
@@ -54,20 +56,31 @@ function clampPct(progress: number | null): number | null {
   return Math.max(0, Math.min(100, Math.round(progress)));
 }
 
+const lastLoggedLabel = new Map<string, string>();
+
+function logWarmupOnce(engine: string, label: string): void {
+  if (lastLoggedLabel.get(engine) === label) return;
+  lastLoggedLabel.set(engine, label);
+  appendEngineLog({ scope: "system", engine, level: "info", message: label });
+}
+
 export function beginEngineWarmup(engine: string, label: string, progress: number | null = null): void {
   activeWarmups.delete(engine);
   activeWarmups.set(engine, { engine, label, progress: clampPct(progress) });
+  logWarmupOnce(engine, label);
   notify();
 }
 
 export function updateEngineWarmup(engine: string, progress: number | null, label?: string): void {
   const existing = activeWarmups.get(engine);
+  const nextLabel = label ?? existing?.label ?? `Loading ${engine}…`;
   activeWarmups.delete(engine);
   activeWarmups.set(engine, {
     engine,
-    label: label ?? existing?.label ?? `Loading ${engine}…`,
+    label: nextLabel,
     progress: clampPct(progress),
   });
+  if (label) logWarmupOnce(engine, nextLabel);
   notify();
 }
 
@@ -75,10 +88,12 @@ export function endEngineWarmup(engine?: string): void {
   if (activeWarmups.size === 0) return;
   if (!engine) {
     activeWarmups.clear();
+    lastLoggedLabel.clear();
     notify();
     return;
   }
   if (activeWarmups.delete(engine)) {
+    lastLoggedLabel.delete(engine);
     notify();
   }
 }
