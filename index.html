@@ -27,18 +27,44 @@
     </div>
   </noscript>
 
-  <!-- Splash Screen -->
+  <!-- Splash Screen (frame-0 theme-aware; zero inline JS) -->
   <div id="splash">
-    <div class="sp-inner">
+    <div class="sp-inner sp-default">
       <div class="sp-logo">
         <svg width="64" height="64" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
-          <rect width="32" height="32" rx="9" fill="#3b5bdb"/>
-          <path class="sp-wave sp-wave1" d="M8 13.5L12.5 9L17 13.5L21.5 9" stroke="white" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
-          <path class="sp-wave sp-wave2" d="M8 18.5L12.5 14L17 18.5L21.5 14" stroke="white" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" opacity="0.55"/>
-          <path class="sp-wave sp-wave3" d="M8 23L12.5 18.5L17 23L21.5 18.5" stroke="white" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" opacity="0.22"/>
+          <rect width="32" height="32" rx="9" fill="var(--logo-bg, #047857)"/>
+          <path class="sp-wave sp-wave1" d="M8 13.5L12.5 9L17 13.5L21.5 9" stroke="var(--logo-fg, white)" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
+          <path class="sp-wave sp-wave2" d="M8 18.5L12.5 14L17 18.5L21.5 14" stroke="var(--logo-fg, white)" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" opacity="0.55"/>
+          <path class="sp-wave sp-wave3" d="M8 23L12.5 18.5L17 23L21.5 18.5" stroke="var(--logo-fg, white)" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" opacity="0.22"/>
+        </svg>
+        <svg class="sp-hat" viewBox="0 0 40 34" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+          <path d="M4 22C8 7 24 2 35 15L29 22H4Z" fill="#dc2626" stroke="#7f1d1d" stroke-width="1"/>
+          <rect x="2" y="19" width="26" height="6.5" rx="3.2" fill="#ffffff" stroke="#e2e8f0" stroke-width="0.8"/>
+          <circle cx="34.5" cy="17" r="4.2" fill="#ffffff" stroke="#e2e8f0" stroke-width="0.8"/>
         </svg>
       </div>
       <div class="sp-name">CompressZ</div>
+      <div class="sp-sub sp-sub-christmas">Preparing your local workshop…</div>
+    </div>
+
+    <div class="sp-retro-boot" aria-hidden="true">
+      <div class="sp-retro-titlebar">
+        <span>COMPRESSZ BIOS / 98</span>
+        <span>[_] [□] [X]</span>
+      </div>
+      <div class="sp-retro-body">
+        <div>COMPRESSZ WORKSTATION v2.6 — LOCAL ONLY</div>
+        <div>WASM RAM CHECK: 65536K OK</div>
+        <div>LOADING "COMPRESSZ",8,1… READY.<span class="sp-cursor"></span></div>
+        <div class="sp-retro-bar"><div class="sp-retro-bar-fill"></div></div>
+      </div>
+    </div>
+
+    <div class="sp-arcade-boot" aria-hidden="true">
+      <div class="sp-arcade-marquee">COMPRESSZ</div>
+      <div class="sp-arcade-coin">INSERT COIN</div>
+      <div class="sp-arcade-meter"><div class="sp-arcade-meter-fill"></div></div>
+      <div class="sp-arcade-credit">1UP · CREDIT 01 · 100% LOCAL</div>
     </div>
   </div>
 
