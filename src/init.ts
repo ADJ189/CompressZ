@@ -4,7 +4,12 @@
  * and sets up a fallback watchdog timer for the splash screen.
  */
 import { applyThemePreference, getColorScheme, getThemePreference, setColorScheme } from "./lib/theme";
-import { createHtmlSafetyChecker, type TrustedTypesPolicyLike } from "./lib/trustedTypesGuard";
+import {
+  createHtmlSafetyChecker,
+  isTrustedScriptUrl,
+  type TrustedTypesFactoryLike,
+  type TrustedTypesPolicyLike,
+} from "./lib/trustedTypesGuard";
 
 let domParserPolicy: TrustedTypesPolicyLike | null = null;
 
@@ -16,17 +21,7 @@ const isUnsafeHtmlString = createHtmlSafetyChecker({
 if (typeof window !== "undefined") {
   const tt = (
     window as unknown as {
-      trustedTypes?: {
-        defaultPolicy?: unknown;
-        createPolicy: (
-          name: string,
-          rules: {
-            createHTML?: (s: string) => string;
-            createScriptURL?: (s: string) => string;
-            createScript?: () => string;
-          },
-        ) => TrustedTypesPolicyLike;
-      };
+      trustedTypes?: TrustedTypesFactoryLike;
     }
   ).trustedTypes;
   if (tt) {
@@ -48,20 +43,8 @@ if (typeof window !== "undefined") {
           return html;
         },
         createScriptURL: (url: string) => {
-          if (url.startsWith("blob:") || (url.startsWith("/") && !url.startsWith("//"))) {
+          if (isTrustedScriptUrl(url, window.location.origin)) {
             return url;
-          }
-          try {
-            const parsed = new URL(url, window.location.origin);
-            if (parsed.origin === window.location.origin) {
-              return parsed.toString();
-            }
-            const allowedHosts = new Set(["cdn.jsdelivr.net", "esm.sh"]);
-            if (parsed.protocol === "https:" && allowedHosts.has(parsed.hostname)) {
-              return parsed.toString();
-            }
-          } catch {
-            /* fall through */
           }
           throw new TypeError(`Blocked untrusted script URL under Trusted Types policy: ${url}`);
         },
