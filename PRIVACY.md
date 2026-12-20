@@ -167,11 +167,16 @@ CompressZ stores these keys in your browser's `localStorage`:
 - `theme` — your appearance preference: `light`, `dark`, or `system`
   (follow the operating system).
 - `cz-color-scheme` — the active color palette: `polished` (emerald),
-  `origin` (classic indigo-blue), `lime` (botanical/electric lime), or
-  `soft-rose` (soft rose; legacy `blood-moon` values migrate automatically).
-- `cz-settings-v2` — engine defaults, GPU toggles, the Adaptive Resource
-  Guard mode and limits, local-AI options, and whether contextual
-  suggestions are enabled.
+  `origin` (classic indigo-blue), `lime` (botanical/electric lime),
+  `soft-rose` (soft rose; legacy `blood-moon` values migrate automatically),
+  `christmas` (temporary seasonal evergreen & snow), `retro` (classic
+  workstation / CRT phosphor), or `arcade` (daylight cartridge / midnight
+  cabinet).
+- `cz-settings-v2` — engine defaults, GPU toggles, appearance/navigation
+  preferences (including vertical sidebar layout, side, collapse, hover
+  expand, mobile scroll-compact header, and decorative theme effects), the
+  Adaptive Resource Guard mode and limits, local-AI options, and whether
+  contextual suggestions are enabled.
 - `cz-settings-v1` — a legacy settings blob, only read once to migrate an
   older install.
 - `cz-recommendations-v1` — the small set of suggestions you have dismissed,
