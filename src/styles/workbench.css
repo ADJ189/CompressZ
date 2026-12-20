@@ -210,13 +210,17 @@
   transition: transform var(--t), border-color var(--t), box-shadow var(--t);
   min-width: 0;
 }
-.cz-wb-quick__card:hover,
+@media (hover: hover) and (pointer: fine) {
+  .cz-wb-quick__card:hover {
+    transform: translateY(-2px);
+    border-color: var(--border-strong);
+    box-shadow: var(--shadow-sm);
+  }
+}
 .cz-wb-quick__card:focus-visible {
   transform: translateY(-2px);
   border-color: var(--border-strong);
   box-shadow: var(--shadow-sm);
-}
-.cz-wb-quick__card:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
@@ -664,10 +668,17 @@
 }
 :root[data-reduce-transparency="true"] .cz-dropzone,
 :root[data-reduce-transparency="true"] .cz-header,
-:root[data-reduce-transparency="true"] #tabbar {
+:root[data-reduce-transparency="true"] #tabbar,
+:root[data-reduce-transparency="true"] .cz-chrome-rail,
+:root[data-reduce-transparency="true"] .cz-zen-float-bar,
+:root[data-reduce-transparency="true"] .cz-mega-tray,
+:root[data-reduce-transparency="true"] .cz-sc-backdrop {
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
   background: var(--surface) !important;
+}
+:root[data-reduce-transparency="true"] .cz-sc-backdrop {
+  background: rgba(0, 0, 0, 0.72) !important;
 }
 :root[data-high-contrast="true"],
 :root[data-high-contrast="true"][data-theme="light"][data-color-scheme] {
@@ -678,7 +689,7 @@
   --text-2: #18181b;
   --text-3: #3f3f46;
   --highlight-border: var(--accent-ink);
-  --focus-ring: #047857;
+  --focus-ring: var(--accent-ink);
 }
 :root[data-high-contrast="true"][data-theme="dark"],
 :root[data-high-contrast="true"][data-theme="dark"][data-color-scheme] {
@@ -691,8 +702,8 @@
   --border: #63637a;
   --border-mid: #74748e;
   --border-strong: #8888a4;
-  --highlight-border: #6ee7b7;
-  --focus-ring: #6ee7b7;
+  --highlight-border: var(--accent-ink);
+  --focus-ring: var(--accent-ink);
 }
 @media (prefers-color-scheme: dark) {
   :root[data-high-contrast="true"]:not([data-theme="light"]),
@@ -706,8 +717,8 @@
     --border: #63637a;
     --border-mid: #74748e;
     --border-strong: #8888a4;
-    --highlight-border: #6ee7b7;
-    --focus-ring: #6ee7b7;
+    --highlight-border: var(--accent-ink);
+    --focus-ring: var(--accent-ink);
   }
 }
 :root[data-high-contrast="true"] :focus-visible {
@@ -916,9 +927,11 @@
   cursor: pointer;
   transition: background var(--t-fast), border-color var(--t-fast), color var(--t-fast);
 }
-.cz-home-cat-pill:hover {
-  border-color: var(--accent);
-  color: var(--text);
+@media (hover: hover) and (pointer: fine) {
+  .cz-home-cat-pill:hover {
+    border-color: var(--accent);
+    color: var(--text);
+  }
 }
 .cz-home-cat-pill.is-active {
   background: var(--highlight-bg);
@@ -963,13 +976,22 @@
   cursor: pointer;
   transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
 }
-.cz-habit-chip:hover,
+@media (hover: hover) and (pointer: fine) {
+  .cz-habit-chip:hover {
+    border-color: var(--highlight-border);
+    background: var(--highlight-bg);
+    color: var(--highlight-fg);
+  }
+  .cz-habit-chip:hover .cz-habit-count {
+    color: var(--highlight-fg);
+    opacity: 0.9;
+  }
+}
 .cz-habit-chip:focus-visible {
   border-color: var(--highlight-border);
   background: var(--highlight-bg);
   color: var(--highlight-fg);
 }
-.cz-habit-chip:hover .cz-habit-count,
 .cz-habit-chip:focus-visible .cz-habit-count {
   color: var(--highlight-fg);
   opacity: 0.9;
