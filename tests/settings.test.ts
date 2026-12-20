@@ -1,6 +1,7 @@
 import { assertEquals } from "./assert.ts";
 import {
   defaultSettings,
+  mergePreservingUnknown,
   mergeSettings,
   resolveExecutionProfile,
 } from "../src/lib/settings.ts";
@@ -149,4 +150,22 @@ Deno.test("settings: resolveExecutionProfile honors resourceMode overrides", () 
   assertEquals(phoneProfile.browserProfile.ui.overscrollBehavior, "contain");
   assertEquals(phoneProfile.browserProfile.ui.backdropSaturatePct, 135);
   assertEquals(phoneProfile.browserProfile.ui.scrollCompactThresholdPx, 72);
+});
+
+Deno.test("settings: mergePreservingUnknown keeps future keys and skips dangerous keys", () => {
+  const known = defaultSettings() as unknown as Record<string, unknown>;
+  const raw = {
+    futureTopLevel: { enabled: true },
+    appearance: {
+      navLayout: "vertical",
+      futureSidebarMode: "floating",
+    },
+    ["__proto__"]: { polluted: true },
+  };
+  const merged = mergePreservingUnknown(raw, known);
+  assertEquals((merged.futureTopLevel as { enabled: boolean }).enabled, true);
+  assertEquals((merged.appearance as Record<string, unknown>).futureSidebarMode, "floating");
+  assertEquals((merged.appearance as Record<string, unknown>).navLayout, "horizontal");
+  assertEquals(Object.prototype.hasOwnProperty.call(merged, "__proto__"), false);
+  assertEquals(({} as Record<string, unknown>).polluted, undefined);
 });

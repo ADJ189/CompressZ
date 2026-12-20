@@ -3,7 +3,9 @@ import {
   resolveThemePreference,
   getColorScheme,
   setColorScheme,
+  applyColorScheme,
   applyThemePreference,
+  initTheme,
   COLOR_SCHEME_KEY,
   COLOR_SCHEME_META,
   SCHEME_LABELS,
@@ -168,12 +170,67 @@ Deno.test("theme: meta theme-color reflects applied scheme/theme regardless of o
     if (origStorageDesc) {
       Object.defineProperty(globalThis, "localStorage", origStorageDesc);
     } else {
-      delete (globalThis as any).localStorage;
+      delete (globalThis as { localStorage?: unknown }).localStorage;
     }
     if (origDocDesc) {
       Object.defineProperty(globalThis, "document", origDocDesc);
     } else {
-      delete (globalThis as any).document;
+      delete (globalThis as { document?: unknown }).document;
+    }
+  }
+});
+
+Deno.test("theme: initTheme display fallback does not overwrite unsupported future scheme in storage", () => {
+  const store: Record<string, string> = { [COLOR_SCHEME_KEY]: "future-neon" };
+  const attrs: Record<string, string> = {};
+  const origStorageDesc = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const origDocDesc = Object.getOwnPropertyDescriptor(globalThis, "document");
+  Object.defineProperty(globalThis, "localStorage", {
+    value: {
+      getItem: (k: string) => store[k] ?? null,
+      setItem: (k: string, v: string) => { store[k] = v; },
+      removeItem: (k: string) => { delete store[k]; },
+    },
+    configurable: true,
+    writable: true,
+  });
+  Object.defineProperty(globalThis, "document", {
+    value: {
+      documentElement: {
+        setAttribute: (k: string, v: string) => { attrs[k] = v; },
+        getAttribute: (k: string) => attrs[k] ?? null,
+      },
+      querySelector: () => null,
+      dispatchEvent: () => true,
+    },
+    configurable: true,
+    writable: true,
+  });
+  try {
+    initTheme();
+    // DOM falls back to polished, while storage retains the newer saved value
+    assertEquals(attrs["data-color-scheme"], "polished");
+    assertEquals(store[COLOR_SCHEME_KEY], "future-neon");
+
+    // applyColorScheme updates DOM without persisting
+    applyColorScheme("retro");
+    assertEquals(attrs["data-color-scheme"], "retro");
+    assertEquals(store[COLOR_SCHEME_KEY], "future-neon");
+
+    // Explicit user selection persists
+    setColorScheme("arcade");
+    assertEquals(attrs["data-color-scheme"], "arcade");
+    assertEquals(store[COLOR_SCHEME_KEY], "arcade");
+  } finally {
+    if (origStorageDesc) {
+      Object.defineProperty(globalThis, "localStorage", origStorageDesc);
+    } else {
+      delete (globalThis as { localStorage?: unknown }).localStorage;
+    }
+    if (origDocDesc) {
+      Object.defineProperty(globalThis, "document", origDocDesc);
+    } else {
+      delete (globalThis as { document?: unknown }).document;
     }
   }
 });
