@@ -136,7 +136,7 @@
       {:else}
         <span class="cz-hub-icon" aria-hidden="true">{icon}</span>
       {/if}
-      <div>
+      <div class="cz-hub-heading-copy">
         <h1 class="cz-hub-title">{title}</h1>
         <p class="cz-hub-desc">{description}</p>
       </div>
@@ -179,8 +179,8 @@
     gap: 1.5rem;
     padding: 1.25rem 1.5rem;
     background: var(--material-chrome, var(--surface2));
-    backdrop-filter: blur(var(--chrome-blur, 16px)) saturate(160%);
-    -webkit-backdrop-filter: blur(var(--chrome-blur, 16px)) saturate(160%);
+    backdrop-filter: blur(var(--chrome-blur, 16px)) saturate(var(--cz-backdrop-saturate, 160%));
+    -webkit-backdrop-filter: blur(var(--chrome-blur, 16px)) saturate(var(--cz-backdrop-saturate, 160%));
     border: 1px solid var(--border);
     border-radius: var(--r-xl);
     margin-bottom: 1.5rem;
@@ -197,6 +197,10 @@
     align-items: center;
     gap: 0.85rem;
     margin-bottom: 0.85rem;
+    min-width: 0;
+  }
+  .cz-hub-heading-copy {
+    min-width: 0;
   }
   .cz-hub-icon {
     font-size: 1.75rem;
@@ -312,9 +316,13 @@
       flex-wrap: nowrap;
       overflow-x: auto;
       -webkit-overflow-scrolling: touch;
+      overscroll-behavior-x: contain;
       scrollbar-width: none;
       padding-bottom: 0.2rem;
+      padding-right: 1rem;
       gap: 0.4rem;
+      mask-image: linear-gradient(to right, black 0, black calc(100% - 20px), transparent 100%);
+      -webkit-mask-image: linear-gradient(to right, black 0, black calc(100% - 20px), transparent 100%);
     }
     .cz-hub-tools-row::-webkit-scrollbar {
       display: none;

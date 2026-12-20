@@ -230,10 +230,11 @@
     transform: translateX(-50%);
     width: min(1080px, calc(100vw - 24px));
     max-height: calc(100vh - var(--header-h) - var(--tabbar-h) - 28px);
+    max-height: calc(100dvh - var(--header-h) - var(--tabbar-h) - 28px);
     z-index: 190;
     background: var(--material-elevated, var(--surface));
-    backdrop-filter: blur(24px) saturate(180%);
-    -webkit-backdrop-filter: blur(24px) saturate(180%);
+    backdrop-filter: blur(var(--chrome-blur, 24px)) saturate(var(--cz-backdrop-saturate, 180%));
+    -webkit-backdrop-filter: blur(var(--chrome-blur, 24px)) saturate(var(--cz-backdrop-saturate, 180%));
     border: 1px solid var(--border-mid);
     border-radius: 20px;
     box-shadow: var(--hairline, inset 0 1px 0 rgba(255, 255, 255, 0.15)), 0 24px 64px rgba(0, 0, 0, 0.24), 0 4px 16px rgba(0, 0, 0, 0.1);
@@ -241,6 +242,30 @@
     flex-direction: column;
     overflow: hidden;
     animation: czTraySlide 0.24s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
+  @media (min-width: 769px) {
+    :global(:root[data-nav-layout="vertical"]) .cz-mega-tray {
+      top: 12px;
+      left: calc(var(--cz-sidebar-w, 228px) + 12px);
+      transform: none;
+      width: min(1040px, calc(100vw - var(--cz-sidebar-w, 228px) - 24px));
+      max-height: calc(100dvh - 24px);
+      animation: czTraySlideRail 0.22s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+    :global(:root[data-nav-layout="vertical"][data-nav-side="right"]) .cz-mega-tray {
+      left: auto;
+      right: calc(var(--cz-sidebar-w, 228px) + 12px);
+    }
+  }
+  @keyframes czTraySlideRail {
+    from {
+      opacity: 0;
+      transform: translateY(-6px) scale(0.985);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
   }
 
   @keyframes czTraySlide {
@@ -445,7 +470,7 @@
 
   @media (max-width: 680px) {
     .cz-mega-backdrop {
-      z-index: 1049;
+      z-index: 970;
     }
     .cz-mega-tray {
       top: 0;
@@ -460,11 +485,11 @@
       max-height: 100dvh;
       border-radius: 0;
       border: none;
-      z-index: 1050;
+      z-index: 980;
       animation: czTraySlideMobile 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
     }
     .cz-mega-header {
-      padding: 0.75rem 0.9rem;
+      padding: max(0.75rem, env(safe-area-inset-top, 0px)) max(0.9rem, env(safe-area-inset-right, 0px)) 0.75rem max(0.9rem, env(safe-area-inset-left, 0px));
       gap: 0.5rem;
     }
     .cz-mega-search-wrap {

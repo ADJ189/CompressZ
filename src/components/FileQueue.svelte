@@ -143,15 +143,19 @@
   }
   .cz-queue-toolbar {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
+    gap: 0.5rem 0.75rem;
     font-size: 0.82rem;
   }
   .cz-queue-summary {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 0.4rem;
     font-weight: 500;
+    min-width: 0;
   }
   .cz-queue-count {
     color: var(--text);
@@ -165,17 +169,33 @@
     padding: 0.1rem 0.4rem;
     border-radius: 9999px;
     background: var(--green-soft);
-    color: var(--accent);
+    color: var(--accent-ink, var(--accent));
     font-size: 0.72rem;
     font-weight: 600;
   }
   .cz-queue-actions {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 0.5rem;
+    gap: 0.45rem;
   }
   .cz-btn-pill {
     border-radius: 9999px;
     padding: 0.35rem 0.9rem;
+  }
+  @media (max-width: 520px) {
+    .cz-queue-toolbar {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 0.55rem;
+    }
+    .cz-queue-actions {
+      width: 100%;
+    }
+    .cz-queue-actions :global(button) {
+      flex: 1 1 auto;
+      min-height: 40px;
+      justify-content: center;
+    }
   }
 </style>

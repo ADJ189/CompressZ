@@ -76,8 +76,25 @@
       zenCompact = s.appearance.zenCompactChrome;
       profileLabel = resolveExecutionProfile(s).browserProfile.shortLabel;
     };
+    const syncToastOffset = () => {
+      if (typeof document === "undefined" || !bottomDock) return;
+      if (window.innerWidth <= 680) {
+        document.documentElement.style.setProperty("--cz-toast-bottom", "5.5rem");
+      } else {
+        document.documentElement.style.removeProperty("--cz-toast-bottom");
+      }
+    };
     sync();
-    return onSettingsChange(sync);
+    syncToastOffset();
+    window.addEventListener("resize", syncToastOffset, { passive: true });
+    const unsub = onSettingsChange(sync);
+    return () => {
+      unsub();
+      window.removeEventListener("resize", syncToastOffset);
+      if (typeof document !== "undefined" && bottomDock) {
+        document.documentElement.style.removeProperty("--cz-toast-bottom");
+      }
+    };
   });
 
   function toggleFullscreenWorkspace() {
@@ -266,8 +283,8 @@
     padding: 0.6rem 0.85rem;
     border-radius: var(--r-lg, 20px);
     background: var(--material-chrome, var(--surface2));
-    backdrop-filter: blur(var(--chrome-blur, 18px)) saturate(160%);
-    -webkit-backdrop-filter: blur(var(--chrome-blur, 18px)) saturate(160%);
+    backdrop-filter: blur(var(--chrome-blur, 18px)) saturate(var(--cz-backdrop-saturate, 160%));
+    -webkit-backdrop-filter: blur(var(--chrome-blur, 18px)) saturate(var(--cz-backdrop-saturate, 160%));
     border: 1px solid var(--border);
     box-shadow: var(--hairline), var(--shadow-xs);
   }
@@ -489,8 +506,8 @@
       padding: 0.6rem 0.75rem;
       border-radius: var(--r-xl, 20px);
       background: var(--material-elevated, var(--surface));
-      backdrop-filter: blur(var(--chrome-blur, 14px)) saturate(170%);
-      -webkit-backdrop-filter: blur(var(--chrome-blur, 14px)) saturate(170%);
+      backdrop-filter: blur(var(--chrome-blur, 14px)) saturate(var(--cz-backdrop-saturate, 160%));
+      -webkit-backdrop-filter: blur(var(--chrome-blur, 14px)) saturate(var(--cz-backdrop-saturate, 160%));
       border: 1px solid var(--border-mid);
       box-shadow: var(--hairline), var(--shadow-lg);
     }
