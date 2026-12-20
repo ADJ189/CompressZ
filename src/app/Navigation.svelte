@@ -7,10 +7,19 @@
 
   const loadToolsMegaMenu = () => import("../components/ToolsMegaMenu.svelte");
 
+  interface Props {
+    verticalMode?: boolean;
+    navCollapsed?: boolean;
+    navSide?: "left" | "right";
+  }
+
+  let { verticalMode = false, navCollapsed = false, navSide = "left" }: Props = $props();
+
   let activeRoute = $state("");
   let scrollContainer: HTMLElement;
   let thumbEl: HTMLElement;
   let megaMenuOpen = $state(false);
+  let megaOpenerEl = $state<HTMLElement | null>(null);
   let thumbRafId = 0;
   let thumbTickPending = false;
   let destroyed = false;
@@ -160,13 +169,29 @@
     if (!scrollContainer || !thumbEl) return;
     const activeLink = scrollContainer.querySelector<HTMLElement>(".cz-tab.is-active");
     if (!activeLink) {
-      thumbEl.style.width = "0px";
+      if (isVerticalDesktop()) {
+        thumbEl.style.height = "0px";
+      } else {
+        thumbEl.style.width = "0px";
+      }
       thumbEl.style.opacity = "0";
       return;
     }
-    // Batch all geometry reads before any style/scroll writes to avoid forced reflow.
     const scrollRect = scrollContainer.getBoundingClientRect();
     const linkRect = activeLink.getBoundingClientRect();
+
+    if (isVerticalDesktop()) {
+      const scrollTop = scrollContainer.scrollTop;
+      const top = linkRect.top - scrollRect.top + scrollTop;
+      thumbEl.style.width = "";
+      thumbEl.style.height = `${Math.max(18, linkRect.height - 10)}px`;
+      thumbEl.style.transform = `translateY(${top + 5}px)`;
+      thumbEl.style.opacity = "1";
+      hasPositionedThumb = true;
+      return;
+    }
+
+    // Batch all geometry reads before any style/scroll writes to avoid forced reflow.
     const scrollLeft = scrollContainer.scrollLeft;
     const containerWidth = scrollContainer.clientWidth;
     const scrollWidth = scrollContainer.scrollWidth;
@@ -174,6 +199,7 @@
     const left = linkRect.left - scrollRect.left + scrollLeft;
     const targetScroll = Math.max(0, left - (containerWidth - linkRect.width) / 2);
 
+    thumbEl.style.height = "";
     thumbEl.style.transform = `translateX(${left}px)`;
     thumbEl.style.width = `${linkRect.width}px`;
     thumbEl.style.opacity = "1";
@@ -187,9 +213,21 @@
     hasPositionedThumb = true;
   }
 
+  function isVerticalDesktop(): boolean {
+    return verticalMode && typeof window !== "undefined" && window.innerWidth > 768;
+  }
+
+  $effect(() => {
+    void verticalMode;
+    void navCollapsed;
+    void navSide;
+    scheduleUpdateThumb();
+  });
+
   function handleTabClick(tab: TabItem, e: MouseEvent) {
     if (tab.isDropdown) {
       e.preventDefault();
+      megaOpenerEl = e.currentTarget instanceof HTMLElement ? e.currentTarget : null;
       megaMenuOpen = !megaMenuOpen;
       scheduleUpdateThumb();
       return;
@@ -203,8 +241,14 @@
 
   onMount(() => {
     window.addEventListener("resize", scheduleUpdateThumb, { passive: true });
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined" && scrollContainer) {
+      ro = new ResizeObserver(() => scheduleUpdateThumb());
+      ro.observe(scrollContainer);
+    }
     return () => {
       destroyed = true;
+      ro?.disconnect();
       window.removeEventListener("resize", scheduleUpdateThumb);
       if (thumbRafId) {
         cancelAnimationFrame(thumbRafId);
@@ -214,7 +258,14 @@
   });
 </script>
 
-<nav id="tabbar" class="cz-tabbar" aria-label="Tool navigation">
+<nav
+  id="tabbar"
+  class="cz-tabbar"
+  class:is-vertical={verticalMode}
+  class:is-collapsed={navCollapsed}
+  class:is-right={navSide === "right"}
+  aria-label="Tool navigation"
+>
   <div class="cz-tabbar-center">
     <div class="cz-tabbar-scroll" bind:this={scrollContainer}>
       <span class="cz-tabbar-thumb" bind:this={thumbEl} aria-hidden="true"></span>
@@ -226,6 +277,7 @@
             type="button"
             class="cz-tab cz-tab-dropdown {active ? 'is-active active' : ''}"
             aria-label="All features & tools"
+            title={navCollapsed ? "Tools" : undefined}
             aria-expanded={megaMenuOpen}
             aria-haspopup="dialog"
             onpointerenter={() => preloadModule(loadToolsMegaMenu)}
@@ -244,6 +296,8 @@
             class="cz-tab {active ? 'is-active active' : ''}"
             data-tab
             data-nav={tab.route}
+            aria-label={navCollapsed ? tab.label : undefined}
+            title={navCollapsed ? tab.label : undefined}
             aria-current={active ? "page" : undefined}
             onpointerenter={() => prefetchRoute(tab.route)}
             onfocusin={() => prefetchRoute(tab.route)}
@@ -262,8 +316,16 @@
 </nav>
 
 {#if megaMenuOpen}
-  {#await loadToolsMegaMenu() then MegaMod}
-    <MegaMod.default open={megaMenuOpen} onClose={() => { megaMenuOpen = false; scheduleUpdateThumb(); }} />
+  {#await loadToolsMegaMenu()}
+    <div class="cz-mega-loading-pill" role="status" aria-live="polite">Loading tools…</div>
+  {:then MegaMod}
+    <MegaMod.default
+      open={megaMenuOpen}
+      returnFocusTo={megaOpenerEl}
+      onClose={() => { megaMenuOpen = false; scheduleUpdateThumb(); }}
+    />
+  {:catch}
+    <div class="cz-mega-loading-pill" role="alert">Could not load tools menu.</div>
   {/await}
 {/if}
 
@@ -280,8 +342,100 @@
     justify-content: center;
     width: 100%;
     overflow: hidden;
-    backdrop-filter: blur(var(--chrome-blur, 20px)) saturate(180%);
-    -webkit-backdrop-filter: blur(var(--chrome-blur, 20px)) saturate(180%);
+    backdrop-filter: blur(var(--chrome-blur, 20px)) saturate(var(--cz-backdrop-saturate, 180%));
+    -webkit-backdrop-filter: blur(var(--chrome-blur, 20px)) saturate(var(--cz-backdrop-saturate, 180%));
+    transition: top var(--t2), transform var(--t2);
+  }
+  .cz-mega-loading-pill {
+    position: fixed;
+    top: calc(var(--header-h) + var(--tabbar-h) + 12px);
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 195;
+    padding: 0.45rem 0.9rem;
+    border-radius: 9999px;
+    background: var(--surface);
+    border: 1px solid var(--border-mid);
+    color: var(--text-2);
+    font-size: 0.8rem;
+    box-shadow: var(--shadow-md);
+  }
+  @media (min-width: 769px) {
+    .cz-tabbar.is-vertical {
+      order: 2;
+      position: static;
+      flex: 1;
+      height: auto;
+      min-height: 0;
+      width: 100%;
+      border-bottom: none;
+      background: transparent;
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+      align-items: stretch;
+      justify-content: flex-start;
+    }
+    .cz-tabbar.is-vertical .cz-tabbar-center {
+      max-width: none;
+      padding: 0;
+      height: 100%;
+      justify-content: stretch;
+    }
+    .cz-tabbar.is-vertical .cz-tabbar-scroll {
+      flex-direction: column;
+      align-items: stretch;
+      justify-content: flex-start;
+      width: 100%;
+      height: 100%;
+      overflow-x: hidden;
+      overflow-y: auto;
+      padding: 0.55rem 0.55rem;
+      gap: 0.25rem;
+      scrollbar-width: thin;
+    }
+    .cz-tabbar.is-vertical .cz-tabbar-thumb {
+      top: 0;
+      bottom: auto;
+      left: 0;
+      width: 3px;
+      height: 24px;
+      border-radius: 0 3px 3px 0;
+      background: linear-gradient(180deg, var(--accent), var(--accent-2));
+      transition: transform var(--t2), height var(--t2), opacity var(--t);
+    }
+    .cz-tabbar.is-vertical.is-right .cz-tabbar-thumb {
+      left: auto;
+      right: 0;
+      border-radius: 3px 0 0 3px;
+    }
+    .cz-tabbar.is-vertical .cz-tab {
+      width: 100%;
+      height: 38px;
+      justify-content: flex-start;
+      padding: 0 0.72rem;
+      border-radius: var(--r-sm);
+      flex-shrink: 0;
+    }
+    .cz-tabbar.is-vertical .cz-tab-badge {
+      margin-left: auto;
+    }
+    .cz-tabbar.is-vertical .cz-tab-chevron {
+      margin-left: auto;
+    }
+    .cz-tabbar.is-vertical.is-collapsed .cz-tab {
+      justify-content: center;
+      padding: 0;
+    }
+    .cz-tabbar.is-vertical.is-collapsed .cz-tab-label,
+    .cz-tabbar.is-vertical.is-collapsed .cz-tab-badge,
+    .cz-tabbar.is-vertical.is-collapsed .cz-tab-chevron {
+      display: none;
+    }
+  }
+  @media (max-width: 768px) {
+    :global(.cz-shell.is-scroll-compact) .cz-tabbar {
+      top: env(safe-area-inset-top, 0px);
+    }
   }
   .cz-tabbar-center {
     width: 100%;

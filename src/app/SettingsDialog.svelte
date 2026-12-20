@@ -1,5 +1,5 @@
 <script lang="ts">
-  const appVersion = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "1.16.0";
+  const appVersion = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "1.16.5";
 
   import {
     getSettings,
@@ -33,6 +33,9 @@
     THEME_EVENT,
     getColorScheme,
     setColorScheme,
+    COLOR_SCHEME_META,
+    SCHEME_LABELS,
+    schemeHasEffects,
     type ColorScheme,
     type ResolvedTheme,
     COLOR_SCHEME_EVENT,
@@ -260,6 +263,8 @@
       `### CompressZ Diagnostic Information`,
       `- **App Version:** ${appVersion}`,
       `- **Browser Profile:** ${activeProfile.browserProfile.label} (${activeProfile.browserProfileSource})`,
+      `- **Navigation Layout:** ${settings.appearance.navLayout} (${settings.appearance.navSide}${settings.appearance.navCollapsed ? ", collapsed" : ""})`,
+      `- **Color Scheme:** ${colorScheme} (effects ${settings.appearance.themeEffects ? "on" : "off"})`,
       `- **User Agent:** ${ua}`,
       `- **Screen:** ${screenRes}`,
       `- **Hardware Cores:** ${cores}`,
@@ -428,13 +433,6 @@
     resolvedTheme = resolveThemePreference(val);
     toast(`Theme set to ${val}`, "success");
   }
-
-  const SCHEME_LABELS: Record<ColorScheme, string> = {
-    polished: "Polished",
-    origin: "Origin",
-    lime: "Lime",
-    "soft-rose": "Soft Rose",
-  };
 
   function handleColorSchemeChange(val: ColorScheme) {
     setColorScheme(val);
@@ -743,50 +741,54 @@
               </div>
             </div>
 
-            <div class="cz-settings-row">
+            <div class="cz-settings-row cz-settings-row-stack">
               <div>
                 <div class="cz-settings-label">Color Scheme</div>
-                <div class="cz-settings-desc">Palette aesthetic & accent tones</div>
+                <div class="cz-settings-desc">Palette aesthetic, seasonal &amp; retro modes</div>
               </div>
               <div class="cz-segmented-track cz-scheme-track" role="group" aria-label="Color scheme selection">
-                <button
-                  type="button"
-                  class="cz-segmented-item cz-scheme-btn {colorScheme === 'polished' ? 'is-active' : ''}"
-                  aria-pressed={colorScheme === "polished" ? "true" : "false"}
-                  onclick={() => handleColorSchemeChange("polished")}
-                >
-                  <span class="cz-scheme-swatch" style="background: #059669;" aria-hidden="true"></span>
-                  <span>Polished</span>
-                </button>
-                <button
-                  type="button"
-                  class="cz-segmented-item cz-scheme-btn {colorScheme === 'origin' ? 'is-active' : ''}"
-                  aria-pressed={colorScheme === "origin" ? "true" : "false"}
-                  onclick={() => handleColorSchemeChange("origin")}
-                >
-                  <span class="cz-scheme-swatch" style="background: #5b5fc7;" aria-hidden="true"></span>
-                  <span>Origin</span>
-                </button>
-                <button
-                  type="button"
-                  class="cz-segmented-item cz-scheme-btn {colorScheme === 'lime' ? 'is-active' : ''}"
-                  aria-pressed={colorScheme === "lime" ? "true" : "false"}
-                  onclick={() => handleColorSchemeChange("lime")}
-                >
-                  <span class="cz-scheme-swatch" style="background: #65a30d;" aria-hidden="true"></span>
-                  <span>Lime</span>
-                </button>
-                <button
-                  type="button"
-                  class="cz-segmented-item cz-scheme-btn {colorScheme === 'soft-rose' ? 'is-active' : ''}"
-                  aria-pressed={colorScheme === "soft-rose" ? "true" : "false"}
-                  onclick={() => handleColorSchemeChange("soft-rose")}
-                >
-                  <span class="cz-scheme-swatch" style="background: #fb7185;" aria-hidden="true"></span>
-                  <span>Soft Rose</span>
-                </button>
+                {#each COLOR_SCHEME_META as meta (meta.id)}
+                  <button
+                    type="button"
+                    class="cz-segmented-item cz-scheme-btn {colorScheme === meta.id ? 'is-active' : ''}"
+                    aria-pressed={colorScheme === meta.id ? "true" : "false"}
+                    title={meta.hint}
+                    onclick={() => handleColorSchemeChange(meta.id)}
+                  >
+                    <span class="cz-scheme-swatch" style="background: {meta.swatch};" aria-hidden="true"></span>
+                    <span>{meta.label}</span>
+                    {#if meta.seasonal}
+                      <span class="cz-scheme-tag">Temp</span>
+                    {/if}
+                  </button>
+                {/each}
               </div>
             </div>
+
+            {#if schemeHasEffects(colorScheme)}
+              <div class="cz-settings-row">
+                <div>
+                  <div class="cz-settings-label">Decorative Theme Effects</div>
+                  <div class="cz-settings-desc">
+                    {colorScheme === "christmas"
+                      ? "Lightweight snowfall & garland trim (auto-disabled for reduced motion)"
+                      : colorScheme === "retro"
+                        ? "Subtle CRT scanlines & vignette in dark mode"
+                        : "Subtle arcade cabinet micro-grid backdrop"}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-label="Decorative theme effects"
+                  class="cz-btn cz-btn-sm cz-btn-pill {settings.appearance.themeEffects ? 'cz-btn-primary' : 'cz-btn-secondary'}"
+                  aria-checked={settings.appearance.themeEffects ? "true" : "false"}
+                  onclick={() => saveChanges({ appearance: { ...settings.appearance, themeEffects: !settings.appearance.themeEffects } })}
+                >
+                  {settings.appearance.themeEffects ? "Enabled" : "Off"}
+                </button>
+              </div>
+            {/if}
 
             <div class="cz-settings-row">
               <div>
@@ -880,6 +882,111 @@
 
             <div class="cz-settings-row">
               <div>
+                <div class="cz-settings-label">Navigation Layout</div>
+                <div class="cz-settings-desc">Switch top tabs into a Zen-style vertical sidebar on desktop &amp; tablet (Alt+Shift+V)</div>
+              </div>
+              <div class="cz-segmented-track" role="group" aria-label="Navigation layout">
+                <button
+                  type="button"
+                  class="cz-segmented-item {settings.appearance.navLayout === 'horizontal' ? 'is-active' : ''}"
+                  aria-pressed={settings.appearance.navLayout === "horizontal" ? "true" : "false"}
+                  onclick={() => saveChanges({ appearance: { ...settings.appearance, navLayout: "horizontal" } })}
+                >
+                  Top Tabs
+                </button>
+                <button
+                  type="button"
+                  class="cz-segmented-item {settings.appearance.navLayout === 'vertical' ? 'is-active' : ''}"
+                  aria-pressed={settings.appearance.navLayout === "vertical" ? "true" : "false"}
+                  onclick={() => saveChanges({ appearance: { ...settings.appearance, navLayout: "vertical" } })}
+                >
+                  Vertical Sidebar
+                </button>
+              </div>
+            </div>
+
+            {#if settings.appearance.navLayout === "vertical"}
+              <div class="cz-settings-row">
+                <div>
+                  <div class="cz-settings-label">Sidebar Position</div>
+                  <div class="cz-settings-desc">Anchor vertical rail to the left or right edge</div>
+                </div>
+                <div class="cz-segmented-track" role="group" aria-label="Sidebar position">
+                  <button
+                    type="button"
+                    class="cz-segmented-item {settings.appearance.navSide === 'left' ? 'is-active' : ''}"
+                    aria-pressed={settings.appearance.navSide === "left" ? "true" : "false"}
+                    onclick={() => saveChanges({ appearance: { ...settings.appearance, navSide: "left" } })}
+                  >
+                    Left
+                  </button>
+                  <button
+                    type="button"
+                    class="cz-segmented-item {settings.appearance.navSide === 'right' ? 'is-active' : ''}"
+                    aria-pressed={settings.appearance.navSide === "right" ? "true" : "false"}
+                    onclick={() => saveChanges({ appearance: { ...settings.appearance, navSide: "right" } })}
+                  >
+                    Right
+                  </button>
+                </div>
+              </div>
+
+              <div class="cz-settings-row">
+                <div>
+                  <div class="cz-settings-label">Compact Icon Rail</div>
+                  <div class="cz-settings-desc">Collapse sidebar to 68 px icons for extra workspace width</div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-label="Compact icon rail"
+                  class="cz-btn cz-btn-sm cz-btn-pill {settings.appearance.navCollapsed ? 'cz-btn-primary' : 'cz-btn-secondary'}"
+                  aria-checked={settings.appearance.navCollapsed ? "true" : "false"}
+                  onclick={() => saveChanges({ appearance: { ...settings.appearance, navCollapsed: !settings.appearance.navCollapsed } })}
+                >
+                  {settings.appearance.navCollapsed ? "Enabled" : "Off"}
+                </button>
+              </div>
+
+              {#if settings.appearance.navCollapsed}
+                <div class="cz-settings-row">
+                  <div>
+                    <div class="cz-settings-label">Expand on Hover</div>
+                    <div class="cz-settings-desc">Float the full sidebar open when hovering or focusing the icon rail</div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-label="Expand sidebar on hover"
+                    class="cz-btn cz-btn-sm cz-btn-pill {settings.appearance.navExpandOnHover ? 'cz-btn-primary' : 'cz-btn-secondary'}"
+                    aria-checked={settings.appearance.navExpandOnHover ? "true" : "false"}
+                    onclick={() => saveChanges({ appearance: { ...settings.appearance, navExpandOnHover: !settings.appearance.navExpandOnHover } })}
+                  >
+                    {settings.appearance.navExpandOnHover ? "Enabled" : "Off"}
+                  </button>
+                </div>
+              {/if}
+            {/if}
+
+            <div class="cz-settings-row">
+              <div>
+                <div class="cz-settings-label">Compact Mobile Header</div>
+                <div class="cz-settings-desc">Hide the top header bar while scrolling down on phones (Metrolist-style)</div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-label="Compact mobile header on scroll"
+                class="cz-btn cz-btn-sm cz-btn-pill {settings.appearance.mobileScrollCompact ? 'cz-btn-primary' : 'cz-btn-secondary'}"
+                aria-checked={settings.appearance.mobileScrollCompact ? "true" : "false"}
+                onclick={() => saveChanges({ appearance: { ...settings.appearance, mobileScrollCompact: !settings.appearance.mobileScrollCompact } })}
+              >
+                {settings.appearance.mobileScrollCompact ? "Enabled" : "Off"}
+              </button>
+            </div>
+
+            <div class="cz-settings-row">
+              <div>
                 <div class="cz-settings-label">Zen Compact Chrome</div>
                 <div class="cz-settings-desc">Collapse top header &amp; tab bar into a floating pill (Ctrl/Cmd+\)</div>
               </div>
@@ -905,6 +1012,9 @@
               reduceTransparency={settings.appearance.reduceTransparency}
               highContrastAccents={settings.appearance.highContrastAccents}
               workspaceWidth={settings.appearance.workspaceWidth}
+              navLayout={settings.appearance.navLayout}
+              navSide={settings.appearance.navSide}
+              navCollapsed={settings.appearance.navCollapsed}
             />
             <p class="cz-appearance-aside-hint">
               Updates immediately for theme mode, palette, density, transparency, and high-contrast borders.
@@ -1989,8 +2099,10 @@
     transition: background var(--t), color var(--t);
     white-space: nowrap;
   }
-  .cz-segmented-item:hover {
-    color: var(--text);
+  @media (hover: hover) and (pointer: fine) {
+    .cz-segmented-item:hover {
+      color: var(--text);
+    }
   }
   .cz-segmented-item.is-active {
     background: var(--surface);
@@ -2037,14 +2149,31 @@
     transition: background var(--t), color var(--t), border-color var(--t);
     flex-shrink: 0;
   }
+  .cz-settings-row-stack {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.65rem;
+  }
   .cz-scheme-track {
     flex-wrap: wrap;
     max-width: 100%;
+    width: 100%;
   }
   .cz-scheme-btn {
     display: inline-flex;
     align-items: center;
     gap: 0.4rem;
+  }
+  .cz-scheme-tag {
+    font-size: 0.62rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    padding: 0.08rem 0.3rem;
+    border-radius: 4px;
+    background: var(--accent-soft);
+    color: var(--accent-ink, var(--accent));
+    border: 1px solid color-mix(in oklab, var(--accent) 26%, transparent);
   }
   .cz-scheme-swatch {
     width: 10px;

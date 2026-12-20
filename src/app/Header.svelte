@@ -11,6 +11,10 @@
     onOpenShortcuts?: (opener?: HTMLElement | null) => void;
     onPrefetchTools?: () => void;
     onPrefetchSettings?: () => void;
+    verticalMode?: boolean;
+    navCollapsed?: boolean;
+    navSide?: "left" | "right";
+    onToggleNavCollapse?: () => void;
   }
 
   let {
@@ -19,6 +23,10 @@
     onOpenShortcuts,
     onPrefetchTools,
     onPrefetchSettings,
+    verticalMode = false,
+    navCollapsed = false,
+    navSide = "left",
+    onToggleNavCollapse,
   }: Props = $props();
 
   let resolvedTheme = $state<"light" | "dark">("light");
@@ -56,18 +64,35 @@
   }
 </script>
 
-<header class="cz-header">
-  <a class="cz-logo" href="/" data-nav="" aria-label="CompressZ — home">
-    <div class="cz-logo-icon">
-      <svg width="24" height="24" viewBox="0 0 32 32">
-        <rect width="32" height="32" rx="8" fill="#3b5bdb"/>
-        <path d="M8 13.5L12.5 9L17 13.5L21.5 9" stroke="white" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-        <path d="M8 18.5L12.5 14L17 18.5L21.5 14" stroke="white" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" opacity="0.55" fill="none"/>
-        <path d="M8 23L12.5 18.5L17 23L21.5 18.5" stroke="white" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" opacity="0.22" fill="none"/>
-      </svg>
-    </div>
-    <span class="cz-logo-text">CompressZ</span>
-  </a>
+<header class="cz-header" class:is-vertical={verticalMode} class:is-collapsed={navCollapsed}>
+  <div class="cz-logo-row">
+    <a class="cz-logo" href="/" data-nav="" aria-label="CompressZ — home" title={navCollapsed ? "CompressZ — home" : undefined}>
+      <div class="cz-logo-icon">
+        <svg width="24" height="24" viewBox="0 0 32 32">
+          <rect width="32" height="32" rx="8" fill="#3b5bdb"/>
+          <path d="M8 13.5L12.5 9L17 13.5L21.5 9" stroke="white" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+          <path d="M8 18.5L12.5 14L17 18.5L21.5 14" stroke="white" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" opacity="0.55" fill="none"/>
+          <path d="M8 23L12.5 18.5L17 23L21.5 18.5" stroke="white" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" opacity="0.22" fill="none"/>
+        </svg>
+      </div>
+      <span class="cz-logo-text">CompressZ</span>
+    </a>
+
+    {#if verticalMode && onToggleNavCollapse}
+      <button
+        type="button"
+        class="cz-hdr-btn cz-rail-collapse-btn"
+        aria-label={navCollapsed ? "Expand sidebar" : "Collapse sidebar to icon rail"}
+        title={navCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+        onclick={onToggleNavCollapse}
+      >
+        <MacIcon
+          name={navCollapsed ? (navSide === "right" ? "chevron-left" : "chevron-right") : (navSide === "right" ? "chevron-right" : "chevron-left")}
+          size={15}
+        />
+      </button>
+    {/if}
+  </div>
 
   <div class="cz-header-actions">
     <div class="cz-hdr-upload">
@@ -161,15 +186,15 @@
 
 <style>
   .cz-header {
-    height: var(--header-h);
+    min-height: calc(var(--header-h) + env(safe-area-inset-top, 0px));
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 0.5rem;
-    padding: 0 1.25rem;
+    padding: env(safe-area-inset-top, 0px) 1.25rem 0;
     background: var(--material-chrome, var(--surface));
-    backdrop-filter: blur(var(--chrome-blur, 20px)) saturate(180%);
-    -webkit-backdrop-filter: blur(var(--chrome-blur, 20px)) saturate(180%);
+    backdrop-filter: blur(var(--chrome-blur, 20px)) saturate(var(--cz-backdrop-saturate, 180%));
+    -webkit-backdrop-filter: blur(var(--chrome-blur, 20px)) saturate(var(--cz-backdrop-saturate, 180%));
     border-bottom: 1px solid var(--border);
     box-shadow: var(--hairline, inset 0 1px 0 rgba(255, 255, 255, 0.5));
     position: sticky;
@@ -177,6 +202,97 @@
     z-index: 100;
     max-width: 100%;
     box-sizing: border-box;
+    transition: transform var(--t2), opacity var(--t2), min-height var(--t2);
+  }
+  .cz-logo-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-width: 0;
+    flex-shrink: 1;
+  }
+  .cz-rail-collapse-btn {
+    display: none;
+  }
+  @media (min-width: 769px) {
+    .cz-header.is-vertical {
+      display: contents;
+    }
+    .cz-header.is-vertical .cz-logo-row {
+      order: 1;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      width: 100%;
+      padding: 0.75rem 0.75rem 0.6rem;
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+      box-sizing: border-box;
+    }
+    .cz-header.is-vertical .cz-rail-collapse-btn {
+      display: inline-flex;
+      width: 28px;
+      height: 28px;
+      flex-shrink: 0;
+    }
+    .cz-header.is-vertical.is-collapsed .cz-logo-row {
+      flex-direction: column;
+      justify-content: center;
+      gap: 0.45rem;
+      padding: 0.75rem 0.35rem 0.6rem;
+    }
+    .cz-header.is-vertical.is-collapsed .cz-logo-text {
+      display: none;
+    }
+    .cz-header.is-vertical .cz-header-actions {
+      order: 3;
+      width: 100%;
+      padding: 0.6rem 0.65rem 0.75rem;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.35rem;
+      box-sizing: border-box;
+      flex-shrink: 0;
+      background: color-mix(in oklab, var(--surface2) 72%, transparent);
+    }
+    .cz-header.is-vertical .cz-hdr-upload {
+      width: 100%;
+      order: -1;
+    }
+    .cz-header.is-vertical .cz-hdr-upload :global(.cz-universal-upload-btn.is-compact) {
+      width: 100%;
+      justify-content: center;
+    }
+    .cz-header.is-vertical.is-collapsed .cz-header-actions {
+      flex-direction: column;
+      padding: 0.55rem 0.35rem 0.75rem;
+      gap: 0.3rem;
+    }
+    .cz-header.is-vertical.is-collapsed .cz-hdr-upload :global(.cz-universal-label),
+    .cz-header.is-vertical.is-collapsed .cz-hdr-upload :global(.cz-universal-hint),
+    .cz-header.is-vertical.is-collapsed .cz-hdr-btn-label {
+      display: none;
+    }
+    .cz-header.is-vertical.is-collapsed .cz-hdr-btn-labeled,
+    .cz-header.is-vertical.is-collapsed .cz-hdr-upload :global(.cz-universal-upload-btn.is-compact) {
+      width: 38px;
+      height: 36px;
+      padding: 0;
+      justify-content: center;
+    }
+  }
+  @media (max-width: 768px) {
+    :global(.cz-shell.is-scroll-compact) .cz-header {
+      transform: translateY(-100%);
+      opacity: 0.92;
+    }
+    :global(.cz-shell.is-scroll-compact) .cz-header:focus-within {
+      transform: translateY(0);
+      opacity: 1;
+    }
   }
   .cz-logo {
     display: flex;
@@ -266,7 +382,7 @@
   }
   @media (max-width: 680px) {
     .cz-header {
-      padding: 0 max(0.75rem, env(safe-area-inset-right, 0px)) 0 max(0.75rem, env(safe-area-inset-left, 0px));
+      padding: env(safe-area-inset-top, 0px) max(0.75rem, env(safe-area-inset-right, 0px)) 0 max(0.75rem, env(safe-area-inset-left, 0px));
     }
     .cz-hdr-upload :global(.cz-universal-label),
     .cz-hdr-upload :global(.cz-universal-hint) {
@@ -300,7 +416,7 @@
   }
   @media (max-width: 420px) {
     .cz-header {
-      padding: 0 max(0.5rem, env(safe-area-inset-right, 0px)) 0 max(0.5rem, env(safe-area-inset-left, 0px));
+      padding: env(safe-area-inset-top, 0px) max(0.5rem, env(safe-area-inset-right, 0px)) 0 max(0.5rem, env(safe-area-inset-left, 0px));
       gap: 0.35rem;
     }
     .cz-logo {
@@ -333,7 +449,7 @@
   }
   @media (max-width: 350px) {
     .cz-header {
-      padding: 0 max(0.35rem, env(safe-area-inset-right, 0px)) 0 max(0.35rem, env(safe-area-inset-left, 0px));
+      padding: env(safe-area-inset-top, 0px) max(0.35rem, env(safe-area-inset-right, 0px)) 0 max(0.35rem, env(safe-area-inset-left, 0px));
       gap: 0.25rem;
     }
     .cz-logo {
@@ -369,6 +485,17 @@
     .cz-hdr-upload :global(.cz-universal-upload-btn.is-compact) {
       min-width: 44px;
       min-height: 44px;
+    }
+    @media (max-width: 380px) {
+      .cz-hdr-btn,
+      .cz-hdr-upload :global(.cz-universal-upload-btn.is-compact) {
+        min-width: 36px;
+        min-height: 44px;
+      }
+      .cz-hdr-btn-labeled {
+        min-width: auto;
+        padding: 0 0.45rem;
+      }
     }
   }
 </style>
