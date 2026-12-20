@@ -256,6 +256,14 @@
       }
     };
   });
+  function portal(node: HTMLElement) {
+    document.body.appendChild(node);
+    return {
+      destroy() {
+        node.parentNode?.removeChild(node);
+      },
+    };
+  }
 </script>
 
 <nav
@@ -317,7 +325,7 @@
 
 {#if megaMenuOpen}
   {#await loadToolsMegaMenu()}
-    <div class="cz-mega-loading-pill" role="status" aria-live="polite">Loading tools…</div>
+    <div class="cz-mega-loading-pill" role="status" aria-live="polite" use:portal>Loading tools…</div>
   {:then MegaMod}
     <MegaMod.default
       open={megaMenuOpen}
@@ -325,14 +333,14 @@
       onClose={() => { megaMenuOpen = false; scheduleUpdateThumb(); }}
     />
   {:catch}
-    <div class="cz-mega-loading-pill" role="alert">Could not load tools menu.</div>
+    <div class="cz-mega-loading-pill" role="alert" use:portal>Could not load tools menu.</div>
   {/await}
 {/if}
 
 <style>
   .cz-tabbar {
     position: sticky;
-    top: var(--header-h);
+    top: calc(var(--header-h) + env(safe-area-inset-top, 0px));
     z-index: 90;
     background: var(--material-chrome, var(--surface));
     border-bottom: 1px solid var(--border);

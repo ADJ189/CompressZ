@@ -13,6 +13,7 @@
     onPrefetchSettings?: () => void;
     verticalMode?: boolean;
     navCollapsed?: boolean;
+    navPinnedCollapsed?: boolean;
     navSide?: "left" | "right";
     onToggleNavCollapse?: () => void;
   }
@@ -25,9 +26,26 @@
     onPrefetchSettings,
     verticalMode = false,
     navCollapsed = false,
+    navPinnedCollapsed = undefined,
     navSide = "left",
     onToggleNavCollapse,
   }: Props = $props();
+
+  const isPinnedCollapsed = $derived(navPinnedCollapsed ?? navCollapsed);
+  const collapseBtnLabel = $derived(
+    isPinnedCollapsed
+      ? navCollapsed
+        ? "Expand sidebar"
+        : "Pin sidebar open"
+      : "Collapse sidebar to icon rail",
+  );
+  const collapseBtnTitle = $derived(
+    isPinnedCollapsed
+      ? navCollapsed
+        ? "Expand sidebar"
+        : "Pin sidebar open"
+      : "Collapse sidebar",
+  );
 
   let resolvedTheme = $state<"light" | "dark">("light");
   let prefTheme = $state<"light" | "dark" | "system">("system");
@@ -82,12 +100,12 @@
       <button
         type="button"
         class="cz-hdr-btn cz-rail-collapse-btn"
-        aria-label={navCollapsed ? "Expand sidebar" : "Collapse sidebar to icon rail"}
-        title={navCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+        aria-label={collapseBtnLabel}
+        title={collapseBtnTitle}
         onclick={onToggleNavCollapse}
       >
         <MacIcon
-          name={navCollapsed ? (navSide === "right" ? "chevron-left" : "chevron-right") : (navSide === "right" ? "chevron-right" : "chevron-left")}
+          name={isPinnedCollapsed ? (navSide === "right" ? "chevron-left" : "chevron-right") : (navSide === "right" ? "chevron-right" : "chevron-left")}
           size={15}
         />
       </button>

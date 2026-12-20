@@ -2154,6 +2154,10 @@
     align-items: flex-start;
     gap: 0.65rem;
   }
+  .cz-settings-row-stack > div:first-child {
+    flex-basis: auto;
+    width: 100%;
+  }
   .cz-scheme-track {
     flex-wrap: wrap;
     max-width: 100%;
@@ -2165,10 +2169,8 @@
     gap: 0.4rem;
   }
   .cz-scheme-tag {
-    font-size: 0.62rem;
+    font-size: 0.75rem;
     font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
     padding: 0.08rem 0.3rem;
     border-radius: 4px;
     background: var(--accent-soft);

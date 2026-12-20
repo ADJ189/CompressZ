@@ -7,7 +7,7 @@
   import { navigate } from "../router";
   import { onMount } from "svelte";
   import { getSettings, onSettingsChange, resolveExecutionProfile, updateSettings, type NavLayout, type NavSide } from "../lib/settings";
-  import { getColorScheme, COLOR_SCHEME_EVENT, schemeHasEffects, type ColorScheme } from "../lib/theme";
+  import { getColorScheme, normalizeColorScheme, COLOR_SCHEME_EVENT, schemeHasEffects, type ColorScheme } from "../lib/theme";
   import { getRouteLoader, prefetchRoute, preloadModule, scheduleIdlePrefetch } from "../lib/routePrefetch";
   import Home from "../routes/Home.svelte";
 
@@ -306,8 +306,14 @@
   });
 
   $effect(() => {
-    const syncColorScheme = () => {
-      colorScheme = getColorScheme();
+    const syncColorScheme = (e?: Event) => {
+      const detailScheme = (e as CustomEvent<{ scheme?: unknown }> | undefined)?.detail?.scheme;
+      if (detailScheme !== undefined) {
+        colorScheme = normalizeColorScheme(detailScheme);
+        return;
+      }
+      const domScheme = document.documentElement.getAttribute("data-color-scheme");
+      colorScheme = domScheme !== null ? normalizeColorScheme(domScheme) : getColorScheme();
     };
     document.addEventListener(COLOR_SCHEME_EVENT, syncColorScheme);
     const unsubSettings = onSettingsChange(() => {
@@ -319,6 +325,7 @@
       navCollapsed = next.appearance.navCollapsed;
       navExpandOnHover = next.appearance.navExpandOnHover;
       mobileScrollCompact = next.appearance.mobileScrollCompact;
+      if (!mobileScrollCompact) scrollCompact = false;
       themeEffects = next.appearance.themeEffects;
       if (!zenCompact) railPeekOpen = false;
       if (!navExpandOnHover || !navCollapsed) railHoverOpen = false;
@@ -390,6 +397,7 @@
       onPrefetchSettings={() => preloadModule(loadSettingsDialog)}
       verticalMode={navLayout === "vertical"}
       navCollapsed={navCollapsed && !railHoverOpen}
+      navPinnedCollapsed={navCollapsed}
       {navSide}
       onToggleNavCollapse={toggleNavCollapse}
     />
@@ -741,6 +749,9 @@
       min-height: 100vh;
       min-height: 100dvh;
     }
+    .cz-shell.is-vertical:not(.is-rail-right) .cz-shell-content {
+      grid-column: 2;
+    }
     .cz-shell.is-vertical.is-rail-collapsed.is-rail-hover-open .cz-chrome-rail {
       width: 228px;
       position: fixed;
@@ -756,6 +767,9 @@
     }
     :global(:root[data-zen-compact="true"]) .cz-shell.is-vertical {
       grid-template-columns: minmax(0, 1fr);
+    }
+    :global(:root[data-zen-compact="true"]) .cz-shell.is-vertical:not(.is-rail-right) .cz-shell-content {
+      grid-column: 1;
     }
     :global(:root[data-zen-compact="true"]) .cz-shell.is-vertical .cz-chrome-rail {
       position: fixed;
