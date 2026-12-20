@@ -2,6 +2,74 @@ export interface TrustedTypesPolicyLike {
   createHTML: (s: string) => unknown;
 }
 
+export interface TrustedTypesFactoryLike {
+  defaultPolicy?: unknown;
+  createPolicy: (
+    name: string,
+    rules: {
+      createHTML?: (s: string) => string;
+      createScriptURL?: (s: string) => string;
+      createScript?: () => string;
+    },
+  ) => TrustedTypesPolicyLike;
+}
+
+export const ALLOWED_TRUSTED_SCRIPT_HOSTS: ReadonlySet<string> = new Set([
+  "cdn.jsdelivr.net",
+  "esm.sh",
+]);
+
+/**
+ * Validate a script URL against the app's Trusted Types allowlist.
+ * Mirrors the classic-worker bootstrap snippet in `WORKER_TRUSTED_TYPES_SHIM`.
+ */
+export function isTrustedScriptUrl(url: string, origin?: string): boolean {
+  if (url.startsWith("blob:") || (url.startsWith("/") && !url.startsWith("//"))) {
+    return true;
+  }
+  try {
+    const hasOrigin = Boolean(origin && origin !== "null");
+    const parsed = new URL(url, hasOrigin ? origin : undefined);
+    if (hasOrigin && parsed.origin === origin) {
+      return true;
+    }
+    if (parsed.protocol === "https:" && ALLOWED_TRUSTED_SCRIPT_HOSTS.has(parsed.hostname)) {
+      return true;
+    }
+  } catch {
+    /* fall through */
+  }
+  return false;
+}
+
+/**
+ * Self-contained bootstrap prepended to classic Web Worker blob scripts (e.g.
+ * Tesseract.js `worker.min.js`, FFmpeg `ffmpeg-core.worker.js`) so their
+ * `importScripts()` calls satisfy `require-trusted-types-for 'script'`.
+ * Dedicated workers inherit CSP enforcement without inheriting
+ * `window.trustedTypes.defaultPolicy`.
+ */
+export const WORKER_TRUSTED_TYPES_SHIM =
+  '(function(){var t=self.trustedTypes;if(!t||t.defaultPolicy)return;try{var a=new Set(["cdn.jsdelivr.net","esm.sh"]),o=self.location&&self.location.origin;t.createPolicy("default",{createScriptURL:function(u){var s=String(u);if(s.indexOf("blob:")===0||(s.charAt(0)==="/"&&s.charAt(1)!=="/"))return s;try{var h=Boolean(o&&o!=="null"),p=new URL(s,h?o:undefined);if(h&&p.origin===o)return p.toString();if(p.protocol==="https:"&&a.has(p.hostname))return p.toString();}catch(e){}throw new TypeError("Blocked untrusted script URL under Trusted Types policy: "+s);},createScript:function(){throw new TypeError("Inline string script execution is disabled by Trusted Types policy.");}});}catch(e){}})();\n';
+
+/**
+ * Wrap already-verified worker bytes in a same-origin `blob:` URL prefixed
+ * with `WORKER_TRUSTED_TYPES_SHIM`. Callers must verify integrity (e.g. via
+ * `fetchVerifiedCdnBytes`) before invoking this helper and own URL revocation.
+ */
+export function createTrustedWorkerBlobUrl(
+  verifiedBytes: Uint8Array | ArrayBuffer,
+  mimeType = "text/javascript",
+): string {
+  const payload =
+    verifiedBytes instanceof ArrayBuffer
+      ? new Uint8Array(verifiedBytes)
+      : verifiedBytes.buffer instanceof ArrayBuffer
+        ? new Uint8Array(verifiedBytes.buffer, verifiedBytes.byteOffset, verifiedBytes.byteLength)
+        : verifiedBytes.slice();
+  return URL.createObjectURL(new Blob([WORKER_TRUSTED_TYPES_SHIM, payload], { type: mimeType }));
+}
+
 export interface HtmlSafetyCheckerOptions {
   getDomParserPolicy?: () => TrustedTypesPolicyLike | null;
   hasTrustedTypes?: () => boolean;

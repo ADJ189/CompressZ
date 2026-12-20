@@ -133,21 +133,29 @@ function getAppliedTheme(): ResolvedTheme {
   return resolveThemePreference();
 }
 
-export function setColorScheme(scheme: ColorScheme | string): ColorScheme {
+/**
+ * Apply a color scheme to the DOM and notify listeners without modifying
+ * persisted storage. Used on startup so an unsupported/future saved value
+ * displays with a safe fallback without erasing the user's stored choice.
+ */
+export function applyColorScheme(scheme: ColorScheme | string): ColorScheme {
   const chosen = normalizeColorScheme(scheme);
   if (typeof document !== 'undefined') {
     document.documentElement.setAttribute('data-color-scheme', chosen);
     syncMetaThemeColor(chosen, getAppliedTheme());
+    document.dispatchEvent(
+      new CustomEvent(COLOR_SCHEME_EVENT, { detail: { scheme: chosen } }),
+    );
   }
+  return chosen;
+}
+
+export function setColorScheme(scheme: ColorScheme | string): ColorScheme {
+  const chosen = applyColorScheme(scheme);
   try {
     localStorage.setItem(COLOR_SCHEME_KEY, chosen);
   } catch {
     /* ignore */
-  }
-  if (typeof document !== 'undefined') {
-    document.dispatchEvent(
-      new CustomEvent(COLOR_SCHEME_EVENT, { detail: { scheme: chosen } }),
-    );
   }
   return chosen;
 }
@@ -211,7 +219,7 @@ let started = false;
 
 /** Apply the stored preference once and keep `system` in sync. */
 export function initTheme(): ResolvedTheme {
-  setColorScheme(getColorScheme());
+  applyColorScheme(getColorScheme());
   const resolved = applyThemePreference(getThemePreference());
   if (started) return resolved;
   started = true;

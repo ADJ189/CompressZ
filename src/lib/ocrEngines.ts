@@ -15,7 +15,8 @@
 
 import { EngineError, toErrorMessage } from "./engineError";
 import { beginEngineWarmup, endEngineWarmup, updateEngineWarmup } from "./engineWarmup";
-import { applyScriptSri, fetchVerifiedBlobUrl } from "./cdnIntegrity";
+import { applyScriptSri, fetchVerifiedBlobUrl, fetchVerifiedCdnBytes } from "./cdnIntegrity";
+import { createTrustedWorkerBlobUrl } from "./trustedTypesGuard";
 import { isPagesProxyActive, probePagesProxy, toPagesCdnUrl } from "./cfCdn";
 import { supportsWasmSimd } from "./browserProfile";
 import { resolveExecutionProfile, resolvedConcurrency } from "./settings";
@@ -206,7 +207,9 @@ async function resolveTesseractPaths(): Promise<{ workerPath: string; corePath: 
     if (typeof document !== "undefined" && typeof fetch === "function" && typeof Blob !== "undefined") {
       updateEngineWarmup("tesseract", 38, "Fetching verified Tesseract WASM core…");
       const [wkrRes, coreRes] = await Promise.allSettled([
-        fetchVerifiedBlobUrl(TESS_WKR, "text/javascript"),
+        fetchVerifiedCdnBytes(TESS_WKR).then((bytes) =>
+          createTrustedWorkerBlobUrl(bytes, "text/javascript"),
+        ),
         fetchVerifiedBlobUrl(rawCoreUrl, "text/javascript"),
       ]);
       const created: string[] = [];

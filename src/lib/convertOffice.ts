@@ -22,6 +22,7 @@ import { readZip, zipSupported } from "./zip";
 import { applyScriptSri } from "./cdnIntegrity";
 import { isPagesProxyActive, probePagesProxy, toPagesCdnUrl } from "./cfCdn";
 import { PDFLIB_ESM } from "./pdfLibs";
+import type { TrustedTypesFactoryLike, TrustedTypesPolicyLike } from "./trustedTypesGuard";
 import type { Html2CanvasRenderer, MammothLibrary } from "./types";
 import {
   convertDocxToVectorPdf,
@@ -360,6 +361,47 @@ export function isSafeElementId(value: string): boolean {
   return !UNSAFE_ELEMENT_IDS.has(value.toLowerCase());
 }
 
+let _inertHtmlPolicy: TrustedTypesPolicyLike | null | undefined;
+const _frameHtmlPolicies = new WeakMap<Window, TrustedTypesPolicyLike | null>();
+
+function getInertHtmlPolicy(): TrustedTypesPolicyLike | null {
+  if (_inertHtmlPolicy !== undefined) return _inertHtmlPolicy;
+  _inertHtmlPolicy = null;
+  if (typeof window !== "undefined") {
+    const tt = (window as unknown as { trustedTypes?: TrustedTypesFactoryLike }).trustedTypes;
+    if (tt) {
+      try {
+        _inertHtmlPolicy = tt.createPolicy("compressz-html-sanitize", {
+          createHTML: (s: string) => s,
+        });
+      } catch {
+        _inertHtmlPolicy = null;
+      }
+    }
+  }
+  return _inertHtmlPolicy;
+}
+
+function getFrameWritePolicy(frameWin: Window | null): TrustedTypesPolicyLike | null {
+  if (!frameWin) return null;
+  if (_frameHtmlPolicies.has(frameWin)) {
+    return _frameHtmlPolicies.get(frameWin) ?? null;
+  }
+  let policy: TrustedTypesPolicyLike | null = null;
+  const tt = (frameWin as unknown as { trustedTypes?: TrustedTypesFactoryLike }).trustedTypes;
+  if (tt) {
+    try {
+      policy = tt.createPolicy("compressz-iframe-sanitized", {
+        createHTML: (s: string) => s,
+      });
+    } catch {
+      policy = null;
+    }
+  }
+  _frameHtmlPolicies.set(frameWin, policy);
+  return policy;
+}
+
 export function sanitizeHtmlForRender(
   html: string,
   options?: { allowIds?: boolean },
@@ -368,7 +410,12 @@ export function sanitizeHtmlForRender(
     // This is a browser-only path; failing loudly beats emitting a blank PDF.
     throw new Error("sanitizeHtmlForRender() requires a DOM (DOMParser)");
   }
-  const doc = new DOMParser().parseFromString(html, "text/html");
+  // Parse via a dedicated inert-document policy so untrusted `<script>`/`on*=`
+  // markup can be inspected and stripped under `require-trusted-types-for 'script'`
+  // instead of being rejected before sanitization runs.
+  const policy = getInertHtmlPolicy();
+  const parserInput = (policy ? policy.createHTML(html) : html) as string;
+  const doc = new DOMParser().parseFromString(parserInput, "text/html");
 
   doc.body.querySelectorAll(DROP_WITH_CONTENT).forEach((el) => el.remove());
 
@@ -457,8 +504,11 @@ export async function htmlToPdf(
   try {
     const frameDoc = frame.contentDocument;
     if (!frameDoc) throw new Error("Sandboxed render frame is unavailable");
+    const safeDocHtml = renderDocumentForHtml(sanitizeHtmlForRender(html));
+    const framePolicy = getFrameWritePolicy(frame.contentWindow);
+    const frameInput = (framePolicy ? framePolicy.createHTML(safeDocHtml) : safeDocHtml) as string;
     frameDoc.open();
-    frameDoc.write(renderDocumentForHtml(sanitizeHtmlForRender(html)));
+    frameDoc.write(frameInput);
     frameDoc.close();
     await waitForImages(frameDoc);
 

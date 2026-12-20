@@ -407,6 +407,34 @@ export function resolvedMaxImageDim(s: AppSettings = getSettings()): number {
 // Safari private mode (and storage-disabled browsers generally) throw on
 // localStorage access rather than just failing quietly — wrap both sides
 // so a settings read/write never takes the app down with it.
+const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function isPlainRecord(val: unknown): val is Record<string, unknown> {
+  return typeof val === 'object' && val !== null && !Array.isArray(val);
+}
+
+/**
+ * Recursively copy keys from `raw` that are absent on `known` so newer builds'
+ * settings fields survive reads/writes by an older build on the same origin.
+ */
+export function mergePreservingUnknown(
+  raw: unknown,
+  known: Record<string, unknown>,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...known };
+  if (!isPlainRecord(raw)) return out;
+  for (const key of Object.keys(raw)) {
+    if (DANGEROUS_KEYS.has(key)) continue;
+    const rawVal = raw[key];
+    if (!(key in known)) {
+      out[key] = rawVal;
+    } else if (isPlainRecord(rawVal) && isPlainRecord(known[key])) {
+      out[key] = mergePreservingUnknown(rawVal, known[key]);
+    }
+  }
+  return out;
+}
+
 function readRaw(): unknown {
   try {
     const s = localStorage.getItem(KEY);
@@ -416,9 +444,17 @@ function readRaw(): unknown {
   }
 }
 
-function writeRaw(v: AppSettings) {
-  try { localStorage.setItem(KEY, JSON.stringify(v)); }
-  catch { /* storage unavailable — settings simply won't persist this session */ }
+function writeRaw(v: AppSettings, baseRaw?: unknown) {
+  try {
+    const currentRaw = baseRaw !== undefined ? baseRaw : readRaw();
+    const payload = mergePreservingUnknown(
+      currentRaw,
+      v as unknown as Record<string, unknown>,
+    );
+    localStorage.setItem(KEY, JSON.stringify(payload));
+  } catch {
+    /* storage unavailable — settings simply won't persist this session */
+  }
 }
 
 // Merge saved settings over defaults key-by-key (not a blind spread) so a
@@ -739,9 +775,15 @@ export function getSettings(): AppSettings {
   const savedV2 = readRaw();
   if (savedV2) {
     _settings = mergeSettings(defaults(), savedV2);
-    // Persist the merged shape so one-time migrations (legacy performanceMode
-    // → resourceMode, newly added fields) survive a later reload.
-    writeRaw(_settings);
+    // Preserve any unknown fields written by newer builds and only write back
+    // when migrating/filling missing known fields so older/concurrent writers
+    // do not churn or erase newer keys.
+    const serialized = JSON.stringify(
+      mergePreservingUnknown(savedV2, _settings as unknown as Record<string, unknown>),
+    );
+    if (serialized !== JSON.stringify(savedV2)) {
+      writeRaw(_settings, savedV2);
+    }
     return _settings;
   }
 
@@ -770,7 +812,11 @@ export function updateSettings(patch: (s: AppSettings) => void) {
 
 export function resetSettings() {
   _settings = applyAutoDefaults(defaults(), true);
-  writeRaw(_settings);
+  try {
+    localStorage.setItem(KEY, JSON.stringify(_settings));
+  } catch {
+    /* storage unavailable */
+  }
   notify();
 }
 
