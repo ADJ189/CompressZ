@@ -10,6 +10,8 @@ The suffix is dropped on the release that ships it (`1.12.0`).
 
 ## [Unreleased]
 
+- Fixed Trusted Types (`TrustedScriptURL` / `TrustedHTML`) enforcement in Tesseract OCR and FFmpeg `core-mt` classic workers and Office HTML→PDF rendering, addressed vertical-sidebar / mobile-header / settings / preview review polish, and preserved unknown settings keys and unsupported saved color schemes across versions.
+
 ## [1.16.5] - 2026-12-20
 
 ### Vertical Sidebar Navigation, Mobile Engine Optimizations & Seasonal/Retro/Arcade Themes
@@ -23,7 +25,7 @@ The suffix is dropped on the release that ships it (`1.12.0`).
   - Fixed stale `#toast` bottom offset (`74px` → coordinated `--cz-toast-bottom` with `StudioShell` mobile dock), scoped legacy `#settings-btn` rule inside `.app-header`, resolved `Header.svelte` `44px` coarse-pointer crowding on `320px–360px` phones, added `env(safe-area-inset-top/bottom)` to `Header.svelte`, `.cz-zen-float-bar`, `ToolsMegaMenu.svelte`, `ToolsDialog.svelte`, and `ShortcutsDialog.svelte`, added `100dvh` fallbacks, fixed `ToolsMegaMenu` mobile `z-index` inversion (`1050` → `980`), wrapped `FileQueue.svelte` toolbar cleanly for mobile (ConvertX-style), added edge fade mask on `HubHeader.svelte`, gated un-scoped `:hover` traps under `@media (hover: hover) and (pointer: fine)`, and extended `data-reduce-transparency="true"` coverage across rails, floating bars, and dialogs.
 - **New Themes: Christmas (Temp), Retro Computer & Arcade Mode (`theme.ts`, `style.css`, `workbench.css`, `SeasonalEffects.svelte`, `SettingsDialog.svelte`, `AppearancePreview.svelte`, `earlyTheme.js`, `index.html`, `PRIVACY.md`)**:
   - Added `christmas` (temporary seasonal — Frosted Pine & Holly light / Midnight Evergreen dark with twinkling header garland and accessible DPR-capped Canvas snowfall), `retro` (Bevel 98 light / CRT Phosphor P1 dark with static scanlines & vignette), and `arcade` (Daylight Cartridge light / Midnight Cabinet dark with hard offset shadows & subtle micro-grid backdrop), all calibrated for WCAG AA (`>= 4.5:1`) with zero new external font hosts or storage keys.
-  - Added lazy-loaded `SeasonalEffects.svelte` controlled by `appearance.themeEffects` and automatically disabled on `prefers-reduced-motion: reduce`, `document.hidden`, and `data-high-contrast="true"`.
+  - Added lazy-loaded `SeasonalEffects.svelte` controlled by `appearance.themeEffects`; all layers are hidden when `data-high-contrast="true"`, while Christmas snowfall is automatically disabled under `prefers-reduced-motion: reduce` and paused when `document.hidden`.
   - Fixed `data-high-contrast="true"` hardcoded emerald `--focus-ring` / `--highlight-border` to follow theme-aware `var(--accent-ink)`, fixed `index.html` default `meta[name="theme-color"]` to `#059669` (`polished`), and updated `PRIVACY.md §5`.
   - Extended `tests/theme.test.ts`, `tests/settings.test.ts`, `e2e/theme-contrast.spec.ts`, and added `e2e/layout-and-themes.spec.ts`.
 
