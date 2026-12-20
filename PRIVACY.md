@@ -193,6 +193,7 @@ CompressZ stores these keys in your browser's `localStorage`:
 - `cz-workflow-memory-v1` — local counters of your frequently used tools and
   multi-step route pairs, stored only on this device to surface smart shortcuts.
 - `cz-telemetry-opt-out` — indicates whether anonymous error diagnostics have been disabled (enabled by default).
+- `cz-boot-seen` (`sessionStorage`, per-tab session only) — remembers whether a themed startup intro (`retro`, `arcade`, or `christmas`) has already played during this browser session so it only runs once.
 
 These values never leave your device. Contextual suggestions are evaluated
 locally from metadata that is already in the page (file names, byte sizes,
