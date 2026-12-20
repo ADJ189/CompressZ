@@ -28,24 +28,29 @@
     root.setAttribute('data-color-scheme', scheme);
     var meta = document.querySelector('meta[name="theme-color"]');
     var lightColors = {
-      polished: '#059669',
-      origin: '#5b5fc7',
+      polished: '#047857',
+      origin: '#4347b5',
       lime: '#3f6212',
-      'soft-rose': '#d63864',
+      'soft-rose': '#be185d',
       christmas: '#b91c1c',
-      retro: '#008080',
+      retro: '#000080',
       arcade: '#1d4ed8',
     };
     var darkColors = {
-      polished: '#0c0c0f',
-      origin: '#0c0c0f',
-      lime: '#090c06',
-      'soft-rose': '#121012',
+      polished: '#0a0f0d',
+      origin: '#0c0e14',
+      lime: '#0a0e07',
+      'soft-rose': '#130d11',
       christmas: '#08120e',
-      retro: '#070d08',
-      arcade: '#090616',
+      retro: '#08100a',
+      arcade: '#0d0b1a',
     };
     if (meta) meta.setAttribute('content', t === 'dark' ? darkColors[scheme] : lightColors[scheme]);
+    try {
+      if (sessionStorage.getItem('cz-boot-seen') === '1') {
+        root.setAttribute('data-boot-seen', 'true');
+      }
+    } catch (e3) {}
     var rawSettings = localStorage.getItem('cz-settings-v2');
     if (rawSettings) {
       var parsed = JSON.parse(rawSettings);
