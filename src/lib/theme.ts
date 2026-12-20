@@ -11,23 +11,81 @@
  */
 export type ThemePreference = 'light' | 'dark' | 'system';
 export type ResolvedTheme = 'light' | 'dark';
-export type ColorScheme = 'polished' | 'origin' | 'lime' | 'soft-rose';
+export type ColorScheme =
+  | 'polished'
+  | 'origin'
+  | 'lime'
+  | 'soft-rose'
+  | 'christmas'
+  | 'retro'
+  | 'arcade';
+
+export interface ColorSchemeMeta {
+  id: ColorScheme;
+  label: string;
+  swatch: string;
+  hint: string;
+  seasonal?: boolean;
+}
+
+export const COLOR_SCHEME_META: readonly ColorSchemeMeta[] = [
+  { id: 'polished', label: 'Polished', swatch: '#059669', hint: 'Emerald glass' },
+  { id: 'origin', label: 'Origin', swatch: '#5b5fc7', hint: 'Classic indigo' },
+  { id: 'lime', label: 'Lime', swatch: '#65a30d', hint: 'Botanical lime' },
+  { id: 'soft-rose', label: 'Soft Rose', swatch: '#fb7185', hint: 'Airy rose' },
+  { id: 'christmas', label: 'Christmas', swatch: '#b91c1c', hint: 'Snow & evergreen', seasonal: true },
+  { id: 'retro', label: 'Retro', swatch: '#008080', hint: 'Bevel 98 / CRT P1' },
+  { id: 'arcade', label: 'Arcade', swatch: '#22d3ee', hint: '8-bit cabinet' },
+];
+
+export const SCHEME_LABELS: Record<ColorScheme, string> = {
+  polished: 'Polished',
+  origin: 'Origin',
+  lime: 'Lime',
+  'soft-rose': 'Soft Rose',
+  christmas: 'Christmas',
+  retro: 'Retro',
+  arcade: 'Arcade',
+};
+
+export function isSeasonalScheme(scheme: ColorScheme): boolean {
+  return scheme === 'christmas';
+}
+
+export function schemeHasEffects(scheme: ColorScheme): boolean {
+  return scheme === 'christmas' || scheme === 'retro' || scheme === 'arcade';
+}
 
 export const THEME_KEY = 'theme';
 export const THEME_EVENT = 'cz-theme-change';
 export const COLOR_SCHEME_KEY = 'cz-color-scheme';
 export const COLOR_SCHEME_EVENT = 'cz-color-scheme-change';
 
+const VALID_COLOR_SCHEMES = new Set<ColorScheme>([
+  'polished',
+  'origin',
+  'lime',
+  'soft-rose',
+  'christmas',
+  'retro',
+  'arcade',
+]);
+
 const THEME_META_COLORS: Record<ColorScheme, { light: string; dark: string }> = {
   polished: { light: '#059669', dark: '#0c0c0f' },
   origin: { light: '#5b5fc7', dark: '#0c0c0f' },
   lime: { light: '#3f6212', dark: '#090c06' },
   'soft-rose': { light: '#d63864', dark: '#121012' },
+  christmas: { light: '#b91c1c', dark: '#08120e' },
+  retro: { light: '#008080', dark: '#070d08' },
+  arcade: { light: '#1d4ed8', dark: '#090616' },
 };
 
 export function normalizeColorScheme(raw: unknown): ColorScheme {
   if (raw === 'blood-moon') return 'soft-rose';
-  if (raw === 'origin' || raw === 'lime' || raw === 'soft-rose') return raw;
+  if (typeof raw === 'string' && VALID_COLOR_SCHEMES.has(raw as ColorScheme)) {
+    return raw as ColorScheme;
+  }
   return 'polished';
 }
 
@@ -50,8 +108,8 @@ export function getColorScheme(): ColorScheme {
       }
       return 'soft-rose';
     }
-    if (raw === 'polished' || raw === 'origin' || raw === 'lime' || raw === 'soft-rose') {
-      return raw;
+    if (raw && VALID_COLOR_SCHEMES.has(raw as ColorScheme)) {
+      return raw as ColorScheme;
     }
   } catch {
     /* storage disabled */

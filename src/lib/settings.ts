@@ -41,6 +41,8 @@ export interface EngineDefaults {
 }
 
 export type WorkspaceWidth = 'standard' | 'wide' | 'fullscreen';
+export type NavLayout = 'horizontal' | 'vertical';
+export type NavSide = 'left' | 'right';
 
 export interface AppearanceSettings {
   density: 'comfortable' | 'compact';
@@ -48,6 +50,12 @@ export interface AppearanceSettings {
   highContrastAccents: boolean;
   workspaceWidth: WorkspaceWidth;
   zenCompactChrome: boolean;
+  navLayout: NavLayout;
+  navSide: NavSide;
+  navCollapsed: boolean;
+  navExpandOnHover: boolean;
+  mobileScrollCompact: boolean;
+  themeEffects: boolean;
 }
 
 export interface AiSettings {
@@ -137,6 +145,12 @@ function defaults(): AppSettings {
       highContrastAccents: false,
       workspaceWidth: 'standard',
       zenCompactChrome: false,
+      navLayout: 'horizontal',
+      navSide: 'left',
+      navCollapsed: false,
+      navExpandOnHover: false,
+      mobileScrollCompact: true,
+      themeEffects: true,
     },
     performanceMode: 'auto',
     resourceMode: 'auto',
@@ -465,6 +479,8 @@ const REDACT_DPIS = [150, 300, 600] as const;
 const OCR_DPIS = [150, 200, 300] as const;
 const APPEARANCE_DENSITIES: readonly AppearanceSettings['density'][] = ['comfortable', 'compact'];
 const WORKSPACE_WIDTHS: readonly WorkspaceWidth[] = ['standard', 'wide', 'fullscreen'];
+const NAV_LAYOUTS: readonly NavLayout[] = ['horizontal', 'vertical'];
+const NAV_SIDES: readonly NavSide[] = ['left', 'right'];
 const FFMPEG_THREADS: readonly ResourceLimits['ffmpegThreads'][] = ['auto', 'single'];
 const BROWSER_PROFILE_SETTINGS: readonly BrowserProfileSetting[] = [
   'auto',
@@ -630,6 +646,32 @@ export function mergeSettings(base: AppSettings, raw: unknown): AppSettings {
         appearance.zenCompactChrome,
         base.appearance.zenCompactChrome,
       ),
+      navLayout: asEnum(
+        appearance.navLayout,
+        NAV_LAYOUTS,
+        base.appearance.navLayout,
+      ),
+      navSide: asEnum(
+        appearance.navSide,
+        NAV_SIDES,
+        base.appearance.navSide,
+      ),
+      navCollapsed: asBoolean(
+        appearance.navCollapsed,
+        base.appearance.navCollapsed,
+      ),
+      navExpandOnHover: asBoolean(
+        appearance.navExpandOnHover,
+        base.appearance.navExpandOnHover,
+      ),
+      mobileScrollCompact: asBoolean(
+        appearance.mobileScrollCompact,
+        base.appearance.mobileScrollCompact,
+      ),
+      themeEffects: asBoolean(
+        appearance.themeEffects,
+        base.appearance.themeEffects,
+      ),
     },
     performanceMode: asEnum(
       saved.performanceMode,
@@ -764,6 +806,24 @@ export function applyAppearanceSettingsDom(s: AppSettings = getSettings()): void
   } else {
     delete root.dataset.zenCompact;
   }
+  const navLayout: NavLayout = s.appearance.navLayout ?? 'horizontal';
+  const navSide: NavSide = s.appearance.navSide ?? 'left';
+  root.dataset.navLayout = navLayout;
+  root.dataset.navSide = navSide;
+  if (s.appearance.navCollapsed) {
+    root.dataset.navCollapsed = 'true';
+  } else {
+    delete root.dataset.navCollapsed;
+  }
+  if (s.appearance.navExpandOnHover) {
+    root.dataset.navExpandOnHover = 'true';
+  } else {
+    delete root.dataset.navExpandOnHover;
+  }
+  root.dataset.mobileScrollCompact = s.appearance.mobileScrollCompact ? 'true' : 'false';
+  root.dataset.themeEffects = s.appearance.themeEffects ? 'true' : 'false';
+  const sidebarW = navLayout === 'vertical' ? (s.appearance.navCollapsed ? '68px' : '228px') : '0px';
+  root.style.setProperty('--cz-sidebar-w', sidebarW);
   const workspaceMaxW =
     width === 'fullscreen' ? '100%' : width === 'wide' ? '1480px' : '1180px';
   const workbenchMaxW =

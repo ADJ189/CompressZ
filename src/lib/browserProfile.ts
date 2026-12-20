@@ -64,12 +64,17 @@ export interface BrowserProfile {
   ui: {
     chromeStyle: "crisp-layered" | "vibrancy-glass" | "gecko-vibrant";
     backdropBlurPx: number;
+    backdropSaturatePct: number;
     hoverMode: "fine-pointer" | "touch-first";
     eagerThumbnailCount: number;
     thumbnailScale: number;
     animateLayoutWidth: boolean;
     scrollbarStyle: "native" | "thin" | "overlay";
     motionScale: number;
+    maxSnowflakes: number;
+    canvasEffectDprCap: number;
+    overscrollBehavior: "auto" | "contain";
+    scrollCompactThresholdPx: number;
   };
 }
 
@@ -124,12 +129,17 @@ export const BROWSER_PROFILES: Record<BrowserProfileId, BrowserProfile> = {
     ui: {
       chromeStyle: "crisp-layered",
       backdropBlurPx: 20,
+      backdropSaturatePct: 180,
       hoverMode: "fine-pointer",
       eagerThumbnailCount: 24,
       thumbnailScale: 0.25,
       animateLayoutWidth: true,
       scrollbarStyle: "overlay",
       motionScale: 1,
+      maxSnowflakes: 42,
+      canvasEffectDprCap: 1.5,
+      overscrollBehavior: "auto",
+      scrollCompactThresholdPx: 0,
     },
   },
   "chromium-mobile": {
@@ -172,12 +182,17 @@ export const BROWSER_PROFILES: Record<BrowserProfileId, BrowserProfile> = {
     ui: {
       chromeStyle: "crisp-layered",
       backdropBlurPx: 12,
+      backdropSaturatePct: 135,
       hoverMode: "touch-first",
       eagerThumbnailCount: 10,
       thumbnailScale: 0.2,
       animateLayoutWidth: false,
       scrollbarStyle: "native",
       motionScale: 0.8,
+      maxSnowflakes: 18,
+      canvasEffectDprCap: 1,
+      overscrollBehavior: "contain",
+      scrollCompactThresholdPx: 72,
     },
   },
   "webkit-desktop": {
@@ -220,12 +235,17 @@ export const BROWSER_PROFILES: Record<BrowserProfileId, BrowserProfile> = {
     ui: {
       chromeStyle: "vibrancy-glass",
       backdropBlurPx: 20,
+      backdropSaturatePct: 180,
       hoverMode: "fine-pointer",
       eagerThumbnailCount: 24,
       thumbnailScale: 0.25,
       animateLayoutWidth: false,
       scrollbarStyle: "native",
       motionScale: 1,
+      maxSnowflakes: 36,
+      canvasEffectDprCap: 1.5,
+      overscrollBehavior: "auto",
+      scrollCompactThresholdPx: 0,
     },
   },
   "webkit-mobile": {
@@ -264,12 +284,17 @@ export const BROWSER_PROFILES: Record<BrowserProfileId, BrowserProfile> = {
     ui: {
       chromeStyle: "vibrancy-glass",
       backdropBlurPx: 12,
+      backdropSaturatePct: 135,
       hoverMode: "touch-first",
       eagerThumbnailCount: 8,
       thumbnailScale: 0.18,
       animateLayoutWidth: false,
       scrollbarStyle: "native",
       motionScale: 0.8,
+      maxSnowflakes: 14,
+      canvasEffectDprCap: 1,
+      overscrollBehavior: "contain",
+      scrollCompactThresholdPx: 72,
     },
   },
   "gecko-desktop": {
@@ -312,12 +337,17 @@ export const BROWSER_PROFILES: Record<BrowserProfileId, BrowserProfile> = {
     ui: {
       chromeStyle: "gecko-vibrant",
       backdropBlurPx: 18,
+      backdropSaturatePct: 160,
       hoverMode: "fine-pointer",
       eagerThumbnailCount: 24,
       thumbnailScale: 0.25,
       animateLayoutWidth: true,
       scrollbarStyle: "thin",
       motionScale: 1,
+      maxSnowflakes: 36,
+      canvasEffectDprCap: 1.5,
+      overscrollBehavior: "auto",
+      scrollCompactThresholdPx: 0,
     },
   },
   "gecko-mobile": {
@@ -360,12 +390,17 @@ export const BROWSER_PROFILES: Record<BrowserProfileId, BrowserProfile> = {
     ui: {
       chromeStyle: "gecko-vibrant",
       backdropBlurPx: 12,
+      backdropSaturatePct: 135,
       hoverMode: "touch-first",
       eagerThumbnailCount: 8,
       thumbnailScale: 0.18,
       animateLayoutWidth: false,
       scrollbarStyle: "native",
       motionScale: 0.8,
+      maxSnowflakes: 14,
+      canvasEffectDprCap: 1,
+      overscrollBehavior: "contain",
+      scrollCompactThresholdPx: 72,
     },
   },
 };
@@ -437,10 +472,15 @@ export function tuneProfileForDeviceClass(
     ui: {
       ...profile.ui,
       backdropBlurPx: 16,
+      backdropSaturatePct: 155,
       eagerThumbnailCount: 16,
       thumbnailScale: 0.22,
       animateLayoutWidth: false,
       motionScale: 0.9,
+      maxSnowflakes: 26,
+      canvasEffectDprCap: 1.25,
+      overscrollBehavior: "contain",
+      scrollCompactThresholdPx: 0,
     },
   };
 }
@@ -582,6 +622,7 @@ export function getBrowserProfileCssVars(
 ): Record<string, string> {
   return {
     "--chrome-blur": `${profile.ui.backdropBlurPx}px`,
+    "--cz-backdrop-saturate": `${profile.ui.backdropSaturatePct}%`,
     "--cz-settings-width-transition": profile.ui.animateLayoutWidth
       ? "220ms cubic-bezier(0.22, 1, 0.36, 1)"
       : "0ms",
@@ -608,6 +649,7 @@ export function applyBrowserProfileDom(
   root.dataset.scrollbarStyle = profile.ui.scrollbarStyle;
   root.dataset.hoverMode = profile.ui.hoverMode;
   root.dataset.chromeStyle = profile.ui.chromeStyle;
+  root.dataset.overscroll = profile.ui.overscrollBehavior;
   for (const [prop, val] of Object.entries(getBrowserProfileCssVars(profile))) {
     root.style.setProperty(prop, val);
   }
