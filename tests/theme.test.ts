@@ -135,18 +135,18 @@ Deno.test("theme: meta theme-color reflects applied scheme/theme regardless of o
     applyThemePreference("dark");
     assertEquals(attrs["data-color-scheme"], "lime");
     assertEquals(attrs["data-theme"], "dark");
-    assertEquals(metaAttrs["content"], "#090c06");
+    assertEquals(metaAttrs["content"], "#0a0e07");
 
     // Order 2: applyThemePreference first, then setColorScheme
     applyThemePreference("light");
     setColorScheme("soft-rose");
     assertEquals(attrs["data-theme"], "light");
     assertEquals(attrs["data-color-scheme"], "soft-rose");
-    assertEquals(metaAttrs["content"], "#d63864");
+    assertEquals(metaAttrs["content"], "#be185d");
 
     // Switching back to dark preserves applied soft-rose even with disabled storage
     applyThemePreference("dark");
-    assertEquals(metaAttrs["content"], "#121012");
+    assertEquals(metaAttrs["content"], "#130d11");
 
     // New schemes update meta theme-color in both light and dark
     setColorScheme("christmas");
@@ -157,15 +157,15 @@ Deno.test("theme: meta theme-color reflects applied scheme/theme regardless of o
 
     setColorScheme("retro");
     applyThemePreference("light");
-    assertEquals(metaAttrs["content"], "#008080");
+    assertEquals(metaAttrs["content"], "#000080");
     applyThemePreference("dark");
-    assertEquals(metaAttrs["content"], "#070d08");
+    assertEquals(metaAttrs["content"], "#08100a");
 
     setColorScheme("arcade");
     applyThemePreference("light");
     assertEquals(metaAttrs["content"], "#1d4ed8");
     applyThemePreference("dark");
-    assertEquals(metaAttrs["content"], "#090616");
+    assertEquals(metaAttrs["content"], "#0d0b1a");
   } finally {
     if (origStorageDesc) {
       Object.defineProperty(globalThis, "localStorage", origStorageDesc);
