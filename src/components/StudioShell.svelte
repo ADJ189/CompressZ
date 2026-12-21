@@ -68,6 +68,7 @@
   let zenCompact = $state<boolean>(getSettings().appearance.zenCompactChrome);
   let inspectorCollapsed = $state(false);
   let profileLabel = $state(resolveExecutionProfile().browserProfile.shortLabel);
+  let dockEl = $state<HTMLElement | null>(null);
 
   onMount(() => {
     const sync = () => {
@@ -76,24 +77,79 @@
       zenCompact = s.appearance.zenCompactChrome;
       profileLabel = resolveExecutionProfile(s).browserProfile.shortLabel;
     };
+    sync();
+    const unsub = onSettingsChange(sync);
+    return () => {
+      unsub();
+    };
+  });
+
+  $effect(() => {
+    if (typeof document === "undefined" || !bottomDock) return;
+    const currentDock = dockEl;
+    if (!currentDock) {
+      document.documentElement.style.removeProperty("--cz-toast-bottom");
+      return;
+    }
+
+    let rafId: number | null = null;
     const syncToastOffset = () => {
-      if (typeof document === "undefined" || !bottomDock) return;
-      if (window.innerWidth <= 680) {
-        document.documentElement.style.setProperty("--cz-toast-bottom", "5.5rem");
+      const vh = window.visualViewport?.height ?? window.innerHeight;
+      let minTop = vh;
+      const dockStyle = getComputedStyle(currentDock);
+      const dockRect = currentDock.getBoundingClientRect();
+      if (
+        dockStyle.display !== "none" &&
+        dockRect.height > 0 &&
+        dockRect.bottom > 0 &&
+        dockRect.top < vh
+      ) {
+        minTop = Math.min(minTop, dockRect.top);
+      }
+      const footer = document.querySelector<HTMLElement>(".cz-footer");
+      if (footer) {
+        const footerRect = footer.getBoundingClientRect();
+        if (footerRect.height > 0 && footerRect.bottom > 0 && footerRect.top < vh) {
+          minTop = Math.min(minTop, footerRect.top);
+        }
+      }
+      if (minTop < vh) {
+        const gapPx = 12;
+        const offsetPx = Math.max(16, Math.ceil(window.innerHeight - minTop) + gapPx);
+        document.documentElement.style.setProperty("--cz-toast-bottom", `${offsetPx}px`);
       } else {
         document.documentElement.style.removeProperty("--cz-toast-bottom");
       }
     };
-    sync();
+
+    const scheduleSync = () => {
+      if (rafId !== null) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        syncToastOffset();
+      });
+    };
+
     syncToastOffset();
-    window.addEventListener("resize", syncToastOffset, { passive: true });
-    const unsub = onSettingsChange(sync);
+    window.addEventListener("resize", scheduleSync, { passive: true });
+    window.addEventListener("scroll", scheduleSync, { passive: true });
+    window.visualViewport?.addEventListener("resize", scheduleSync, { passive: true });
+    window.visualViewport?.addEventListener("scroll", scheduleSync, { passive: true });
+
+    const observer =
+      typeof ResizeObserver !== "undefined" ? new ResizeObserver(scheduleSync) : null;
+    observer?.observe(currentDock);
+    const footerEl = document.querySelector<HTMLElement>(".cz-footer");
+    if (footerEl) observer?.observe(footerEl);
+
     return () => {
-      unsub();
-      window.removeEventListener("resize", syncToastOffset);
-      if (typeof document !== "undefined" && bottomDock) {
-        document.documentElement.style.removeProperty("--cz-toast-bottom");
-      }
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      window.removeEventListener("resize", scheduleSync);
+      window.removeEventListener("scroll", scheduleSync);
+      window.visualViewport?.removeEventListener("resize", scheduleSync);
+      window.visualViewport?.removeEventListener("scroll", scheduleSync);
+      observer?.disconnect();
+      document.documentElement.style.removeProperty("--cz-toast-bottom");
     };
   });
 
@@ -259,7 +315,7 @@
   {/if}
 
   {#if bottomDock}
-    <div class="cz-studio-mobile-dock" role="region" aria-label="Quick actions">
+    <div bind:this={dockEl} class="cz-studio-mobile-dock" role="region" aria-label="Quick actions">
       {@render bottomDock()}
     </div>
   {/if}

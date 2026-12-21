@@ -33,6 +33,7 @@
   let clearArmed = $state(false);
   let showLog = $state(false);
   let seenCompletionId = initialTask.completionId;
+  let seenInventoryVersion = initialTask.inventoryVersion;
 
   async function refresh() {
     inspection = await inspectAssetCache({ ocrLang });
@@ -44,8 +45,9 @@
       running = snap.running;
       progressPct = snap.progressPct;
       statusMsg = snap.statusMsg;
-      if (snap.completionId !== seenCompletionId) {
+      if (snap.completionId !== seenCompletionId || snap.inventoryVersion !== seenInventoryVersion) {
         seenCompletionId = snap.completionId;
+        seenInventoryVersion = snap.inventoryVersion;
         void refresh();
       }
     });
