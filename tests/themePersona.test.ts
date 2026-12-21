@@ -6,6 +6,7 @@ import {
   matchRetroCommand,
   shouldShowBootIntro,
   faviconDataUriForScheme,
+  SIGNATURE_LOGO_BG,
 } from "../src/lib/themeEasterEggs.ts";
 
 Deno.test("themePersona: every ColorScheme has a valid persona entry", () => {
@@ -61,14 +62,21 @@ Deno.test("themeEasterEggs: shouldShowBootIntro respects effects, motion, sessio
   assertEquals(shouldShowBootIntro("retro", true, false, true), false);
 });
 
-Deno.test("themeEasterEggs: faviconDataUriForScheme returns CSP-safe SVGs", () => {
+Deno.test("themeEasterEggs: faviconDataUriForScheme returns CSP-safe blue-base SVGs", () => {
   assertEquals(faviconDataUriForScheme("christmas", false), null);
   assertEquals(faviconDataUriForScheme("polished", true), null);
-  for (const s of ["christmas", "lime", "retro", "arcade"] as const) {
+  for (const s of ["christmas", "lime", "soft-rose", "retro", "arcade"] as const) {
     const uri = faviconDataUriForScheme(s, true);
     assert(uri !== null && uri.startsWith("data:image/svg+xml,"), `Invalid URI for ${s}`);
     const decoded = decodeURIComponent(uri);
     assert(!decoded.includes("<script"), `Forbidden script in ${s} favicon`);
     assert(!decoded.includes("onload="), `Forbidden event handler in ${s} favicon`);
+    assert(
+      decoded.includes(`fill="${SIGNATURE_LOGO_BG}"`),
+      `${s} favicon must preserve signature blue base ${SIGNATURE_LOGO_BG}`,
+    );
   }
+  const xmas = decodeURIComponent(faviconDataUriForScheme("christmas", true)!);
+  assert(xmas.includes("#dc2626"), "Christmas favicon must include red Santa hat overlay");
+  assert(!xmas.includes("#b91c1c"), "Christmas favicon must not replace blue base with red");
 });
