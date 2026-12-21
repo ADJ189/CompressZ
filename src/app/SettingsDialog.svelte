@@ -2217,6 +2217,10 @@
   @media (max-width: 860px) {
     .cz-appearance-split {
       flex-direction: column-reverse;
+      align-items: stretch;
+    }
+    .cz-appearance-controls {
+      width: 100%;
     }
     .cz-appearance-aside {
       width: 100%;
