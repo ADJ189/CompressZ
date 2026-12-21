@@ -12,6 +12,7 @@ test.describe("Theme Experiences, Easter Eggs, Settings Pills & Offline Cache", 
     await expect(page.locator("#settings-dialog-title")).toHaveText("Holiday Workshop Settings");
     await expect(page.locator(".cz-tp-tag.is-seasonal")).toHaveText("Seasonal");
     await expect(page.locator(".cz-ornament-cap").first()).toBeVisible();
+    await expect(page.locator(".cz-brand-mark .cz-brand-svg rect").first()).toHaveAttribute("fill", "#3b5bdb");
 
     // Turning effects off hides decorative Santa cap
     await page.getByRole("switch", { name: "Decorative theme effects" }).click();
@@ -28,10 +29,9 @@ test.describe("Theme Experiences, Easter Eggs, Settings Pills & Offline Cache", 
 
     // Dark CRT overlay must sit strictly behind header (z-index < 50)
     await page.getByRole("button", { name: "Dark", exact: true }).click();
-    const crtZ = await page.evaluate(() => {
-      const el = document.querySelector(".cz-fx-crt");
-      return el ? Number(getComputedStyle(el).zIndex) : 0;
-    });
+    const crt = page.locator(".cz-fx-crt");
+    await expect(crt).toBeVisible();
+    const crtZ = await crt.evaluate((el) => Number(getComputedStyle(el).zIndex));
     expect(crtZ).toBeLessThan(50);
 
     // Replay intro opens & Esc closes cleanly
