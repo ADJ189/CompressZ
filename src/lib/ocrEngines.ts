@@ -551,7 +551,6 @@ export async function runPrintedOcr(
 
   if (options.preferredEngine === "paddle") {
     const canTryRustPaddle =
-      !options.symbolMode &&
       typeof Worker !== "undefined" &&
       PADDLE_LANGUAGES.has(baseLang);
     if (canTryRustPaddle) {
@@ -637,7 +636,9 @@ export async function runPrintedOcr(
         });
       }
     } else {
-      const msg = "PaddleOCR PP-OCRv5 unavailable for this configuration; ran Tesseract OCR instead.";
+      const msg = !PADDLE_LANGUAGES.has(baseLang)
+        ? `PaddleOCR PP-OCRv5 does not ship a recognition model for "${baseLang}" (supports English and Chinese); ran Tesseract OCR instead.`
+        : "PaddleOCR PP-OCRv5 requires Web Workers (unavailable in this environment); ran Tesseract OCR instead.";
       warnings.push(msg);
       engineWarnings.push({
         code: "paddle-fallback-tesseract",
