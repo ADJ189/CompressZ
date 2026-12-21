@@ -168,7 +168,12 @@ export async function getFFmpeg(): Promise<unknown> {
             fetchBlobUrlViaPagesOrCdn(`${base}/ffmpeg-core.js`, "text/javascript"),
             fetchBlobUrlViaPagesOrCdn(`${base}/ffmpeg-core.wasm`, "application/wasm"),
             ...(multiThread
-              ? [fetchBlobUrlViaPagesOrCdn(`${base}/ffmpeg-core.worker.js`, "text/javascript", true)]
+              ? [
+                  // Do not pass injectWorkerTrustedTypes=true until ffmpeg-core.worker.js
+                  // has a verified SHA-256 pin in CDN_ASSET_PINS and is loaded via
+                  // fetchVerifiedCdnBytes() (createTrustedWorkerBlobUrl precondition).
+                  fetchBlobUrlViaPagesOrCdn(`${base}/ffmpeg-core.worker.js`, "text/javascript", false),
+                ]
               : []),
           ];
           const urls = await Promise.allSettled(fetches);

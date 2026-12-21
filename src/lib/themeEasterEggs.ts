@@ -71,7 +71,7 @@ export function hasSeenBootIntro(): boolean {
   }
 }
 
-export function markBootIntroSeen(): void {
+export function markBootIntroSeen(opts: { setDomAttr?: boolean } = {}): void {
   try {
     if (typeof sessionStorage !== "undefined") {
       sessionStorage.setItem(BOOT_SEEN_KEY, "1");
@@ -79,6 +79,12 @@ export function markBootIntroSeen(): void {
   } catch {
     /* sessionStorage blocked or unavailable */
   }
+  if (opts.setDomAttr !== false) {
+    markBootIntroDomSeen();
+  }
+}
+
+export function markBootIntroDomSeen(): void {
   if (typeof document !== "undefined") {
     document.documentElement.setAttribute("data-boot-seen", "true");
   }
@@ -94,33 +100,33 @@ export function shouldShowBootIntro(
   return THEME_PERSONAS[scheme]?.hasBootIntro ?? false;
 }
 
-const FAVICON_BG: Record<ColorScheme, string> = {
-  polished: "#047857",
-  origin: "#4347b5",
-  lime: "#3f6212",
-  "soft-rose": "#be185d",
-  christmas: "#b91c1c",
-  retro: "#000080",
-  arcade: "#0891b2",
-};
+/** Signature CompressZ blue logo fill kept consistent across all themes. */
+export const SIGNATURE_LOGO_BG = "#3b5bdb";
 
 export function faviconDataUriForScheme(scheme: ColorScheme, effectsEnabled: boolean): string | null {
   if (!effectsEnabled) return null;
-  if (scheme !== "christmas" && scheme !== "lime" && scheme !== "retro" && scheme !== "arcade") {
+  if (
+    scheme !== "christmas" &&
+    scheme !== "lime" &&
+    scheme !== "soft-rose" &&
+    scheme !== "retro" &&
+    scheme !== "arcade"
+  ) {
     return null;
   }
-  const bg = FAVICON_BG[scheme];
-  const rx = scheme === "retro" ? 0 : scheme === "arcade" ? 3 : 8;
+  const rx = scheme === "retro" ? 0 : scheme === "arcade" ? 4 : 9;
   const ornament =
     scheme === "christmas"
-      ? `<path d="M12 7C16 1 25 2 29 9L24 11H12Z" fill="#dc2626"/><rect x="11" y="9" width="15" height="3.2" rx="1.6" fill="#ffffff"/><circle cx="29" cy="10" r="2.6" fill="#ffffff"/>`
+      ? `<g transform="rotate(12 21 9)"><path d="M10 11C13 2 24 0 30 9L24 12H10Z" fill="#dc2626" stroke="#7f1d1d" stroke-width="1"/><rect x="8.5" y="9.5" width="17" height="3.6" rx="1.8" fill="#ffffff" stroke="#cbd5e1" stroke-width="0.6"/><circle cx="30" cy="10" r="2.6" fill="#ffffff" stroke="#cbd5e1" stroke-width="0.6"/></g>`
       : scheme === "lime"
-        ? `<path d="M23 9C23 4 28 3 30 3C30 8 27 10 23 9Z" fill="#a3e635"/><path d="M22 9C20 5 16 4 14 5C15 8 18 10 22 9Z" fill="#84cc16"/>`
-        : scheme === "retro"
-          ? `<rect x="1" y="1" width="30" height="30" fill="none" stroke="#dfdfdf" stroke-width="2"/>`
-          : `<rect x="19" y="1" width="12" height="8" rx="1" fill="#fbbf24"/>`;
+        ? `<path d="M22 9C22 4 27 2.5 30 3C29.5 7.5 26.5 9.8 22 9Z" fill="#a3e635" stroke="#365314" stroke-width="0.7"/><path d="M21.5 9.5C19.5 5 15.5 4 13.5 5C15 8 18 10 21.5 9.5Z" fill="#84cc16" stroke="#365314" stroke-width="0.7"/>`
+        : scheme === "soft-rose"
+          ? `<g transform="translate(18 0)"><circle cx="6" cy="3" r="2.6" fill="#fda4af"/><circle cx="9" cy="6" r="2.6" fill="#fb7185"/><circle cx="6" cy="9" r="2.6" fill="#fda4af"/><circle cx="3" cy="6" r="2.6" fill="#fb7185"/><circle cx="6" cy="6" r="1.4" fill="#fff1f5"/></g>`
+          : scheme === "retro"
+            ? `<rect x="1" y="3.5" width="28" height="27.5" fill="none" stroke="#dfdfdf" stroke-width="1.8"/>`
+            : `<rect x="18" y="0.5" width="13" height="8.5" rx="1.5" fill="#fbbf24" stroke="#090616" stroke-width="1"/>`;
 
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect y="3" width="30" height="29" rx="${rx}" fill="${bg}"/><path d="M7 15L11 11L15 15L19 11" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M7 20L11 16L15 20L19 16" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" opacity=".55" fill="none"/><path d="M7 25L11 21L15 25L19 21" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" opacity=".25" fill="none"/>${ornament}</svg>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect y="3" width="30" height="29" rx="${rx}" fill="${SIGNATURE_LOGO_BG}"/><path d="M7 15L11 11L15 15L19 11" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M7 20L11 16L15 20L19 16" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" opacity=".55" fill="none"/><path d="M7 25L11 21L15 25L19 21" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" opacity=".25" fill="none"/>${ornament}</svg>`;
   return `data:image/svg+xml,${encodeURIComponent(svg)}`;
 }
 

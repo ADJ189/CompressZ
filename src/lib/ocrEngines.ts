@@ -21,6 +21,7 @@ import { isPagesProxyActive, probePagesProxy, toPagesCdnUrl } from "./cfCdn";
 import { supportsWasmSimd } from "./browserProfile";
 import { resolveExecutionProfile, resolvedConcurrency } from "./settings";
 import { extractBoundedRgba, runAiWorkerRequest } from "./ai/aiWorkerClient";
+import { TESS_LANGS } from "./tesseractUrls";
 import type { EngineWarning } from "./types";
 
 export type OcrProfile = "auto" | "printed" | "handwriting" | "mixed";
@@ -86,7 +87,7 @@ export const TESS_CORE =
   "https://cdn.jsdelivr.net/npm/tesseract.js-core@5.1.0/tesseract-core-simd-lstm.wasm.js";
 export const TESS_CORE_NOSIMD =
   "https://cdn.jsdelivr.net/npm/tesseract.js-core@5.1.0/tesseract-core-lstm.wasm.js";
-export const TESS_LANGS = "https://tessdata.projectnaptha.com/4.0.0";
+export { TESS_LANGS };
 export const TESS_WKR =
   "https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/worker.min.js";
 
