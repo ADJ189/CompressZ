@@ -240,3 +240,76 @@ Deno.test("ocrHandwriting: nonblank unsegmentable canvas warns and skips full-pa
     `Expected segmentation warning, got: ${JSON.stringify(res.warnings)}`,
   );
 });
+
+Deno.test("ocrEngines: paddle fallback reports exact reason for unsupported language and missing Worker", async () => {
+  const globalObj = globalThis as unknown as { window?: unknown; Worker?: unknown };
+  const origWindow = globalObj.window;
+  const origWorker = globalObj.Worker;
+  const createdLangs: string[] = [];
+  globalObj.window = {
+    Tesseract: {
+      createWorker: async (lang: string) => {
+        createdLangs.push(lang);
+        return {
+          recognize: async () => ({ data: { text: "ok", confidence: 95, lines: [] } }),
+          terminate: async () => {},
+        };
+      },
+    },
+  };
+
+  try {
+    // Unsupported language names the language code
+    globalObj.Worker = class FakeWorker {} as unknown;
+    const hinRes = await runPrintedOcr({} as HTMLCanvasElement, {
+      preferredEngine: "paddle",
+      language: "hin",
+      symbolMode: true,
+    });
+    assertEquals(hinRes.engineId, "tesseract");
+    assert(
+      (hinRes.engineWarnings ?? []).some((w) => w.code === "paddle-fallback-tesseract" && w.message.includes('"hin"')),
+      `Expected unsupported language warning for hin, got: ${JSON.stringify(hinRes.engineWarnings)}`,
+    );
+
+    // Missing Worker reports Web Workers explicitly (not a generic message)
+    globalObj.Worker = undefined;
+    const noWorkerRes = await runPrintedOcr({} as HTMLCanvasElement, {
+      preferredEngine: "paddle",
+      language: "eng",
+      symbolMode: true,
+    });
+    assertEquals(noWorkerRes.engineId, "tesseract");
+    assert(
+      (noWorkerRes.engineWarnings ?? []).some((w) => w.code === "paddle-fallback-tesseract" && /Web Workers/i.test(w.message)),
+      `Expected Web Workers warning, got: ${JSON.stringify(noWorkerRes.engineWarnings)}`,
+    );
+
+    // Supported language + symbolMode attempts PaddleOCR when Worker is present, then falls back cleanly to eng+equ
+    const progressNotes: string[] = [];
+    globalObj.Worker = class FakeWorker {
+      addEventListener() {}
+      removeEventListener() {}
+      postMessage() {
+        throw new Error("mock worker unavailable");
+      }
+      terminate() {}
+    } as unknown;
+    const symRes = await runPrintedOcr({} as HTMLCanvasElement, {
+      preferredEngine: "paddle",
+      language: "eng",
+      symbolMode: true,
+      onProgress: (_p, note) => progressNotes.push(note),
+    });
+    assert(
+      progressNotes.some((n) => /PaddleOCR PP-OCRv5/i.test(n)),
+      `Expected paddle+symbolMode to attempt PP-OCRv5, got progress: ${JSON.stringify(progressNotes)}`,
+    );
+    assertEquals(symRes.engineId, "tesseract");
+    assertEquals(createdLangs, ["hin+equ", "eng+equ"]);
+  } finally {
+    await terminateOcrWorkers();
+    globalObj.window = origWindow;
+    globalObj.Worker = origWorker;
+  }
+});
