@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>CompressZ — Private Browser-Native Compression, OCR & Document Extraction</title>
   <meta name="description" content="Compress images, PDFs, video, audio and GIFs, run OCR, and extract high-fidelity Markdown privately in your browser. Nothing leaves your device." />
-  <meta name="theme-color" content="#5b5fc7" />
+  <meta name="theme-color" content="#059669" />
   <script src="/earlyTheme.js"></script>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="/favicon.png" />
@@ -27,18 +27,45 @@
     </div>
   </noscript>
 
-  <!-- Splash Screen -->
+  <!-- Splash Screen (frame-0 theme-aware; zero inline JS) -->
   <div id="splash">
-    <div class="sp-inner">
+    <div class="sp-inner sp-default">
       <div class="sp-logo">
         <svg width="64" height="64" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
-          <rect width="32" height="32" rx="9" fill="#3b5bdb"/>
-          <path class="sp-wave sp-wave1" d="M8 13.5L12.5 9L17 13.5L21.5 9" stroke="white" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
-          <path class="sp-wave sp-wave2" d="M8 18.5L12.5 14L17 18.5L21.5 14" stroke="white" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" opacity="0.55"/>
-          <path class="sp-wave sp-wave3" d="M8 23L12.5 18.5L17 23L21.5 18.5" stroke="white" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" opacity="0.22"/>
+          <rect width="32" height="32" rx="9" fill="var(--logo-bg, #3b5bdb)"/>
+          <path class="sp-wave sp-wave1" d="M8 13.5L12.5 9L17 13.5L21.5 9" stroke="var(--logo-fg, white)" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
+          <path class="sp-wave sp-wave2" d="M8 18.5L12.5 14L17 18.5L21.5 14" stroke="var(--logo-fg, white)" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" opacity="0.55"/>
+          <path class="sp-wave sp-wave3" d="M8 23L12.5 18.5L17 23L21.5 18.5" stroke="var(--logo-fg, white)" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" opacity="0.22"/>
+        </svg>
+        <svg class="sp-hat" viewBox="0 0 42 36" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+          <path d="M5 23C8 7 24 1.5 36.5 14.5L30 22.5H5Z" fill="#dc2626" stroke="#7f1d1d" stroke-width="1.1" stroke-linejoin="round"/>
+          <path d="M17 9.5C23 7.5 29 10 34 16L29.5 21H20C21 16 19.5 12 17 9.5Z" fill="#b91c1c" opacity="0.55"/>
+          <rect x="2" y="20" width="28" height="7" rx="3.5" fill="#ffffff" stroke="#cbd5e1" stroke-width="0.9"/>
+          <circle cx="36" cy="17" r="4.4" fill="#ffffff" stroke="#cbd5e1" stroke-width="0.9"/>
         </svg>
       </div>
       <div class="sp-name">CompressZ</div>
+      <div class="sp-sub sp-sub-christmas">Preparing your local workshop…</div>
+    </div>
+
+    <div class="sp-retro-boot" aria-hidden="true">
+      <div class="sp-retro-titlebar">
+        <span>COMPRESSZ BIOS / 98</span>
+        <span>[_] [□] [X]</span>
+      </div>
+      <div class="sp-retro-body">
+        <div>COMPRESSZ WORKSTATION v2.6 — LOCAL ONLY</div>
+        <div>WASM RAM CHECK: 65536K OK</div>
+        <div>LOADING "COMPRESSZ",8,1… READY.<span class="sp-cursor"></span></div>
+        <div class="sp-retro-bar"><div class="sp-retro-bar-fill"></div></div>
+      </div>
+    </div>
+
+    <div class="sp-arcade-boot" aria-hidden="true">
+      <div class="sp-arcade-marquee">COMPRESSZ</div>
+      <div class="sp-arcade-coin">INSERT COIN</div>
+      <div class="sp-arcade-meter"><div class="sp-arcade-meter-fill"></div></div>
+      <div class="sp-arcade-credit">1UP · CREDIT 01 · 100% LOCAL</div>
     </div>
   </div>
 

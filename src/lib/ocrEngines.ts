@@ -3,7 +3,7 @@
  *
  * Distinguishes:
  *   - Native PDF text extraction (always tried first for digital PDFs)
- *   - Printed-text OCR (Tesseract.js 5 LSTM default, optional experimental PaddleOCR PP-OCRv4 via Rust/WASM RTen ONNX; PP-OCRv5 is not shipped)
+ *   - Printed-text OCR (Tesseract.js 5 LSTM default, optional experimental PaddleOCR PP-OCRv5 via Rust/WASM RTen ONNX)
  *   - Handwriting recognition (TrOCR candidate via ocrHandwriting.ts)
  *
  * Core principles:
@@ -15,11 +15,13 @@
 
 import { EngineError, toErrorMessage } from "./engineError";
 import { beginEngineWarmup, endEngineWarmup, updateEngineWarmup } from "./engineWarmup";
-import { applyScriptSri, fetchVerifiedBlobUrl } from "./cdnIntegrity";
+import { applyScriptSri, fetchVerifiedBlobUrl, fetchVerifiedCdnBytes } from "./cdnIntegrity";
+import { createTrustedWorkerBlobUrl } from "./trustedTypesGuard";
 import { isPagesProxyActive, probePagesProxy, toPagesCdnUrl } from "./cfCdn";
 import { supportsWasmSimd } from "./browserProfile";
 import { resolveExecutionProfile, resolvedConcurrency } from "./settings";
 import { extractBoundedRgba, runAiWorkerRequest } from "./ai/aiWorkerClient";
+import { TESS_LANGS } from "./tesseractUrls";
 import type { EngineWarning } from "./types";
 
 export type OcrProfile = "auto" | "printed" | "handwriting" | "mixed";
@@ -85,7 +87,7 @@ export const TESS_CORE =
   "https://cdn.jsdelivr.net/npm/tesseract.js-core@5.1.0/tesseract-core-simd-lstm.wasm.js";
 export const TESS_CORE_NOSIMD =
   "https://cdn.jsdelivr.net/npm/tesseract.js-core@5.1.0/tesseract-core-lstm.wasm.js";
-export const TESS_LANGS = "https://tessdata.projectnaptha.com/4.0.0";
+export { TESS_LANGS };
 export const TESS_WKR =
   "https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/worker.min.js";
 
@@ -206,7 +208,9 @@ async function resolveTesseractPaths(): Promise<{ workerPath: string; corePath: 
     if (typeof document !== "undefined" && typeof fetch === "function" && typeof Blob !== "undefined") {
       updateEngineWarmup("tesseract", 38, "Fetching verified Tesseract WASM core…");
       const [wkrRes, coreRes] = await Promise.allSettled([
-        fetchVerifiedBlobUrl(TESS_WKR, "text/javascript"),
+        fetchVerifiedCdnBytes(TESS_WKR).then((bytes) =>
+          createTrustedWorkerBlobUrl(bytes, "text/javascript"),
+        ),
         fetchVerifiedBlobUrl(rawCoreUrl, "text/javascript"),
       ]);
       const created: string[] = [];
@@ -547,12 +551,11 @@ export async function runPrintedOcr(
 
   if (options.preferredEngine === "paddle") {
     const canTryRustPaddle =
-      !options.symbolMode &&
       typeof Worker !== "undefined" &&
       PADDLE_LANGUAGES.has(baseLang);
     if (canTryRustPaddle) {
       try {
-        options.onProgress?.(0.05, "Running Rust/WASM PaddleOCR PP-OCRv4...");
+        options.onProgress?.(0.05, "Running Rust/WASM PaddleOCR PP-OCRv5...");
         const extracted = await extractBoundedOcrRgba(imageSource, 2048);
         const { rgba, width, height, srcWidth, srcHeight } = extracted;
         const buf = rgba.buffer.slice(rgba.byteOffset, rgba.byteOffset + rgba.byteLength) as ArrayBuffer;
@@ -633,7 +636,9 @@ export async function runPrintedOcr(
         });
       }
     } else {
-      const msg = "PaddleOCR PP-OCRv4 unavailable for this configuration; ran Tesseract OCR instead.";
+      const msg = !PADDLE_LANGUAGES.has(baseLang)
+        ? `PaddleOCR PP-OCRv5 does not ship a recognition model for "${baseLang}" (supports English and Chinese); ran Tesseract OCR instead.`
+        : "PaddleOCR PP-OCRv5 requires Web Workers (unavailable in this environment); ran Tesseract OCR instead.";
       warnings.push(msg);
       engineWarnings.push({
         code: "paddle-fallback-tesseract",

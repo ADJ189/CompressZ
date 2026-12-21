@@ -41,6 +41,8 @@ export interface EngineDefaults {
 }
 
 export type WorkspaceWidth = 'standard' | 'wide' | 'fullscreen';
+export type NavLayout = 'horizontal' | 'vertical';
+export type NavSide = 'left' | 'right';
 
 export interface AppearanceSettings {
   density: 'comfortable' | 'compact';
@@ -48,6 +50,12 @@ export interface AppearanceSettings {
   highContrastAccents: boolean;
   workspaceWidth: WorkspaceWidth;
   zenCompactChrome: boolean;
+  navLayout: NavLayout;
+  navSide: NavSide;
+  navCollapsed: boolean;
+  navExpandOnHover: boolean;
+  mobileScrollCompact: boolean;
+  themeEffects: boolean;
 }
 
 export interface AiSettings {
@@ -126,9 +134,9 @@ function defaults(): AppSettings {
       video:  { codec: 'h264', preset: 'fast', crfQuality: 75 },
       audio:  { format: 'mp3', bitrate: 192 },
       gif:    { quality: 82 },
-      // Tesseract is the stable default. PaddleOCR PP-OCRv4 (Rust/WASM RTen ONNX)
-      // remains selectable, but its integration is experimental and the PP-OCRv4
-      // recognizer is not a layout/handwriting model (PP-OCRv5 is not shipped).
+      // Tesseract is the stable default. PaddleOCR PP-OCRv5 (Rust/WASM RTen ONNX)
+      // remains selectable, but its integration is experimental and the PP-OCRv5
+      // recognizer is not a layout/handwriting model.
       ocr:    { engine: 'tesseract', lang: 'eng', defaultDpi: 200 },
     },
     appearance: {
@@ -137,6 +145,12 @@ function defaults(): AppSettings {
       highContrastAccents: false,
       workspaceWidth: 'standard',
       zenCompactChrome: false,
+      navLayout: 'horizontal',
+      navSide: 'left',
+      navCollapsed: false,
+      navExpandOnHover: false,
+      mobileScrollCompact: true,
+      themeEffects: true,
     },
     performanceMode: 'auto',
     resourceMode: 'auto',
@@ -393,6 +407,34 @@ export function resolvedMaxImageDim(s: AppSettings = getSettings()): number {
 // Safari private mode (and storage-disabled browsers generally) throw on
 // localStorage access rather than just failing quietly — wrap both sides
 // so a settings read/write never takes the app down with it.
+const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function isPlainRecord(val: unknown): val is Record<string, unknown> {
+  return typeof val === 'object' && val !== null && !Array.isArray(val);
+}
+
+/**
+ * Recursively copy keys from `raw` that are absent on `known` so newer builds'
+ * settings fields survive reads/writes by an older build on the same origin.
+ */
+export function mergePreservingUnknown(
+  raw: unknown,
+  known: Record<string, unknown>,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...known };
+  if (!isPlainRecord(raw)) return out;
+  for (const key of Object.keys(raw)) {
+    if (DANGEROUS_KEYS.has(key)) continue;
+    const rawVal = raw[key];
+    if (!(key in known)) {
+      out[key] = rawVal;
+    } else if (isPlainRecord(rawVal) && isPlainRecord(known[key])) {
+      out[key] = mergePreservingUnknown(rawVal, known[key]);
+    }
+  }
+  return out;
+}
+
 function readRaw(): unknown {
   try {
     const s = localStorage.getItem(KEY);
@@ -402,9 +444,17 @@ function readRaw(): unknown {
   }
 }
 
-function writeRaw(v: AppSettings) {
-  try { localStorage.setItem(KEY, JSON.stringify(v)); }
-  catch { /* storage unavailable — settings simply won't persist this session */ }
+function writeRaw(v: AppSettings, baseRaw?: unknown) {
+  try {
+    const currentRaw = baseRaw !== undefined ? baseRaw : readRaw();
+    const payload = mergePreservingUnknown(
+      currentRaw,
+      v as unknown as Record<string, unknown>,
+    );
+    localStorage.setItem(KEY, JSON.stringify(payload));
+  } catch {
+    /* storage unavailable — settings simply won't persist this session */
+  }
 }
 
 // Merge saved settings over defaults key-by-key (not a blind spread) so a
@@ -465,6 +515,8 @@ const REDACT_DPIS = [150, 300, 600] as const;
 const OCR_DPIS = [150, 200, 300] as const;
 const APPEARANCE_DENSITIES: readonly AppearanceSettings['density'][] = ['comfortable', 'compact'];
 const WORKSPACE_WIDTHS: readonly WorkspaceWidth[] = ['standard', 'wide', 'fullscreen'];
+const NAV_LAYOUTS: readonly NavLayout[] = ['horizontal', 'vertical'];
+const NAV_SIDES: readonly NavSide[] = ['left', 'right'];
 const FFMPEG_THREADS: readonly ResourceLimits['ffmpegThreads'][] = ['auto', 'single'];
 const BROWSER_PROFILE_SETTINGS: readonly BrowserProfileSetting[] = [
   'auto',
@@ -630,6 +682,32 @@ export function mergeSettings(base: AppSettings, raw: unknown): AppSettings {
         appearance.zenCompactChrome,
         base.appearance.zenCompactChrome,
       ),
+      navLayout: asEnum(
+        appearance.navLayout,
+        NAV_LAYOUTS,
+        base.appearance.navLayout,
+      ),
+      navSide: asEnum(
+        appearance.navSide,
+        NAV_SIDES,
+        base.appearance.navSide,
+      ),
+      navCollapsed: asBoolean(
+        appearance.navCollapsed,
+        base.appearance.navCollapsed,
+      ),
+      navExpandOnHover: asBoolean(
+        appearance.navExpandOnHover,
+        base.appearance.navExpandOnHover,
+      ),
+      mobileScrollCompact: asBoolean(
+        appearance.mobileScrollCompact,
+        base.appearance.mobileScrollCompact,
+      ),
+      themeEffects: asBoolean(
+        appearance.themeEffects,
+        base.appearance.themeEffects,
+      ),
     },
     performanceMode: asEnum(
       saved.performanceMode,
@@ -697,9 +775,15 @@ export function getSettings(): AppSettings {
   const savedV2 = readRaw();
   if (savedV2) {
     _settings = mergeSettings(defaults(), savedV2);
-    // Persist the merged shape so one-time migrations (legacy performanceMode
-    // → resourceMode, newly added fields) survive a later reload.
-    writeRaw(_settings);
+    // Preserve any unknown fields written by newer builds and only write back
+    // when migrating/filling missing known fields so older/concurrent writers
+    // do not churn or erase newer keys.
+    const serialized = JSON.stringify(
+      mergePreservingUnknown(savedV2, _settings as unknown as Record<string, unknown>),
+    );
+    if (serialized !== JSON.stringify(savedV2)) {
+      writeRaw(_settings, savedV2);
+    }
     return _settings;
   }
 
@@ -728,7 +812,11 @@ export function updateSettings(patch: (s: AppSettings) => void) {
 
 export function resetSettings() {
   _settings = applyAutoDefaults(defaults(), true);
-  writeRaw(_settings);
+  try {
+    localStorage.setItem(KEY, JSON.stringify(_settings));
+  } catch {
+    /* storage unavailable */
+  }
   notify();
 }
 
@@ -764,6 +852,24 @@ export function applyAppearanceSettingsDom(s: AppSettings = getSettings()): void
   } else {
     delete root.dataset.zenCompact;
   }
+  const navLayout: NavLayout = s.appearance.navLayout ?? 'horizontal';
+  const navSide: NavSide = s.appearance.navSide ?? 'left';
+  root.dataset.navLayout = navLayout;
+  root.dataset.navSide = navSide;
+  if (s.appearance.navCollapsed) {
+    root.dataset.navCollapsed = 'true';
+  } else {
+    delete root.dataset.navCollapsed;
+  }
+  if (s.appearance.navExpandOnHover) {
+    root.dataset.navExpandOnHover = 'true';
+  } else {
+    delete root.dataset.navExpandOnHover;
+  }
+  root.dataset.mobileScrollCompact = s.appearance.mobileScrollCompact ? 'true' : 'false';
+  root.dataset.themeEffects = s.appearance.themeEffects ? 'true' : 'false';
+  const sidebarW = navLayout === 'vertical' ? (s.appearance.navCollapsed ? '68px' : '228px') : '0px';
+  root.style.setProperty('--cz-sidebar-w', sidebarW);
   const workspaceMaxW =
     width === 'fullscreen' ? '100%' : width === 'wide' ? '1480px' : '1180px';
   const workbenchMaxW =

@@ -160,9 +160,32 @@
   .cz-loading-beam-fill {
     width: 38%;
     height: 100%;
-    border-radius: 9999px;
-    background: linear-gradient(90deg, transparent, var(--accent), var(--accent-2, var(--accent)), transparent);
+    border-radius: var(--r-badge, 9999px);
+    background: var(--accent);
     animation: czBeamSweep 1.25s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  }
+  :global(:root[data-color-scheme="retro"]) .cz-loading-pill {
+    border-radius: 0;
+    border: 2px solid var(--border-strong);
+    box-shadow: var(--shadow-sm);
+    font-family: var(--mono);
+  }
+  :global(:root[data-color-scheme="retro"]) .cz-loading-beam-fill {
+    border-radius: 0;
+    background: repeating-linear-gradient(90deg, var(--accent) 0 10px, transparent 10px 13px);
+  }
+  :global(:root[data-color-scheme="arcade"]) .cz-loading-pill {
+    border-radius: 3px;
+    border: 2px solid var(--accent);
+    box-shadow: 3px 3px 0 var(--border-strong);
+    font-family: var(--mono);
+  }
+  :global(:root[data-color-scheme="arcade"]) .cz-loading-beam-fill {
+    border-radius: 1px;
+    background: repeating-linear-gradient(90deg, var(--accent) 0 8px, transparent 8px 11px);
+  }
+  :global(:root[data-color-scheme="christmas"][data-theme-effects="true"]) .cz-loading-beam-fill {
+    background: repeating-linear-gradient(-45deg, var(--accent) 0 8px, var(--accent-2) 8px 16px);
   }
 
   @keyframes czBeamSweep {

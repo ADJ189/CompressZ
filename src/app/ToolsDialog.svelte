@@ -395,6 +395,7 @@
     width: 92%;
     max-width: 760px;
     max-height: 86vh;
+    max-height: 86dvh;
     background: var(--material-elevated, var(--surface));
     backdrop-filter: blur(24px) saturate(180%);
     -webkit-backdrop-filter: blur(24px) saturate(180%);
@@ -895,7 +896,16 @@
       display: none;
     }
     .cz-dialog-header {
-      padding: 0.85rem 1rem;
+      padding: max(0.85rem, env(safe-area-inset-top, 0px)) max(1rem, env(safe-area-inset-right, 0px)) 0.85rem max(1rem, env(safe-area-inset-left, 0px));
+    }
+    .cz-mac-segmented-bar {
+      width: 100%;
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+      scrollbar-width: none;
+    }
+    .cz-mac-segmented-bar::-webkit-scrollbar {
+      display: none;
     }
     .cz-mac-close-btn {
       width: 42px;

@@ -1,7 +1,10 @@
 import { assertEquals } from "./assert.ts";
 import {
   createHtmlSafetyChecker,
+  createTrustedWorkerBlobUrl,
+  isTrustedScriptUrl,
   scanHtmlTagsForUnsafeContent,
+  WORKER_TRUSTED_TYPES_SHIM,
 } from "../src/lib/trustedTypesGuard.ts";
 
 Deno.test("trustedTypesGuard: scanHtmlTagsForUnsafeContent blocks script and event handlers without false positives on text", () => {
@@ -97,4 +100,81 @@ Deno.test("trustedTypesGuard: inspects DOMParser elements and nested <template> 
     parseHtml: () => unsafeTemplateDoc,
   });
   assertEquals(unsafeCheck("<template><img onerror=1></template>"), true);
+});
+
+Deno.test("trustedTypesGuard: isTrustedScriptUrl allowlists only blob, same-origin, and pinned CDN hosts", () => {
+  assertEquals(isTrustedScriptUrl("blob:https://compressz.pages.dev/abc#.js", "https://compressz.pages.dev"), true);
+  assertEquals(isTrustedScriptUrl("/cf-cdn/cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/worker.min.js", "https://compressz.pages.dev"), true);
+  assertEquals(isTrustedScriptUrl("https://compressz.pages.dev/assets/app.js", "https://compressz.pages.dev"), true);
+  assertEquals(isTrustedScriptUrl("https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/worker.min.js", "https://compressz.pages.dev"), true);
+  assertEquals(isTrustedScriptUrl("https://esm.sh/@ffmpeg/ffmpeg@0.12.10", "https://compressz.pages.dev"), true);
+  assertEquals(isTrustedScriptUrl("//evil.example/a.js", "https://compressz.pages.dev"), false);
+  assertEquals(isTrustedScriptUrl("https://evil.example/a.js", "https://compressz.pages.dev"), false);
+  assertEquals(isTrustedScriptUrl("http://cdn.jsdelivr.net/a.js", "https://compressz.pages.dev"), false);
+  assertEquals(isTrustedScriptUrl("javascript:alert(1)", "https://compressz.pages.dev"), false);
+});
+
+Deno.test("trustedTypesGuard: worker shim registers default TrustedScriptURL policy and blocks untrusted URLs", async () => {
+  let registeredName = "";
+  let registeredRules: {
+    createScriptURL: (u: string) => string;
+    createScript: () => string;
+  } | null = null;
+  const fakeSelf = {
+    location: { origin: "https://compressz.pages.dev" },
+    trustedTypes: {
+      defaultPolicy: null as unknown,
+      createPolicy: (
+        name: string,
+        rules: { createScriptURL: (u: string) => string; createScript: () => string },
+      ) => {
+        registeredName = name;
+        registeredRules = rules;
+        fakeSelf.trustedTypes.defaultPolicy = rules;
+        return rules;
+      },
+    },
+  };
+  new Function("self", WORKER_TRUSTED_TYPES_SHIM)(fakeSelf);
+  assertEquals(registeredName, "default");
+  assertEquals(registeredRules !== null, true);
+  assertEquals(
+    registeredRules!.createScriptURL("blob:https://compressz.pages.dev/123#.js"),
+    "blob:https://compressz.pages.dev/123#.js",
+  );
+  assertEquals(
+    registeredRules!.createScriptURL("https://cdn.jsdelivr.net/npm/tesseract.js-core@5.1.0/tesseract-core-lstm.wasm.js"),
+    "https://cdn.jsdelivr.net/npm/tesseract.js-core@5.1.0/tesseract-core-lstm.wasm.js",
+  );
+  let blockedUrl = false;
+  try {
+    registeredRules!.createScriptURL("https://evil.example/x.js");
+  } catch {
+    blockedUrl = true;
+  }
+  assertEquals(blockedUrl, true);
+  let blockedScript = false;
+  try {
+    registeredRules!.createScript();
+  } catch {
+    blockedScript = true;
+  }
+  assertEquals(blockedScript, true);
+
+  // Verify createTrustedWorkerBlobUrl prepends the shim without altering payload bytes
+  let capturedBlob: Blob | null = null;
+  const origCreate = URL.createObjectURL;
+  URL.createObjectURL = (obj: Blob | MediaSource) => {
+    capturedBlob = obj as Blob;
+    return "blob:https://compressz.pages.dev/worker";
+  };
+  try {
+    const out = createTrustedWorkerBlobUrl(new TextEncoder().encode("/*worker*/"));
+    assertEquals(out, "blob:https://compressz.pages.dev/worker");
+    const text = await capturedBlob!.text();
+    assertEquals(text.startsWith(WORKER_TRUSTED_TYPES_SHIM), true);
+    assertEquals(text.endsWith("/*worker*/"), true);
+  } finally {
+    URL.createObjectURL = origCreate;
+  }
 });

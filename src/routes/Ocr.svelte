@@ -8,6 +8,7 @@
   import { ocrStore, type OcrState, consumeStagedUniversalFile, currentRoute, currentRouteUrl, stagedUniversalFile } from "../store";
   import {
     runPrintedOcr,
+    PADDLE_LANGUAGES,
     TESSERACT_LANGUAGES,
     type OcrLanguage,
     type OcrEngine,
@@ -33,11 +34,18 @@
   import { toast } from "../toast";
   import WarningBanner from "../components/WarningBanner.svelte";
   import BrowserCapabilityNotice from "../components/BrowserCapabilityNotice.svelte";
+  import ProgressStatus from "../components/ProgressStatus.svelte";
+  import EngineLogPanel from "../components/EngineLogPanel.svelte";
+  import { appendEngineLog } from "../lib/engineLog";
+  import { orderOcrBatchQueue } from "../lib/ocrPipeline";
   import { getToolPreference, saveToolPreference } from "../lib/toolPreferences";
   import { sauvolaBinarizeWasm } from "../lib/wasm/imagingWasm";
 
   let ocrState = $state<OcrState>(ocrStore.get());
   let sauvolaPreclean = $state(false);
+  let showOcrLog = $state(false);
+  let activeOcrMsg = $state("");
+  let activeOcrPct = $state(0);
   let isBusy = $state(false);
   let ocrAbort: AbortController | null = null;
   const ocrMaxPool = $derived(resolveExecutionProfile().browserProfile.formFactor === "mobile" ? 1 : 3);
@@ -254,6 +262,8 @@
     if (!signal) {
       ocrAbort = ownController;
       isBusy = true;
+      activeOcrMsg = "";
+      activeOcrPct = 0;
     }
 
     patchEntry(entry.id, {
@@ -326,19 +336,59 @@
                   const res = await runHandwritingOcr(targetCanvas);
                   return { text: res.text, words: [] };
                 }
+                const requestedEngine = ocrState.engine;
+                const requestedLanguage = ocrState.language;
+                const requestedSymbolMode = ocrState.symbolMode;
+                let lastLoggedStatus = "";
                 const res = await runPrintedOcr(targetCanvas, {
-                  language: ocrState.language,
-                  symbolMode: ocrState.symbolMode,
-                  preferredEngine: ocrState.engine,
+                  language: requestedLanguage,
+                  symbolMode: requestedSymbolMode,
+                  preferredEngine: requestedEngine,
                   onProgress: (pct, status) => {
+                    const pct01 = Math.max(0, Math.min(1, pct));
+                    const mapped = Math.min(
+                      90,
+                      Math.round(((pageNumber - 1) / pageCount) * 90 + pct01 * (90 / pageCount)),
+                    );
+                    const msg = status
+                      ? `Page ${pageNumber}/${pageCount}: ${status}`
+                      : `Page ${pageNumber}/${pageCount}: Recognising text…`;
+                    activeOcrPct = mapped;
+                    activeOcrMsg = msg;
                     patchEntry(entry.id, {
-                      progress: Math.min(90, Math.round((pageNumber - 1) / pageCount * 90 + (pct / 100) * (90 / pageCount))),
+                      progress: mapped,
+                      statusMessage: msg,
+                      pageCurrent: pageNumber,
+                      pageTotal: pageCount,
                     });
-                    void status;
+                    if (status && status !== lastLoggedStatus) {
+                      lastLoggedStatus = status;
+                      const logEngine =
+                        /tesseract/i.test(status) ||
+                        (requestedEngine === "paddle" && !PADDLE_LANGUAGES.has(requestedLanguage))
+                          ? "tesseract"
+                          : requestedEngine;
+                      appendEngineLog({
+                        scope: "ocr",
+                        engine: logEngine,
+                        level: "info",
+                        fileId: entry.id,
+                        message: msg,
+                      });
+                    }
                   },
                 });
                 if (res.engineWarnings) {
                   entryWarnings.push(...res.engineWarnings);
+                  for (const w of res.engineWarnings) {
+                    appendEngineLog({
+                      scope: "ocr",
+                      engine: w.engine,
+                      level: w.severity === "info" ? "info" : "warn",
+                      fileId: entry.id,
+                      message: w.message,
+                    });
+                  }
                 }
                 const words: OcrWordBox[] = [];
                 for (const line of res.lines) words.push(...line.words);
@@ -575,6 +625,8 @@
 
   async function handleProcessAll() {
     isBusy = true;
+    activeOcrMsg = "";
+    activeOcrPct = 0;
     ocrAbort = new AbortController();
     let ok = 0;
     let fail = 0;
@@ -582,9 +634,12 @@
     const processedIds = new Set<string>();
     const releaseWake = await acquireWakeLock();
     try {
-      const idleEntries = ocrStore
-        .get()
-        .files.filter((f) => f.status === "idle" || f.status === "error");
+      const idleEntries = orderOcrBatchQueue(
+        ocrStore
+          .get()
+          .files.filter((f) => f.status === "idle" || f.status === "error"),
+        ocrState.language,
+      );
       const signal = ocrAbort.signal;
       const ocrWorkers = Math.max(1, Math.min(resolvedConcurrency(), ocrMaxPool));
       await runBatch(
@@ -720,6 +775,19 @@
 
     {#if ocrState.profile === "printed"}
       <div class="cz-setting-item">
+        <label class="cz-setting-label" for="ocr-engine">Engine</label>
+        <select
+          id="ocr-engine"
+          class="cz-select"
+          value={ocrState.engine}
+          onchange={(e) => updateStore({ engine: (e.target as HTMLSelectElement).value as OcrEngine })}
+        >
+          <option value="tesseract">Tesseract.js 5 (21+ langs)</option>
+          <option value="paddle">PaddleOCR PP-OCRv5 (Rust/WASM AI)</option>
+        </select>
+      </div>
+
+      <div class="cz-setting-item">
         <label class="cz-setting-label" for="ocr-output">Output</label>
         <select
           id="ocr-output"
@@ -752,7 +820,10 @@
         </select>
       </div>
 
-      <label class="cz-checkbox-label">
+      <label
+        class="cz-checkbox-label"
+        title="PP-OCRv5 English & Chinese dictionaries include Greek and math symbols natively (except rare glyphs like ∈/∉); Tesseract loads +equ."
+      >
         <input
           type="checkbox"
           checked={ocrState.symbolMode}
@@ -796,6 +867,13 @@
 
   <BrowserCapabilityNotice tool="ocr" />
 
+  {#if ocrState.profile === "printed" && ocrState.engine === "paddle" && !PADDLE_LANGUAGES.has(ocrState.language)}
+    <p class="cz-ocr-notice" role="status">
+      <strong>Language fallback.</strong> PaddleOCR PP-OCRv5 ships recognition models for
+      English and Chinese only; "{ocrState.language}" will run on Tesseract OCR instead.
+    </p>
+  {/if}
+
   <p class="cz-ocr-notice">
     <strong>Text-layer coverage.</strong> The invisible layer is written with a
     Latin / Cyrillic / Greek / Vietnamese font. Arabic, Indic and CJK characters are skipped
@@ -816,13 +894,16 @@
   <WarningBanner warnings={queueWarnings} />
 
   {#if isBusy}
-    <div class="cz-ocr-cancel-bar">
-      <span>OCR engine running locally in worker threads…</span>
-      <button type="button" class="cz-btn cz-btn-ghost cz-btn-sm" onclick={handleCancelOcr}>
-        Cancel OCR
-      </button>
-    </div>
+    <ProgressStatus
+      progress={activeOcrPct / 100}
+      statusMessage={activeOcrMsg || "Initialising OCR engine…"}
+      onCancel={handleCancelOcr}
+      showLog={showOcrLog}
+      onToggleLog={() => (showOcrLog = !showOcrLog)}
+    />
   {/if}
+
+  <EngineLogPanel scope="ocr" title="OCR Activity Log" bind:open={showOcrLog} />
 
   {#if ocrState.files.length > 0}
     <FileQueue
@@ -931,6 +1012,31 @@
     line-height: 1.5;
     color: var(--text-2);
   }
+  .cz-checkbox-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-height: 40px;
+    font-size: 0.84rem;
+    cursor: pointer;
+  }
+  .cz-checkbox-label input[type="checkbox"] {
+    width: 18px;
+    height: 18px;
+    accent-color: var(--accent);
+    flex-shrink: 0;
+  }
+  @media (max-width: 640px) {
+    .cz-tool-settings-bar {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0.55rem 0.65rem;
+    }
+    .cz-tool-settings-bar .cz-checkbox-label,
+    .cz-tool-settings-bar .cz-profile-note {
+      grid-column: 1 / -1;
+    }
+  }
   .cz-ocr-outputs {
     display: flex;
     flex-direction: column;
@@ -978,18 +1084,6 @@
     align-items: center;
     gap: 0.4rem;
     flex: 0 0 auto;
-  }
-  .cz-ocr-cancel-bar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.75rem;
-    padding: 0.65rem 1rem;
-    border-radius: var(--r);
-    border: 1px solid var(--border);
-    background: var(--surface);
-    font-size: 0.84rem;
-    color: var(--text-2);
   }
   @media (max-width: 640px) {
     .cz-tool-view {

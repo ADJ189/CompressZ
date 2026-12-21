@@ -68,6 +68,7 @@
   let zenCompact = $state<boolean>(getSettings().appearance.zenCompactChrome);
   let inspectorCollapsed = $state(false);
   let profileLabel = $state(resolveExecutionProfile().browserProfile.shortLabel);
+  let dockEl = $state<HTMLElement | null>(null);
 
   onMount(() => {
     const sync = () => {
@@ -77,7 +78,79 @@
       profileLabel = resolveExecutionProfile(s).browserProfile.shortLabel;
     };
     sync();
-    return onSettingsChange(sync);
+    const unsub = onSettingsChange(sync);
+    return () => {
+      unsub();
+    };
+  });
+
+  $effect(() => {
+    if (typeof document === "undefined" || !bottomDock) return;
+    const currentDock = dockEl;
+    if (!currentDock) {
+      document.documentElement.style.removeProperty("--cz-toast-bottom");
+      return;
+    }
+
+    let rafId: number | null = null;
+    const syncToastOffset = () => {
+      const vh = window.visualViewport?.height ?? window.innerHeight;
+      let minTop = vh;
+      const dockStyle = getComputedStyle(currentDock);
+      const dockRect = currentDock.getBoundingClientRect();
+      if (
+        dockStyle.display !== "none" &&
+        dockRect.height > 0 &&
+        dockRect.bottom > 0 &&
+        dockRect.top < vh
+      ) {
+        minTop = Math.min(minTop, dockRect.top);
+      }
+      const footer = document.querySelector<HTMLElement>(".cz-footer");
+      if (footer) {
+        const footerRect = footer.getBoundingClientRect();
+        if (footerRect.height > 0 && footerRect.bottom > 0 && footerRect.top < vh) {
+          minTop = Math.min(minTop, footerRect.top);
+        }
+      }
+      if (minTop < vh) {
+        const gapPx = 12;
+        const offsetPx = Math.max(16, Math.ceil(window.innerHeight - minTop) + gapPx);
+        document.documentElement.style.setProperty("--cz-toast-bottom", `${offsetPx}px`);
+      } else {
+        document.documentElement.style.removeProperty("--cz-toast-bottom");
+      }
+    };
+
+    const scheduleSync = () => {
+      if (rafId !== null) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        syncToastOffset();
+      });
+    };
+
+    syncToastOffset();
+    window.addEventListener("resize", scheduleSync, { passive: true });
+    window.addEventListener("scroll", scheduleSync, { passive: true });
+    window.visualViewport?.addEventListener("resize", scheduleSync, { passive: true });
+    window.visualViewport?.addEventListener("scroll", scheduleSync, { passive: true });
+
+    const observer =
+      typeof ResizeObserver !== "undefined" ? new ResizeObserver(scheduleSync) : null;
+    observer?.observe(currentDock);
+    const footerEl = document.querySelector<HTMLElement>(".cz-footer");
+    if (footerEl) observer?.observe(footerEl);
+
+    return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      window.removeEventListener("resize", scheduleSync);
+      window.removeEventListener("scroll", scheduleSync);
+      window.visualViewport?.removeEventListener("resize", scheduleSync);
+      window.visualViewport?.removeEventListener("scroll", scheduleSync);
+      observer?.disconnect();
+      document.documentElement.style.removeProperty("--cz-toast-bottom");
+    };
   });
 
   function toggleFullscreenWorkspace() {
@@ -242,7 +315,7 @@
   {/if}
 
   {#if bottomDock}
-    <div class="cz-studio-mobile-dock" role="region" aria-label="Quick actions">
+    <div bind:this={dockEl} class="cz-studio-mobile-dock" role="region" aria-label="Quick actions">
       {@render bottomDock()}
     </div>
   {/if}
@@ -266,8 +339,8 @@
     padding: 0.6rem 0.85rem;
     border-radius: var(--r-lg, 20px);
     background: var(--material-chrome, var(--surface2));
-    backdrop-filter: blur(var(--chrome-blur, 18px)) saturate(160%);
-    -webkit-backdrop-filter: blur(var(--chrome-blur, 18px)) saturate(160%);
+    backdrop-filter: blur(var(--chrome-blur, 18px)) saturate(var(--cz-backdrop-saturate, 160%));
+    -webkit-backdrop-filter: blur(var(--chrome-blur, 18px)) saturate(var(--cz-backdrop-saturate, 160%));
     border: 1px solid var(--border);
     box-shadow: var(--hairline), var(--shadow-xs);
   }
@@ -479,20 +552,20 @@
     }
     .cz-studio-mobile-dock {
       position: sticky;
-      bottom: calc(0.5rem + env(safe-area-inset-bottom, 0px));
+      bottom: 0;
       z-index: 45;
       display: flex;
       flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
       gap: 0.5rem;
-      padding: 0.6rem 0.75rem;
-      border-radius: var(--r-xl, 20px);
-      background: var(--material-elevated, var(--surface));
-      backdrop-filter: blur(var(--chrome-blur, 14px)) saturate(170%);
-      -webkit-backdrop-filter: blur(var(--chrome-blur, 14px)) saturate(170%);
+      margin-top: 0.25rem;
+      padding: 0.65rem 0.85rem calc(0.65rem + env(safe-area-inset-bottom, 0px));
+      border-radius: var(--r-lg, 14px) var(--r-lg, 14px) 0 0;
+      background: var(--surface);
       border: 1px solid var(--border-mid);
-      box-shadow: var(--hairline), var(--shadow-lg);
+      border-bottom: none;
+      box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.08);
     }
   }
 

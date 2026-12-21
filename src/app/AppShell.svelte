@@ -6,7 +6,10 @@
   import { currentRoute } from "../store";
   import { navigate } from "../router";
   import { onMount } from "svelte";
-  import { getSettings, onSettingsChange, updateSettings } from "../lib/settings";
+  import { getSettings, onSettingsChange, resolveExecutionProfile, updateSettings, type NavLayout, type NavSide } from "../lib/settings";
+  import { getColorScheme, normalizeColorScheme, COLOR_SCHEME_EVENT, schemeHasEffects, type ColorScheme } from "../lib/theme";
+  import { createKonamiTracker, syncThemedFavicon } from "../lib/themeEasterEggs";
+  import { toast } from "../toast";
   import { getRouteLoader, prefetchRoute, preloadModule, scheduleIdlePrefetch } from "../lib/routePrefetch";
   import Home from "../routes/Home.svelte";
 
@@ -14,11 +17,20 @@
   const loadSettingsDialog = () => import("./SettingsDialog.svelte");
   const loadActionPalette = () => import("../components/ActionPalette.svelte");
   const loadShortcutsDialog = () => import("./ShortcutsDialog.svelte");
+  const loadSeasonalEffects = () => import("../components/SeasonalEffects.svelte");
+  const loadQuickAppearance = () => import("../components/QuickAppearancePopover.svelte");
+  const loadThemeBootScreen = () => import("../components/ThemeBootScreen.svelte");
+  const loadRetroWinverDialog = () => import("../components/RetroWinverDialog.svelte");
 
   let activeRoute = $state("");
   let toolsOpen = $state(false);
   let settingsOpen = $state(false);
   let shortcutsOpen = $state(false);
+  let quickAppearanceOpen = $state(false);
+  let bootReplayOpen = $state(false);
+  let winverOpen = $state(false);
+  let freePlayUnlocked = $state(false);
+  const konamiTracker = createKonamiTracker();
   let toolsReturnFocusEl = $state<HTMLElement | null>(null);
   let settingsReturnFocusEl = $state<HTMLElement | null>(null);
   let shortcutsReturnFocusEl = $state<HTMLElement | null>(null);
@@ -28,8 +40,26 @@
   let settingsLoadNonce = $state(0);
   let shortcutsLoadNonce = $state(0);
   let paletteLoadNonce = $state(0);
+  let quickAppearanceLoadNonce = $state(0);
+  let bootReplayLoadNonce = $state(0);
+  let winverLoadNonce = $state(0);
+  let closeSettingsOnBoot = $state(false);
+  let closeSettingsOnWinver = $state(false);
+  let settingsChildReturnFocusEl = $state<HTMLElement | null>(null);
+  const settingsChildModalOpen = $derived(settingsOpen && (bootReplayOpen || winverOpen));
   let zenCompact = $state(getSettings().appearance.zenCompactChrome);
   let workspaceWidth = $state(getSettings().appearance.workspaceWidth);
+  let navLayout = $state<NavLayout>(getSettings().appearance.navLayout);
+  let navSide = $state<NavSide>(getSettings().appearance.navSide);
+  let navCollapsed = $state(getSettings().appearance.navCollapsed);
+  let navExpandOnHover = $state(getSettings().appearance.navExpandOnHover);
+  let mobileScrollCompact = $state(getSettings().appearance.mobileScrollCompact);
+  let themeEffects = $state(getSettings().appearance.themeEffects);
+  let colorScheme = $state<ColorScheme>(getColorScheme());
+  let railPeekOpen = $state(false);
+  let railHoverOpen = $state(false);
+  let railLeaveTimer: ReturnType<typeof setTimeout> | null = null;
+  let scrollCompact = $state(false);
   let globalDropFiles = $state<File[]>([]);
   let globalDropPaletteOpen = $state(false);
   let globalDragActive = $state(false);
@@ -70,6 +100,12 @@
   }
 
   function handleWindowKeydown(e: KeyboardEvent) {
+    if (colorScheme === "arcade" && themeEffects && !isTypingTarget(e.target)) {
+      if (konamiTracker.pushKey(e.key)) {
+        freePlayUnlocked = true;
+        toast("FREE PLAY UNLOCKED · CREDIT 99", "success");
+      }
+    }
     if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "k") {
       e.preventDefault();
       if (toolsOpen) {
@@ -115,7 +151,46 @@
       updateSettings((s) => {
         s.appearance.workspaceWidth = s.appearance.workspaceWidth === "fullscreen" ? "standard" : "fullscreen";
       });
+      return;
     }
+    if (
+      e.altKey &&
+      e.shiftKey &&
+      !e.metaKey &&
+      !e.ctrlKey &&
+      (e.code === "KeyV" || e.key.toLowerCase() === "v") &&
+      !isTypingTarget(e.target)
+    ) {
+      e.preventDefault();
+      updateSettings((s) => {
+        s.appearance.navLayout = s.appearance.navLayout === "vertical" ? "horizontal" : "vertical";
+      });
+    }
+  }
+
+  function handleRailEnter() {
+    if (railLeaveTimer) {
+      clearTimeout(railLeaveTimer);
+      railLeaveTimer = null;
+    }
+    if (navLayout === "vertical" && navCollapsed && navExpandOnHover) {
+      railHoverOpen = true;
+    }
+  }
+
+  function handleRailLeave() {
+    if (railLeaveTimer) clearTimeout(railLeaveTimer);
+    railLeaveTimer = setTimeout(() => {
+      railHoverOpen = false;
+      if (zenCompact) railPeekOpen = false;
+      railLeaveTimer = null;
+    }, 120);
+  }
+
+  function toggleNavCollapse() {
+    updateSettings((s) => {
+      s.appearance.navCollapsed = !s.appearance.navCollapsed;
+    });
   }
 
   function handleWindowDragEnter(e: DragEvent) {
@@ -191,6 +266,141 @@
     return shortcutsOpen ? loadShortcutsDialog() : null;
   });
 
+  const effectsPromise = $derived(
+    themeEffects && schemeHasEffects(colorScheme) ? loadSeasonalEffects() : null,
+  );
+  const quickAppearancePromise = $derived.by(() => {
+    void quickAppearanceLoadNonce;
+    return quickAppearanceOpen ? loadQuickAppearance() : null;
+  });
+  const bootReplayPromise = $derived.by(() => {
+    void bootReplayLoadNonce;
+    return bootReplayOpen ? loadThemeBootScreen() : null;
+  });
+  const winverPromise = $derived.by(() => {
+    void winverLoadNonce;
+    return winverOpen ? loadRetroWinverDialog() : null;
+  });
+
+  $effect(() => {
+    syncThemedFavicon(colorScheme, themeEffects);
+  });
+
+  $effect(() => {
+    const p = bootReplayPromise;
+    if (!p || !closeSettingsOnBoot) return;
+    let cancelled = false;
+    p.then(() => {
+      if (!cancelled && bootReplayOpen && closeSettingsOnBoot) {
+        settingsOpen = false;
+        closeSettingsOnBoot = false;
+      }
+    }).catch(() => {
+      // Keep Settings open while the error fallback is shown so users can retry or cancel.
+    });
+    return () => {
+      cancelled = true;
+    };
+  });
+
+  $effect(() => {
+    const p = winverPromise;
+    if (!p || !closeSettingsOnWinver) return;
+    let cancelled = false;
+    p.then(() => {
+      if (!cancelled && winverOpen && closeSettingsOnWinver) {
+        settingsOpen = false;
+        closeSettingsOnWinver = false;
+      }
+    }).catch(() => {
+      // Keep Settings open while the error fallback is shown so users can retry or cancel.
+    });
+    return () => {
+      cancelled = true;
+    };
+  });
+
+  function restoreSettingsChildFocus() {
+    const target =
+      settingsChildReturnFocusEl && settingsChildReturnFocusEl.isConnected
+        ? settingsChildReturnFocusEl
+        : document.getElementById("settings-dialog");
+    settingsChildReturnFocusEl = null;
+    queueMicrotask(() => target?.focus?.());
+  }
+
+  function dismissBootReplay() {
+    const restoreToSettings = settingsOpen;
+    bootReplayOpen = false;
+    closeSettingsOnBoot = false;
+    if (restoreToSettings) restoreSettingsChildFocus();
+  }
+
+  function dismissWinver() {
+    const restoreToSettings = settingsOpen;
+    winverOpen = false;
+    closeSettingsOnWinver = false;
+    if (restoreToSettings) restoreSettingsChildFocus();
+  }
+
+  function focusModalPanel(node: HTMLElement) {
+    queueMicrotask(() => {
+      if (!node.isConnected) return;
+      const first = node.querySelector<HTMLElement>(
+        "button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])",
+      );
+      (first ?? node).focus();
+    });
+  }
+
+  function trapModalKeydown(e: KeyboardEvent, onDismiss: () => void) {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      onDismiss();
+      return;
+    }
+    if (e.key !== "Tab") return;
+    const container = e.currentTarget as HTMLElement | null;
+    if (!container) return;
+    const focusables = Array.from(
+      container.querySelectorAll<HTMLElement>(
+        "button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])",
+      ),
+    ).filter((el) => el.offsetParent !== null);
+    if (focusables.length === 0) return;
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault();
+      first.focus();
+    } else if (!container.contains(document.activeElement)) {
+      e.preventDefault();
+      first.focus();
+    }
+  }
+
+  function handleOpenWinver() {
+    closeSettingsOnWinver = settingsOpen;
+    settingsChildReturnFocusEl =
+      settingsOpen && document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    winverOpen = true;
+  }
+
+  function handleReplayIntro() {
+    closeSettingsOnBoot = settingsOpen;
+    settingsChildReturnFocusEl =
+      settingsOpen && document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    bootReplayOpen = true;
+  }
+
   function openSettings(opener?: HTMLElement | null) {
     toolsOpen = false;
     shortcutsOpen = false;
@@ -215,19 +425,74 @@
       if (route) prefetchRoute(route);
     };
 
+    const handleOpenWinverEvent = () => {
+      winverOpen = true;
+    };
+    const handleReplayBootEvent = () => {
+      bootReplayOpen = true;
+    };
+    document.addEventListener("cz-open-winver", handleOpenWinverEvent);
+    document.addEventListener("cz-replay-boot", handleReplayBootEvent);
     document.addEventListener("pointerenter", handleNavHoverOrFocus, true);
     document.addEventListener("focusin", handleNavHoverOrFocus, true);
+
+    let lastScrollY = window.scrollY;
+    let scrollTicking = false;
+    const handleScroll = () => {
+      if (scrollTicking) return;
+      scrollTicking = true;
+      requestAnimationFrame(() => {
+        scrollTicking = false;
+        const threshold = resolveExecutionProfile().browserProfile.ui.scrollCompactThresholdPx;
+        const y = window.scrollY;
+        if (!mobileScrollCompact || threshold <= 0 || window.innerWidth > 768) {
+          if (scrollCompact) scrollCompact = false;
+        } else if (y <= 24) {
+          scrollCompact = false;
+        } else if (y > threshold && y - lastScrollY > 6) {
+          scrollCompact = true;
+        } else if (lastScrollY - y > 6) {
+          scrollCompact = false;
+        }
+        lastScrollY = y;
+      });
+    };
+    window.addEventListener("scroll", handleScroll, { passive: true });
+
     return () => {
+      document.removeEventListener("cz-open-winver", handleOpenWinverEvent);
+      document.removeEventListener("cz-replay-boot", handleReplayBootEvent);
       document.removeEventListener("pointerenter", handleNavHoverOrFocus, true);
       document.removeEventListener("focusin", handleNavHoverOrFocus, true);
+      window.removeEventListener("scroll", handleScroll);
+      if (railLeaveTimer) clearTimeout(railLeaveTimer);
     };
   });
 
   $effect(() => {
+    const syncColorScheme = (e?: Event) => {
+      const detailScheme = (e as CustomEvent<{ scheme?: unknown }> | undefined)?.detail?.scheme;
+      if (detailScheme !== undefined) {
+        colorScheme = normalizeColorScheme(detailScheme);
+        return;
+      }
+      const domScheme = document.documentElement.getAttribute("data-color-scheme");
+      colorScheme = domScheme !== null ? normalizeColorScheme(domScheme) : getColorScheme();
+    };
+    document.addEventListener(COLOR_SCHEME_EVENT, syncColorScheme);
     const unsubSettings = onSettingsChange(() => {
       const next = getSettings();
       zenCompact = next.appearance.zenCompactChrome;
       workspaceWidth = next.appearance.workspaceWidth;
+      navLayout = next.appearance.navLayout;
+      navSide = next.appearance.navSide;
+      navCollapsed = next.appearance.navCollapsed;
+      navExpandOnHover = next.appearance.navExpandOnHover;
+      mobileScrollCompact = next.appearance.mobileScrollCompact;
+      if (!mobileScrollCompact) scrollCompact = false;
+      themeEffects = next.appearance.themeEffects;
+      if (!zenCompact) railPeekOpen = false;
+      if (!navExpandOnHover || !navCollapsed) railHoverOpen = false;
     });
     const unsub = currentRoute.subscribe((r) => {
       if (r === "settings") {
@@ -237,9 +502,11 @@
         return;
       }
       activeRoute = r;
+      scrollCompact = false;
       window.scrollTo(0, 0);
     });
     return () => {
+      document.removeEventListener(COLOR_SCHEME_EVENT, syncColorScheme);
       unsubSettings();
       unsub();
     };
@@ -254,17 +521,61 @@
   ondrop={handleWindowDrop}
 />
 
-<div class="cz-shell">
+<div
+  class="cz-shell"
+  class:is-vertical={navLayout === "vertical"}
+  class:is-rail-right={navLayout === "vertical" && navSide === "right"}
+  class:is-rail-collapsed={navLayout === "vertical" && navCollapsed}
+  class:is-rail-hover-open={navLayout === "vertical" && railHoverOpen}
+  class:is-rail-peek={zenCompact && navLayout === "vertical" && railPeekOpen}
+  class:is-scroll-compact={scrollCompact && !zenCompact}
+>
   <a class="cz-skip-link" href="#page-view">Skip to content</a>
-  <Header
-    onOpenTools={openTools}
-    onOpenSettings={openSettings}
-    onOpenShortcuts={openShortcuts}
-    onPrefetchTools={() => preloadModule(loadToolsDialog)}
-    onPrefetchSettings={() => preloadModule(loadSettingsDialog)}
-  />
 
-  <Navigation />
+  {#if zenCompact && navLayout === "vertical"}
+    <div
+      class="cz-zen-edge-trigger"
+      class:is-right={navSide === "right"}
+      aria-hidden="true"
+      onpointerenter={() => { railPeekOpen = true; }}
+    ></div>
+  {/if}
+
+  <div
+    class="cz-chrome-rail"
+    role="presentation"
+    onpointerenter={handleRailEnter}
+    onpointerleave={handleRailLeave}
+    onfocusin={handleRailEnter}
+    onfocusout={(e) => {
+      if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node | null)) {
+        handleRailLeave();
+      }
+    }}
+  >
+    <Header
+      onOpenTools={openTools}
+      onOpenSettings={openSettings}
+      onOpenShortcuts={openShortcuts}
+      onPrefetchTools={() => preloadModule(loadToolsDialog)}
+      onPrefetchSettings={() => preloadModule(loadSettingsDialog)}
+      verticalMode={navLayout === "vertical"}
+      navCollapsed={navCollapsed && !railHoverOpen}
+      navPinnedCollapsed={navCollapsed}
+      {navSide}
+      onToggleNavCollapse={toggleNavCollapse}
+      onOpenQuickAppearance={() => (quickAppearanceOpen = !quickAppearanceOpen)}
+      {freePlayUnlocked}
+    />
+
+    <Navigation
+      verticalMode={navLayout === "vertical"}
+      navCollapsed={navCollapsed && !railHoverOpen}
+      {navSide}
+    />
+  </div>
+
+  <div class="cz-shell-content">
 
   {#if zenCompact}
     <div class="cz-zen-float-bar" role="region" aria-label="Zen compact workspace controls">
@@ -368,6 +679,72 @@
       </div>
     </div>
   </footer>
+  </div>
+
+  {#if effectsPromise}
+    {#await effectsPromise then EffectsMod}
+      <EffectsMod.default scheme={colorScheme} enabled={themeEffects} />
+    {/await}
+  {/if}
+
+  {#if quickAppearancePromise}
+    {#await quickAppearancePromise}
+      {@render lazyModalLoading("Opening appearance menu…", () => {
+        quickAppearanceOpen = false;
+      })}
+    {:then QaMod}
+      <QaMod.default
+        open={quickAppearanceOpen}
+        {colorScheme}
+        effectsEnabled={themeEffects}
+        onClose={() => (quickAppearanceOpen = false)}
+        onOpenSettings={() => openSettings()}
+      />
+    {:catch err}
+      {@render lazyModalFallback(
+        "Failed to load appearance menu",
+        err,
+        () => (quickAppearanceLoadNonce += 1),
+        () => {
+          quickAppearanceOpen = false;
+        },
+      )}
+    {/await}
+  {/if}
+
+  {#if bootReplayPromise}
+    {#await bootReplayPromise}
+      {@render lazyModalLoading("Opening boot intro…", dismissBootReplay)}
+    {:then BootMod}
+      <BootMod.default
+        open={bootReplayOpen}
+        scheme={colorScheme}
+        onClose={() => (bootReplayOpen = false)}
+      />
+    {:catch err}
+      {@render lazyModalFallback(
+        "Failed to load boot intro",
+        err,
+        () => (bootReplayLoadNonce += 1),
+        dismissBootReplay,
+      )}
+    {/await}
+  {/if}
+
+  {#if winverPromise}
+    {#await winverPromise}
+      {@render lazyModalLoading("Opening winver…", dismissWinver)}
+    {:then WinverMod}
+      <WinverMod.default open={winverOpen} onClose={() => (winverOpen = false)} />
+    {:catch err}
+      {@render lazyModalFallback(
+        "Failed to load winver dialog",
+        err,
+        () => (winverLoadNonce += 1),
+        dismissWinver,
+      )}
+    {/await}
+  {/if}
 
   {#if globalDragActive}
     <div class="cz-global-drop-overlay" aria-hidden="true">
@@ -386,12 +763,8 @@
       aria-modal="true"
       aria-label={title}
       tabindex="-1"
-      onkeydown={(e) => {
-        if (e.key === "Escape") {
-          e.preventDefault();
-          onDismiss();
-        }
-      }}
+      {@attach focusModalPanel}
+      onkeydown={(e) => trapModalKeydown(e, onDismiss)}
     >
       <div class="cz-modal-fallback-card" role="alert">
         <h2>{title}</h2>
@@ -409,8 +782,16 @@
   {/snippet}
 
   {#snippet lazyModalLoading(label: string, onDismiss: () => void)}
-    <div class="cz-modal-fallback-backdrop" role="status" aria-live="polite" aria-label={label}>
-      <div class="cz-modal-fallback-card cz-modal-fallback-card--pending">
+    <div
+      class="cz-modal-fallback-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label={label}
+      tabindex="-1"
+      {@attach focusModalPanel}
+      onkeydown={(e) => trapModalKeydown(e, onDismiss)}
+    >
+      <div class="cz-modal-fallback-card cz-modal-fallback-card--pending" role="status" aria-live="polite">
         <span class="cz-spinner" aria-hidden="true"></span>
         <span>{label}</span>
         <button type="button" class="cz-btn cz-btn-ghost cz-btn-xs cz-btn-pill" onclick={onDismiss}>
@@ -489,8 +870,11 @@
     {:then SettingsMod}
       <SettingsMod.default
         open={settingsOpen}
+        suspended={settingsChildModalOpen}
         returnFocusTo={settingsReturnFocusEl}
         onClose={() => (settingsOpen = false)}
+        onReplayIntro={handleReplayIntro}
+        onOpenWinver={handleOpenWinver}
       />
     {:catch err}
       {@render lazyModalFallback(
@@ -545,6 +929,117 @@
     flex-direction: column;
     background: var(--bg);
     color: var(--text);
+  }
+  .cz-chrome-rail {
+    display: contents;
+  }
+  .cz-shell-content {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .cz-zen-edge-trigger {
+    display: none;
+  }
+  @media (min-width: 769px) {
+    .cz-shell.is-vertical {
+      display: grid;
+      grid-template-columns: var(--cz-sidebar-w, 228px) minmax(0, 1fr);
+      align-items: start;
+    }
+    .cz-shell.is-vertical.is-rail-right {
+      grid-template-columns: minmax(0, 1fr) var(--cz-sidebar-w, 228px);
+    }
+    .cz-shell.is-vertical .cz-chrome-rail {
+      display: flex;
+      flex-direction: column;
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      height: 100dvh;
+      width: var(--cz-sidebar-w, 228px);
+      z-index: 110;
+      background: var(--material-chrome, var(--surface));
+      backdrop-filter: blur(var(--chrome-blur, 20px)) saturate(var(--cz-backdrop-saturate, 180%));
+      -webkit-backdrop-filter: blur(var(--chrome-blur, 20px)) saturate(var(--cz-backdrop-saturate, 180%));
+      border-right: 1px solid var(--border);
+      box-shadow: var(--hairline, inset 0 1px 0 rgba(255, 255, 255, 0.5));
+      overflow: hidden;
+      transition: width var(--t2), transform var(--t2), box-shadow var(--t2);
+    }
+    .cz-shell.is-vertical.is-rail-right .cz-chrome-rail {
+      order: 2;
+      border-right: none;
+      border-left: 1px solid var(--border);
+    }
+    .cz-shell.is-vertical.is-rail-right .cz-shell-content {
+      order: 1;
+    }
+    .cz-shell.is-vertical .cz-shell-content {
+      min-height: 100vh;
+      min-height: 100dvh;
+    }
+    .cz-shell.is-vertical:not(.is-rail-right) .cz-shell-content {
+      grid-column: 2;
+    }
+    .cz-shell.is-vertical.is-rail-collapsed.is-rail-hover-open .cz-chrome-rail {
+      width: 228px;
+      position: fixed;
+      top: 0;
+      bottom: 0;
+      left: 0;
+      box-shadow: var(--shadow-xl);
+      z-index: 130;
+    }
+    .cz-shell.is-vertical.is-rail-collapsed.is-rail-hover-open.is-rail-right .cz-chrome-rail {
+      left: auto;
+      right: 0;
+    }
+    :global(:root[data-zen-compact="true"]) .cz-shell.is-vertical {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    :global(:root[data-zen-compact="true"]) .cz-shell.is-vertical:not(.is-rail-right) .cz-shell-content {
+      grid-column: 1;
+    }
+    :global(:root[data-zen-compact="true"]) .cz-shell.is-vertical .cz-chrome-rail {
+      position: fixed;
+      top: 0;
+      bottom: 0;
+      left: 0;
+      width: 228px;
+      transform: translateX(-102%);
+      z-index: 135;
+      box-shadow: var(--shadow-xl);
+    }
+    :global(:root[data-zen-compact="true"]) .cz-shell.is-vertical.is-rail-right .cz-chrome-rail {
+      left: auto;
+      right: 0;
+      transform: translateX(102%);
+    }
+    :global(:root[data-zen-compact="true"]) .cz-shell.is-vertical.is-rail-peek .cz-chrome-rail,
+    :global(:root[data-zen-compact="true"]) .cz-shell.is-vertical .cz-chrome-rail:focus-within {
+      transform: translateX(0);
+    }
+    .cz-zen-edge-trigger {
+      display: block;
+      position: fixed;
+      top: 0;
+      bottom: 0;
+      left: 0;
+      width: 10px;
+      z-index: 134;
+    }
+    .cz-zen-edge-trigger.is-right {
+      left: auto;
+      right: 0;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .cz-shell.is-vertical .cz-chrome-rail {
+      transition: none;
+    }
   }
   .cz-skip-link {
     position: absolute;
@@ -612,26 +1107,35 @@
   }
   .cz-zen-float-bar {
     position: fixed;
-    top: 0.55rem;
+    top: max(0.55rem, env(safe-area-inset-top, 0px));
     left: 50%;
     transform: translateX(-50%);
     z-index: 140;
+    max-width: calc(100vw - 1rem);
     display: inline-flex;
     align-items: center;
     gap: 0.35rem;
     padding: 0.28rem 0.45rem;
     border-radius: 9999px;
     background: var(--material-elevated, var(--surface));
-    backdrop-filter: blur(var(--chrome-blur, 20px)) saturate(180%);
-    -webkit-backdrop-filter: blur(var(--chrome-blur, 20px)) saturate(180%);
+    backdrop-filter: blur(var(--chrome-blur, 20px)) saturate(var(--cz-backdrop-saturate, 180%));
+    -webkit-backdrop-filter: blur(var(--chrome-blur, 20px)) saturate(var(--cz-backdrop-saturate, 180%));
     border: 1px solid var(--border-mid);
     box-shadow: var(--hairline), var(--shadow-md);
-    opacity: 0.76;
+    opacity: 0.82;
     transition: opacity var(--t), transform var(--t);
   }
-  .cz-zen-float-bar:hover,
   .cz-zen-float-bar:focus-within {
     opacity: 1;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .cz-zen-float-bar:hover {
+      opacity: 1;
+    }
+    .cz-zen-pill-btn:hover {
+      background: var(--accent-soft);
+      color: var(--accent-ink, var(--accent));
+    }
   }
   .cz-zen-pill-btn {
     display: inline-flex;
@@ -643,26 +1147,32 @@
     font-weight: 600;
     color: var(--text-2);
     background: transparent;
+    white-space: nowrap;
     transition: background var(--t), color var(--t);
   }
-  .cz-zen-pill-btn:hover {
-    background: var(--accent-soft);
-    color: var(--accent-ink, var(--accent));
-  }
-  :global(:root[data-zen-compact="true"] .cz-header),
-  :global(:root[data-zen-compact="true"] #tabbar) {
+  :global(:root[data-zen-compact="true"]) .cz-shell:not(.is-vertical) :global(.cz-header),
+  :global(:root[data-zen-compact="true"]) .cz-shell:not(.is-vertical) :global(#tabbar) {
     display: none;
   }
+  @media (max-width: 768px) {
+    :global(:root[data-zen-compact="true"]) .cz-shell :global(.cz-header),
+    :global(:root[data-zen-compact="true"]) .cz-shell :global(#tabbar) {
+      display: none;
+    }
+  }
   :global(:root[data-zen-compact="true"]) .cz-main-outlet {
-    padding-top: 2.35rem;
+    padding-top: calc(2.35rem + env(safe-area-inset-top, 0px));
   }
   @media (pointer: coarse) {
+    .cz-zen-float-bar {
+      opacity: 0.94;
+    }
     .cz-zen-pill-btn {
-      min-height: 44px;
-      padding: 0.45rem 0.85rem;
+      min-height: 40px;
+      padding: 0.4rem 0.68rem;
     }
     :global(:root[data-zen-compact="true"]) .cz-main-outlet {
-      padding-top: 3.35rem;
+      padding-top: calc(3.25rem + env(safe-area-inset-top, 0px));
     }
   }
   .cz-footer-left {
@@ -678,8 +1188,10 @@
     text-decoration: none;
     transition: color var(--t);
   }
-  .cz-footer-brand:hover {
-    color: var(--accent-ink, var(--accent));
+  @media (hover: hover) and (pointer: fine) {
+    .cz-footer-brand:hover {
+      color: var(--accent-ink, var(--accent));
+    }
   }
   .cz-footer-handle {
     font-family: var(--mono);
@@ -739,8 +1251,10 @@
     color: var(--text-2);
     transition: color var(--t);
   }
-  .cz-footer-links a:hover {
-    color: var(--accent-ink, var(--accent));
+  @media (hover: hover) and (pointer: fine) {
+    .cz-footer-links a:hover {
+      color: var(--accent-ink, var(--accent));
+    }
   }
   .cz-toast-container {
     position: fixed;
@@ -829,7 +1343,7 @@
       gap: 0.25rem;
     }
     .cz-toast-container {
-      bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
+      bottom: var(--cz-toast-bottom, calc(1rem + env(safe-area-inset-bottom, 0px)));
       left: max(0.75rem, env(safe-area-inset-left, 0px));
       right: max(0.75rem, env(safe-area-inset-right, 0px));
     }

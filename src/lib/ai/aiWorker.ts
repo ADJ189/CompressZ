@@ -497,13 +497,13 @@ async function handleRequest(req: AiWorkerRequest): Promise<{ result: unknown; t
         const [detBytes] = await fetchSpecFiles(
           req.id,
           detSpec,
-          "PaddleOCR PP-OCRv4 Det",
+          "PaddleOCR PP-OCRv5 Det",
           progressState,
         );
         const [recBytes] = await fetchSpecFiles(
           req.id,
           recSpec,
-          "PaddleOCR PP-OCRv4 Rec",
+          "PaddleOCR PP-OCRv5 Rec",
           progressState,
         );
         const [dictBytes] = await fetchSpecFiles(
@@ -521,7 +521,7 @@ async function handleRequest(req: AiWorkerRequest): Promise<{ result: unknown; t
         paddleInitByMod.set(mod, req.language);
       }
 
-      postWorkerProgress(req.id, 100, "Running PaddleOCR PP-OCRv4...", "inference");
+      postWorkerProgress(req.id, 100, "Running PaddleOCR PP-OCRv5...", "inference");
       return runRgbaJsonInWasm(mod, req.rgba, (pImg, outLen) =>
         mod.cz_ocr_run_paddle(pImg, req.width, req.height, outLen),
       );

@@ -5,6 +5,7 @@ import { EngineError, cleanLogLines, engineFailure, toErrorMessage } from "./eng
 import { beginEngineWarmup, endEngineWarmup, updateEngineWarmup } from "./engineWarmup";
 import { resolveExecutionProfile } from "./settings";
 import { fetchViaPagesOrCdn, importCdnModule } from "./cfCdn";
+import { createTrustedWorkerBlobUrl } from "./trustedTypesGuard";
 
 const FFMPEG_PKG = "https://esm.sh/@ffmpeg/ffmpeg@0.12.10";
 const FFMPEG_UTIL = "https://esm.sh/@ffmpeg/util@0.12.2";
@@ -24,7 +25,11 @@ const CORE_MT = "https://cdn.jsdelivr.net/npm/@ffmpeg/core-mt@0.12.6/dist/esm";
 const FFMPEG_CLASS_ESM =
   "https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.12.10/dist/esm";
 
-async function fetchBlobUrlViaPagesOrCdn(url: string, mimeType: string): Promise<string> {
+async function fetchBlobUrlViaPagesOrCdn(
+  url: string,
+  mimeType: string,
+  injectWorkerTrustedTypes = false,
+): Promise<string> {
   const res = await fetchViaPagesOrCdn(url);
   if (!res.ok) {
     throw new EngineError(
@@ -33,6 +38,9 @@ async function fetchBlobUrlViaPagesOrCdn(url: string, mimeType: string): Promise
     );
   }
   const bytes = await res.arrayBuffer();
+  if (injectWorkerTrustedTypes) {
+    return createTrustedWorkerBlobUrl(bytes, mimeType);
+  }
   return URL.createObjectURL(new Blob([bytes], { type: mimeType }));
 }
 
@@ -160,7 +168,12 @@ export async function getFFmpeg(): Promise<unknown> {
             fetchBlobUrlViaPagesOrCdn(`${base}/ffmpeg-core.js`, "text/javascript"),
             fetchBlobUrlViaPagesOrCdn(`${base}/ffmpeg-core.wasm`, "application/wasm"),
             ...(multiThread
-              ? [fetchBlobUrlViaPagesOrCdn(`${base}/ffmpeg-core.worker.js`, "text/javascript")]
+              ? [
+                  // Do not pass injectWorkerTrustedTypes=true until ffmpeg-core.worker.js
+                  // has a verified SHA-256 pin in CDN_ASSET_PINS and is loaded via
+                  // fetchVerifiedCdnBytes() (createTrustedWorkerBlobUrl precondition).
+                  fetchBlobUrlViaPagesOrCdn(`${base}/ffmpeg-core.worker.js`, "text/javascript", false),
+                ]
               : []),
           ];
           const urls = await Promise.allSettled(fetches);

@@ -243,7 +243,10 @@ test("color schemes switch cleanly, migrate blood-moon, and footer shows Compres
 
   await expect(page.locator(".cz-footer")).toContainText("CompressZ@ADJ189");
   await expect(page.locator(".cz-footer")).toContainText("Made with");
-  await expect(page.locator("#splash .sp-logo rect")).toHaveAttribute("fill", "#3b5bdb");
+  await expect(page.locator("#splash .sp-logo > svg").first().locator("rect")).toHaveAttribute(
+    "fill",
+    "var(--logo-bg, #3b5bdb)",
+  );
   await expect(page.locator(".cz-logo-icon rect")).toHaveAttribute("fill", "#3b5bdb");
 
   // Legacy blood-moon preference migrates to soft-rose on load
@@ -254,27 +257,27 @@ test("color schemes switch cleanly, migrate blood-moon, and footer shows Compres
   const dialog = await openSettingsSection(page, "Appearance");
   await dialog.getByRole("button", { name: "Light", exact: true }).click();
 
-  await dialog.getByRole("button", { name: "Origin", exact: true }).click();
+  await dialog.locator('[data-scheme-option="origin"]').click();
   await expect(html).toHaveAttribute("data-color-scheme", "origin");
   await expect(page.locator(".cz-logo-icon rect")).toHaveAttribute("fill", "#3b5bdb");
   const originAccent = await page.evaluate(() =>
     getComputedStyle(document.documentElement).getPropertyValue("--accent").trim(),
   );
-  expect(originAccent.toLowerCase()).toBe("#5b5fc7");
+  expect(originAccent.toLowerCase()).toBe("#4347b5");
 
-  await dialog.getByRole("button", { name: "Lime", exact: true }).click();
+  await dialog.locator('[data-scheme-option="lime"]').click();
   await expect(html).toHaveAttribute("data-color-scheme", "lime");
   const limeAccent = await page.evaluate(() =>
     getComputedStyle(document.documentElement).getPropertyValue("--accent").trim(),
   );
-  expect(limeAccent.toLowerCase()).toBe("#3f6212");
+  expect(limeAccent.toLowerCase()).toBe("#4d7c0f");
 
-  await dialog.getByRole("button", { name: "Soft Rose", exact: true }).click();
+  await dialog.locator('[data-scheme-option="soft-rose"]').click();
   await expect(html).toHaveAttribute("data-color-scheme", "soft-rose");
   const roseHoverAccent = await page.evaluate(() =>
     getComputedStyle(document.documentElement).getPropertyValue("--accent-2").trim(),
   );
-  expect(roseHoverAccent.toLowerCase()).toBe("#be185d");
+  expect(roseHoverAccent.toLowerCase()).toBe("#9d174d");
   await page.reload();
   await expect(html).toHaveAttribute("data-color-scheme", "soft-rose");
 });
@@ -548,6 +551,7 @@ test("every Settings section opens with its own content", async ({ page }) => {
     ["Suggestions", /Contextual suggestions/],
     ["Compression", /engine/i],
     ["Privacy & data", /Stored in this browser/],
+    ["Cache & Offline", /Offline Storage Status/],
     ["Diagnostics", /This Device|Image path|Capabilities/i],
     ["Support & Issues", /GitHub|Troubleshooting|Report/i],
   ];
@@ -579,7 +583,10 @@ test("every Settings section opens with its own content", async ({ page }) => {
       const expectedWidth =
         label === "Appearance"
           ? 980
-          : label === "Performance" || label === "Compression" || label === "Diagnostics"
+          : label === "Performance" ||
+              label === "Compression" ||
+              label === "Cache & Offline" ||
+              label === "Diagnostics"
             ? 840
             : 740;
       await expect
@@ -997,6 +1004,7 @@ test.describe("mobile UI layout, Tools menus, and Settings across phone viewport
         "Suggestions",
         "Compression",
         "Privacy & data",
+        "Cache & Offline",
         "Diagnostics",
         "Support & Issues",
       ];

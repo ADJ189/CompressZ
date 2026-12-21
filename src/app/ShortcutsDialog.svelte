@@ -20,8 +20,9 @@
       items: [
         { keys: ["⌘ / Ctrl", "K"], desc: "Open Spotlight Tools Palette" },
         { keys: ["⌘ / Ctrl", "U"], desc: "Open Universal File Drop & Action Router" },
-        { keys: ["⌘ / Ctrl", "\\"], desc: "Toggle Zen Compact Chrome (hide top bar)" },
+        { keys: ["⌘ / Ctrl", "\\"], desc: "Toggle Zen Compact Chrome (hide top bar / rail)" },
         { keys: ["Alt + Shift", "F"], desc: "Toggle fullscreen workspace width" },
+        { keys: ["Alt + Shift", "V"], desc: "Toggle vertical sidebar / horizontal tabs" },
         { keys: ["?"], desc: "Show or hide this keyboard shortcuts sheet" },
         { keys: ["Esc"], desc: "Close open dialog, mega menu, or viewer" },
       ],
@@ -298,9 +299,10 @@
 
   .cz-sc-row {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 0.75rem;
+    gap: 0.35rem 0.75rem;
     padding: 0.62rem 0.85rem;
     border-bottom: 1px solid var(--border);
     background: var(--surface);
@@ -347,6 +349,9 @@
     }
     .cz-sc-traffic {
       display: none;
+    }
+    .cz-sc-body {
+      padding: 0.9rem 1rem calc(1.25rem + env(safe-area-inset-bottom, 0px));
     }
   }
 </style>

@@ -82,7 +82,8 @@ privacy-relevant summary is:
   compiled directly into `'self'` `/wasm/*` using Hugging Face `Candle` (Safetensors), `RTen` (pure-Rust ONNX),
   and `tokenizers`, running inside an isolated same-origin Web Worker. Commit-pinned model weights
   (`onnx-community/mobilenet_v2_1.0_224`, `google/vit-base-patch16-224`, `Xenova/trocr-small-handwritten`,
-  and `deepghs/paddleocr` PP-OCRv4 models and dictionaries) are fetched directly from
+  `PaddlePaddle/PP-OCRv5_mobile_det_onnx`, `PaddlePaddle/en_PP-OCRv5_mobile_rec_onnx`,
+  `PaddlePaddle/PP-OCRv5_mobile_rec_onnx`, and `monkt/paddleocr-onnx` PP-OCRv5 dictionaries) are fetched directly from
   `huggingface.co` (following Hugging Face LFS CDN redirects on `cdn-lfs*.huggingface.co`, `*.cdn.hf.co`,
   and `cas-bridge.xethub.hf.co`) only on demand and verified against hardcoded SHA-256 checksums before loading.
   Zero pickle weights are ever fetched, and nothing is uploaded.
@@ -167,11 +168,16 @@ CompressZ stores these keys in your browser's `localStorage`:
 - `theme` — your appearance preference: `light`, `dark`, or `system`
   (follow the operating system).
 - `cz-color-scheme` — the active color palette: `polished` (emerald),
-  `origin` (classic indigo-blue), `lime` (botanical/electric lime), or
-  `soft-rose` (soft rose; legacy `blood-moon` values migrate automatically).
-- `cz-settings-v2` — engine defaults, GPU toggles, the Adaptive Resource
-  Guard mode and limits, local-AI options, and whether contextual
-  suggestions are enabled.
+  `origin` (classic indigo-blue), `lime` (botanical/electric lime),
+  `soft-rose` (soft rose; legacy `blood-moon` values migrate automatically),
+  `christmas` (temporary seasonal evergreen & snow), `retro` (classic
+  workstation / CRT phosphor), or `arcade` (daylight cartridge / midnight
+  cabinet).
+- `cz-settings-v2` — engine defaults, GPU toggles, appearance/navigation
+  preferences (including vertical sidebar layout, side, collapse, hover
+  expand, mobile scroll-compact header, and decorative theme effects), the
+  Adaptive Resource Guard mode and limits, local-AI options, and whether
+  contextual suggestions are enabled.
 - `cz-settings-v1` — a legacy settings blob, only read once to migrate an
   older install.
 - `cz-recommendations-v1` — the small set of suggestions you have dismissed,
@@ -188,6 +194,7 @@ CompressZ stores these keys in your browser's `localStorage`:
 - `cz-workflow-memory-v1` — local counters of your frequently used tools and
   multi-step route pairs, stored only on this device to surface smart shortcuts.
 - `cz-telemetry-opt-out` — indicates whether anonymous error diagnostics have been disabled (enabled by default).
+- `cz-boot-seen` (`sessionStorage`, per-tab session only) — remembers whether a themed startup intro (`retro`, `arcade`, or `christmas`) has already played during this browser session so it only runs once.
 
 These values never leave your device. Contextual suggestions are evaluated
 locally from metadata that is already in the page (file names, byte sizes,

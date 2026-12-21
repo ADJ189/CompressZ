@@ -204,6 +204,14 @@ except subprocess.TimeoutExpired:
       local force_ports="${1:-0}"
       if [[ -n "${TARGET_APPIUM_PID:-}" ]]; then
         kill "$TARGET_APPIUM_PID" 2>/dev/null || true
+        local waited=0
+        while kill -0 "$TARGET_APPIUM_PID" 2>/dev/null && [[ "$waited" -lt 10 ]]; do
+          sleep 0.5
+          waited=$((waited + 1))
+        done
+        if kill -0 "$TARGET_APPIUM_PID" 2>/dev/null; then
+          kill -9 "$TARGET_APPIUM_PID" 2>/dev/null || true
+        fi
         wait "$TARGET_APPIUM_PID" 2>/dev/null || true
         TARGET_APPIUM_PID=""
       fi
@@ -214,7 +222,7 @@ except subprocess.TimeoutExpired:
           kill -9 $appium_pids 2>/dev/null || true
         fi
         local wda_pids
-        wda_pids=$(lsof -ti :8100 2>/dev/null || true)
+        wda_pids=$({ lsof -ti :8100 2>/dev/null || true; lsof -ti :8101 2>/dev/null || true; } | sort -u || true)
         if [[ -n "$wda_pids" ]]; then
           kill -9 $wda_pids 2>/dev/null || true
         fi
@@ -226,10 +234,28 @@ except subprocess.TimeoutExpired:
     }
     trap cleanup_on_exit EXIT
 
+    print_filtered_appium_log() {
+      local log_file="$1"
+      local label="${2:-appium.log}"
+      local max_lines="${3:-120}"
+      if [[ ! -f "$log_file" ]]; then
+        return 0
+      fi
+      echo "=== $label (last $max_lines lines, /appium/sessions polling omitted) ==="
+      grep -vE '\[HTTP\] (-->|<--) GET /appium/sessions\b' "$log_file" | tail -n "$max_lines" || true
+    }
+
+    is_retryable_session_failure() {
+      local err_file="$1"
+      [[ -f "$err_file" ]] || return 1
+      grep -qE 'refusing to retry POST /session|WebDriver POST /session timed out|WebDriver POST /session failed \[session not created\]|WebDriver endpoint .* not ready within' "$err_file"
+    }
+
     start_target_appium() {
       local target="$1"
       local sim_name="$2"
       local udid="$3"
+      local target_log="${4:-}"
       local bin
       bin=$(resolve_appium_bin)
       if [[ -z "$bin" ]]; then
@@ -239,14 +265,19 @@ except subprocess.TimeoutExpired:
       APPIUM_OWNED=1
       stop_target_appium 1
       APPIUM_OWNED=1
+      local dest_log="appium.log"
+      if [[ -n "$target_log" ]]; then
+        mkdir -p "$(dirname "$target_log")"
+        dest_log="$target_log"
+      fi
       {
         echo ""
         echo "=== Appium session start: $target ($sim_name / $udid) ==="
-      } >> appium.log
+      } >> "$dest_log"
       if [[ -n "${APPIUM_HOME:-}" ]]; then
-        nohup env APPIUM_HOME="$APPIUM_HOME" "$bin" --port 4723 --log-level info --allow-insecure=*:session_discovery >> appium.log 2>&1 < /dev/null &
+        nohup env APPIUM_HOME="$APPIUM_HOME" "$bin" --port 4723 --log-level info --allow-insecure=*:session_discovery >> "$dest_log" 2>&1 < /dev/null &
       else
-        nohup "$bin" --port 4723 --log-level info --allow-insecure=*:session_discovery >> appium.log 2>&1 < /dev/null &
+        nohup "$bin" --port 4723 --log-level info --allow-insecure=*:session_discovery >> "$dest_log" 2>&1 < /dev/null &
       fi
       TARGET_APPIUM_PID="$!"
       python3 -c "
@@ -270,6 +301,7 @@ sys.exit(1)
 
     FAILED=0
     FAILED_TARGETS=""
+    mkdir -p test-results/safari
     : > appium.log || true
     for TARGET in ${TARGETS:-}; do
       if [[ "$TARGET" = "mobile" ]]; then
@@ -285,14 +317,21 @@ sys.exit(1)
       IFS='|' read -r UDID SIM_NAME SIM_VER <<< "$SIM_INFO"
       echo "Simulator $TARGET: $SIM_NAME (iOS $SIM_VER) -> $UDID"
 
+      TARGET_LOG="test-results/safari/appium-${TARGET}.log"
+      TARGET_ERR="test-results/safari/error-${TARGET}.txt"
+      : > "$TARGET_LOG" || true
+      rm -f "$TARGET_ERR"
+
       MANAGED_THIS_TARGET=0
       if [[ "${APPIUM_MANAGED:-0}" = "1" ]] || ! external_appium_ready; then
-        if start_target_appium "$TARGET" "$SIM_NAME" "$UDID"; then
+        if start_target_appium "$TARGET" "$SIM_NAME" "$UDID" "$TARGET_LOG"; then
           MANAGED_THIS_TARGET=1
         else
           FAILED=1
           FAILED_TARGETS="$FAILED_TARGETS $TARGET"
-          stop_target_appium
+          stop_target_appium 1
+          cat "$TARGET_LOG" >> appium.log || true
+          print_filtered_appium_log "$TARGET_LOG" "$TARGET_LOG" 80
           continue
         fi
       fi
@@ -327,21 +366,51 @@ sys.exit(1)
         STATUS=1
       fi
 
+      if [[ "$STATUS" -ne 0 ]] && [[ "$MANAGED_THIS_TARGET" = "1" ]] && is_retryable_session_failure "$TARGET_ERR"; then
+        echo "::warning::Simulator $TARGET hit a session-creation failure; restarting Appium and simulator for 1 clean retry."
+        if [[ -f "$TARGET_ERR" ]]; then
+          echo "=== $TARGET_ERR (attempt 1) ==="
+          cat "$TARGET_ERR" || true
+        fi
+        stop_target_appium 1
+        print_filtered_appium_log "$TARGET_LOG" "$TARGET_LOG (attempt 1)" 80
+        {
+          echo ""
+          echo "=== Appium retry attempt 2: $TARGET ($SIM_NAME / $UDID) ==="
+        } >> "$TARGET_LOG"
+        xcrun simctl shutdown "$UDID" 2>/dev/null || true
+        rm -f "$TARGET_ERR"
+        sleep 2
+        STATUS=0
+        if start_target_appium "$TARGET" "$SIM_NAME" "$UDID" "$TARGET_LOG" && boot_sim_with_timeout "$UDID"; then
+          node scripts/safari-e2e.mjs "${E2E_ARGS[@]}" || STATUS=$?
+        else
+          STATUS=1
+        fi
+      fi
+
       if [[ "$STATUS" -ne 0 ]]; then
         FAILED="$STATUS"
         FAILED_TARGETS="$FAILED_TARGETS $TARGET"
+        if [[ -f "$TARGET_ERR" ]]; then
+          echo "=== $TARGET_ERR ==="
+          cat "$TARGET_ERR" || true
+        fi
         xcrun simctl io "$UDID" screenshot "test-results/safari/os-fallback-${TARGET}.png" || true
       fi
       if [[ "$MANAGED_THIS_TARGET" = "1" ]]; then
-        stop_target_appium
+        stop_target_appium 1
+      fi
+      cat "$TARGET_LOG" >> appium.log || true
+      if [[ "$STATUS" -ne 0 ]]; then
+        print_filtered_appium_log "$TARGET_LOG" "$TARGET_LOG" 120
       fi
       xcrun simctl shutdown "$UDID" || true
     done
 
     if [[ "$FAILED" -ne 0 ]]; then
       echo "Failed simulator target(s):$FAILED_TARGETS"
-      echo "=== appium.log (tail 120) ==="
-      tail -n 120 appium.log || true
+      print_filtered_appium_log "appium.log" "appium.log" 120
       exit "$FAILED"
     fi
     ;;

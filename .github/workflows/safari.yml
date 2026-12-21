@@ -560,7 +560,7 @@ jobs:
           if [ -n "$APPIUM_PIDS" ]; then
             kill -9 $APPIUM_PIDS 2>/dev/null || true
           fi
-          WDA_PIDS=$(lsof -ti :8100 2>/dev/null || true)
+          WDA_PIDS=$({ lsof -ti :8100 2>/dev/null || true; lsof -ti :8101 2>/dev/null || true; } | sort -u || true)
           if [ -n "$WDA_PIDS" ]; then
             kill -9 $WDA_PIDS 2>/dev/null || true
           fi

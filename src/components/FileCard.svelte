@@ -135,9 +135,28 @@
         <MacIcon name="close" size={14} strokeWidth={2.2} />
       </button>
     {:else if entry.status === "compressing"}
-      <div class="cz-status-pill is-busy">
-        <span class="cz-spin-dot" aria-hidden="true"></span>
-        <span>{busyLabel}</span>
+      {@const cardPct = Math.max(0, Math.min(100, Math.round(entry.progress ?? 0)))}
+      <div class="cz-card-busy-wrap">
+        <div class="cz-status-pill is-busy">
+          <span class="cz-spin-dot" aria-hidden="true"></span>
+          <span class="cz-busy-text">{entry.statusMessage || busyLabel}</span>
+          {#if cardPct > 0}
+            <span class="cz-busy-pct">{cardPct}%</span>
+          {/if}
+        </div>
+        <div
+          class="cz-card-progress-track"
+          role="progressbar"
+          aria-label={`Progress for ${entry.name}`}
+          aria-valuemin="0"
+          aria-valuemax="100"
+          aria-valuenow={cardPct > 0 ? cardPct : undefined}
+        >
+          <div
+            class="cz-card-progress-fill {cardPct <= 0 ? 'is-indeterminate' : ''}"
+            style="width: {cardPct > 0 ? cardPct : 40}%"
+          ></div>
+        </div>
       </div>
       {#if onCancel}
         <button
@@ -211,6 +230,52 @@
 </div>
 
 <style>
+  .cz-card-busy-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 0.28rem;
+    min-width: 118px;
+    max-width: 220px;
+  }
+  .cz-busy-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 150px;
+  }
+  .cz-busy-pct {
+    font-family: var(--mono);
+    font-weight: 700;
+    margin-left: 0.25rem;
+  }
+  .cz-card-progress-track {
+    width: 100%;
+    height: 4px;
+    border-radius: var(--r-badge, 9999px);
+    background: var(--bg2);
+    overflow: hidden;
+  }
+  .cz-card-progress-fill {
+    height: 100%;
+    background: var(--accent);
+    transition: width 200ms var(--ease);
+  }
+  .cz-card-progress-fill.is-indeterminate {
+    animation: czCardBarIndet 1.2s ease-in-out infinite;
+  }
+  :global(:root[data-color-scheme="retro"]) .cz-card-progress-fill {
+    background: repeating-linear-gradient(90deg, var(--accent) 0 6px, transparent 6px 8px);
+  }
+  :global(:root[data-color-scheme="arcade"]) .cz-card-progress-fill {
+    background: repeating-linear-gradient(90deg, var(--accent) 0 6px, transparent 6px 8px);
+  }
+  @keyframes czCardBarIndet {
+    0% { transform: translateX(-110%); }
+    100% { transform: translateX(260%); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .cz-card-progress-fill.is-indeterminate { animation: none; }
+  }
   .cz-card-thumb {
     width: 32px;
     height: 32px;

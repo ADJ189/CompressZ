@@ -8,7 +8,28 @@ close to ready) with a trailing counter, e.g. `1.12.0-b1`, `1.12.0-b2`.
 The suffix is dropped on the release that ships it (`1.12.0`).
 
 
-## [Unreleased]
+
+
+
+## [1.16.5] - 2026-12-20
+
+- Fixed Trusted Types (`TrustedScriptURL` / `TrustedHTML`) enforcement in Tesseract OCR and FFmpeg `core-mt` classic workers and Office HTML→PDF rendering, addressed vertical-sidebar / mobile-header / settings / preview review polish, and preserved unknown settings keys and unsupported saved color schemes across versions.
+
+
+### Vertical Sidebar Navigation, Mobile Engine Optimizations & Seasonal/Retro/Arcade Themes
+
+- **Zen Browser–Inspired Vertical Tabs & Sidebar (`AppShell.svelte`, `Header.svelte`, `Navigation.svelte`, `ToolsMegaMenu.svelte`, `settings.ts`, `earlyTheme.js`, `ShortcutsDialog.svelte`)**:
+  - Added `navLayout` (`horizontal` | `vertical`), `navSide` (`left` | `right`), `navCollapsed` (`68 px` icon rail vs `228 px` expanded sidebar), and `navExpandOnHover` (debounced floating overlay preserving keyboard `:focus-within`) inside `AppearanceSettings` (`cz-settings-v2`) with zero new storage keys.
+  - Added zero-FOUC bootstrap of `data-nav-layout`, `data-nav-side`, `data-nav-collapsed`, `data-nav-expand-on-hover`, `data-theme-effects`, and `--cz-sidebar-w` in `public/earlyTheme.js`, plus `Alt+Shift+V` quick toggle and Zen Compact Mode edge-peek reveal (`.cz-zen-edge-trigger`).
+  - Converted `Navigation.svelte`'s active thumb indicator into a vertical left/right accent bar in sidebar mode, updated `ToolsMegaMenu.svelte` anchoring for left/right rails (plus loading/error fallback & focus return), and mirrored sidebar layouts live inside `AppearancePreview.svelte`.
+- **Mobile Layout Fixes & Per-Profile Rendering Optimizations (`browserProfile.ts`, `style.css`, `workbench.css`, `Header.svelte`, `FileQueue.svelte`, `HubHeader.svelte`, `StudioShell.svelte`, `ShortcutsDialog.svelte`, `ToolsDialog.svelte`, `ActionPalette.svelte`)**:
+  - Extended `BrowserProfile['ui']` (all 6 Blink/WebKit/Gecko desktop & mobile profiles + tablet refinement) with `backdropSaturatePct`, `maxSnowflakes`, `canvasEffectDprCap`, `overscrollBehavior`, and `scrollCompactThresholdPx` so mobile GPUs run lighter blur saturation, capped effect DPR/particles, `overscroll-behavior-y: contain`, and Metrolist-style scroll-compact top headers (`mobileScrollCompact`).
+  - Fixed stale `#toast` bottom offset (`74px` → coordinated `--cz-toast-bottom` with `StudioShell` mobile dock), scoped legacy `#settings-btn` rule inside `.app-header`, resolved `Header.svelte` `44px` coarse-pointer crowding on `320px–360px` phones, added `env(safe-area-inset-top/bottom)` to `Header.svelte`, `.cz-zen-float-bar`, `ToolsMegaMenu.svelte`, `ToolsDialog.svelte`, and `ShortcutsDialog.svelte`, added `100dvh` fallbacks, fixed `ToolsMegaMenu` mobile `z-index` inversion (`1050` → `980`), wrapped `FileQueue.svelte` toolbar cleanly for mobile (ConvertX-style), added edge fade mask on `HubHeader.svelte`, gated un-scoped `:hover` traps under `@media (hover: hover) and (pointer: fine)`, and extended `data-reduce-transparency="true"` coverage across rails, floating bars, and dialogs.
+- **New Themes: Christmas (Temp), Retro Computer & Arcade Mode (`theme.ts`, `style.css`, `workbench.css`, `SeasonalEffects.svelte`, `SettingsDialog.svelte`, `AppearancePreview.svelte`, `earlyTheme.js`, `index.html`, `PRIVACY.md`)**:
+  - Added `christmas` (temporary seasonal — Frosted Pine & Holly light / Midnight Evergreen dark with twinkling header garland and accessible DPR-capped Canvas snowfall), `retro` (Bevel 98 light / CRT Phosphor P1 dark with static scanlines & vignette), and `arcade` (Daylight Cartridge light / Midnight Cabinet dark with hard offset shadows & subtle micro-grid backdrop), all calibrated for WCAG AA (`>= 4.5:1`) with zero new external font hosts or storage keys.
+  - Added lazy-loaded `SeasonalEffects.svelte` controlled by `appearance.themeEffects`; all layers are hidden when `data-high-contrast="true"`, while Christmas snowfall is automatically disabled under `prefers-reduced-motion: reduce` and paused when `document.hidden`.
+  - Fixed `data-high-contrast="true"` hardcoded emerald `--focus-ring` / `--highlight-border` to follow theme-aware `var(--accent-ink)`, fixed `index.html` default `meta[name="theme-color"]` to `#059669` (`polished`), and updated `PRIVACY.md §5`.
+  - Extended `tests/theme.test.ts`, `tests/settings.test.ts`, `e2e/theme-contrast.spec.ts`, and added `e2e/layout-and-themes.spec.ts`.
 
 ### Vector Icon System Consolidation, Dropzone Fix & Undefined CSS Token Fixes
 
