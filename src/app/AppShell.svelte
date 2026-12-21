@@ -45,6 +45,8 @@
   let winverLoadNonce = $state(0);
   let closeSettingsOnBoot = $state(false);
   let closeSettingsOnWinver = $state(false);
+  let settingsChildReturnFocusEl = $state<HTMLElement | null>(null);
+  const settingsChildModalOpen = $derived(settingsOpen && (bootReplayOpen || winverOpen));
   let zenCompact = $state(getSettings().appearance.zenCompactChrome);
   let workspaceWidth = $state(getSettings().appearance.workspaceWidth);
   let navLayout = $state<NavLayout>(getSettings().appearance.navLayout);
@@ -318,13 +320,84 @@
     };
   });
 
+  function restoreSettingsChildFocus() {
+    const target =
+      settingsChildReturnFocusEl && settingsChildReturnFocusEl.isConnected
+        ? settingsChildReturnFocusEl
+        : document.getElementById("settings-dialog");
+    settingsChildReturnFocusEl = null;
+    queueMicrotask(() => target?.focus?.());
+  }
+
+  function dismissBootReplay() {
+    const restoreToSettings = settingsOpen;
+    bootReplayOpen = false;
+    closeSettingsOnBoot = false;
+    if (restoreToSettings) restoreSettingsChildFocus();
+  }
+
+  function dismissWinver() {
+    const restoreToSettings = settingsOpen;
+    winverOpen = false;
+    closeSettingsOnWinver = false;
+    if (restoreToSettings) restoreSettingsChildFocus();
+  }
+
+  function focusModalPanel(node: HTMLElement) {
+    queueMicrotask(() => {
+      if (!node.isConnected) return;
+      const first = node.querySelector<HTMLElement>(
+        "button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])",
+      );
+      (first ?? node).focus();
+    });
+  }
+
+  function trapModalKeydown(e: KeyboardEvent, onDismiss: () => void) {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      onDismiss();
+      return;
+    }
+    if (e.key !== "Tab") return;
+    const container = e.currentTarget as HTMLElement | null;
+    if (!container) return;
+    const focusables = Array.from(
+      container.querySelectorAll<HTMLElement>(
+        "button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])",
+      ),
+    ).filter((el) => el.offsetParent !== null);
+    if (focusables.length === 0) return;
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault();
+      first.focus();
+    } else if (!container.contains(document.activeElement)) {
+      e.preventDefault();
+      first.focus();
+    }
+  }
+
   function handleOpenWinver() {
     closeSettingsOnWinver = settingsOpen;
+    settingsChildReturnFocusEl =
+      settingsOpen && document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
     winverOpen = true;
   }
 
   function handleReplayIntro() {
     closeSettingsOnBoot = settingsOpen;
+    settingsChildReturnFocusEl =
+      settingsOpen && document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
     bootReplayOpen = true;
   }
 
@@ -641,10 +714,7 @@
 
   {#if bootReplayPromise}
     {#await bootReplayPromise}
-      {@render lazyModalLoading("Opening boot intro…", () => {
-        bootReplayOpen = false;
-        closeSettingsOnBoot = false;
-      })}
+      {@render lazyModalLoading("Opening boot intro…", dismissBootReplay)}
     {:then BootMod}
       <BootMod.default
         open={bootReplayOpen}
@@ -656,20 +726,14 @@
         "Failed to load boot intro",
         err,
         () => (bootReplayLoadNonce += 1),
-        () => {
-          bootReplayOpen = false;
-          closeSettingsOnBoot = false;
-        },
+        dismissBootReplay,
       )}
     {/await}
   {/if}
 
   {#if winverPromise}
     {#await winverPromise}
-      {@render lazyModalLoading("Opening winver…", () => {
-        winverOpen = false;
-        closeSettingsOnWinver = false;
-      })}
+      {@render lazyModalLoading("Opening winver…", dismissWinver)}
     {:then WinverMod}
       <WinverMod.default open={winverOpen} onClose={() => (winverOpen = false)} />
     {:catch err}
@@ -677,10 +741,7 @@
         "Failed to load winver dialog",
         err,
         () => (winverLoadNonce += 1),
-        () => {
-          winverOpen = false;
-          closeSettingsOnWinver = false;
-        },
+        dismissWinver,
       )}
     {/await}
   {/if}
@@ -702,12 +763,8 @@
       aria-modal="true"
       aria-label={title}
       tabindex="-1"
-      onkeydown={(e) => {
-        if (e.key === "Escape") {
-          e.preventDefault();
-          onDismiss();
-        }
-      }}
+      {@attach focusModalPanel}
+      onkeydown={(e) => trapModalKeydown(e, onDismiss)}
     >
       <div class="cz-modal-fallback-card" role="alert">
         <h2>{title}</h2>
@@ -725,8 +782,16 @@
   {/snippet}
 
   {#snippet lazyModalLoading(label: string, onDismiss: () => void)}
-    <div class="cz-modal-fallback-backdrop" role="status" aria-live="polite" aria-label={label}>
-      <div class="cz-modal-fallback-card cz-modal-fallback-card--pending">
+    <div
+      class="cz-modal-fallback-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label={label}
+      tabindex="-1"
+      {@attach focusModalPanel}
+      onkeydown={(e) => trapModalKeydown(e, onDismiss)}
+    >
+      <div class="cz-modal-fallback-card cz-modal-fallback-card--pending" role="status" aria-live="polite">
         <span class="cz-spinner" aria-hidden="true"></span>
         <span>{label}</span>
         <button type="button" class="cz-btn cz-btn-ghost cz-btn-xs cz-btn-pill" onclick={onDismiss}>
@@ -805,6 +870,7 @@
     {:then SettingsMod}
       <SettingsMod.default
         open={settingsOpen}
+        suspended={settingsChildModalOpen}
         returnFocusTo={settingsReturnFocusEl}
         onClose={() => (settingsOpen = false)}
         onReplayIntro={handleReplayIntro}
@@ -1277,7 +1343,7 @@
       gap: 0.25rem;
     }
     .cz-toast-container {
-      bottom: calc(var(--cz-toast-bottom, 1rem) + env(safe-area-inset-bottom, 0px));
+      bottom: var(--cz-toast-bottom, calc(1rem + env(safe-area-inset-bottom, 0px)));
       left: max(0.75rem, env(safe-area-inset-left, 0px));
       right: max(0.75rem, env(safe-area-inset-right, 0px));
     }

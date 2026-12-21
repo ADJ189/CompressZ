@@ -72,11 +72,12 @@
     open: boolean;
     onClose: () => void;
     returnFocusTo?: HTMLElement | null;
+    suspended?: boolean;
     onReplayIntro?: () => void;
     onOpenWinver?: () => void;
   }
 
-  let { open, onClose, returnFocusTo = null, onReplayIntro, onOpenWinver }: Props = $props();
+  let { open, onClose, returnFocusTo = null, suspended = false, onReplayIntro, onOpenWinver }: Props = $props();
 
   let settings = $state<Settings>(getSettings());
   let themePref = $state<"light" | "dark" | "system">(getThemePreference());
@@ -486,7 +487,7 @@
   }
 
   function handleKeydown(e: KeyboardEvent) {
-    if (!open) return;
+    if (!open || suspended) return;
     if (e.key === "Escape") {
       if (
         mobileView === "detail" &&
