@@ -60,21 +60,37 @@ export interface AssetCacheInspection {
   categories: AssetCacheCategoryStatus[];
 }
 
-function buildWasmEntry(
+function buildWasmEntries(
   simdUrl: TrustedWasmUrl,
   baselineUrl: TrustedWasmUrl,
   label: string,
-  approxBytes: number,
-): AssetCacheEntry {
+  simdApproxBytes: number,
+  baselineApproxBytes: number = simdApproxBytes,
+): AssetCacheEntry[] {
   const baseUrl = selectTrustedWasmUrl(simdUrl, baselineUrl);
   const versionedUrl = getTrustedWasmVersionedUrl(baseUrl) ?? baseUrl;
-  return {
-    url: versionedUrl,
-    label,
-    approxBytes,
-    verified: Boolean(getTrustedWasmVersionedUrl(baseUrl)),
-    wasmBaseUrl: baseUrl,
-  };
+  const entries: AssetCacheEntry[] = [
+    {
+      url: versionedUrl,
+      label,
+      approxBytes: baseUrl === simdUrl ? simdApproxBytes : baselineApproxBytes,
+      verified: Boolean(getTrustedWasmVersionedUrl(baseUrl)),
+      wasmBaseUrl: baseUrl,
+    },
+  ];
+  // `loadTrustedWasmPair()` falls back to the baseline build if verified SIMD bytes
+  // fail to instantiate, so provision both builds when SIMD is advertised.
+  if (baseUrl !== baselineUrl) {
+    const baselineVersionedUrl = getTrustedWasmVersionedUrl(baselineUrl) ?? baselineUrl;
+    entries.push({
+      url: baselineVersionedUrl,
+      label: `${label} (baseline fallback)`,
+      approxBytes: baselineApproxBytes,
+      verified: Boolean(getTrustedWasmVersionedUrl(baselineUrl)),
+      wasmBaseUrl: baselineUrl,
+    });
+  }
+  return entries;
 }
 
 export function getAssetCacheCatalog(opts?: { ocrLang?: string }): AssetCacheCategory[] {
@@ -121,34 +137,39 @@ export function getAssetCacheCatalog(opts?: { ocrLang?: string }): AssetCacheCat
   }
 
   const wasmEntries: AssetCacheEntry[] = [
-    buildWasmEntry(
+    ...buildWasmEntries(
       "/wasm/compressz_imaging_simd.wasm",
       "/wasm/compressz_imaging.wasm",
       "Imaging WASM",
-      1_200_000,
+      135_000,
+      135_000,
     ),
-    buildWasmEntry(
+    ...buildWasmEntries(
       "/wasm/compressz_core_simd.wasm",
       "/wasm/compressz_core.wasm",
       "Core WASM",
-      1_200_000,
+      95_000,
+      95_000,
     ),
-    buildWasmEntry(
+    ...buildWasmEntries(
       "/wasm/compressz_crypto_simd.wasm",
       "/wasm/compressz_crypto.wasm",
       "Crypto WASM",
-      800_000,
+      42_000,
+      42_000,
     ),
-    buildWasmEntry(
+    ...buildWasmEntries(
       "/wasm/compressz_codecs_simd.wasm",
       "/wasm/compressz_codecs.wasm",
       "Codecs WASM",
-      1_600_000,
+      1_140_000,
+      1_140_000,
     ),
-    buildWasmEntry(
+    ...buildWasmEntries(
       "/wasm/compressz_ai_ocr_simd.wasm.gz",
       "/wasm/compressz_ai_ocr.wasm.gz",
       "AI OCR WASM",
+      1_140_000,
       1_200_000,
     ),
   ];
@@ -165,7 +186,8 @@ export function getAssetCacheCatalog(opts?: { ocrLang?: string }): AssetCacheCat
     {
       id: "pdf-docs",
       title: "PDF & Office Engines",
-      description: "PDF.js worker, QPDF WASM, mammoth.js & html2canvas",
+      description:
+        "Pinned PDF.js worker, QPDF WASM, mammoth.js & html2canvas (ESM modules like pdf-lib & pdf.mjs load separately over the network)",
       defaultSelected: true,
       approxBytes: pdfEntries.reduce((s, e) => s + e.approxBytes, 0),
       entries: pdfEntries,
@@ -181,7 +203,7 @@ export function getAssetCacheCatalog(opts?: { ocrLang?: string }): AssetCacheCat
     {
       id: "core-wasm",
       title: "Self-Hosted Rust/WASM Pack",
-      description: "Local imaging, codec, crypto & OCR WASM modules",
+      description: "Local imaging, codec, crypto & OCR WASM modules (includes baseline fallback on SIMD browsers)",
       defaultSelected: false,
       approxBytes: wasmEntries.reduce((s, e) => s + e.approxBytes, 0),
       entries: wasmEntries,
@@ -443,6 +465,15 @@ export async function clearAllEngineCaches(): Promise<{
       failedCaches.push(name);
     }
   }
+  if (removedCaches.length > 0) {
+    cancelAssetCacheDownload();
+    taskSnapshot = {
+      ...taskSnapshot,
+      inventoryVersion: taskSnapshot.inventoryVersion + 1,
+    };
+    emitTaskSnapshot();
+    postEngineCacheBroadcast({ type: "cleared" });
+  }
   appendEngineLog({
     scope: "cache",
     engine: "asset-cache",
@@ -457,12 +488,17 @@ export async function clearAllEngineCaches(): Promise<{
 
 // ── Shared active precache task controller (survives panel unmount/remount) ──
 
+const ENGINE_CACHE_CHANNEL = "compressz-engine-cache";
+
+type EngineCacheBroadcastMessage = { type: "cleared" } | { type: "updated" };
+
 export interface AssetCacheTaskSnapshot {
   running: boolean;
   progressPct: number;
   statusMsg: string;
   lastSummary: PrecacheRunSummary | null;
   completionId: number;
+  inventoryVersion: number;
 }
 
 let taskSnapshot: AssetCacheTaskSnapshot = {
@@ -471,9 +507,67 @@ let taskSnapshot: AssetCacheTaskSnapshot = {
   statusMsg: "",
   lastSummary: null,
   completionId: 0,
+  inventoryVersion: 0,
 };
 let activeTaskAbort: AbortController | null = null;
 const taskListeners = new Set<(snap: AssetCacheTaskSnapshot) => void>();
+let broadcastChannel: BroadcastChannel | null = null;
+
+function ensureBroadcastChannel(): void {
+  if (broadcastChannel || typeof BroadcastChannel === "undefined") return;
+  try {
+    const ch = new BroadcastChannel(ENGINE_CACHE_CHANNEL);
+    ch.addEventListener("message", (event) => {
+      const type = (event.data as { type?: string } | null)?.type;
+      if (type === "cleared") {
+        const wasRunning = taskSnapshot.running;
+        cancelAssetCacheDownload();
+        taskSnapshot = {
+          ...taskSnapshot,
+          statusMsg: wasRunning
+            ? "Download cancelled — engine cache cleared in another tab"
+            : "Engine cache cleared in another tab",
+          inventoryVersion: taskSnapshot.inventoryVersion + 1,
+        };
+        emitTaskSnapshot();
+      } else if (type === "updated") {
+        taskSnapshot = {
+          ...taskSnapshot,
+          inventoryVersion: taskSnapshot.inventoryVersion + 1,
+        };
+        emitTaskSnapshot();
+      }
+    });
+    broadcastChannel = ch;
+  } catch {
+    /* BroadcastChannel unavailable or restricted */
+  }
+}
+
+function closeBroadcastChannelIfIdle(): void {
+  if (taskListeners.size > 0 || !broadcastChannel) return;
+  try {
+    broadcastChannel.close();
+  } catch {
+    /* ignore */
+  }
+  broadcastChannel = null;
+}
+
+function postEngineCacheBroadcast(msg: EngineCacheBroadcastMessage): void {
+  if (typeof BroadcastChannel === "undefined") return;
+  try {
+    if (broadcastChannel) {
+      broadcastChannel.postMessage(msg);
+    } else {
+      const temp = new BroadcastChannel(ENGINE_CACHE_CHANNEL);
+      temp.postMessage(msg);
+      temp.close();
+    }
+  } catch {
+    /* BroadcastChannel unavailable or restricted */
+  }
+}
 
 function emitTaskSnapshot(): void {
   const copy = { ...taskSnapshot };
@@ -494,9 +588,11 @@ export function subscribeAssetCacheTask(
   fn: (snap: AssetCacheTaskSnapshot) => void,
 ): () => void {
   taskListeners.add(fn);
+  ensureBroadcastChannel();
   fn({ ...taskSnapshot });
   return () => {
     taskListeners.delete(fn);
+    closeBroadcastChannelIfIdle();
   };
 }
 
@@ -521,6 +617,7 @@ export async function startAssetCacheDownload(
     statusMsg: opts.forceRedownload ? "Re-downloading selected engines…" : "Preparing offline cache…",
     lastSummary: null,
     completionId: taskSnapshot.completionId,
+    inventoryVersion: taskSnapshot.inventoryVersion,
   };
   emitTaskSnapshot();
 
@@ -545,9 +642,14 @@ export async function startAssetCacheDownload(
         running: false,
         lastSummary: summary,
         completionId: taskSnapshot.completionId + 1,
+        inventoryVersion:
+          summary.succeeded > 0 ? taskSnapshot.inventoryVersion + 1 : taskSnapshot.inventoryVersion,
       };
       activeTaskAbort = null;
       emitTaskSnapshot();
+      if (summary.succeeded > 0) {
+        postEngineCacheBroadcast({ type: "updated" });
+      }
     }
     return summary;
   } catch (err) {

@@ -21,7 +21,7 @@
 import { readZip, zipSupported } from "./zip";
 import { applyScriptSri } from "./cdnIntegrity";
 import { isPagesProxyActive, probePagesProxy, toPagesCdnUrl } from "./cfCdn";
-import { PDFLIB_ESM } from "./pdfLibs";
+import { getPdfLib } from "./pdfLibs";
 import type { TrustedTypesFactoryLike, TrustedTypesPolicyLike } from "./trustedTypesGuard";
 import type { Html2CanvasRenderer, MammothLibrary } from "./types";
 import {
@@ -481,7 +481,7 @@ export async function htmlToPdf(
   startPct = 0,
 ): Promise<Blob> {
   const html2canvas = await loadHtml2Canvas();
-  const { PDFDocument } = (await import(/* @vite-ignore */ PDFLIB_ESM)) as any;
+  const { PDFDocument } = await getPdfLib();
   onProgress?.(startPct + 10);
 
   // A4 at 96dpi ≈ 794×1123 CSS px — render off-screen at that width so the
