@@ -8,6 +8,7 @@
   import { ocrStore, type OcrState, consumeStagedUniversalFile, currentRoute, currentRouteUrl, stagedUniversalFile } from "../store";
   import {
     runPrintedOcr,
+    PADDLE_LANGUAGES,
     TESSERACT_LANGUAGES,
     type OcrLanguage,
     type OcrEngine,
@@ -335,12 +336,17 @@
                   const res = await runHandwritingOcr(targetCanvas);
                   return { text: res.text, words: [] };
                 }
+                let lastLoggedStatus = "";
                 const res = await runPrintedOcr(targetCanvas, {
                   language: ocrState.language,
                   symbolMode: ocrState.symbolMode,
                   preferredEngine: ocrState.engine,
                   onProgress: (pct, status) => {
-                    const mapped = Math.min(90, Math.round((pageNumber - 1) / pageCount * 90 + (pct / 100) * (90 / pageCount)));
+                    const pct01 = Math.max(0, Math.min(1, pct));
+                    const mapped = Math.min(
+                      90,
+                      Math.round(((pageNumber - 1) / pageCount) * 90 + pct01 * (90 / pageCount)),
+                    );
                     const msg = status
                       ? `Page ${pageNumber}/${pageCount}: ${status}`
                       : `Page ${pageNumber}/${pageCount}: Recognising text…`;
@@ -352,10 +358,15 @@
                       pageCurrent: pageNumber,
                       pageTotal: pageCount,
                     });
-                    if (status && pct % 25 === 0) {
+                    if (status && status !== lastLoggedStatus) {
+                      lastLoggedStatus = status;
+                      const logEngine =
+                        /tesseract/i.test(status) || (ocrState.engine === "paddle" && !PADDLE_LANGUAGES.has(ocrState.language))
+                          ? "tesseract"
+                          : ocrState.engine;
                       appendEngineLog({
                         scope: "ocr",
-                        engine: ocrState.engine,
+                        engine: logEngine,
                         level: "info",
                         fileId: entry.id,
                         message: msg,
@@ -805,7 +816,10 @@
         </select>
       </div>
 
-      <label class="cz-checkbox-label">
+      <label
+        class="cz-checkbox-label"
+        title="PP-OCRv5 English & Chinese dictionaries include Greek and math symbols natively (except rare glyphs like ∈/∉); Tesseract loads +equ."
+      >
         <input
           type="checkbox"
           checked={ocrState.symbolMode}
@@ -848,6 +862,13 @@
   </div>
 
   <BrowserCapabilityNotice tool="ocr" />
+
+  {#if ocrState.profile === "printed" && ocrState.engine === "paddle" && !PADDLE_LANGUAGES.has(ocrState.language)}
+    <p class="cz-ocr-notice" role="status">
+      <strong>Language fallback.</strong> PaddleOCR PP-OCRv5 ships recognition models for
+      English and Chinese only; "{ocrState.language}" will run on Tesseract OCR instead.
+    </p>
+  {/if}
 
   <p class="cz-ocr-notice">
     <strong>Text-layer coverage.</strong> The invisible layer is written with a
