@@ -510,6 +510,7 @@ export function buildSimulatorCapabilities({
   initialUrl = "",
   derivedDataPath = "",
   prebuiltWdaPath = "",
+  wdaLocalPort = 0,
   headless = false,
   usePreinstalledWda = false,
   usePrebuiltWda = false,
@@ -518,6 +519,7 @@ export function buildSimulatorCapabilities({
   wdaStartupRetryInterval = 5_000,
 } = {}) {
   const defaultDevice = target === "tablet" ? "iPad" : "iPhone";
+  const usePreinstalled = Boolean(usePreinstalledWda && prebuiltWdaPath);
   const caps = {
     platformName: "iOS",
     browserName: "Safari",
@@ -527,6 +529,8 @@ export function buildSimulatorCapabilities({
     ...(udid ? { "appium:udid": udid } : {}),
     ...(initialUrl ? { "appium:safariInitialUrl": initialUrl } : {}),
     ...(headless ? { "appium:isHeadless": true } : {}),
+    ...(wdaLocalPort > 0 ? { "appium:wdaLocalPort": wdaLocalPort } : {}),
+    "appium:reduceMotion": true,
     "appium:noReset": true,
     "appium:autoAcceptAlerts": true,
     "appium:safariAllowPopups": true,
@@ -536,11 +540,11 @@ export function buildSimulatorCapabilities({
     "appium:wdaConnectionTimeout": 240_000,
     "appium:wdaStartupRetries": wdaStartupRetries,
     "appium:wdaStartupRetryInterval": wdaStartupRetryInterval,
-    ...(derivedDataPath ? { "appium:derivedDataPath": derivedDataPath } : {}),
+    ...(derivedDataPath && !usePreinstalled ? { "appium:derivedDataPath": derivedDataPath } : {}),
     "appium:showXcodeLog": true,
     "appium:webviewConnectTimeout": 60_000,
   };
-  if (usePreinstalledWda && prebuiltWdaPath) {
+  if (usePreinstalled) {
     caps["appium:usePreinstalledWDA"] = true;
     caps["appium:prebuiltWDAPath"] = prebuiltWdaPath;
   } else if (usePrebuiltWda) {
@@ -917,8 +921,12 @@ export class WebDriverClient {
       );
     }
 
-    const deadline = Date.now() + Math.max(0, recoveryPollMs);
-    const stepMs = Math.max(20, Math.min(200, Math.floor(Math.max(0, recoveryPollMs) / 4) || 20));
+    const pollMs = Math.max(0, recoveryPollMs);
+    const deadline = Date.now() + pollMs;
+    const stepMs =
+      pollMs <= 500
+        ? Math.max(20, Math.min(200, Math.floor(pollMs / 4) || 20))
+        : Math.max(500, Math.min(1_000, Math.floor(pollMs / 4)));
     let candidateIds = [];
 
     while (true) {
@@ -1143,6 +1151,7 @@ export class WebDriverClient {
           initialUrl,
           derivedDataPath: a.derivedDataPath,
           prebuiltWdaPath: hasPrebuilt ? prebuiltWdaPath : "",
+          wdaLocalPort: this.target === "tablet" ? 8101 : 8100,
           headless,
           usePreinstalledWda: a.usePreinstalledWda,
           usePrebuiltWda: a.usePrebuiltWda,
@@ -1160,7 +1169,7 @@ export class WebDriverClient {
         const pollMs =
           recoveryPollMs !== undefined
             ? Math.max(0, Number(recoveryPollMs) || 0)
-            : Math.min(2_000, Math.max(250, sessionTimeoutMs * 4));
+            : Math.min(10_000, Math.max(250, sessionTimeoutMs * 4));
         const attemptStart = Date.now();
         console.log(
           `[safari:${this.target}] Starting session attempt ${i + 1}/${attempts.length} (${a.label}, timeout ${Math.round(sessionTimeoutMs / 1000)}s)...`,
