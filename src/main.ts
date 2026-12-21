@@ -6,7 +6,12 @@ import App from "./App.svelte";
 import { init as initRouter, navigate } from "./router";
 import { initTheme, getColorScheme } from "./lib/theme";
 import { getThemePersona } from "./lib/themePersona";
-import { markBootIntroSeen, shouldShowBootIntro, syncThemedFavicon } from "./lib/themeEasterEggs";
+import {
+  markBootIntroDomSeen,
+  markBootIntroSeen,
+  shouldShowBootIntro,
+  syncThemedFavicon,
+} from "./lib/themeEasterEggs";
 import { initTelemetry, installEarlyErrorCapture, isTelemetryOptedOut } from "./lib/telemetry";
 import {
   applyAppearanceSettingsDom,
@@ -97,10 +102,13 @@ if (splash) {
     if (dismissed) return;
     dismissed = true;
     if (timer) clearTimeout(timer);
-    if (playBoot) markBootIntroSeen();
+    if (playBoot) markBootIntroSeen({ setDomAttr: false });
     window.removeEventListener("pointerdown", dismiss);
     window.removeEventListener("keydown", dismiss);
     requestAnimationFrame(() => splash.classList.add("done"));
+    if (playBoot) {
+      setTimeout(markBootIntroDomSeen, 240);
+    }
   };
   if (playBoot) {
     window.addEventListener("pointerdown", dismiss, { once: true });
