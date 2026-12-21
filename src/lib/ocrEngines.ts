@@ -3,7 +3,7 @@
  *
  * Distinguishes:
  *   - Native PDF text extraction (always tried first for digital PDFs)
- *   - Printed-text OCR (Tesseract.js 5 LSTM default, optional experimental PaddleOCR PP-OCRv4 via Rust/WASM RTen ONNX; PP-OCRv5 is not shipped)
+ *   - Printed-text OCR (Tesseract.js 5 LSTM default, optional experimental PaddleOCR PP-OCRv5 via Rust/WASM RTen ONNX)
  *   - Handwriting recognition (TrOCR candidate via ocrHandwriting.ts)
  *
  * Core principles:
@@ -556,7 +556,7 @@ export async function runPrintedOcr(
       PADDLE_LANGUAGES.has(baseLang);
     if (canTryRustPaddle) {
       try {
-        options.onProgress?.(0.05, "Running Rust/WASM PaddleOCR PP-OCRv4...");
+        options.onProgress?.(0.05, "Running Rust/WASM PaddleOCR PP-OCRv5...");
         const extracted = await extractBoundedOcrRgba(imageSource, 2048);
         const { rgba, width, height, srcWidth, srcHeight } = extracted;
         const buf = rgba.buffer.slice(rgba.byteOffset, rgba.byteOffset + rgba.byteLength) as ArrayBuffer;
@@ -637,7 +637,7 @@ export async function runPrintedOcr(
         });
       }
     } else {
-      const msg = "PaddleOCR PP-OCRv4 unavailable for this configuration; ran Tesseract OCR instead.";
+      const msg = "PaddleOCR PP-OCRv5 unavailable for this configuration; ran Tesseract OCR instead.";
       warnings.push(msg);
       engineWarnings.push({
         code: "paddle-fallback-tesseract",

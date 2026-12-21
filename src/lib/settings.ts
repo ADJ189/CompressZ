@@ -134,9 +134,9 @@ function defaults(): AppSettings {
       video:  { codec: 'h264', preset: 'fast', crfQuality: 75 },
       audio:  { format: 'mp3', bitrate: 192 },
       gif:    { quality: 82 },
-      // Tesseract is the stable default. PaddleOCR PP-OCRv4 (Rust/WASM RTen ONNX)
-      // remains selectable, but its integration is experimental and the PP-OCRv4
-      // recognizer is not a layout/handwriting model (PP-OCRv5 is not shipped).
+      // Tesseract is the stable default. PaddleOCR PP-OCRv5 (Rust/WASM RTen ONNX)
+      // remains selectable, but its integration is experimental and the PP-OCRv5
+      // recognizer is not a layout/handwriting model.
       ocr:    { engine: 'tesseract', lang: 'eng', defaultDpi: 200 },
     },
     appearance: {
