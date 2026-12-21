@@ -10,6 +10,8 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import { supportsWasmSimd } from "../browserProfile";
 import { WASM_RAW_SHA256, WASM_SHA256, type TrustedWasmUrl } from "./wasmChecksums";
 
+const ENGINE_CACHE_NAME = "compressz-engines-v1";
+
 const DEFAULT_MAX_SELF_HOSTED_WASM_BYTES = 16 * 1024 * 1024;
 const TRUSTED_WASM_DIGESTS = new Set<string>(Object.values(WASM_SHA256));
 
@@ -250,6 +252,49 @@ async function verifyAndInstantiateFetchedWasm<T extends { cz_alloc: unknown; me
   return { exports, digestMismatch: false };
 }
 
+/**
+ * Digest-versioned URL matching what `fetchAndInstantiateTrusted()` requests
+ * and reads from CacheStorage (`compressz-engines-v1`).
+ */
+export function getTrustedWasmVersionedUrl(url: TrustedWasmUrl): string | null {
+  const expectedSha256 = WASM_SHA256[url];
+  if (!expectedSha256) return null;
+  return `${url}?v=${expectedSha256.slice(0, 16)}`;
+}
+
+/**
+ * Selects the SIMD or baseline self-hosted WASM asset URL for the current browser.
+ */
+export function selectTrustedWasmUrl(
+  simdUrl: TrustedWasmUrl,
+  baselineUrl: TrustedWasmUrl,
+): TrustedWasmUrl {
+  return supportsWasmSimd() ? simdUrl : baselineUrl;
+}
+
+/**
+ * Verifies raw fetched bytes (compressed `.wasm.gz` or host-decompressed `.wasm`)
+ * against `WASM_SHA256` / `WASM_RAW_SHA256`.
+ */
+export function verifyTrustedWasmPayloadBytes(
+  raw: Uint8Array,
+  url: TrustedWasmUrl,
+  gzip?: boolean,
+): boolean {
+  const expectedSha256 = WASM_SHA256[url];
+  if (!expectedSha256) return false;
+  if (gzip || url.endsWith(".gz")) {
+    const isGzipStream = raw.byteLength >= 2 && raw[0] === 0x1f && raw[1] === 0x8b;
+    if (isGzipStream) {
+      return bytesToHex(sha256(raw)) === expectedSha256;
+    }
+    const expectedRawSha = WASM_RAW_SHA256[url];
+    if (!expectedRawSha) return false;
+    return bytesToHex(sha256(raw)) === expectedRawSha;
+  }
+  return bytesToHex(sha256(raw)) === expectedSha256;
+}
+
 export async function fetchAndInstantiateTrusted<T extends { cz_alloc: unknown; memory: unknown }>(
   url: TrustedWasmUrl,
   options: Omit<VerifyWasmOptions, "expectedSha256" | "allowUnlistedDigest"> & { gzip?: boolean } = {},
@@ -258,7 +303,29 @@ export async function fetchAndInstantiateTrusted<T extends { cz_alloc: unknown; 
   if (!expectedSha256) return null;
   // Version request URLs with the expected digest so immutable HTTP/CDN caches
   // cannot serve stale `.wasm` binaries after a digest change.
-  const versionedUrl = `${url}?v=${expectedSha256.slice(0, 16)}`;
+  const versionedUrl = getTrustedWasmVersionedUrl(url);
+  if (!versionedUrl) return null;
+
+  // Read-through CacheStorage (`compressz-engines-v1`) so pre-cached packs work offline.
+  if (typeof caches !== "undefined") {
+    try {
+      const cache = await caches.open(ENGINE_CACHE_NAME);
+      const hit = await cache.match(versionedUrl);
+      if (hit) {
+        const cachedRaw = new Uint8Array(await hit.arrayBuffer());
+        const cachedRes = await verifyAndInstantiateFetchedWasm<T>(
+          cachedRaw,
+          url,
+          expectedSha256,
+          options,
+        );
+        if (cachedRes.exports) return cachedRes.exports;
+        await cache.delete(versionedUrl).catch(() => {});
+      }
+    } catch {
+      /* CacheStorage unavailable or unreadable; fall through to network */
+    }
+  }
 
   try {
     const resp = await fetch(versionedUrl, { credentials: "same-origin" });
