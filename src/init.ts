@@ -3,7 +3,7 @@
  * Runs before the main application bundle to prevent dark-mode flash
  * and sets up a fallback watchdog timer for the splash screen.
  */
-import { applyThemePreference, getColorScheme, getThemePreference, setColorScheme } from "./lib/theme";
+import { applyColorScheme, applyThemePreference, getColorScheme, getThemePreference } from "./lib/theme";
 import {
   createHtmlSafetyChecker,
   isTrustedScriptUrl,
@@ -59,7 +59,7 @@ if (typeof window !== "undefined") {
 }
 
 try {
-  setColorScheme(getColorScheme());
+  applyColorScheme(getColorScheme());
   applyThemePreference(getThemePreference());
 } catch {
   /* headless or disabled storage */
