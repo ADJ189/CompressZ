@@ -40,6 +40,11 @@
   let settingsLoadNonce = $state(0);
   let shortcutsLoadNonce = $state(0);
   let paletteLoadNonce = $state(0);
+  let quickAppearanceLoadNonce = $state(0);
+  let bootReplayLoadNonce = $state(0);
+  let winverLoadNonce = $state(0);
+  let closeSettingsOnBoot = $state(false);
+  let closeSettingsOnWinver = $state(false);
   let zenCompact = $state(getSettings().appearance.zenCompactChrome);
   let workspaceWidth = $state(getSettings().appearance.workspaceWidth);
   let navLayout = $state<NavLayout>(getSettings().appearance.navLayout);
@@ -262,21 +267,64 @@
   const effectsPromise = $derived(
     themeEffects && schemeHasEffects(colorScheme) ? loadSeasonalEffects() : null,
   );
-  const quickAppearancePromise = $derived(quickAppearanceOpen ? loadQuickAppearance() : null);
-  const bootReplayPromise = $derived(bootReplayOpen ? loadThemeBootScreen() : null);
-  const winverPromise = $derived(winverOpen ? loadRetroWinverDialog() : null);
+  const quickAppearancePromise = $derived.by(() => {
+    void quickAppearanceLoadNonce;
+    return quickAppearanceOpen ? loadQuickAppearance() : null;
+  });
+  const bootReplayPromise = $derived.by(() => {
+    void bootReplayLoadNonce;
+    return bootReplayOpen ? loadThemeBootScreen() : null;
+  });
+  const winverPromise = $derived.by(() => {
+    void winverLoadNonce;
+    return winverOpen ? loadRetroWinverDialog() : null;
+  });
 
   $effect(() => {
     syncThemedFavicon(colorScheme, themeEffects);
   });
 
+  $effect(() => {
+    const p = bootReplayPromise;
+    if (!p || !closeSettingsOnBoot) return;
+    let cancelled = false;
+    p.then(() => {
+      if (!cancelled && bootReplayOpen && closeSettingsOnBoot) {
+        settingsOpen = false;
+        closeSettingsOnBoot = false;
+      }
+    }).catch(() => {
+      // Keep Settings open while the error fallback is shown so users can retry or cancel.
+    });
+    return () => {
+      cancelled = true;
+    };
+  });
+
+  $effect(() => {
+    const p = winverPromise;
+    if (!p || !closeSettingsOnWinver) return;
+    let cancelled = false;
+    p.then(() => {
+      if (!cancelled && winverOpen && closeSettingsOnWinver) {
+        settingsOpen = false;
+        closeSettingsOnWinver = false;
+      }
+    }).catch(() => {
+      // Keep Settings open while the error fallback is shown so users can retry or cancel.
+    });
+    return () => {
+      cancelled = true;
+    };
+  });
+
   function handleOpenWinver() {
-    settingsOpen = false;
+    closeSettingsOnWinver = settingsOpen;
     winverOpen = true;
   }
 
   function handleReplayIntro() {
-    settingsOpen = false;
+    closeSettingsOnBoot = settingsOpen;
     bootReplayOpen = true;
   }
 
@@ -567,7 +615,11 @@
   {/if}
 
   {#if quickAppearancePromise}
-    {#await quickAppearancePromise then QaMod}
+    {#await quickAppearancePromise}
+      {@render lazyModalLoading("Opening appearance menu…", () => {
+        quickAppearanceOpen = false;
+      })}
+    {:then QaMod}
       <QaMod.default
         open={quickAppearanceOpen}
         {colorScheme}
@@ -575,22 +627,61 @@
         onClose={() => (quickAppearanceOpen = false)}
         onOpenSettings={() => openSettings()}
       />
+    {:catch err}
+      {@render lazyModalFallback(
+        "Failed to load appearance menu",
+        err,
+        () => (quickAppearanceLoadNonce += 1),
+        () => {
+          quickAppearanceOpen = false;
+        },
+      )}
     {/await}
   {/if}
 
   {#if bootReplayPromise}
-    {#await bootReplayPromise then BootMod}
+    {#await bootReplayPromise}
+      {@render lazyModalLoading("Opening boot intro…", () => {
+        bootReplayOpen = false;
+        closeSettingsOnBoot = false;
+      })}
+    {:then BootMod}
       <BootMod.default
         open={bootReplayOpen}
         scheme={colorScheme}
         onClose={() => (bootReplayOpen = false)}
       />
+    {:catch err}
+      {@render lazyModalFallback(
+        "Failed to load boot intro",
+        err,
+        () => (bootReplayLoadNonce += 1),
+        () => {
+          bootReplayOpen = false;
+          closeSettingsOnBoot = false;
+        },
+      )}
     {/await}
   {/if}
 
   {#if winverPromise}
-    {#await winverPromise then WinverMod}
+    {#await winverPromise}
+      {@render lazyModalLoading("Opening winver…", () => {
+        winverOpen = false;
+        closeSettingsOnWinver = false;
+      })}
+    {:then WinverMod}
       <WinverMod.default open={winverOpen} onClose={() => (winverOpen = false)} />
+    {:catch err}
+      {@render lazyModalFallback(
+        "Failed to load winver dialog",
+        err,
+        () => (winverLoadNonce += 1),
+        () => {
+          winverOpen = false;
+          closeSettingsOnWinver = false;
+        },
+      )}
     {/await}
   {/if}
 

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { toggleTheme, resolveThemePreference, getThemePreference, getColorScheme, THEME_EVENT, COLOR_SCHEME_EVENT, type ColorScheme } from "../lib/theme";
+  import { toggleTheme, resolveThemePreference, getThemePreference, getColorScheme, normalizeColorScheme, THEME_EVENT, COLOR_SCHEME_EVENT, type ColorScheme } from "../lib/theme";
   import { getSettings, onSettingsChange, updateSettings, type WorkspaceWidth } from "../lib/settings";
   import UniversalUpload from "../components/UniversalUpload.svelte";
   import BrandMark from "../components/BrandMark.svelte";
@@ -60,11 +60,19 @@
   let workspaceWidth = $state<WorkspaceWidth>(getSettings().appearance.workspaceWidth);
   let originClicks = 0;
 
+  function readDomColorScheme(): ColorScheme {
+    if (typeof document !== "undefined") {
+      const attr = document.documentElement.getAttribute("data-color-scheme");
+      if (attr !== null) return normalizeColorScheme(attr);
+    }
+    return getColorScheme();
+  }
+
   function syncTheme(e?: Event) {
     resolvedTheme = resolveThemePreference();
     prefTheme = getThemePreference();
     const detailScheme = (e as CustomEvent<{ scheme?: ColorScheme }> | undefined)?.detail?.scheme;
-    colorScheme = detailScheme ?? getColorScheme();
+    colorScheme = detailScheme !== undefined ? normalizeColorScheme(detailScheme) : readDomColorScheme();
   }
 
   function handleLogoEasterEgg() {
@@ -181,7 +189,11 @@
         id="theme-btn"
         class="cz-hdr-btn"
         type="button"
-        aria-label={resolvedTheme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+        aria-label={verticalMode && onOpenQuickAppearance
+          ? "Quick appearance and themes"
+          : resolvedTheme === "dark"
+            ? "Switch to light mode"
+            : "Switch to dark mode"}
         title={verticalMode && onOpenQuickAppearance ? "Quick appearance & themes" : "Toggle color theme"}
         onclick={() => {
           if (verticalMode && onOpenQuickAppearance) onOpenQuickAppearance();
