@@ -39,7 +39,7 @@ CompressF is still maintained as its own project.
 | **Audio**        | MP3 · AAC · OGG · Opus · FLAC · WAV                                                                 | FFmpeg.wasm                                                              |
 | **GIF**          | GIF → GIF or WebM VP9                                                                               | FFmpeg.wasm (two-pass palettegen)                                        |
 | **SVG**          | SVG                                                                                                 | Pure TypeScript + `compressz_core.wasm`, zero external deps              |
-| **PDF OCR**      | Scanned PDF / Image → Searchable PDF + TXT / Handwriting TXT                                       | Tesseract.js 5 + PaddleOCR PP-OCRv4 & TrOCR (`compressz_ai_ocr.wasm`)    |
+| **PDF OCR**      | Scanned PDF / Image → Searchable PDF + TXT / Handwriting TXT                                       | Tesseract.js 5 + PaddleOCR PP-OCRv5 & TrOCR (`compressz_ai_ocr.wasm`)    |
 | **PDF → Markdown** | PDF → Standalone Markdown (`.md`, default) or complete figures/manifest ZIP | Column-aware parser, LaTeX formula reconstruction, GFM tables, PDF.js |
 | **Multi-File Archives** | `.zip` (Zip64 stream) · `.7z` (LZMA2 + AES-256) · `.tar.gz` · `.tgz` · `.gz` · `.tar` · `.par2` | Native Web Streams (`CompressionStream`), POSIX UStar tar.ts, zip.ts, lazy CDN `7z-wasm`, cleanroom `par2.ts` |
 | **Vault Encryption** | Client-side zero-download authenticated file encryption (`CZ26` / legacy `CZ25` & `CZ25S`) | Argon2id (`compressz_crypto.wasm` / `@noble/hashes`) + HKDF-SHA512 + WebCrypto AES-256-GCM / XChaCha20-Poly1305 + optional Reed-Solomon FEC + OPFS stream |
@@ -120,21 +120,20 @@ time so memory stays near a single page.
 | Limitations | Poor on handwriting, struggles with complex layouts, needs high DPI                                                           |
 | Rating      | Handwriting ●●○○○ · Tables ●●●○○ · Print ●●●●● · Low quality ●●○○○ · Speed ●●●●●                                              |
 
-### PaddleOCR PP-OCRv4 — Optional Experimental Engine
+### PaddleOCR PP-OCRv5 — Optional Experimental Engine
 
 | Attribute   | Detail                                                                                          |
 | ----------- | ----------------------------------------------------------------------------------------------- |
-| Technology  | PP-OCRv4 detection + recognition + CTC decode via self-hosted Rust/WASM (`compressz_ai_ocr.wasm`, `RTen` ONNX) |
-| Model size  | ~12–15 MB commit-pinned & SHA-256-verified (cached in `cz-ai-models-v1`)                        |
-| Best for    | Printed Latin/CJK text where the PP-OCRv4 recognizer fits; a second opinion for CJK scans       |
-| Strengths   | Printed English and Chinese recognition (`deepghs/paddleocr` + `monkt/paddleocr-onnx` dicts), runs locally |
+| Technology  | PP-OCRv5 mobile detection + recognition + CTC decode via self-hosted Rust/WASM (`compressz_ai_ocr.wasm`, `RTen` ONNX) |
+| Model size  | ~12–21 MB commit-pinned & SHA-256-verified (cached in `cz-ai-models-v1`)                        |
+| Best for    | Printed Latin/CJK text where the PP-OCRv5 recognizer fits; a second opinion for CJK scans       |
+| Strengths   | Printed English and Chinese recognition (`PaddlePaddle/*PP-OCRv5_mobile*_onnx` + `monkt/paddleocr-onnx` dicts), runs locally |
 | Limitations | Not a vision-language model; no table/form understanding; falls back to Tesseract if unavailable |
 | Rating      | Handwriting ●●○○○ · Tables ●●○○○ · Print ●●●●○ · Low quality ●●●○○ · Speed ●●●○○                |
 
-> **Naming note:** this is the lightweight PP-OCRv4 pipeline, not
+> **Naming note:** this is the lightweight PP-OCRv5 mobile pipeline, not
 > **PaddleOCR-VL 1.5** (a ~0.9B vision-language document model). The app no
-> longer uses that name because it never loaded those weights. Evaluating the
-> official PaddleOCR.js PP-OCRv5 path is future work, not a shipped feature.
+> longer uses that name because it never loaded those weights.
 
 An optional **Math & Greek symbols** toggle loads Tesseract's `grc` (Greek)
 and `equ` (equation layout) traineddata alongside the selected language —
@@ -167,7 +166,7 @@ language on a fresh OCR page; Eco mode starts at a lower render DPI.
 | Handwritten notes (English)| TrOCR Small Handwritten               |
 | Printed books, reports     | Tesseract.js                          |
 | Tables, invoices, forms    | Tesseract.js (or PDF → Markdown tool) |
-| CJK documents              | Try both; PaddleOCR PP-OCRv4 optional |
+| CJK documents              | Try both; PaddleOCR PP-OCRv5 optional |
 | Arabic / Hebrew / RTL      | Tesseract.js (dedicated models)       |
 | Rare languages             | Tesseract.js (100+ lang coverage)     |
 | Low-quality / noisy scans  | Tesseract.js with a higher render DPI |
@@ -348,7 +347,7 @@ See [AGENTS.md](AGENTS.md) for the engine invariants and verification checklist.
 | WebCodecs (video fast path)   | 94+    | 130+    | 16.4+  | 94+  |
 | WebGL2 resize                 | 56+    | 51+     | 15+    | 79+  |
 | WebGPU Vision Lab (post-processing) | Feature-tested | Feature-tested | Feature-tested | Feature-tested |
-| PaddleOCR PP-OCRv4 (Rust/WASM) | 91+   | 91+     | 15.2+  | 91+  |
+| PaddleOCR PP-OCRv5 (Rust/WASM) | 91+   | 91+     | 15.2+  | 91+  |
 | Tesseract.js (WASM)           | 91+    | 91+     | 15.2+  | 91+  |
 
 WebGPU is used opportunistically for bounded WGSL post-processing kernels in AI Vision Lab (`webgpuKernels.ts`) and falls back cleanly to CPU Rust/WASM (`compressz_imaging.wasm`); neural classification, OCR, and Vision inference run inside isolated Rust/WASM workers (`compressz_ai_*.wasm.gz`). WebCodecs is only used when the exact output codec configuration (`canEncodeVideo` / `canEncodeAudio`) is supported; otherwise video falls back to FFmpeg.wasm and then MediaRecorder. WebKit automation is not real Safari — verify Safari/iOS behavior on real hardware (see [LIMITATIONS.md](LIMITATIONS.md)) before release.

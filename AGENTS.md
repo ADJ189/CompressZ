@@ -393,9 +393,9 @@ match. Several were previously wrong; don't regress them.
 ### OCR (Printed Text & Handwriting Recognition)
 - **Printed Text OCR:**
   - **Tesseract.js 5 is the stable default.** `auto` resolves to Tesseract.
-  - **PaddleOCR PP-OCRv4** runs inside `compressz_ai_ocr.wasm` (`rten` ONNX DBNet
+  - **PaddleOCR PP-OCRv5** runs inside `compressz_ai_ocr.wasm` (`rten` ONNX DBNet
     + SVTR + pure-Rust box unclip & CTC decode using commit-pinned Hugging Face
-    `deepghs/paddleocr` + `monkt/paddleocr-onnx` dictionaries), automatically
+    `PaddlePaddle/*PP-OCRv5_mobile*_onnx` + `monkt/paddleocr-onnx` dictionaries), automatically
     falling back to Tesseract (`paddle-fallback-tesseract` `EngineWarning`) when
     unavailable or in unsupported configurations. Never label it as a VLM.
   - Math/Greek symbol mode always runs on Tesseract (`<language>+equ`, defaulting to `eng+equ`), regardless
