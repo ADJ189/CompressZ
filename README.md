@@ -135,10 +135,13 @@ time so memory stays near a single page.
 > **PaddleOCR-VL 1.5** (a ~0.9B vision-language document model). The app no
 > longer uses that name because it never loaded those weights.
 
-An optional **Math & Greek symbols** toggle loads Tesseract's `grc` (Greek)
-and `equ` (equation layout) traineddata alongside the selected language —
+An optional **Math & Greek symbols** toggle adds Tesseract's `equ` (equation
+layout) traineddata alongside the selected language (`<language>+equ`) —
 reliable for inline Greek letters (θ, π, Σ, …), best-effort for full
-equations. Always runs on Tesseract regardless of the engine picked above.
+equations. **PaddleOCR PP-OCRv5** English and Chinese models already include
+Greek letters, currency signs, and most math operators natively (excluding a
+few glyphs like `∈`/`∉` in the English dictionary), so symbol mode runs on
+PP-OCRv5 directly without forcing a fallback to Tesseract.
 
 ### TrOCR Small Handwritten — English Handwriting Candidate
 

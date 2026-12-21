@@ -398,8 +398,7 @@ match. Several were previously wrong; don't regress them.
     `PaddlePaddle/*PP-OCRv5_mobile*_onnx` + `monkt/paddleocr-onnx` dictionaries), automatically
     falling back to Tesseract (`paddle-fallback-tesseract` `EngineWarning`) when
     unavailable or in unsupported configurations. Never label it as a VLM.
-  - Math/Greek symbol mode always runs on Tesseract (`<language>+equ`, defaulting to `eng+equ`), regardless
-    of the selected engine.
+  - Math/Greek symbol mode appends `+equ` when Tesseract runs (`<language>+equ`, defaulting to `eng+equ`). PP-OCRv5 English and Chinese dictionaries already include Greek letters and most math symbols natively (except rare glyphs such as `∈`/`∉` in EN), so `symbolMode` runs directly on PP-OCRv5 when `paddle` is selected for a supported language.
   - OCR page seeds engine/language from Settings → Compression → OCR defaults
     and keeps its default render DPI (200) independent of resource mode.
   - OCR renders and embeds one page at a time (`openPdfDocument()` + a
