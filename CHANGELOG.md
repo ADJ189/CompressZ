@@ -8,11 +8,13 @@ close to ready) with a trailing counter, e.g. `1.12.0-b1`, `1.12.0-b2`.
 The suffix is dropped on the release that ships it (`1.12.0`).
 
 
-## [Unreleased]
+
+
+
+## [1.16.5] - 2026-12-20
 
 - Fixed Trusted Types (`TrustedScriptURL` / `TrustedHTML`) enforcement in Tesseract OCR and FFmpeg `core-mt` classic workers and Office HTML→PDF rendering, addressed vertical-sidebar / mobile-header / settings / preview review polish, and preserved unknown settings keys and unsupported saved color schemes across versions.
 
-## [1.16.5] - 2026-12-20
 
 ### Vertical Sidebar Navigation, Mobile Engine Optimizations & Seasonal/Retro/Arcade Themes
 
