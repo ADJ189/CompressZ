@@ -69,6 +69,7 @@ interface SafariE2EExports {
     initialUrl?: string;
     derivedDataPath?: string;
     prebuiltWdaPath?: string;
+    wdaLocalPort?: number;
     headless?: boolean;
     usePreinstalledWda?: boolean;
     usePrebuiltWda?: boolean;
@@ -459,6 +460,8 @@ Deno.test("safari-e2e simulator capabilities: preinstalled WDA, headless flag, a
     platformVersion: "18.5",
     initialUrl: "http://127.0.0.1:4173",
     prebuiltWdaPath: "/tmp/WebDriverAgentRunner-Runner.app",
+    derivedDataPath: "/tmp/unused-dd",
+    wdaLocalPort: 8100,
     headless: true,
     usePreinstalledWda: true,
     wdaLaunchTimeout: 180_000,
@@ -467,6 +470,9 @@ Deno.test("safari-e2e simulator capabilities: preinstalled WDA, headless flag, a
   assertEquals(preinstalled["appium:isHeadless"], true);
   assertEquals(preinstalled["appium:usePreinstalledWDA"], true);
   assertEquals(preinstalled["appium:prebuiltWDAPath"], "/tmp/WebDriverAgentRunner-Runner.app");
+  assertEquals(preinstalled["appium:derivedDataPath"], undefined);
+  assertEquals(preinstalled["appium:wdaLocalPort"], 8100);
+  assertEquals(preinstalled["appium:reduceMotion"], true);
   assertEquals(preinstalled["appium:usePrebuiltWDA"], undefined);
   assertEquals(preinstalled["appium:includeSafariInWebviews"], true);
 
@@ -474,6 +480,7 @@ Deno.test("safari-e2e simulator capabilities: preinstalled WDA, headless flag, a
     target: "tablet",
     udid: "SIM-2",
     derivedDataPath: "/tmp/wda-dd",
+    wdaLocalPort: 8101,
     headless: false,
     usePrebuiltWda: true,
   });
@@ -481,6 +488,8 @@ Deno.test("safari-e2e simulator capabilities: preinstalled WDA, headless flag, a
   assertEquals(prebuilt["appium:isHeadless"], undefined);
   assertEquals(prebuilt["appium:usePrebuiltWDA"], true);
   assertEquals(prebuilt["appium:derivedDataPath"], "/tmp/wda-dd");
+  assertEquals(prebuilt["appium:wdaLocalPort"], 8101);
+  assertEquals(prebuilt["appium:reduceMotion"], true);
   assertEquals(prebuilt["appium:usePreinstalledWDA"], undefined);
   assertEquals(prebuilt["appium:prebuiltWDAPath"], undefined);
 
