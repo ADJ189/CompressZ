@@ -200,7 +200,7 @@ pub unsafe extern "C" fn cz_ocr_run_trocr_line(
     }
 }
 
-/// Initializes Rust PaddleOCR PP-OCRv4 (`det.onnx` + `rec.onnx` + `dict.txt`).
+/// Initializes Rust PaddleOCR PP-OCRv5 (`det.onnx` + `rec.onnx` + `dict.txt`).
 #[no_mangle]
 pub unsafe extern "C" fn cz_ocr_init_paddle(
     det_ptr: *const u8,
@@ -272,7 +272,7 @@ fn crop_rgba_region(
     (crop, cw, ch)
 }
 
-/// Runs Rust PaddleOCR PP-OCRv4 (`det` DBNet + pure-Rust polygon unclip + `rec` SVTR + CTC decode).
+/// Runs Rust PaddleOCR PP-OCRv5 (`det` DBNet + pure-Rust polygon unclip + `rec` SVTR + CTC decode).
 #[no_mangle]
 pub unsafe extern "C" fn cz_ocr_run_paddle(
     rgba_ptr: *const u8,
