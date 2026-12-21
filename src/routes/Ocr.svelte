@@ -336,11 +336,14 @@
                   const res = await runHandwritingOcr(targetCanvas);
                   return { text: res.text, words: [] };
                 }
+                const requestedEngine = ocrState.engine;
+                const requestedLanguage = ocrState.language;
+                const requestedSymbolMode = ocrState.symbolMode;
                 let lastLoggedStatus = "";
                 const res = await runPrintedOcr(targetCanvas, {
-                  language: ocrState.language,
-                  symbolMode: ocrState.symbolMode,
-                  preferredEngine: ocrState.engine,
+                  language: requestedLanguage,
+                  symbolMode: requestedSymbolMode,
+                  preferredEngine: requestedEngine,
                   onProgress: (pct, status) => {
                     const pct01 = Math.max(0, Math.min(1, pct));
                     const mapped = Math.min(
@@ -361,9 +364,10 @@
                     if (status && status !== lastLoggedStatus) {
                       lastLoggedStatus = status;
                       const logEngine =
-                        /tesseract/i.test(status) || (ocrState.engine === "paddle" && !PADDLE_LANGUAGES.has(ocrState.language))
+                        /tesseract/i.test(status) ||
+                        (requestedEngine === "paddle" && !PADDLE_LANGUAGES.has(requestedLanguage))
                           ? "tesseract"
-                          : ocrState.engine;
+                          : requestedEngine;
                       appendEngineLog({
                         scope: "ocr",
                         engine: logEngine,
