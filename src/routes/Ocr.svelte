@@ -768,7 +768,7 @@
           onchange={(e) => updateStore({ engine: (e.target as HTMLSelectElement).value as OcrEngine })}
         >
           <option value="tesseract">Tesseract.js 5 (21+ langs)</option>
-          <option value="paddle">PaddleOCR PP-OCRv4 (Rust/WASM AI)</option>
+          <option value="paddle">PaddleOCR PP-OCRv5 (Rust/WASM AI)</option>
         </select>
       </div>
 
