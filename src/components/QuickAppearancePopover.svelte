@@ -7,7 +7,7 @@
     type ColorScheme,
     type ThemePreference,
   } from "../lib/theme";
-  import { getSettings, updateSettings, type NavLayout, type NavSide } from "../lib/settings";
+  import { getSettings, onSettingsChange, updateSettings, type NavLayout, type NavSide } from "../lib/settings";
   import BrandMark from "./BrandMark.svelte";
   import MacIcon from "./MacIcon.svelte";
 
@@ -26,14 +26,25 @@
   let navSide = $state<NavSide>(getSettings().appearance.navSide);
   let navCollapsed = $state<boolean>(getSettings().appearance.navCollapsed);
 
+  function syncAppearanceFromSettings() {
+    const app = getSettings().appearance;
+    navLayout = app.navLayout;
+    navSide = app.navSide;
+    navCollapsed = app.navCollapsed;
+  }
+
   $effect(() => {
     if (open) {
       themePref = getThemePreference();
-      const app = getSettings().appearance;
-      navLayout = app.navLayout;
-      navSide = app.navSide;
-      navCollapsed = app.navCollapsed;
+      syncAppearanceFromSettings();
     }
+  });
+
+  $effect(() => {
+    const unsub = onSettingsChange(() => {
+      syncAppearanceFromSettings();
+    });
+    return unsub;
   });
 
   function pickTheme(next: ThemePreference) {
@@ -45,27 +56,31 @@
     setColorScheme(next);
   }
 
-  function setLayout(next: NavLayout) {
-    navLayout = next;
+  function toggleLayout() {
+    let next: NavLayout = "horizontal";
     updateSettings((s) => {
+      next = s.appearance.navLayout === "vertical" ? "horizontal" : "vertical";
       s.appearance.navLayout = next;
     });
+    navLayout = next;
   }
 
   function toggleSide() {
-    const next: NavSide = navSide === "left" ? "right" : "left";
-    navSide = next;
+    let next: NavSide = "left";
     updateSettings((s) => {
+      next = s.appearance.navSide === "left" ? "right" : "left";
       s.appearance.navSide = next;
     });
+    navSide = next;
   }
 
   function toggleCollapse() {
-    const next = !navCollapsed;
-    navCollapsed = next;
+    let next = false;
     updateSettings((s) => {
+      next = !s.appearance.navCollapsed;
       s.appearance.navCollapsed = next;
     });
+    navCollapsed = next;
   }
 
   function handleKeydown(e: KeyboardEvent) {
@@ -89,9 +104,9 @@
     </div>
 
     <div class="cz-qa-seg" role="group" aria-label="Color mode">
-      <button type="button" class={themePref === "system" ? "is-active" : ""} onclick={() => pickTheme("system")}>System</button>
-      <button type="button" class={themePref === "light" ? "is-active" : ""} onclick={() => pickTheme("light")}>Light</button>
-      <button type="button" class={themePref === "dark" ? "is-active" : ""} onclick={() => pickTheme("dark")}>Dark</button>
+      <button type="button" class={themePref === "system" ? "is-active" : ""} aria-pressed={themePref === "system"} onclick={() => pickTheme("system")}>System</button>
+      <button type="button" class={themePref === "light" ? "is-active" : ""} aria-pressed={themePref === "light"} onclick={() => pickTheme("light")}>Light</button>
+      <button type="button" class={themePref === "dark" ? "is-active" : ""} aria-pressed={themePref === "dark"} onclick={() => pickTheme("dark")}>Dark</button>
     </div>
 
     <div class="cz-qa-schemes" role="group" aria-label="Quick theme swatches">
@@ -110,7 +125,7 @@
     </div>
 
     <div class="cz-qa-row">
-      <button type="button" class="cz-qa-mini-btn" onclick={() => setLayout(navLayout === "vertical" ? "horizontal" : "vertical")}>
+      <button type="button" class="cz-qa-mini-btn" onclick={toggleLayout}>
         {navLayout === "vertical" ? "Top Tabs" : "Vertical Rail"}
       </button>
       {#if navLayout === "vertical"}

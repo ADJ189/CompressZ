@@ -23,7 +23,7 @@
     elapsedMs,
     etaMs,
     indeterminate = false,
-    logCount = 0,
+    logCount = undefined,
     showLog = false,
     onToggleLog,
     onCancel,
@@ -62,6 +62,7 @@
   <div
     class="cz-progress-bar-track"
     role="progressbar"
+    aria-label={effectiveMessage || "Progress"}
     aria-valuemin="0"
     aria-valuemax="100"
     aria-valuenow={indeterminateBar ? undefined : pct}
@@ -99,7 +100,7 @@
           onclick={onToggleLog}
         >
           <MacIcon name="docs" size={12} />
-          {showLog ? "Hide log" : `Log (${logCount})`}
+          {showLog ? "Hide log" : logCount !== undefined ? `Log (${logCount})` : "Log"}
         </button>
       {/if}
       {#if onCancel}

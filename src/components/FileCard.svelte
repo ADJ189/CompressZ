@@ -147,6 +147,7 @@
         <div
           class="cz-card-progress-track"
           role="progressbar"
+          aria-label={`Progress for ${entry.name}`}
           aria-valuemin="0"
           aria-valuemax="100"
           aria-valuenow={cardPct > 0 ? cardPct : undefined}

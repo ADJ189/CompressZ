@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { ColorScheme } from "../lib/theme";
   import { getThemePersona } from "../lib/themePersona";
+  import { SIGNATURE_LOGO_BG } from "../lib/themeEasterEggs";
 
   interface Props {
     size?: number;
@@ -21,26 +22,10 @@
   const persona = $derived(getThemePersona(scheme));
   const ornament = $derived(effects ? persona.logoOrnament : "none");
   const radius = $derived(
-    scheme === "retro" ? 0 : scheme === "arcade" ? 4 : scheme === "origin" ? 7 : 8,
+    scheme === "retro" && effects ? 0 : scheme === "arcade" && effects ? 4 : 9,
   );
-  const bgFill = $derived.by(() => {
-    switch (scheme) {
-      case "origin":
-        return "#4347b5";
-      case "lime":
-        return "#3f6212";
-      case "soft-rose":
-        return "#be185d";
-      case "christmas":
-        return "#b91c1c";
-      case "retro":
-        return "#000080";
-      case "arcade":
-        return "#0891b2";
-      default:
-        return "#047857";
-    }
-  });
+  // Signature CompressZ blue stays consistent across all themes; themes add overlays.
+  const bgFill = SIGNATURE_LOGO_BG;
 </script>
 
 <span
@@ -62,13 +47,17 @@
   >
     <rect width="32" height="32" rx={radius} fill={bgFill} />
     {#if ornament === "prism"}
-      <path d="M5 3.5H27" stroke="rgba(255,255,255,0.42)" stroke-width="1.4" stroke-linecap="round" />
+      <path d="M6 3.5H26" stroke="rgba(255,255,255,0.48)" stroke-width="1.4" stroke-linecap="round" />
+      <path d="M25 6.5L26 8.5L28 9.5L26 10.5L25 12.5L24 10.5L22 9.5L24 8.5Z" fill="rgba(255,255,255,0.72)" />
     {/if}
     {#if ornament === "retro-bevel"}
-      <rect x="0.75" y="0.75" width="30.5" height="30.5" stroke="rgba(255,255,255,0.65)" stroke-width="1.5" />
+      <rect x="0.75" y="0.75" width="30.5" height="30.5" stroke="rgba(255,255,255,0.72)" stroke-width="1.5" />
     {/if}
     {#if ornament === "blueprint"}
-      <path d="M4 9V4H9M23 4H28V9M28 23V28H23M9 28H4V23" stroke="rgba(255,255,255,0.38)" stroke-width="1.3" />
+      <path d="M4 9V4H9M23 4H28V9M28 23V28H23M9 28H4V23" stroke="rgba(255,255,255,0.52)" stroke-width="1.4" />
+    {/if}
+    {#if ornament === "arcade-1up"}
+      <path d="M3 8V3H8M24 3H29V8M29 24V29H24M8 29H3V24" stroke="rgba(34,211,238,0.72)" stroke-width="1.5" />
     {/if}
     <path
       d="M8 13.5L12.5 9L17 13.5L21.5 9"
@@ -98,31 +87,37 @@
   {#if ornament === "santa-cap"}
     <svg
       class="cz-ornament cz-ornament-cap"
-      viewBox="0 0 40 34"
+      viewBox="0 0 42 36"
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
       aria-hidden="true"
     >
       <path
-        d="M4 22C8 7 24 2 35 15L29 22H4Z"
+        d="M5 23C8 7 24 1.5 36.5 14.5L30 22.5H5Z"
         fill="#dc2626"
         stroke="#7f1d1d"
-        stroke-width="1.2"
+        stroke-width="1.1"
+        stroke-linejoin="round"
+      />
+      <path
+        d="M17 9.5C23 7.5 29 10 34 16L29.5 21H20C21 16 19.5 12 17 9.5Z"
+        fill="#b91c1c"
+        opacity="0.55"
       />
       <rect
         x="2"
-        y="19"
-        width="26"
-        height="6.5"
-        rx="3.2"
+        y="20"
+        width="28"
+        height="7"
+        rx="3.5"
         fill="#ffffff"
         stroke="#cbd5e1"
         stroke-width="0.9"
       />
       <circle
-        cx="34.5"
+        cx="36"
         cy="17"
-        r="4.2"
+        r="4.4"
         fill="#ffffff"
         stroke="#cbd5e1"
         stroke-width="0.9"
@@ -170,6 +165,10 @@
     flex-shrink: 0;
     overflow: visible;
     line-height: 0;
+    --cz-ornament-shadow: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.3));
+  }
+  :global(:root[data-theme="dark"]) .cz-brand-mark {
+    --cz-ornament-shadow: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.55));
   }
   .cz-brand-svg {
     display: block;
@@ -189,25 +188,27 @@
     z-index: 2;
   }
   .cz-ornament-cap {
-    width: 82%;
-    height: 70%;
-    top: -36%;
-    right: -28%;
-    filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.28));
+    width: 88%;
+    height: 76%;
+    top: -40%;
+    right: -30%;
+    transform: rotate(14deg);
+    transform-origin: 45% 80%;
+    filter: var(--cz-ornament-shadow);
   }
   .cz-ornament-sprout {
-    width: 62%;
-    height: 52%;
-    top: -28%;
-    right: -20%;
-    filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.16));
+    width: 64%;
+    height: 54%;
+    top: -30%;
+    right: -22%;
+    filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.2));
   }
   .cz-ornament-blossom {
-    width: 48%;
-    height: 48%;
-    top: -18%;
-    right: -18%;
-    filter: drop-shadow(0 1px 2px rgba(190, 24, 93, 0.25));
+    width: 50%;
+    height: 50%;
+    top: -20%;
+    right: -20%;
+    filter: drop-shadow(0 1px 2px rgba(190, 24, 93, 0.28));
   }
   .cz-ornament-1up {
     position: absolute;

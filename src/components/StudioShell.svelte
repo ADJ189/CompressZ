@@ -494,13 +494,8 @@
       scroll-snap-align: start;
       min-height: 38px;
     }
-    .cz-studio-shell {
-      padding-bottom: calc(4.75rem + env(safe-area-inset-bottom, 0px));
-    }
     .cz-studio-mobile-dock {
-      position: fixed;
-      left: 0;
-      right: 0;
+      position: sticky;
       bottom: 0;
       z-index: 45;
       display: flex;
@@ -508,10 +503,12 @@
       align-items: center;
       justify-content: space-between;
       gap: 0.5rem;
+      margin-top: 0.25rem;
       padding: 0.65rem 0.85rem calc(0.65rem + env(safe-area-inset-bottom, 0px));
-      border-radius: 0;
+      border-radius: var(--r-lg, 14px) var(--r-lg, 14px) 0 0;
       background: var(--surface);
-      border-top: 1px solid var(--border-mid);
+      border: 1px solid var(--border-mid);
+      border-bottom: none;
       box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.08);
     }
   }

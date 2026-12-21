@@ -1,11 +1,14 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import {
+    cancelAssetCacheDownload,
     clearAllEngineCaches,
     getAssetCacheCatalog,
+    getAssetCacheTaskSnapshot,
     inspectAssetCache,
-    precacheAssets,
     requestPersistentStorage,
+    startAssetCacheDownload,
+    subscribeAssetCacheTask,
     type AssetCacheCategoryId,
     type AssetCacheInspection,
   } from "../lib/assetCache";
@@ -20,15 +23,16 @@
 
   let { ocrLang = "eng" }: Props = $props();
 
+  const initialTask = getAssetCacheTaskSnapshot();
   const catalog = $derived(getAssetCacheCatalog({ ocrLang }));
   let selected = $state<Set<AssetCacheCategoryId>>(new Set(["ocr-tesseract", "pdf-docs"]));
   let inspection = $state<AssetCacheInspection | null>(null);
-  let running = $state(false);
-  let progressPct = $state(0);
-  let statusMsg = $state("");
+  let running = $state(initialTask.running);
+  let progressPct = $state(initialTask.progressPct);
+  let statusMsg = $state(initialTask.statusMsg);
   let clearArmed = $state(false);
   let showLog = $state(false);
-  let abortCtrl: AbortController | null = null;
+  let seenCompletionId = initialTask.completionId;
 
   async function refresh() {
     inspection = await inspectAssetCache({ ocrLang });
@@ -36,6 +40,16 @@
 
   onMount(() => {
     void refresh();
+    const unsub = subscribeAssetCacheTask((snap) => {
+      running = snap.running;
+      progressPct = snap.progressPct;
+      statusMsg = snap.statusMsg;
+      if (snap.completionId !== seenCompletionId) {
+        seenCompletionId = snap.completionId;
+        void refresh();
+      }
+    });
+    return unsub;
   });
 
   function toggleCategory(id: AssetCacheCategoryId) {
@@ -51,31 +65,21 @@
       toast("Select at least one engine pack to cache", "warn");
       return;
     }
-    abortCtrl?.abort();
-    abortCtrl = new AbortController();
-    running = true;
-    progressPct = 0;
-    statusMsg = forceRedownload ? "Re-downloading selected engines…" : "Preparing offline cache…";
-
-    try {
-      const summary = await precacheAssets(ids, {
-        ocrLang,
-        forceRedownload,
-        signal: abortCtrl.signal,
-        onProgress: (pct, label) => {
-          progressPct = pct;
-          statusMsg = label;
-        },
-      });
-      await refresh();
+    const summary = await startAssetCacheDownload(ids, {
+      ocrLang,
+      forceRedownload,
+    });
+    if (summary.cancelled) {
       toast(
-        `Cache updated: ${summary.succeeded} downloaded, ${summary.skipped} kept${summary.failed > 0 ? `, ${summary.failed} failed` : ""}`,
-        summary.failed > 0 ? "warn" : "success",
+        `Cache download cancelled: ${summary.succeeded} downloaded, ${summary.skipped} kept${summary.failed > 0 ? `, ${summary.failed} failed` : ""}`,
+        "info",
       );
-    } finally {
-      running = false;
-      abortCtrl = null;
+      return;
     }
+    toast(
+      `Cache updated: ${summary.succeeded} downloaded, ${summary.skipped} kept${summary.failed > 0 ? `, ${summary.failed} failed` : ""}`,
+      summary.failed > 0 ? "warn" : "success",
+    );
   }
 
   async function handlePersist() {
@@ -88,9 +92,16 @@
   }
 
   async function handleClear() {
-    await clearAllEngineCaches();
+    const res = await clearAllEngineCaches();
     clearArmed = false;
     await refresh();
+    if (!res.ok) {
+      toast(
+        `Could not clear engine cache (${res.failedCaches.join(", ")})`,
+        "warn",
+      );
+      return;
+    }
     toast("Engine caches cleared", "info");
   }
 
@@ -127,6 +138,7 @@
     <div class="cz-settings-label">Pre-download Engine Packs</div>
     <div class="cz-settings-desc">
       Cache static WASM &amp; engine assets to disk beforehand (routed via <code>/cf-cdn/</code>). Never uploads files.
+      AI model weights (<code>cz-ai-models-v1</code>) are managed separately in AI Vision Lab.
     </div>
 
     <div class="cz-cache-list">
@@ -181,7 +193,7 @@
           disabled={running}
           onclick={() => (clearArmed = true)}
         >
-          Clear cache
+          Clear engine cache
         </button>
       {:else}
         <button
@@ -199,7 +211,7 @@
       <ProgressStatus
         progress={progressPct / 100}
         statusMessage={statusMsg}
-        onCancel={running ? () => abortCtrl?.abort() : undefined}
+        onCancel={running ? cancelAssetCacheDownload : undefined}
         showLog={showLog}
         onToggleLog={() => (showLog = !showLog)}
       />
