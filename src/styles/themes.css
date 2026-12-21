@@ -20,7 +20,7 @@
   --r-btn-primary: 14px;
   --r-pill: 9999px;
 
-  --logo-bg: #047857;
+  --logo-bg: #3b5bdb;
   --logo-fg: #ffffff;
 
   --btn-primary-bg: #047857;
@@ -80,7 +80,7 @@
   --text-2:       #2f3e37;
   --text-3:       #4d5f56;
   --text-4:       #6b7f75;
-  --logo-bg:      #047857;
+  --logo-bg:      #3b5bdb;
   --logo-fg:      #ffffff;
   --btn-primary-bg: #047857;
   --btn-primary-hover: #065f46;
@@ -127,7 +127,7 @@
     --text-2:       #d1e2da;
     --text-3:       #9db7ab;
     --text-4:       #739083;
-    --logo-bg:      #059669;
+    --logo-bg:      #3b5bdb;
     --logo-fg:      #ffffff;
     --btn-primary-bg: #10b981;
     --btn-primary-hover: #34d399;
@@ -173,7 +173,7 @@
   --text-2:       #d1e2da;
   --text-3:       #9db7ab;
   --text-4:       #739083;
-  --logo-bg:      #059669;
+  --logo-bg:      #3b5bdb;
   --logo-fg:      #ffffff;
   --btn-primary-bg: #10b981;
   --btn-primary-hover: #34d399;
@@ -219,7 +219,7 @@
   --text-2:       #32364d;
   --text-3:       #505673;
   --text-4:       #717896;
-  --logo-bg:      #4347b5;
+  --logo-bg:      #3b5bdb;
   --logo-fg:      #ffffff;
   --btn-primary-bg: #4347b5;
   --btn-primary-hover: #36399a;
@@ -266,7 +266,7 @@
     --text-2:       #d5d9ee;
     --text-3:       #a2abc9;
     --text-4:       #7680a3;
-    --logo-bg:      #4f46e5;
+    --logo-bg:      #3b5bdb;
     --logo-fg:      #ffffff;
     --btn-primary-bg: #818cf8;
     --btn-primary-hover: #a5b4fc;
@@ -312,7 +312,7 @@
   --text-2:       #d5d9ee;
   --text-3:       #a2abc9;
   --text-4:       #7680a3;
-  --logo-bg:      #4f46e5;
+  --logo-bg:      #3b5bdb;
   --logo-fg:      #ffffff;
   --btn-primary-bg: #818cf8;
   --btn-primary-hover: #a5b4fc;
@@ -358,8 +358,8 @@
   --text-2:       #313f22;
   --text-3:       #4d5f39;
   --text-4:       #6b7e55;
-  --logo-bg:      #3f6212;
-  --logo-fg:      #f7fee7;
+  --logo-bg:      #3b5bdb;
+  --logo-fg:      #ffffff;
   --btn-primary-bg: #3f6212;
   --btn-primary-hover: #365314;
   --btn-primary-fg: #f7fee7;
@@ -405,8 +405,8 @@
     --text-2:       #d6e4c2;
     --text-3:       #a5b98b;
     --text-4:       #7b8f62;
-    --logo-bg:      #4d7c0f;
-    --logo-fg:      #f7fee7;
+    --logo-bg:      #3b5bdb;
+    --logo-fg:      #ffffff;
     --btn-primary-bg: #a3e635;
     --btn-primary-hover: #bef264;
     --btn-primary-fg: #142204;
@@ -451,8 +451,8 @@
   --text-2:       #d6e4c2;
   --text-3:       #a5b98b;
   --text-4:       #7b8f62;
-  --logo-bg:      #4d7c0f;
-  --logo-fg:      #f7fee7;
+  --logo-bg:      #3b5bdb;
+  --logo-fg:      #ffffff;
   --btn-primary-bg: #a3e635;
   --btn-primary-hover: #bef264;
   --btn-primary-fg: #142204;
@@ -497,7 +497,7 @@
   --text-2:       #432a33;
   --text-3:       #664551;
   --text-4:       #876472;
-  --logo-bg:      #be185d;
+  --logo-bg:      #3b5bdb;
   --logo-fg:      #ffffff;
   --btn-primary-bg: #be185d;
   --btn-primary-hover: #9d174d;
@@ -544,8 +544,8 @@
     --text-2:       #e8cfd8;
     --text-3:       #c49fab;
     --text-4:       #9b7482;
-    --logo-bg:      #be185d;
-    --logo-fg:      #fff1f5;
+    --logo-bg:      #3b5bdb;
+    --logo-fg:      #ffffff;
     --btn-primary-bg: #fb7185;
     --btn-primary-hover: #fda4af;
     --btn-primary-fg: #260610;
@@ -590,8 +590,8 @@
   --text-2:       #e8cfd8;
   --text-3:       #c49fab;
   --text-4:       #9b7482;
-  --logo-bg:      #be185d;
-  --logo-fg:      #fff1f5;
+  --logo-bg:      #3b5bdb;
+  --logo-fg:      #ffffff;
   --btn-primary-bg: #fb7185;
   --btn-primary-hover: #fda4af;
   --btn-primary-fg: #260610;
@@ -636,8 +636,8 @@
   --text-2:       #2a3d31;
   --text-3:       #465f4f;
   --text-4:       #66806f;
-  --logo-bg:      #b91c1c;
-  --logo-fg:      #fffdf9;
+  --logo-bg:      #3b5bdb;
+  --logo-fg:      #ffffff;
   --btn-primary-bg: #b91c1c;
   --btn-primary-hover: #991b1b;
   --btn-primary-fg: #ffffff;
@@ -687,7 +687,7 @@
     --text-2:       #d4e6da;
     --text-3:       #a7c7b2;
     --text-4:       #739981;
-    --logo-bg:      #b91c1c;
+    --logo-bg:      #3b5bdb;
     --logo-fg:      #ffffff;
     --btn-primary-bg: #dc2626;
     --btn-primary-hover: #ef4444;
@@ -737,7 +737,7 @@
   --text-2:       #d4e6da;
   --text-3:       #a7c7b2;
   --text-4:       #739981;
-  --logo-bg:      #b91c1c;
+  --logo-bg:      #3b5bdb;
   --logo-fg:      #ffffff;
   --btn-primary-bg: #dc2626;
   --btn-primary-hover: #ef4444;
@@ -804,7 +804,7 @@
   --text-2:       #222222;
   --text-3:       #3d3d3d;
   --text-4:       #595959;
-  --logo-bg:      #000080;
+  --logo-bg:      #3b5bdb;
   --logo-fg:      #ffffff;
   --btn-primary-bg: #000080;
   --btn-primary-hover: #0000a8;
@@ -870,8 +870,8 @@
     --text-2:       #b2ecc3;
     --text-3:       #7ad495;
     --text-4:       #52a46c;
-    --logo-bg:      #14532d;
-    --logo-fg:      #86efac;
+    --logo-bg:      #3b5bdb;
+    --logo-fg:      #ffffff;
     --btn-primary-bg: #4ade80;
     --btn-primary-hover: #86efac;
     --btn-primary-fg: #041608;
@@ -935,8 +935,8 @@
   --text-2:       #b2ecc3;
   --text-3:       #7ad495;
   --text-4:       #52a46c;
-  --logo-bg:      #14532d;
-  --logo-fg:      #86efac;
+  --logo-bg:      #3b5bdb;
+  --logo-fg:      #ffffff;
   --btn-primary-bg: #4ade80;
   --btn-primary-hover: #86efac;
   --btn-primary-fg: #041608;
@@ -1000,8 +1000,8 @@
   --text-2:       #1e293b;
   --text-3:       #334155;
   --text-4:       #475569;
-  --logo-bg:      #1d4ed8;
-  --logo-fg:      #fffdf6;
+  --logo-bg:      #3b5bdb;
+  --logo-fg:      #ffffff;
   --btn-primary-bg: #1d4ed8;
   --btn-primary-hover: #1e40af;
   --btn-primary-fg: #ffffff;
@@ -1064,8 +1064,8 @@
     --text-2:       #d8d2f5;
     --text-3:       #afa6db;
     --text-4:       #847ab5;
-    --logo-bg:      #0891b2;
-    --logo-fg:      #ecfeff;
+    --logo-bg:      #3b5bdb;
+    --logo-fg:      #ffffff;
     --btn-primary-bg: #22d3ee;
     --btn-primary-hover: #67e8f9;
     --btn-primary-fg: #04141a;
@@ -1128,8 +1128,8 @@
   --text-2:       #d8d2f5;
   --text-3:       #afa6db;
   --text-4:       #847ab5;
-  --logo-bg:      #0891b2;
-  --logo-fg:      #ecfeff;
+  --logo-bg:      #3b5bdb;
+  --logo-fg:      #ffffff;
   --btn-primary-bg: #22d3ee;
   --btn-primary-hover: #67e8f9;
   --btn-primary-fg: #04141a;
@@ -1189,6 +1189,18 @@
   --cz-allow-fx: 0;
 }
 
+:root[data-high-contrast="true"] .sp-retro-bar-fill,
+:root[data-high-contrast="true"] .sp-arcade-meter-fill,
+:root[data-high-contrast="true"] .sp-cursor,
+:root[data-high-contrast="true"] .sp-arcade-coin,
+:root[data-high-contrast="true"][data-color-scheme="arcade"] #splash .sp-arcade-boot {
+  animation: none !important;
+}
+:root[data-high-contrast="true"] .sp-retro-bar-fill,
+:root[data-high-contrast="true"] .sp-arcade-meter-fill {
+  width: 100%;
+}
+
 @media (prefers-reduced-motion: reduce) {
   :root {
     --cz-allow-fx: 0;
@@ -1241,12 +1253,17 @@
 :root[data-color-scheme="christmas"][data-theme-effects="true"] .sp-hat {
   display: block;
   position: absolute;
-  top: -22px;
-  right: -18px;
-  width: 52px;
-  height: 44px;
+  top: -25px;
+  right: -20px;
+  width: 56px;
+  height: 48px;
+  transform: rotate(14deg);
+  transform-origin: 45% 80%;
   pointer-events: none;
-  filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.25));
+  filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.28));
+}
+:root[data-theme="dark"][data-color-scheme="christmas"][data-theme-effects="true"] .sp-hat {
+  filter: drop-shadow(0 3px 8px rgba(0, 0, 0, 0.52));
 }
 :root[data-color-scheme="christmas"][data-theme-effects="true"] .sp-sub-christmas {
   display: block;
@@ -1386,6 +1403,18 @@
 @keyframes spCrtOpen {
   from { transform: scaleY(0.06) scaleX(0.92); opacity: 0.5; }
   to { transform: scaleY(1) scaleX(1); opacity: 1; }
+}
+
+:root[data-high-contrast="true"] .sp-retro-bar-fill,
+:root[data-high-contrast="true"] .sp-arcade-meter-fill,
+:root[data-high-contrast="true"] .sp-cursor,
+:root[data-high-contrast="true"] .sp-arcade-coin,
+:root[data-high-contrast="true"][data-color-scheme="arcade"] #splash .sp-arcade-boot {
+  animation: none !important;
+}
+:root[data-high-contrast="true"] .sp-retro-bar-fill,
+:root[data-high-contrast="true"] .sp-arcade-meter-fill {
+  width: 100%;
 }
 
 @media (prefers-reduced-motion: reduce) {
