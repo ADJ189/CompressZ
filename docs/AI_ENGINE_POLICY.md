@@ -20,7 +20,7 @@ CompressZ runs all AI inference inside memory-safe Rust/WebAssembly engines isol
 | Framework | Primary Task | Execution Runtime | Acceleration Scope |
 | :--- | :--- | :--- | :--- |
 | **Hugging Face Candle + Safetensors** (`compressz-ai-*`) | ViT-Base classification, Depth-Anything-V2, MobileSAM | Rust/WASM (`cpu`, isolated worker) | CPU Rust/WASM + Canvas/RGBA post-processing in Vision Lab |
-| **RTen Pure-Rust ONNX + `tokenizers`** | MobileNetV2 q8, TrOCR Handwriting, PaddleOCR PP-OCRv4, RMBG-1.4, Swin2SR, DETR | Rust/WASM (`cpu`, isolated worker) | CPU Rust/WASM + Canvas/RGBA post-processing in Vision Lab |
+| **RTen Pure-Rust ONNX + `tokenizers`** | MobileNetV2 q8, TrOCR Handwriting, PaddleOCR PP-OCRv5, RMBG-1.4, Swin2SR, DETR | Rust/WASM (`cpu`, isolated worker) | CPU Rust/WASM + Canvas/RGBA post-processing in Vision Lab |
 
 ### 2.1 Honest Backend Reporting Policy
 - **Isolated Rust/WASM Neural Inference**: Neural network forward passes execute strictly in self-hosted Rust/WASM (`compressz_ai_classify.wasm`, `compressz_ai_ocr.wasm`, `compressz_ai_vision.wasm`) compiled without `unsafe` FFI leaks or arbitrary Python pickle loaders, and are honestly reported as `"wasm"`.
