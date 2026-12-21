@@ -234,3 +234,9 @@ Deno.test("theme: initTheme display fallback does not overwrite unsupported futu
     }
   }
 });
+
+Deno.test("theme: head startup module src/init.ts uses non-persisting applyColorScheme", async () => {
+  const initSrc = await Deno.readTextFile(new URL("../src/init.ts", import.meta.url));
+  assertEquals(initSrc.includes("applyColorScheme(getColorScheme())"), true);
+  assertEquals(initSrc.includes("setColorScheme("), false);
+});

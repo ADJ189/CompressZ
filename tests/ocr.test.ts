@@ -287,26 +287,66 @@ Deno.test("ocrEngines: paddle fallback reports exact reason for unsupported lang
 
     // Supported language + symbolMode attempts PaddleOCR when Worker is present, then falls back cleanly to eng+equ
     const progressNotes: string[] = [];
+    let postMessageCalls = 0;
+    const origImageData = (globalThis as unknown as { ImageData?: unknown }).ImageData;
+    class FakeImageData {
+      data: Uint8ClampedArray;
+      width: number;
+      height: number;
+      constructor(data: Uint8ClampedArray, width: number, height: number) {
+        this.data = data;
+        this.width = width;
+        this.height = height;
+      }
+    }
+    const ImageDataCtor =
+      typeof origImageData === "function"
+        ? (origImageData as typeof ImageData)
+        : (FakeImageData as unknown as typeof ImageData);
+    if (typeof origImageData !== "function") {
+      (globalThis as unknown as { ImageData?: unknown }).ImageData = FakeImageData;
+    }
     globalObj.Worker = class FakeWorker {
       addEventListener() {}
       removeEventListener() {}
       postMessage() {
+        postMessageCalls++;
         throw new Error("mock worker unavailable");
       }
       terminate() {}
     } as unknown;
-    const symRes = await runPrintedOcr({} as HTMLCanvasElement, {
-      preferredEngine: "paddle",
-      language: "eng",
-      symbolMode: true,
-      onProgress: (_p, note) => progressNotes.push(note),
-    });
-    assert(
-      progressNotes.some((n) => /PaddleOCR PP-OCRv5/i.test(n)),
-      `Expected paddle+symbolMode to attempt PP-OCRv5, got progress: ${JSON.stringify(progressNotes)}`,
-    );
-    assertEquals(symRes.engineId, "tesseract");
-    assertEquals(createdLangs, ["hin+equ", "eng+equ"]);
+    try {
+      const fixture = new ImageDataCtor(new Uint8ClampedArray(4 * 4 * 4), 4, 4);
+      const symRes = await runPrintedOcr(fixture, {
+        preferredEngine: "paddle",
+        language: "eng",
+        symbolMode: true,
+        onProgress: (_p, note) => progressNotes.push(note),
+      });
+      assert(
+        progressNotes.some((n) => /PaddleOCR PP-OCRv5/i.test(n)),
+        `Expected paddle+symbolMode to attempt PP-OCRv5, got progress: ${JSON.stringify(progressNotes)}`,
+      );
+      assert(postMessageCalls > 0, "Expected FakeWorker.postMessage() to be reached");
+      assert(
+        (symRes.engineWarnings ?? []).some(
+          (w) =>
+            w.code === "paddle-fallback-tesseract" &&
+            w.message.includes("mock worker unavailable"),
+        ),
+        `Expected fallback warning to include mocked worker error, got: ${JSON.stringify(symRes.engineWarnings)}`,
+      );
+      assertEquals(symRes.engineId, "tesseract");
+      assertEquals(createdLangs, ["hin+equ", "eng+equ"]);
+    } finally {
+      if (typeof origImageData !== "function") {
+        if (origImageData === undefined) {
+          delete (globalThis as unknown as { ImageData?: unknown }).ImageData;
+        } else {
+          (globalThis as unknown as { ImageData?: unknown }).ImageData = origImageData;
+        }
+      }
+    }
   } finally {
     await terminateOcrWorkers();
     globalObj.window = origWindow;
