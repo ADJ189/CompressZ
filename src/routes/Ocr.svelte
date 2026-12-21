@@ -261,6 +261,8 @@
     if (!signal) {
       ocrAbort = ownController;
       isBusy = true;
+      activeOcrMsg = "";
+      activeOcrPct = 0;
     }
 
     patchEntry(entry.id, {
@@ -608,6 +610,8 @@
 
   async function handleProcessAll() {
     isBusy = true;
+    activeOcrMsg = "";
+    activeOcrPct = 0;
     ocrAbort = new AbortController();
     let ok = 0;
     let fail = 0;
