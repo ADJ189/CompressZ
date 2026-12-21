@@ -245,9 +245,9 @@ test("color schemes switch cleanly, migrate blood-moon, and footer shows Compres
   await expect(page.locator(".cz-footer")).toContainText("Made with");
   await expect(page.locator("#splash .sp-logo > svg").first().locator("rect")).toHaveAttribute(
     "fill",
-    "var(--logo-bg, #047857)",
+    "var(--logo-bg, #3b5bdb)",
   );
-  await expect(page.locator(".cz-logo-icon rect")).toHaveAttribute("fill", "#047857");
+  await expect(page.locator(".cz-logo-icon rect")).toHaveAttribute("fill", "#3b5bdb");
 
   // Legacy blood-moon preference migrates to soft-rose on load
   await page.evaluate(() => localStorage.setItem("cz-color-scheme", "blood-moon"));
@@ -259,7 +259,7 @@ test("color schemes switch cleanly, migrate blood-moon, and footer shows Compres
 
   await dialog.locator('[data-scheme-option="origin"]').click();
   await expect(html).toHaveAttribute("data-color-scheme", "origin");
-  await expect(page.locator(".cz-logo-icon rect")).toHaveAttribute("fill", "#4347b5");
+  await expect(page.locator(".cz-logo-icon rect")).toHaveAttribute("fill", "#3b5bdb");
   const originAccent = await page.evaluate(() =>
     getComputedStyle(document.documentElement).getPropertyValue("--accent").trim(),
   );
