@@ -388,6 +388,7 @@
     updateSettings((s) => {
       if (patch.resourceMode !== undefined) s.resourceMode = patch.resourceMode;
       if (patch.browserProfile !== undefined) s.browserProfile = patch.browserProfile;
+      if (patch.webGpuCompute !== undefined) s.webGpuCompute = patch.webGpuCompute;
       if (patch.resourceLimits !== undefined) {
         s.resourceLimits = { ...s.resourceLimits, ...patch.resourceLimits };
       }
@@ -1171,7 +1172,7 @@
             <div class="cz-settings-row">
               <div>
                 <div class="cz-settings-label">GPU Acceleration — PDF, OCR &amp; Video</div>
-                <div class="cz-settings-desc">Per-engine toggles: XObject resize (PDF), WGSL preproc (OCR), and WebCodecs HW / canvas hint (Video)</div>
+                <div class="cz-settings-desc">Per-engine toggles: XObject resize (PDF), WGSL preproc (OCR), and canvas hint (Video MediaRecorder / GIF frames)</div>
               </div>
               <div class="cz-segmented-track" role="group" aria-label="Per-engine GPU toggles">
                 <button
