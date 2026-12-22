@@ -8,6 +8,7 @@
   import { ocrStore, type OcrState, consumeStagedUniversalFile, currentRoute, currentRouteUrl, stagedUniversalFile } from "../store";
   import {
     runPrintedOcr,
+    createPreprocessedOcrCanvasIfEnabled,
     preprocessOcrCanvasIfEnabled,
     PADDLE_LANGUAGES,
     TESSERACT_LANGUAGES,
@@ -343,26 +344,13 @@
                 let lastLoggedStatus = "";
                 const res = await (async () => {
                   // Never mutate the original page canvas in place: searchable PDF
-                  // embedding reads `canvas` via `toBlob()`, so OCR preprocessing
-                  // must operate on a separate OCR-only copy.
+                  // embedding reads `canvas` via `toBlob()`. Only allocate a copy
+                  // when WebGPU OCR preprocessing is actually eligible.
                   if (targetCanvas === canvas) {
-                    const copy = document.createElement("canvas");
-                    copy.width = canvas.width;
-                    copy.height = canvas.height;
-                    const copyCtx = copy.getContext("2d", { willReadFrequently: true });
-                    if (copyCtx) {
-                      copyCtx.drawImage(canvas, 0, 0);
-                      const didPreproc = await preprocessOcrCanvasIfEnabled(copy);
-                      if (didPreproc) {
-                        tempCleanCanvas = copy;
-                        targetCanvas = copy;
-                      } else {
-                        copy.width = 0;
-                        copy.height = 0;
-                      }
-                    } else {
-                      copy.width = 0;
-                      copy.height = 0;
+                    const preprocCopy = await createPreprocessedOcrCanvasIfEnabled(canvas);
+                    if (preprocCopy) {
+                      tempCleanCanvas = preprocCopy;
+                      targetCanvas = preprocCopy;
                     }
                   } else {
                     await preprocessOcrCanvasIfEnabled(targetCanvas);
