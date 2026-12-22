@@ -183,7 +183,9 @@ test.describe("WebCodecs + Mediabunny real encode", () => {
     if (!result.converted) return;
 
     expect(result.type).toBe("video/mp4");
-    expect(result.format).toContain("video/mp4 · WebCodecs / Mediabunny");
+    expect(result.format).toMatch(
+      /^video\/mp4 · WebCodecs(?: \((?:HW|SW) pref\))? \/ Mediabunny$/,
+    );
     expect(result.bytes).toBeGreaterThan(0);
     expect(result.width).toBe(320);
     expect(result.height).toBe(240);
