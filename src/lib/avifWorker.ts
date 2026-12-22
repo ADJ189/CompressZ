@@ -124,7 +124,11 @@ if (
     try {
       const pixels = new Uint8ClampedArray(data);
       let buffer: ArrayBuffer | null = null;
-      if (preferRust && isAv1WasmAvailable()) {
+      if (preferRust) {
+        if (!isAv1WasmAvailable()) {
+          self.postMessage({ id, ok: false, error: "Rust AVIF encoder unavailable" });
+          return;
+        }
         const rustAvif = await encodeAvifRustWasm(pixels, width, height, qualityUnit ?? 0.7, speed);
         if (rustAvif && rustAvif.byteLength > 0) {
           if (
@@ -138,6 +142,11 @@ if (
             copy.set(rustAvif);
             buffer = copy.buffer;
           }
+        } else {
+          // Reject instead of running @jsquash/avif inside the single-worker Rust slot,
+          // so the caller dispatches `preferRust: false` to the concurrent worker pool.
+          self.postMessage({ id, ok: false, error: "Rust AVIF encoder failed or returned empty output" });
+          return;
         }
       }
       if (!buffer) {

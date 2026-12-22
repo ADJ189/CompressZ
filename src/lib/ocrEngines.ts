@@ -534,6 +534,21 @@ async function extractBoundedOcrRgba(
  * Run printed text OCR on an image canvas or Blob using Tesseract.
  */
 /**
+ * Fast predicate for whether WebGPU OCR preprocessing is eligible for a canvas
+ * of size `width × height` given the persisted `settings.gpu.ocr` toggle and
+ * active `webGpuComputeEnabled` profile.
+ */
+export function shouldPreprocessOcrCanvas(width: number, height: number): boolean {
+  try {
+    if (width <= 0 || height <= 0 || width * height < 2_000_000) return false;
+    const profile = resolveExecutionProfile();
+    return Boolean(profile.webGpuComputeEnabled && getSettings().gpu.ocr);
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Optional WebGPU WGSL preprocessing for large (> 2 MP) OCR scan canvases.
  * Applies grayscale + mild contrast stretch in place when `settings.gpu.ocr` and
  * WebGPU compute are enabled on a non-fallback adapter; returns false (no-op) otherwise.
@@ -545,11 +560,9 @@ export async function preprocessOcrCanvasIfEnabled(
   threshold = 0,
 ): Promise<boolean> {
   try {
-    const profile = resolveExecutionProfile();
-    if (!profile.webGpuComputeEnabled || !getSettings().gpu.ocr) return false;
     const w = canvas.width;
     const h = canvas.height;
-    if (w * h < 2_000_000) return false;
+    if (!shouldPreprocessOcrCanvas(w, h)) return false;
     const ctx = (canvas as HTMLCanvasElement).getContext("2d", { willReadFrequently: true });
     if (!ctx) return false;
     const img = ctx.getImageData(0, 0, w, h);
@@ -559,6 +572,41 @@ export async function preprocessOcrCanvasIfEnabled(
     return true;
   } catch {
     return false;
+  }
+}
+
+/**
+ * Non-mutating OCR preprocessing helper: checks `shouldPreprocessOcrCanvas()`
+ * BEFORE allocating a copy so CPU/fallback runtimes and small pages incur zero
+ * extra canvas allocation or pixel copy. Returns the new preprocessed canvas or
+ * `null` when skipped/unavailable.
+ */
+export async function createPreprocessedOcrCanvasIfEnabled(
+  source: HTMLCanvasElement,
+  contrast = 1.2,
+  threshold = 0,
+): Promise<HTMLCanvasElement | null> {
+  try {
+    if (!shouldPreprocessOcrCanvas(source.width, source.height)) return null;
+    const copy = document.createElement("canvas");
+    copy.width = source.width;
+    copy.height = source.height;
+    const copyCtx = copy.getContext("2d", { willReadFrequently: true });
+    if (!copyCtx) {
+      copy.width = 0;
+      copy.height = 0;
+      return null;
+    }
+    copyCtx.drawImage(source, 0, 0);
+    const didPreproc = await preprocessOcrCanvasIfEnabled(copy, contrast, threshold);
+    if (!didPreproc) {
+      copy.width = 0;
+      copy.height = 0;
+      return null;
+    }
+    return copy;
+  } catch {
+    return null;
   }
 }
 

@@ -21,7 +21,7 @@
  */
 
 import { openPdfDocument } from "./pdfLibs";
-import { runPrintedOcr, preprocessOcrCanvasIfEnabled, type OcrLanguage } from "./ocrEngines";
+import { runPrintedOcr, createPreprocessedOcrCanvasIfEnabled, type OcrLanguage } from "./ocrEngines";
 import { runHandwritingOcr } from "./ocrHandwriting";
 import { writeZip, type ZipEntryIn } from "./zip";
 import { clampCanvasDimensions } from "./browserProfile";
@@ -734,32 +734,10 @@ export async function convertPdfToMarkdown(
             }));
             if (handwritingResult.warnings) warnings.push(...handwritingResult.warnings);
           } else {
-            // Printed text OCR — preprocess a separate copy so pageCanvas keeps original colors for preview/export.
+            // Printed text OCR — allocates a separate OCR copy only when WebGPU preprocessing is eligible.
             pageEngine = "tesseract";
-            let ocrCanvas: HTMLCanvasElement = pageCanvas;
-            let preprocCopy: HTMLCanvasElement | null = null;
-            try {
-              const copy = document.createElement("canvas");
-              copy.width = pageCanvas.width;
-              copy.height = pageCanvas.height;
-              const copyCtx = copy.getContext("2d", { willReadFrequently: true });
-              if (copyCtx) {
-                copyCtx.drawImage(pageCanvas, 0, 0);
-                const didPreproc = await preprocessOcrCanvasIfEnabled(copy);
-                if (didPreproc) {
-                  preprocCopy = copy;
-                  ocrCanvas = copy;
-                } else {
-                  copy.width = 0;
-                  copy.height = 0;
-                }
-              } else {
-                copy.width = 0;
-                copy.height = 0;
-              }
-            } catch {
-              /* fall back to original pageCanvas */
-            }
+            const preprocCopy = await createPreprocessedOcrCanvasIfEnabled(pageCanvas);
+            const ocrCanvas: HTMLCanvasElement = preprocCopy ?? pageCanvas;
             const ocrResult = await runPrintedOcr(ocrCanvas, {
               language,
               onProgress: (p: number, msg: string) => onProgress?.(0.15 + ((pageNum - 1 + p) / pageCount) * 0.7, msg),
