@@ -6,6 +6,8 @@ export const WASM_SHA256 = {
   "/wasm/compressz_ai_ocr.wasm.gz": "157a32c55ef50552b6ea6e458e2fb46c0acf729d89e7ae64f2c61b3d60ba7f98",
   "/wasm/compressz_ai_vision_simd.wasm.gz": "587f55c003729a70996d425b14e38176968302def1fecffcbdd89d42442e3267",
   "/wasm/compressz_ai_vision.wasm.gz": "f55519c7c0ca9f227097606d7227043d9e822c34db513e562509ce4d931b5157",
+  "/wasm/compressz_av1_simd.wasm.gz": "ade5911d2bff5e474e2d03b0c02eef46e9f8ae71bb0911028c47afb3ca1d0f0e",
+  "/wasm/compressz_av1.wasm.gz": "8c8df3cfc36fc7dd733999549e1cce4f954899813622e7227a0c3af836b6808e",
   "/wasm/compressz_codecs_simd.wasm": "926acb2df816324d16bfb2db5df74ad85b2edabf6ec052c066e2c5426bb60c12",
   "/wasm/compressz_codecs.wasm": "65618997efd1e2ad5dae0b626f6a1d9c265ac3bb1b0517ffb89359046b763463",
   "/wasm/compressz_core_simd.wasm": "166c69517a9261a95ea512a4cd0d50d78e40a6f54f4fae8396054276d1367abb",
@@ -26,5 +28,7 @@ export const WASM_RAW_SHA256: Partial<Record<TrustedWasmUrl, string>> = {
   "/wasm/compressz_ai_ocr.wasm.gz": "fd3b4438a352948d661177fa005e1c61b4c7511b6b8693a1c0b6b73552c721e1",
   "/wasm/compressz_ai_vision_simd.wasm.gz": "24f80619630160fcc21872bb49110d563e4bdbe592bfd30986fc2ebd86244116",
   "/wasm/compressz_ai_vision.wasm.gz": "5a9129a100279dafe4b95bca507c32c698cfd2b75b1115df6c71ab2df261bdad",
+  "/wasm/compressz_av1_simd.wasm.gz": "2ec5010a69540dc09f3f50e7f45fba5191e05d5d51bc335eda5f142ad2ea285e",
+  "/wasm/compressz_av1.wasm.gz": "1f040442e9339ae3a9aa490b880e7840a5117d86b56758463b7c0ccde2a360f5",
   "/wasm/compressz_office.wasm.gz": "ca5e65f2ccedb41810481e8ccab14a8731cbdfba1990ba17be50e6dc3e300b12",
 };
