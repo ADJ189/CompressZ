@@ -118,24 +118,193 @@ export function audioFallbackWarningFor(
 const MAX_WAV_TASK_BYTES = 256 * 1024 * 1024;
 /** Conservative encoded-size threshold above which we defer directly to streaming FFmpeg.wasm. */
 const MAX_WAV_PREDECODE_FILE_BYTES = 32 * 1024 * 1024;
+/** Conservative bounds used when source channel count or sample rate cannot be parsed from headers. */
+const CONSERVATIVE_MAX_CHANNELS = 8;
+const CONSERVATIVE_MAX_SAMPLE_RATE = 96_000;
 
-function probeAudioDuration(file: File): Promise<number | null> {
-  if (typeof document === "undefined") return Promise.resolve(null);
+export interface AudioHeaderMeta {
+  channels?: number;
+  sampleRate?: number;
+  duration?: number;
+}
+
+function readAscii(bytes: Uint8Array, offset: number, len: number): string {
+  let out = "";
+  for (let i = 0; i < len && offset + i < bytes.length; i++) {
+    out += String.fromCharCode(bytes[offset + i]);
+  }
+  return out;
+}
+
+/**
+ * Lightweight zero-dependency container header probe for WAV, FLAC, OGG (Opus/Vorbis),
+ * and MPEG audio (MP3) to obtain channel count / sample rate before `decodeAudioData()`.
+ */
+export function parseAudioHeaderMeta(bytes: Uint8Array): AudioHeaderMeta | null {
+  if (bytes.byteLength < 12) return null;
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+
+  // RIFF / WAVE
+  if (readAscii(bytes, 0, 4) === "RIFF" && readAscii(bytes, 8, 4) === "WAVE") {
+    let offset = 12;
+    let channels: number | undefined;
+    let sampleRate: number | undefined;
+    let byteRate: number | undefined;
+    let dataSize: number | undefined;
+    while (offset + 8 <= bytes.byteLength) {
+      const id = readAscii(bytes, offset, 4);
+      const size = dv.getUint32(offset + 4, true);
+      const body = offset + 8;
+      if (id === "fmt " && size >= 16 && body + 16 <= bytes.byteLength) {
+        channels = dv.getUint16(body + 2, true);
+        sampleRate = dv.getUint32(body + 4, true);
+        byteRate = dv.getUint32(body + 8, true);
+      } else if (id === "data") {
+        dataSize = size;
+      }
+      if (channels !== undefined && sampleRate !== undefined && dataSize !== undefined) break;
+      const next = body + size + (size & 1);
+      if (next <= offset) break;
+      offset = next;
+    }
+    if (channels && channels > 0 && sampleRate && sampleRate > 0) {
+      const duration =
+        dataSize !== undefined && byteRate && byteRate > 0
+          ? dataSize / byteRate
+          : undefined;
+      return { channels, sampleRate, ...(duration ? { duration } : {}) };
+    }
+    return null;
+  }
+
+  // FLAC STREAMINFO
+  if (readAscii(bytes, 0, 4) === "fLaC" && bytes.byteLength >= 42) {
+    const blockType = bytes[4] & 0x7f;
+    if (blockType === 0) {
+      // Bytes 18..25: sampleRate (20 bits), channels-1 (3 bits), bps-1 (5 bits), totalSamples (36 bits)
+      const sr = (bytes[18] << 12) | (bytes[19] << 4) | (bytes[20] >> 4);
+      const ch = ((bytes[20] >> 1) & 0x07) + 1;
+      const totalSamples =
+        (bytes[21] & 0x0f) * 0x100000000 +
+        (bytes[22] << 24 >>> 0) +
+        (bytes[23] << 16) +
+        (bytes[24] << 8) +
+        bytes[25];
+      if (sr > 0 && ch > 0) {
+        const duration = totalSamples > 0 ? totalSamples / sr : undefined;
+        return { channels: ch, sampleRate: sr, ...(duration ? { duration } : {}) };
+      }
+    }
+    return null;
+  }
+
+  // OGG (OpusHead or Vorbis identification header)
+  if (readAscii(bytes, 0, 4) === "OggS" && bytes.byteLength >= 28) {
+    const segCount = bytes[26];
+    const body = 27 + segCount;
+    if (body + 19 <= bytes.byteLength && readAscii(bytes, body, 8) === "OpusHead") {
+      const ch = bytes[body + 9];
+      if (ch > 0) return { channels: ch, sampleRate: 48_000 };
+    }
+    if (body + 16 <= bytes.byteLength && bytes[body] === 0x01 && readAscii(bytes, body + 1, 6) === "vorbis") {
+      const ch = bytes[body + 11];
+      const sr = dv.getUint32(body + 12, true);
+      if (ch > 0 && sr > 0) return { channels: ch, sampleRate: sr };
+    }
+    return null;
+  }
+
+  // MPEG Audio (MP3), skipping optional ID3v2 header
+  let mp3Off = 0;
+  if (readAscii(bytes, 0, 3) === "ID3" && bytes.byteLength >= 10) {
+    const tagSize =
+      ((bytes[6] & 0x7f) << 21) |
+      ((bytes[7] & 0x7f) << 14) |
+      ((bytes[8] & 0x7f) << 7) |
+      (bytes[9] & 0x7f);
+    mp3Off = 10 + tagSize;
+  }
+  const mpeg1Rates = [44_100, 48_000, 32_000];
+  const mpeg2Rates = [22_050, 24_000, 16_000];
+  const mpeg25Rates = [11_025, 12_000, 8_000];
+  const scanLimit = Math.min(bytes.byteLength - 4, mp3Off + 4096);
+  for (let i = mp3Off; i < scanLimit; i++) {
+    if (bytes[i] !== 0xff || (bytes[i + 1] & 0xe0) !== 0xe0) continue;
+    const versionBits = (bytes[i + 1] >> 3) & 0x03;
+    const layerBits = (bytes[i + 1] >> 1) & 0x03;
+    const brIdx = (bytes[i + 2] >> 4) & 0x0f;
+    const srIdx = (bytes[i + 2] >> 2) & 0x03;
+    if (versionBits === 1 || layerBits === 0 || brIdx === 0 || brIdx === 15 || srIdx === 3) continue;
+    const table = versionBits === 3 ? mpeg1Rates : versionBits === 2 ? mpeg2Rates : mpeg25Rates;
+    const chMode = (bytes[i + 3] >> 6) & 0x03;
+    return {
+      channels: chMode === 3 ? 1 : 2,
+      sampleRate: table[srIdx],
+    };
+  }
+
+  return null;
+}
+
+/** Pure pre-decode WAV task allocation estimator (decoded PCM + optional resample + PCM16 WAV). */
+export function estimateWavTaskBytes(
+  durationSec: number,
+  meta: AudioHeaderMeta | null,
+  ctxSampleRate?: number,
+  targetSampleRate?: number,
+): number {
+  const channels =
+    meta?.channels && meta.channels > 0 ? meta.channels : CONSERVATIVE_MAX_CHANNELS;
+  const sourceRate =
+    meta?.sampleRate && meta.sampleRate > 0 ? meta.sampleRate : CONSERVATIVE_MAX_SAMPLE_RATE;
+  const decodeRate = Math.max(sourceRate, ctxSampleRate && ctxSampleRate > 0 ? ctxSampleRate : 0);
+  const needsResample = Boolean(
+    targetSampleRate &&
+      targetSampleRate > 0 &&
+      Math.round(targetSampleRate) !== Math.round(decodeRate),
+  );
+  const outRate = needsResample ? Math.round(targetSampleRate!) : decodeRate;
+  const decodedBytes = durationSec * decodeRate * channels * 4;
+  const resampleBytes = needsResample ? durationSec * outRate * channels * 4 : 0;
+  const wavBytes = 44 + durationSec * outRate * channels * 2;
+  return decodedBytes + resampleBytes + wavBytes;
+}
+
+async function probeAudioHeaderMeta(file: File): Promise<AudioHeaderMeta | null> {
+  try {
+    const head = new Uint8Array(await file.slice(0, 64 * 1024).arrayBuffer());
+    return parseAudioHeaderMeta(head);
+  } catch {
+    return null;
+  }
+}
+
+function probeAudioDuration(file: File, signal?: AbortSignal): Promise<number | null> {
+  if (signal?.aborted || typeof document === "undefined") return Promise.resolve(null);
   return new Promise((resolve) => {
     const url = URL.createObjectURL(file);
     const el = document.createElement("audio");
     el.preload = "metadata";
     let settled = false;
+    const onAbort = () => finish(null);
     const finish = (d: number | null) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
       el.onloadedmetadata = null;
       el.onerror = null;
+      el.removeAttribute("src");
+      try {
+        el.load();
+      } catch {
+        /* ignore in minimal DOM environments */
+      }
       URL.revokeObjectURL(url);
       resolve(d);
     };
     const timer = setTimeout(() => finish(null), 3_000);
+    signal?.addEventListener("abort", onAbort, { once: true });
     el.onloadedmetadata = () => {
       finish(Number.isFinite(el.duration) && el.duration > 0 ? el.duration : null);
     };
@@ -166,19 +335,27 @@ async function encodeWavViaWebAudio(
   let ctx: AudioContext | null = null;
   try {
     throwIfAborted(signal);
-    const probedDuration = await probeAudioDuration(file);
+    const [headerMeta, domDuration] = await Promise.all([
+      probeAudioHeaderMeta(file),
+      probeAudioDuration(file, signal),
+    ]);
     throwIfAborted(signal);
+    const probedDuration = domDuration ?? headerMeta?.duration ?? null;
+    ctx = new AudioCtx();
     if (probedDuration !== null) {
-      const estRate = Math.max(48_000, targetSampleRate && targetSampleRate > 0 ? targetSampleRate : 48_000);
-      const bytesPerFrame = 2 * (targetSampleRate && targetSampleRate > 0 ? 10 : 6);
-      if (probedDuration * estRate * bytesPerFrame > MAX_WAV_TASK_BYTES) {
+      const estimatedBytes = estimateWavTaskBytes(
+        probedDuration,
+        headerMeta,
+        ctx.sampleRate,
+        targetSampleRate,
+      );
+      if (estimatedBytes > MAX_WAV_TASK_BYTES) {
         return {
           status: "unavailable",
           reason: "Estimated decoded PCM allocation exceeds 256 MiB per-task cap; routing to FFmpeg.wasm.",
         };
       }
     }
-    ctx = new AudioCtx();
     onProgress?.(10);
     const decoded = await ctx.decodeAudioData(await file.arrayBuffer());
     throwIfAborted(signal);

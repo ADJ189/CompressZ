@@ -531,6 +531,60 @@ function checkStorageBounds(device: GpuDeviceLike, bytes: number): boolean {
   return bytes > 0 && bytes <= maxBinding;
 }
 
+function createGpuBufferScope(device: GpuDeviceLike) {
+  const bufs: GpuBufferLike[] = [];
+  const track = (b: GpuBufferLike) => {
+    bufs.push(b);
+    return b;
+  };
+  return {
+    uniform(data: ArrayBuffer | Uint32Array | Float32Array): GpuBufferLike {
+      const raw = data instanceof ArrayBuffer ? data : toArrayBufferCopy(data);
+      const buf = track(device.createBuffer({
+        size: Math.max(16, raw.byteLength),
+        usage: GPU_BUFFER_USAGE.UNIFORM | GPU_BUFFER_USAGE.COPY_DST,
+      }));
+      device.queue.writeBuffer(buf, 0, raw);
+      return buf;
+    },
+    storage(size: number, extraUsage: number, initial?: ArrayBuffer): GpuBufferLike {
+      const buf = track(device.createBuffer({
+        size,
+        usage: GPU_BUFFER_USAGE.STORAGE | extraUsage,
+      }));
+      if (initial) device.queue.writeBuffer(buf, 0, initial);
+      return buf;
+    },
+    readback(size: number): GpuBufferLike {
+      return track(device.createBuffer({
+        size,
+        usage: GPU_BUFFER_USAGE.MAP_READ | GPU_BUFFER_USAGE.COPY_DST,
+      }));
+    },
+    destroyAll(): void {
+      for (const b of bufs) {
+        try { b.destroy(); } catch { /* ignore */ }
+      }
+    },
+  };
+}
+
+async function submitAndReadUint8(
+  device: GpuDeviceLike,
+  enc: ReturnType<GpuDeviceLike["createCommandEncoder"]>,
+  dstBuf: GpuBufferLike,
+  readBuf: GpuBufferLike,
+  byteLen: number,
+): Promise<Uint8ClampedArray> {
+  enc.copyBufferToBuffer(dstBuf, 0, readBuf, 0, byteLen);
+  device.queue.submit([enc.finish()]);
+  await readBuf.mapAsync(1);
+  const out = new Uint8ClampedArray(byteLen);
+  out.set(new Uint8ClampedArray(readBuf.getMappedRange()));
+  readBuf.unmap();
+  return out;
+}
+
 async function runSimpleImageKernel(
   shader: string,
   paramsData: Uint32Array | Float32Array,
@@ -550,9 +604,7 @@ async function runSimpleImageKernel(
   });
   if (!device || !checkStorageBounds(device, Math.max(srcBytes, dstBytes))) return null;
 
-  const bufs: GpuBufferLike[] = [];
-  const track = (b: GpuBufferLike) => { bufs.push(b); return b; };
-
+  const scope = createGpuBufferScope(device);
   try {
     const module = device.createShaderModule({ code: shader });
     const pipeline = (await device.createComputePipelineAsync({
@@ -560,14 +612,8 @@ async function runSimpleImageKernel(
       compute: { module, entryPoint: "main" },
     })) as { getBindGroupLayout(idx: number): unknown };
 
-    const paramBuf = track(device.createBuffer({
-      size: Math.max(16, paramsData.byteLength),
-      usage: GPU_BUFFER_USAGE.UNIFORM | GPU_BUFFER_USAGE.COPY_DST,
-    }));
-    const srcBuf = track(device.createBuffer({
-      size: srcBytes,
-      usage: GPU_BUFFER_USAGE.STORAGE | GPU_BUFFER_USAGE.COPY_DST,
-    }));
+    const paramBuf = scope.uniform(paramsData);
+    const srcBuf = scope.storage(srcBytes, GPU_BUFFER_USAGE.COPY_DST, toArrayBufferCopy(srcRgba));
     const entries: Array<{ binding: number; resource: { buffer: GpuBufferLike } }> = [
       { binding: 0, resource: { buffer: paramBuf } },
       { binding: 1, resource: { buffer: srcBuf } },
@@ -577,26 +623,13 @@ async function runSimpleImageKernel(
       const aligned = Math.ceil(extraBytes.byteLength / 4) * 4;
       const padded = new Uint8Array(aligned);
       padded.set(extraBytes);
-      const extraBuf = track(device.createBuffer({
-        size: aligned,
-        usage: GPU_BUFFER_USAGE.STORAGE | GPU_BUFFER_USAGE.COPY_DST,
-      }));
-      device.queue.writeBuffer(extraBuf, 0, padded.buffer);
+      const extraBuf = scope.storage(aligned, GPU_BUFFER_USAGE.COPY_DST, padded.buffer);
       entries.push({ binding: 2, resource: { buffer: extraBuf } });
       dstBinding = 3;
     }
-    const dstBuf = track(device.createBuffer({
-      size: dstBytes,
-      usage: GPU_BUFFER_USAGE.STORAGE | GPU_BUFFER_USAGE.COPY_SRC,
-    }));
-    const readBuf = track(device.createBuffer({
-      size: dstBytes,
-      usage: GPU_BUFFER_USAGE.MAP_READ | GPU_BUFFER_USAGE.COPY_DST,
-    }));
+    const dstBuf = scope.storage(dstBytes, GPU_BUFFER_USAGE.COPY_SRC);
+    const readBuf = scope.readback(dstBytes);
     entries.push({ binding: dstBinding, resource: { buffer: dstBuf } });
-
-    device.queue.writeBuffer(paramBuf, 0, toArrayBufferCopy(paramsData));
-    device.queue.writeBuffer(srcBuf, 0, toArrayBufferCopy(srcRgba));
 
     const bindGroup = device.createBindGroup({
       layout: pipeline.getBindGroupLayout(0),
@@ -608,20 +641,11 @@ async function runSimpleImageKernel(
     pass.setBindGroup(0, bindGroup);
     pass.dispatchWorkgroups(Math.ceil(outWidth / 8), Math.ceil(outHeight / 8), 1);
     pass.end();
-    enc.copyBufferToBuffer(dstBuf, 0, readBuf, 0, dstBytes);
-    device.queue.submit([enc.finish()]);
-
-    await readBuf.mapAsync(1);
-    const out = new Uint8ClampedArray(dstBytes);
-    out.set(new Uint8ClampedArray(readBuf.getMappedRange()));
-    readBuf.unmap();
-    return out;
+    return await submitAndReadUint8(device, enc, dstBuf, readBuf, dstBytes);
   } catch {
     return null;
   } finally {
-    for (const b of bufs) {
-      try { b.destroy(); } catch { /* ignore */ }
-    }
+    scope.destroyAll();
   }
 }
 
@@ -695,8 +719,7 @@ export async function resampleRgbaViaWebGpu(
     return null;
   }
 
-  const bufs: GpuBufferLike[] = [];
-  const track = (b: GpuBufferLike) => { bufs.push(b); return b; };
+  const scope = createGpuBufferScope(device);
   try {
     const hMod = device.createShaderModule({ code: RESAMPLE_H_WGSL });
     const vMod = device.createShaderModule({ code: RESAMPLE_V_WGSL });
@@ -705,29 +728,11 @@ export async function resampleRgbaViaWebGpu(
       device.createComputePipelineAsync({ layout: "auto", compute: { module: vMod, entryPoint: "main" } }),
     ])) as Array<{ getBindGroupLayout(idx: number): unknown }>;
 
-    const paramBuf = track(device.createBuffer({
-      size: Math.max(16, paramsData.byteLength),
-      usage: GPU_BUFFER_USAGE.UNIFORM | GPU_BUFFER_USAGE.COPY_DST,
-    }));
-    const srcBuf = track(device.createBuffer({
-      size: srcBytes,
-      usage: GPU_BUFFER_USAGE.STORAGE | GPU_BUFFER_USAGE.COPY_DST,
-    }));
-    const interBuf = track(device.createBuffer({
-      size: interBytes,
-      usage: GPU_BUFFER_USAGE.STORAGE,
-    }));
-    const dstBuf = track(device.createBuffer({
-      size: dstBytes,
-      usage: GPU_BUFFER_USAGE.STORAGE | GPU_BUFFER_USAGE.COPY_SRC,
-    }));
-    const readBuf = track(device.createBuffer({
-      size: dstBytes,
-      usage: GPU_BUFFER_USAGE.MAP_READ | GPU_BUFFER_USAGE.COPY_DST,
-    }));
-
-    device.queue.writeBuffer(paramBuf, 0, toArrayBufferCopy(paramsData));
-    device.queue.writeBuffer(srcBuf, 0, toArrayBufferCopy(rgba));
+    const paramBuf = scope.uniform(paramsData);
+    const srcBuf = scope.storage(srcBytes, GPU_BUFFER_USAGE.COPY_DST, toArrayBufferCopy(rgba));
+    const interBuf = scope.storage(interBytes, 0);
+    const dstBuf = scope.storage(dstBytes, GPU_BUFFER_USAGE.COPY_SRC);
+    const readBuf = scope.readback(dstBytes);
 
     const hBg = device.createBindGroup({
       layout: hPipe.getBindGroupLayout(0),
@@ -758,21 +763,11 @@ export async function resampleRgbaViaWebGpu(
     vPass.setBindGroup(0, vBg);
     vPass.dispatchWorkgroups(Math.ceil(dstW / 8), Math.ceil(dstH / 8), 1);
     vPass.end();
-
-    enc.copyBufferToBuffer(dstBuf, 0, readBuf, 0, dstBytes);
-    device.queue.submit([enc.finish()]);
-
-    await readBuf.mapAsync(1);
-    const out = new Uint8ClampedArray(dstBytes);
-    out.set(new Uint8ClampedArray(readBuf.getMappedRange()));
-    readBuf.unmap();
-    return out;
+    return await submitAndReadUint8(device, enc, dstBuf, readBuf, dstBytes);
   } catch {
     return null;
   } finally {
-    for (const b of bufs) {
-      try { b.destroy(); } catch { /* ignore */ }
-    }
+    scope.destroyAll();
   }
 }
 
@@ -855,8 +850,7 @@ export async function applyCubeLutAndHistogramViaWebGpu(
     }
   }
 
-  const bufs: GpuBufferLike[] = [];
-  const track = (b: GpuBufferLike) => { bufs.push(b); return b; };
+  const scope = createGpuBufferScope(device);
   try {
     const module = device.createShaderModule({ code: LUT_HISTOGRAM_WGSL });
     const pipeline = (await device.createComputePipelineAsync({
@@ -871,18 +865,13 @@ export async function applyCubeLutAndHistogramViaWebGpu(
     pdv.setFloat32(8, strength, true);
     pdv.setUint32(12, hasLut ? 1 : 0, true);
 
-    const paramBuf = track(device.createBuffer({ size: 16, usage: GPU_BUFFER_USAGE.UNIFORM | GPU_BUFFER_USAGE.COPY_DST }));
-    const srcBuf = track(device.createBuffer({ size: byteLen, usage: GPU_BUFFER_USAGE.STORAGE | GPU_BUFFER_USAGE.COPY_DST }));
-    const lutBuf = track(device.createBuffer({ size: lutVec4.byteLength, usage: GPU_BUFFER_USAGE.STORAGE | GPU_BUFFER_USAGE.COPY_DST }));
-    const dstBuf = track(device.createBuffer({ size: byteLen, usage: GPU_BUFFER_USAGE.STORAGE | GPU_BUFFER_USAGE.COPY_SRC }));
-    const histBuf = track(device.createBuffer({ size: 1024 * 4, usage: GPU_BUFFER_USAGE.STORAGE | GPU_BUFFER_USAGE.COPY_SRC | GPU_BUFFER_USAGE.COPY_DST }));
-    const readDst = track(device.createBuffer({ size: byteLen, usage: GPU_BUFFER_USAGE.MAP_READ | GPU_BUFFER_USAGE.COPY_DST }));
-    const readHist = track(device.createBuffer({ size: 1024 * 4, usage: GPU_BUFFER_USAGE.MAP_READ | GPU_BUFFER_USAGE.COPY_DST }));
-
-    device.queue.writeBuffer(paramBuf, 0, pBuf);
-    device.queue.writeBuffer(srcBuf, 0, toArrayBufferCopy(rgba));
-    device.queue.writeBuffer(lutBuf, 0, toArrayBufferCopy(lutVec4));
-    device.queue.writeBuffer(histBuf, 0, new ArrayBuffer(1024 * 4));
+    const paramBuf = scope.uniform(pBuf);
+    const srcBuf = scope.storage(byteLen, GPU_BUFFER_USAGE.COPY_DST, toArrayBufferCopy(rgba));
+    const lutBuf = scope.storage(lutVec4.byteLength, GPU_BUFFER_USAGE.COPY_DST, toArrayBufferCopy(lutVec4));
+    const dstBuf = scope.storage(byteLen, GPU_BUFFER_USAGE.COPY_SRC);
+    const histBuf = scope.storage(1024 * 4, GPU_BUFFER_USAGE.COPY_SRC | GPU_BUFFER_USAGE.COPY_DST, new ArrayBuffer(1024 * 4));
+    const readDst = scope.readback(byteLen);
+    const readHist = scope.readback(1024 * 4);
 
     const bindGroup = device.createBindGroup({
       layout: pipeline.getBindGroupLayout(0),
@@ -900,24 +889,19 @@ export async function applyCubeLutAndHistogramViaWebGpu(
     pass.setBindGroup(0, bindGroup);
     pass.dispatchWorkgroups(dispatchX, dispatchY, 1);
     pass.end();
-    enc.copyBufferToBuffer(dstBuf, 0, readDst, 0, byteLen);
     enc.copyBufferToBuffer(histBuf, 0, readHist, 0, 1024 * 4);
-    device.queue.submit([enc.finish()]);
-
-    await Promise.all([readDst.mapAsync(1), readHist.mapAsync(1)]);
-    const outRgba = new Uint8ClampedArray(byteLen);
-    outRgba.set(new Uint8ClampedArray(readDst.getMappedRange()));
+    const [outRgba] = await Promise.all([
+      submitAndReadUint8(device, enc, dstBuf, readDst, byteLen),
+      readHist.mapAsync(1),
+    ]);
     const histogram = new Uint32Array(1024);
     histogram.set(new Uint32Array(readHist.getMappedRange()));
-    readDst.unmap();
     readHist.unmap();
     return { rgba: outRgba, histogram };
   } catch {
     return null;
   } finally {
-    for (const b of bufs) {
-      try { b.destroy(); } catch { /* ignore */ }
-    }
+    scope.destroyAll();
   }
 }
 

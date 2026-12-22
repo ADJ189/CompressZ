@@ -150,6 +150,20 @@ const FRAG_FILTER_SUPPORTED = new Set<FilterKind>([
   "chromaticAberration",
 ]);
 
+/** CPU filter kinds in `filterCatalog.ts` that invoke Rust/WASM imaging kernels. */
+const CPU_WASM_FILTERS = new Set<FilterKind>([
+  "gaussianBlur",
+  "boxBlur",
+  "sharpen",
+  "clarity",
+  "bloom",
+  "sobelEdge",
+  "laplacianEdge",
+  "emboss",
+  "kuwahara",
+  "oilPaint",
+]);
+
 function filterToGlslBody(kind: FilterKind): string {
   switch (kind) {
     case "brightness":
@@ -597,8 +611,13 @@ void main() {
         }
       }
     }
-    // Ensure Rust/WASM imaging kernels are loaded before synchronous CPU fallback runs.
-    await getImagingWasm();
+    // Load Rust/WASM imaging kernels only when the fallback path will actually use them.
+    const activeFilters = (options.filters ?? []).filter((f) => f.enabled !== false);
+    const needsFilterWasm = activeFilters.some((f) => CPU_WASM_FILTERS.has(f.kind));
+    const needsLutWasm = Boolean(options.cubeLut) && !this.ensureContext();
+    if (needsFilterWasm || needsLutWasm) {
+      await getImagingWasm();
+    }
     const sync = this.processRgba(src, width, height, options, customShader);
     return { ...sync, usedWebGpu: false };
   }

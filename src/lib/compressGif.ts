@@ -335,11 +335,14 @@ async function tryGifToVideoViaWebCodecs(
         }
       }
     } else {
-      const rawBytes = new Uint8Array(await file.arrayBuffer());
-      const frameCount = countGifFramesUpTo(rawBytes, MAX_GIF_FRAMES);
-      if (frameCount <= 0 || frameCount > MAX_GIF_FRAMES) return null;
-      if (frameCount * header.width * header.height * 4 > MAX_GIF_DECODED_BYTES) return null;
-      const decoded = await decodeGifRustWasm(rawBytes);
+      const decodeGifViaWasm = async () => {
+        const rawBytes = new Uint8Array(await file.arrayBuffer());
+        const frameCount = countGifFramesUpTo(rawBytes, MAX_GIF_FRAMES);
+        if (frameCount <= 0 || frameCount > MAX_GIF_FRAMES) return null;
+        if (frameCount * header.width * header.height * 4 > MAX_GIF_DECODED_BYTES) return null;
+        return decodeGifRustWasm(rawBytes);
+      };
+      const decoded = await decodeGifViaWasm();
       if (!decoded || decoded.frames.length === 0 || decoded.frames.length > MAX_GIF_FRAMES) return null;
       if (decoded.frames.length * decoded.width * decoded.height * 4 > MAX_GIF_DECODED_BYTES) return null;
       const sized = computeEvenGifSize(decoded.width, decoded.height, effectiveMaxWidth);

@@ -115,7 +115,7 @@ export async function tryAv1ViaRustWasm(
     if (!mb.EncodedVideoPacketSource || !mb.EncodedPacket) return null;
 
     interface ProbeInputLike {
-      getPrimaryVideoTrack(): Promise<{ computePacketStats?: (opts?: { targetPacketCount?: number }) => Promise<{ averagePacketRate?: number }> } | null>;
+      getPrimaryVideoTrack(): Promise<{ computePacketStats?: (targetPacketCount?: number) => Promise<{ averagePacketRate?: number }> } | null>;
       getAudioTracks(): Promise<unknown[]>;
       dispose(): void;
     }
@@ -136,7 +136,7 @@ export async function tryAv1ViaRustWasm(
         }
         if (!options.fps || options.fps <= 0) {
           const vt = await createdProbe.getPrimaryVideoTrack();
-          const stats = await vt?.computePacketStats?.({ targetPacketCount: 30 });
+          const stats = await vt?.computePacketStats?.(30);
           const rate = stats?.averagePacketRate;
           if (typeof rate === "number" && Number.isFinite(rate) && rate > 0) {
             probedFps = rate;

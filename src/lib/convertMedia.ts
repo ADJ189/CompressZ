@@ -194,7 +194,6 @@ export async function convertVideo(
           file,
           buildVideoEngineOptions(target, "av1", options),
           onProgress,
-          { rejectIfHasAudio: !options?.muteAudio },
         );
         if (rustAv1) {
           return {
