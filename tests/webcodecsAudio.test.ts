@@ -3,6 +3,7 @@ import {
   audioWebCodecsRouteFor,
   encodePcm16Wav,
   estimateWavTaskBytes,
+  evaluateWavPredecodeGuard,
   parseAudioHeaderMeta,
 } from "../src/lib/webcodecsAudio.ts";
 
@@ -63,4 +64,50 @@ Deno.test("webcodecsAudio: parseAudioHeaderMeta reads WAV and FLAC metadata and 
   assert(estimateWavTaskBytes(90, null, 48000) > 256 * 1024 * 1024);
   // Normal 2ch @ 48 kHz 180s song stays well under 256 MiB
   assert(estimateWavTaskBytes(180, { channels: 2, sampleRate: 48000 }, 48000) < 256 * 1024 * 1024);
+});
+
+Deno.test("webcodecsAudio: evaluateWavPredecodeGuard fails closed when duration is missing or invalid", () => {
+  assertEquals(evaluateWavPredecodeGuard(null, { channels: 2, sampleRate: 48000 }, 48000).allowed, false);
+  assertEquals(evaluateWavPredecodeGuard(0, { channels: 2, sampleRate: 48000 }, 48000).allowed, false);
+  assertEquals(evaluateWavPredecodeGuard(-5, { channels: 2, sampleRate: 48000 }, 48000).allowed, false);
+  assertEquals(evaluateWavPredecodeGuard(Number.NaN, { channels: 2, sampleRate: 48000 }, 48000).allowed, false);
+  assertEquals(evaluateWavPredecodeGuard(180, { channels: 2, sampleRate: 48000 }, 48000).allowed, true);
+  assertEquals(evaluateWavPredecodeGuard(100, { channels: 6, sampleRate: 96000 }, 48000).allowed, false);
+});
+
+Deno.test("webcodecsAudio: parseAudioHeaderMeta parses OGG Opus/Vorbis, rejects bogus WAV 0xffffffff size, and validates consecutive MP3 frames", () => {
+  // OGG OpusHead (stereo, 48 kHz)
+  const opus = new Uint8Array(64);
+  opus.set([0x4f, 0x67, 0x67, 0x53]); // OggS
+  opus[26] = 1;
+  opus.set([0x4f, 0x70, 0x75, 0x73, 0x48, 0x65, 0x61, 0x64], 28); // OpusHead
+  opus[28 + 9] = 2;
+  assertEquals(parseAudioHeaderMeta(opus), { channels: 2, sampleRate: 48000 });
+
+  // OGG Vorbis (mono, 44.1 kHz)
+  const vorbis = new Uint8Array(64);
+  vorbis.set([0x4f, 0x67, 0x67, 0x53]);
+  vorbis[26] = 1;
+  vorbis[28] = 0x01;
+  vorbis.set([0x76, 0x6f, 0x72, 0x62, 0x69, 0x73], 29); // vorbis
+  vorbis[28 + 11] = 1;
+  new DataView(vorbis.buffer).setUint32(28 + 12, 44100, true);
+  assertEquals(parseAudioHeaderMeta(vorbis), { channels: 1, sampleRate: 44100 });
+
+  // WAV with streaming placeholder data size 0xffffffff leaves duration undefined
+  const wav = encodePcm16Wav([new Float32Array(10)], 48000);
+  new DataView(wav.buffer).setUint32(40, 0xffffffff, true);
+  const streamWav = parseAudioHeaderMeta(wav);
+  assertEquals(streamWav?.channels, 1);
+  assertEquals(streamWav?.sampleRate, 48000);
+  assertEquals(streamWav?.duration, undefined);
+
+  // MP3 MPEG-1 Layer III 128 kbps 44.1 kHz stereo -> frameLen = floor(144 * 128000 / 44100) = 417
+  const mp3 = new Uint8Array(1024);
+  // Single bogus syncword (no matching second frame) must be ignored
+  mp3.set([0xff, 0xfb, 0x90, 0x00], 0);
+  assertEquals(parseAudioHeaderMeta(mp3), null);
+  // Two consecutive valid frames at 0 and 417 match cleanly
+  mp3.set([0xff, 0xfb, 0x90, 0x00], 417);
+  assertEquals(parseAudioHeaderMeta(mp3), { channels: 2, sampleRate: 44100 });
 });
