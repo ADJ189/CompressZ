@@ -613,6 +613,9 @@
       if (!baseRgba || !srcWidth || !srcHeight) return;
       shaderError = null;
       const res = await applyPipelineToBase(baseRgba, srcWidth, srcHeight, includeShader);
+      if (destroyed || myImgGen !== imageGen || myResetGen !== loadOrResetGen || myRenderGen !== renderGen) {
+        return;
+      }
       if (res.shaderError) shaderError = res.shaderError;
       usedWebGL2 = res.usedWebGL2;
       if (pendingSnap) {
@@ -762,6 +765,9 @@
         );
       if (hasLiveEffects) {
         const graded = await applyPipelineToBase(res.rgba, res.width, res.height, false);
+        if (destroyed || myImgGen !== imageGen || myResetGen !== loadOrResetGen) {
+          return;
+        }
         usedWebGL2 = graded.usedWebGL2;
         workingRgba = graded.rgba;
       } else {
