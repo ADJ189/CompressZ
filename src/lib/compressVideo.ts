@@ -128,9 +128,13 @@ export async function compressVideo(
       const mrRes = await videoViaMediaRecorder(file, options, onProgress);
       const requestedCodec = (options.videoCodec ?? "h264").toUpperCase();
       const requestedContainer =
-        options.subtitleMode === "all" || options.audioTrackMode === "all"
+        options.subtitleMode === "all" ||
+        options.audioTrackMode === "all" ||
+        options.videoContainer === "mkv"
           ? "mkv"
-          : options.videoCodec === "vp8" || options.videoCodec === "vp9"
+          : options.videoCodec === "vp8" ||
+              options.videoCodec === "vp9" ||
+              (options.videoCodec === "av1" && options.videoContainer === "webm")
             ? "webm"
             : "mp4";
       const actualMime = mrRes.blob.type || "video/webm";

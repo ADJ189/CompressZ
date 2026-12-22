@@ -734,12 +734,40 @@ export async function convertPdfToMarkdown(
             }));
             if (handwritingResult.warnings) warnings.push(...handwritingResult.warnings);
           } else {
-            // Printed text OCR
+            // Printed text OCR — preprocess a separate copy so pageCanvas keeps original colors for preview/export.
             pageEngine = "tesseract";
-            await preprocessOcrCanvasIfEnabled(pageCanvas);
-            const ocrResult = await runPrintedOcr(pageCanvas, {
+            let ocrCanvas: HTMLCanvasElement = pageCanvas;
+            let preprocCopy: HTMLCanvasElement | null = null;
+            try {
+              const copy = document.createElement("canvas");
+              copy.width = pageCanvas.width;
+              copy.height = pageCanvas.height;
+              const copyCtx = copy.getContext("2d", { willReadFrequently: true });
+              if (copyCtx) {
+                copyCtx.drawImage(pageCanvas, 0, 0);
+                const didPreproc = await preprocessOcrCanvasIfEnabled(copy);
+                if (didPreproc) {
+                  preprocCopy = copy;
+                  ocrCanvas = copy;
+                } else {
+                  copy.width = 0;
+                  copy.height = 0;
+                }
+              } else {
+                copy.width = 0;
+                copy.height = 0;
+              }
+            } catch {
+              /* fall back to original pageCanvas */
+            }
+            const ocrResult = await runPrintedOcr(ocrCanvas, {
               language,
               onProgress: (p: number, msg: string) => onProgress?.(0.15 + ((pageNum - 1 + p) / pageCount) * 0.7, msg),
+            }).finally(() => {
+              if (preprocCopy) {
+                preprocCopy.width = 0;
+                preprocCopy.height = 0;
+              }
             });
             pageConfidence = ocrResult.confidence;
             pageBlocks = ocrResult.lines.map((l: any, idx: number) => ({

@@ -23,7 +23,7 @@ import { acquireWakeLock } from "./wakeLock";
 import { resolveExecutionProfile } from "./settings";
 import { tryVideoViaWebCodecs, webCodecsFallbackWarningFor } from "./webcodecsVideo";
 import { tryAv1ViaRustWasm } from "./av1WasmVideo";
-import type { AudioFormat, EngineWarning, VideoCodec } from "./types";
+import type { AudioFormat, CompressOptions, EngineWarning, VideoCodec } from "./types";
 
 export type VideoContainer = "mp4" | "webm" | "mov" | "mkv" | "avi" | "gif";
 
@@ -75,6 +75,40 @@ export interface ConvertResult {
   warnings?: EngineWarning[];
 }
 
+function buildVideoEngineOptions(
+  target: "mp4" | "webm",
+  codec: VideoCodec,
+  options?: ConvertVideoOptions,
+  extra?: Partial<CompressOptions>,
+): CompressOptions {
+  const crf = options?.crf ?? (target === "webm" ? 24 : 18);
+  const quality = Math.max(0.01, Math.min(0.99, 1 - (crf - 18) / 17));
+  const maxHeight =
+    options?.resolution === "1080p"
+      ? 1080
+      : options?.resolution === "720p"
+        ? 720
+        : options?.resolution === "480p"
+          ? 480
+          : undefined;
+  return {
+    videoCodec: codec,
+    videoContainer: target,
+    quality,
+    ...(maxHeight ? { maxHeight } : {}),
+    ...(options?.fps && options.fps > 0 ? { fps: options.fps } : {}),
+    ...(options?.muteAudio ? { muteAudio: true } : {}),
+    ...(typeof options?.trimStartSec === "number" && options.trimStartSec > 0
+      ? { trimStartSec: options.trimStartSec }
+      : {}),
+    ...(typeof options?.trimEndSec === "number" &&
+    options.trimEndSec > (options.trimStartSec ?? 0)
+      ? { trimEndSec: options.trimEndSec }
+      : {}),
+    ...extra,
+  };
+}
+
 export async function convertVideo(
   file: File,
   target: VideoContainer,
@@ -112,37 +146,14 @@ export async function convertVideo(
           (requestedCodec === "vp9" || requestedCodec === "vp8" || requestedCodec === "av1"));
       if (compatible) {
         try {
-          const crf = options?.crf ?? (target === "webm" ? 24 : 18);
-          const quality = Math.max(0.01, Math.min(0.99, 1 - (crf - 18) / 17));
-          const maxHeight =
-            options?.resolution === "1080p"
-              ? 1080
-              : options?.resolution === "720p"
-                ? 720
-                : options?.resolution === "480p"
-                  ? 480
-                  : undefined;
           const attempt = await tryVideoViaWebCodecs(
             file,
-            {
-              videoCodec: requestedCodec,
-              videoContainer: target,
+            buildVideoEngineOptions(target, requestedCodec, options, {
               videoPreset: "fast",
-              quality,
-              ...(maxHeight ? { maxHeight } : {}),
-              ...(options?.fps && options.fps > 0 ? { fps: options.fps } : {}),
-              ...(options?.muteAudio ? { muteAudio: true } : {}),
-              ...(typeof options?.trimStartSec === "number" && options.trimStartSec > 0
-                ? { trimStartSec: options.trimStartSec }
-                : {}),
-              ...(typeof options?.trimEndSec === "number" &&
-              options.trimEndSec > (options.trimStartSec ?? 0)
-                ? { trimEndSec: options.trimEndSec }
-                : {}),
               ...(parsedAudioBitrateKbps !== undefined
                 ? { audioBitrate: parsedAudioBitrateKbps }
                 : {}),
-            },
+            }),
             onProgress,
           );
           if (attempt.status === "ok") {
@@ -178,33 +189,9 @@ export async function convertVideo(
         err instanceof Error &&
         /AV1 encoder is not available/i.test(err.message)
       ) {
-        const crf = options?.crf ?? (target === "webm" ? 24 : 18);
-        const quality = Math.max(0.01, Math.min(0.99, 1 - (crf - 18) / 17));
-        const maxHeight =
-          options?.resolution === "1080p"
-            ? 1080
-            : options?.resolution === "720p"
-              ? 720
-              : options?.resolution === "480p"
-                ? 480
-                : undefined;
         const rustAv1 = await tryAv1ViaRustWasm(
           file,
-          {
-            videoCodec: "av1",
-            videoContainer: target,
-            quality,
-            ...(maxHeight ? { maxHeight } : {}),
-            ...(options?.fps && options.fps > 0 ? { fps: options.fps } : {}),
-            ...(options?.muteAudio ? { muteAudio: true } : {}),
-            ...(typeof options?.trimStartSec === "number" && options.trimStartSec > 0
-              ? { trimStartSec: options.trimStartSec }
-              : {}),
-            ...(typeof options?.trimEndSec === "number" &&
-            options.trimEndSec > (options.trimStartSec ?? 0)
-              ? { trimEndSec: options.trimEndSec }
-              : {}),
-          },
+          buildVideoEngineOptions(target, "av1", options),
           onProgress,
         );
         if (rustAv1) {

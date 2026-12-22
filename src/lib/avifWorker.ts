@@ -127,9 +127,17 @@ if (
       if (preferRust && isAv1WasmAvailable()) {
         const rustAvif = await encodeAvifRustWasm(pixels, width, height, qualityUnit ?? 0.7, speed);
         if (rustAvif && rustAvif.byteLength > 0) {
-          const copy = new Uint8Array(rustAvif.byteLength);
-          copy.set(rustAvif);
-          buffer = copy.buffer;
+          if (
+            rustAvif.byteOffset === 0 &&
+            rustAvif.byteLength === rustAvif.buffer.byteLength &&
+            rustAvif.buffer instanceof ArrayBuffer
+          ) {
+            buffer = rustAvif.buffer;
+          } else {
+            const copy = new Uint8Array(rustAvif.byteLength);
+            copy.set(rustAvif);
+            buffer = copy.buffer;
+          }
         }
       }
       if (!buffer) {

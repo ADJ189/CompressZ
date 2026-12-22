@@ -280,8 +280,17 @@ export async function tryAudioViaWebCodecs(
 
     onProgress?.(10);
     conversion.onProgress = (p) => onProgress?.(10 + Math.round(p * 85));
-    await conversion.execute();
-    throwIfAborted(options.signal);
+    const onAbort = () => {
+      void conversion?.cancel().catch(() => {});
+    };
+    options.signal?.addEventListener("abort", onAbort, { once: true });
+    try {
+      throwIfAborted(options.signal);
+      await conversion.execute();
+      throwIfAborted(options.signal);
+    } finally {
+      options.signal?.removeEventListener("abort", onAbort);
+    }
 
     const buf = output.target.buffer;
     if (!buf || buf.byteLength === 0) {

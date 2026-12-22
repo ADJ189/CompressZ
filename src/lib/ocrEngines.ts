@@ -535,8 +535,9 @@ async function extractBoundedOcrRgba(
  */
 /**
  * Optional WebGPU WGSL preprocessing for large (> 2 MP) OCR scan canvases.
- * Applies grayscale + mild contrast stretch when `settings.gpu.ocr` and WebGPU compute
- * are enabled on a non-fallback adapter; returns false (no-op) otherwise.
+ * Applies grayscale + mild contrast stretch in place when `settings.gpu.ocr` and
+ * WebGPU compute are enabled on a non-fallback adapter; returns false (no-op) otherwise.
+ * Callers that also embed or preview the original page must pass a separate OCR-only copy.
  */
 export async function preprocessOcrCanvasIfEnabled(
   canvas: HTMLCanvasElement | OffscreenCanvas,

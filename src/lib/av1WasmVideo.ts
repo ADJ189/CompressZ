@@ -217,12 +217,34 @@ export async function tryAv1ViaRustWasm(
       };
     });
 
+    let probedHasAudio: boolean | null = null;
+    if (!options.muteAudio) {
+      let probeInput: { getAudioTracks(): Promise<unknown[]>; dispose(): void } | null = null;
+      try {
+        probeInput = new mb.Input({
+          formats: mb.ALL_FORMATS,
+          source: new mb.BlobSource(file),
+        });
+        const tracks = await probeInput.getAudioTracks();
+        probedHasAudio = tracks.length > 0;
+      } catch {
+        probedHasAudio = null;
+      } finally {
+        try { probeInput?.dispose(); } catch { /* ignore */ }
+      }
+    }
+    const videoEl = video as HTMLVideoElement & {
+      mozHasAudio?: boolean;
+      audioTracks?: { length?: number };
+    };
     const hasAudio = !options.muteAudio && (
-      typeof (video as HTMLVideoElement & { mozHasAudio?: boolean }).mozHasAudio === "boolean"
-        ? Boolean((video as HTMLVideoElement & { mozHasAudio?: boolean }).mozHasAudio)
-        : Array.isArray((video as HTMLVideoElement & { audioTracks?: unknown[] }).audioTracks)
-          ? ((video as HTMLVideoElement & { audioTracks?: unknown[] }).audioTracks?.length ?? 0) > 0
-          : false
+      probedHasAudio !== null
+        ? probedHasAudio
+        : typeof videoEl.mozHasAudio === "boolean"
+          ? videoEl.mozHasAudio
+          : typeof videoEl.audioTracks?.length === "number"
+            ? videoEl.audioTracks.length > 0
+            : true
     );
 
     workCanvas = makeCanvas(width, height);
@@ -284,6 +306,7 @@ export async function tryAv1ViaRustWasm(
     await pushPackets(flushResp.packets);
     packetSource.close?.();
     await createdOutput.finalize!();
+    throwIfAborted(options.signal);
     completed = true;
 
     const buf = output.target.buffer;

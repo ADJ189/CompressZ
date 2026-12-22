@@ -371,7 +371,8 @@ export function resolveExecutionProfile(
         : 'fast';
 
   const webGpuComputeMode: WebGpuComputeMode = s.webGpuCompute ?? 'auto';
-  const cachedGpu = getCachedHardwareCapabilities()?.webgpu;
+  const cachedGpu =
+    infoOverride === undefined ? getCachedHardwareCapabilities()?.webgpu : undefined;
   const webGpuAutoAllowed = cachedGpu
     ? cachedGpu.adapterAvailable && !cachedGpu.isFallbackAdapter
     : Boolean(info?.webgpu);

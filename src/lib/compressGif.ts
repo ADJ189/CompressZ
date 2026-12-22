@@ -16,6 +16,37 @@ interface GifMuxOutput {
 
 /** Mirror the Rust GIF decoder's 64 MiB decoded-pixel bomb cap. */
 const MAX_GIF_DECODED_BYTES = 64 * 1024 * 1024;
+/** Hard frame-count cap matching `av1WasmVideo.ts` so tiny multi-million-frame GIFs fall back to FFmpeg. */
+const MAX_GIF_FRAMES = 900;
+
+async function readGifHeaderSize(file: File): Promise<{ width: number; height: number } | null> {
+  try {
+    const head = new Uint8Array(await file.slice(0, 10).arrayBuffer());
+    if (head.byteLength < 10) return null;
+    const sig = String.fromCharCode(head[0], head[1], head[2], head[3], head[4], head[5]);
+    if (sig !== "GIF87a" && sig !== "GIF89a") return null;
+    const dv = new DataView(head.buffer, head.byteOffset, head.byteLength);
+    const width = dv.getUint16(6, true);
+    const height = dv.getUint16(8, true);
+    if (width <= 0 || height <= 0) return null;
+    return { width, height };
+  } catch {
+    return null;
+  }
+}
+
+async function flushEncodeBackpressure(
+  encoder: VideoEncoder,
+  pendingAdds: Promise<void>[],
+): Promise<void> {
+  if (pendingAdds.length >= 16) {
+    const batch = pendingAdds.splice(0, pendingAdds.length);
+    await Promise.all(batch);
+  }
+  while (encoder.encodeQueueSize > 8 && encoder.state === "configured") {
+    await new Promise<void>((r) => setTimeout(r, 0));
+  }
+}
 
 function resolveGifSizing(options: CompressOptions): {
   isConstrained: boolean;
@@ -84,6 +115,13 @@ async function tryGifToVideoViaWebCodecs(
     output: null,
     encoder: null,
   };
+  const header = await readGifHeaderSize(file);
+  if (!header) return null;
+  // Guard decoded input frame size before allocating full file buffers or starting ImageDecoder.
+  if (header.width * header.height * 4 > MAX_GIF_DECODED_BYTES) {
+    return null;
+  }
+
   let completed = false;
 
   try {
@@ -189,7 +227,11 @@ async function tryGifToVideoViaWebCodecs(
       try {
         await decoder.tracks.ready;
         const count = decoder.tracks.selectedTrack?.frameCount ?? 0;
-        if (count <= 0) return null;
+        if (count <= 0 || count > MAX_GIF_FRAMES) return null;
+        // Enforce decoded source-pixel budget before decoding frames (even if output is downscaled).
+        if (count * header.width * header.height * 4 > MAX_GIF_DECODED_BYTES) {
+          return null;
+        }
 
         for (let i = 0; i < count; i++) {
           throwIfAborted(options.signal);
@@ -197,6 +239,10 @@ async function tryGifToVideoViaWebCodecs(
           const durUs = Math.max(16_667, image.duration || 100_000);
           try {
             if (i === 0) {
+              const srcBytes = count * image.displayWidth * image.displayHeight * 4;
+              if (srcBytes > MAX_GIF_DECODED_BYTES) {
+                return null;
+              }
               const sized = computeEvenGifSize(image.displayWidth, image.displayHeight, effectiveMaxWidth);
               outW = sized.evenW;
               outH = sized.evenH;
@@ -230,6 +276,7 @@ async function tryGifToVideoViaWebCodecs(
           } finally {
             image.close();
           }
+          await flushEncodeBackpressure(muxState.encoder!, session.pendingAdds);
           if (i % 8 === 0) onProgress?.(5 + Math.round(((i + 1) / count) * 85));
         }
       } finally {
@@ -241,7 +288,8 @@ async function tryGifToVideoViaWebCodecs(
       }
     } else {
       const decoded = await decodeGifRustWasm(new Uint8Array(await file.arrayBuffer()));
-      if (!decoded || decoded.frames.length === 0) return null;
+      if (!decoded || decoded.frames.length === 0 || decoded.frames.length > MAX_GIF_FRAMES) return null;
+      if (decoded.frames.length * decoded.width * decoded.height * 4 > MAX_GIF_DECODED_BYTES) return null;
       const sized = computeEvenGifSize(decoded.width, decoded.height, effectiveMaxWidth);
       outW = sized.evenW;
       outH = sized.evenH;
@@ -277,6 +325,7 @@ async function tryGifToVideoViaWebCodecs(
           muxState.encoder!.encode(vf, { keyFrame: i === 0 || i % 30 === 0 });
           vf.close();
           tsUs += durUs;
+          await flushEncodeBackpressure(muxState.encoder!, session.pendingAdds);
           if (i % 8 === 0) onProgress?.(5 + Math.round(((i + 1) / decoded.frames.length) * 85));
         }
       } finally {
