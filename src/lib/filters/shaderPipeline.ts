@@ -220,6 +220,23 @@ function buildCurveRgbaBytes(curves?: ToneCurves): Uint8Array | null {
  * Single-context WebGL2 ping-pong FBO pipeline with hardware `sampler3D` .cube LUT
  * and 1D Tone Curve texture grading, falling back to CPU when WebGL2 is unavailable.
  */
+const IMAGING_WASM_INIT_TIMEOUT_MS = 2_000;
+
+async function waitForImagingWasm(timeoutMs = IMAGING_WASM_INIT_TIMEOUT_MS): Promise<void> {
+  const initPromise = getImagingWasm();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      initPromise.catch(() => null),
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
 export class ShaderPipeline {
   private canvas: HTMLCanvasElement | null = null;
   private gl: WebGL2RenderingContext | null = null;
@@ -616,7 +633,7 @@ void main() {
     const needsFilterWasm = activeFilters.some((f) => CPU_WASM_FILTERS.has(f.kind));
     const needsLutWasm = Boolean(options.cubeLut) && !this.ensureContext();
     if (needsFilterWasm || needsLutWasm) {
-      await getImagingWasm();
+      await waitForImagingWasm();
     }
     const sync = this.processRgba(src, width, height, options, customShader);
     return { ...sync, usedWebGpu: false };
