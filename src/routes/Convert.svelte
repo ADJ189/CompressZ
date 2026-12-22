@@ -1004,11 +1004,11 @@
         } else {
           const res = await runScheduled(
             { kind: "video", label: file.name, bytes: file.size },
-            () =>
+            (runSignal) =>
               convertVideo(
                 file,
                 target as VideoContainer,
-                { ...videoSettingsSnapshot },
+                { ...videoSettingsSnapshot, signal: runSignal ?? signal },
                 (p) => patchRowState(fileId, { progress: p }),
               ),
             { signal },
@@ -1412,7 +1412,7 @@
         );
       }
 
-      if (currentGen !== conversionGeneration) return { ok: false, aborted: true };
+      if (currentGen !== conversionGeneration || signal.aborted) return { ok: false, aborted: true };
       if (blob) {
         const row: ConvertResultRow = {
           fileId,
