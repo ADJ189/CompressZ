@@ -155,10 +155,13 @@ export const videoStore = createStore<VideoState>({
 });
 
 // ── GIF Store ─────────────────────────────────────────────────
+export type GifVideoPreset = "webm-vp9" | "mp4-av1" | "webm-av1" | "mp4-h264";
+
 export interface GifState {
   files: FileEntry[];
   quality: number;
   gifToVideo: boolean;
+  gifVideoPreset: GifVideoPreset;
   maxWidth: number;
   fps: number;
 }
@@ -166,6 +169,7 @@ export const gifStore = createStore<GifState>({
   files: [],
   quality: engineDefaults.gif.quality,
   gifToVideo: false,
+  gifVideoPreset: "webm-vp9",
   maxWidth: 0,
   fps: 0,
 });

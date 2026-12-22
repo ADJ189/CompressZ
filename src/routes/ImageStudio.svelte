@@ -579,13 +579,13 @@
     ];
   }
 
-  function applyPipelineToBase(base: Uint8ClampedArray, w: number, h: number, includeShader: boolean) {
+  async function applyPipelineToBase(base: Uint8ClampedArray, w: number, h: number, includeShader: boolean) {
     const master = channelCurvePoints(curveState.master);
     const red = channelCurvePoints(curveState.red);
     const green = channelCurvePoints(curveState.green);
     const blue = channelCurvePoints(curveState.blue);
     const hasCurves = Boolean(master || red || green || blue);
-    return pipeline.processRgba(
+    return pipeline.processRgbaAsync(
       base,
       w,
       h,
@@ -596,6 +596,7 @@
         lutStrength,
       },
       includeShader ? { fragmentSource: shaderSource, intensity: shaderIntensity, time: 0.5 } : null,
+      resolveExecutionProfile().webGpuComputeEnabled,
     );
   }
 
@@ -611,7 +612,10 @@
       }
       if (!baseRgba || !srcWidth || !srcHeight) return;
       shaderError = null;
-      const res = applyPipelineToBase(baseRgba, srcWidth, srcHeight, includeShader);
+      const res = await applyPipelineToBase(baseRgba, srcWidth, srcHeight, includeShader);
+      if (destroyed || myImgGen !== imageGen || myResetGen !== loadOrResetGen || myRenderGen !== renderGen) {
+        return;
+      }
       if (res.shaderError) shaderError = res.shaderError;
       usedWebGL2 = res.usedWebGL2;
       if (pendingSnap) {
@@ -760,7 +764,10 @@
             channelCurvePoints(curveState.blue),
         );
       if (hasLiveEffects) {
-        const graded = applyPipelineToBase(res.rgba, res.width, res.height, false);
+        const graded = await applyPipelineToBase(res.rgba, res.width, res.height, false);
+        if (destroyed || myImgGen !== imageGen || myResetGen !== loadOrResetGen) {
+          return;
+        }
         usedWebGL2 = graded.usedWebGL2;
         workingRgba = graded.rgba;
       } else {
@@ -1119,17 +1126,20 @@
             const hasPipeline = snapFilters.length > 0 || Boolean(snapLut) || hasCurves || includeShader;
 
             const graded = hasPipeline
-              ? pipeline.processRgba(
-                  rawPx,
-                  w,
-                  h,
-                  {
-                    filters: snapFilters,
-                    curves: hasCurves ? { master, red, green, blue } : undefined,
-                    cubeLut: snapLut,
-                    lutStrength: snapLutStrength,
-                  },
-                  includeShader ? { fragmentSource: snapShaderSource, intensity: snapShaderIntensity, time: 0.5 } : null,
+              ? (
+                  await pipeline.processRgbaAsync(
+                    rawPx,
+                    w,
+                    h,
+                    {
+                      filters: snapFilters,
+                      curves: hasCurves ? { master, red, green, blue } : undefined,
+                      cubeLut: snapLut,
+                      lutStrength: snapLutStrength,
+                    },
+                    includeShader ? { fragmentSource: snapShaderSource, intensity: snapShaderIntensity, time: 0.5 } : null,
+                    resolveExecutionProfile().webGpuComputeEnabled,
+                  )
                 ).rgba
               : rawPx;
 

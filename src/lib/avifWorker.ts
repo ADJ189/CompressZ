@@ -7,6 +7,7 @@
  */
 
 import { probePagesProxy, toPagesCdnUrl } from "./cfCdn";
+import { encodeAvifRustWasm, isAv1WasmAvailable } from "./wasm/av1Wasm";
 
 export const JSQUASH_AVIF_ST_URL =
   "https://esm.sh/@jsquash/avif@1.3.0/codec/enc/avif_enc.js";
@@ -46,6 +47,8 @@ interface WorkerEncodeRequest {
   height: number;
   cqLevel: number;
   speed: number;
+  qualityUnit?: number;
+  preferRust?: boolean;
 }
 
 let _modulePromise: Promise<AvifWasmModule> | null = null;
@@ -117,12 +120,41 @@ if (
     if (event.origin !== "") {
       if (event.origin !== self.location?.origin) return;
     }
-    const { id, data, width, height, cqLevel, speed } = event.data;
+    const { id, data, width, height, cqLevel, speed, qualityUnit, preferRust } = event.data;
     try {
-      const buffer = await encodeAvifBuffer(new Uint8ClampedArray(data), width, height, {
-        cqLevel,
-        speed,
-      });
+      const pixels = new Uint8ClampedArray(data);
+      let buffer: ArrayBuffer | null = null;
+      if (preferRust) {
+        if (!isAv1WasmAvailable()) {
+          self.postMessage({ id, ok: false, error: "Rust AVIF encoder unavailable" });
+          return;
+        }
+        const rustAvif = await encodeAvifRustWasm(pixels, width, height, qualityUnit ?? 0.7, speed);
+        if (rustAvif && rustAvif.byteLength > 0) {
+          if (
+            rustAvif.byteOffset === 0 &&
+            rustAvif.byteLength === rustAvif.buffer.byteLength &&
+            rustAvif.buffer instanceof ArrayBuffer
+          ) {
+            buffer = rustAvif.buffer;
+          } else {
+            const copy = new Uint8Array(rustAvif.byteLength);
+            copy.set(rustAvif);
+            buffer = copy.buffer;
+          }
+        } else {
+          // Reject instead of running @jsquash/avif inside the single-worker Rust slot,
+          // so the caller dispatches `preferRust: false` to the concurrent worker pool.
+          self.postMessage({ id, ok: false, error: "Rust AVIF encoder failed or returned empty output" });
+          return;
+        }
+      }
+      if (!buffer) {
+        buffer = await encodeAvifBuffer(pixels, width, height, {
+          cqLevel,
+          speed,
+        });
+      }
       self.postMessage(
         { id, ok: true, buffer },
         { transfer: [buffer] } as StructuredSerializeOptions,

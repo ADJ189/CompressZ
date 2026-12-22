@@ -8,8 +8,9 @@ import {
 } from "./types";
 import { EngineError, toErrorMessage } from "./engineError";
 import { makeCanvas, get2D, resizeViaWebGL } from "./gpu";
+import { resampleRgbaViaWebGpu } from "./gpu/computeKernels";
 import { decodeImageBitmapWithInfo } from "./imageDecode";
-import { resolveExecutionProfile } from "./settings";
+import { getSettings, resolveExecutionProfile } from "./settings";
 import {
   clampCanvasDimensions,
   supportsWebpCanvasEncode,
@@ -124,16 +125,33 @@ export async function compressImage(
       }
       sctx.drawImage(bitmap, 0, 0, srcBounds.width, srcBounds.height);
       const srcRgba = sctx.getImageData(0, 0, srcBounds.width, srcBounds.height).data;
-        const dstRgba = await resampleRgbaAsync(
-        srcRgba,
-        srcBounds.width,
-        srcBounds.height,
-        w,
-        h,
-        options.resampleKernel ?? "lanczos3",
-        Boolean(options.linearScaling),
-        options.signal,
-      );
+      const shouldTryWebGpu =
+        execProfile.webGpuComputeEnabled &&
+        getSettings().gpu.images &&
+        Math.max(srcBounds.width, srcBounds.height) >= 512;
+      const gpuResampled = shouldTryWebGpu
+        ? await resampleRgbaViaWebGpu(
+            srcRgba,
+            srcBounds.width,
+            srcBounds.height,
+            w,
+            h,
+            options.resampleKernel ?? "lanczos3",
+            Boolean(options.linearScaling),
+          )
+        : null;
+      const dstRgba =
+        gpuResampled ??
+        (await resampleRgbaAsync(
+          srcRgba,
+          srcBounds.width,
+          srcBounds.height,
+          w,
+          h,
+          options.resampleKernel ?? "lanczos3",
+          Boolean(options.linearScaling),
+          options.signal,
+        ));
       canvas = makeCanvas(w, h);
       const dctx = get2D(canvas, "images");
       const outData = new ImageData(new Uint8ClampedArray(dstRgba), w, h);

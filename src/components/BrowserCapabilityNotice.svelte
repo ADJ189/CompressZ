@@ -5,20 +5,30 @@
     type CapabilityToolId,
   } from "../lib/browserCapabilities";
   import { getSettings, onSettingsChange } from "../lib/settings";
+  import { probeHardwareCapabilities } from "../lib/hardwareProbe";
   import MacIcon from "./MacIcon.svelte";
 
   let { tool }: { tool: CapabilityToolId } = $props();
   let dismissedIds = $state<Set<string>>(new Set());
   let browserProfilePref = $state(getSettings().browserProfile ?? "auto");
+  let probeVersion = $state(0);
 
   $effect(() => {
+    let alive = true;
     const unsub = onSettingsChange(() => {
       browserProfilePref = getSettings().browserProfile ?? "auto";
     });
-    return unsub;
+    void probeHardwareCapabilities().then(() => {
+      if (alive) probeVersion += 1;
+    }).catch(() => {});
+    return () => {
+      alive = false;
+      unsub();
+    };
   });
 
   let notices = $derived.by(() => {
+    void probeVersion;
     const caps = probeRuntimeCapabilities(browserProfilePref);
     return getToolCapabilityNotices(tool, caps).filter((n) => !dismissedIds.has(n.id));
   });

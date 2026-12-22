@@ -14,6 +14,7 @@ import {
   type BrowserProfile,
   type BrowserProfileSetting,
 } from './browserProfile';
+import { getCachedHardwareCapabilities } from './hardwareProbe';
 
 const KEY = 'cz-settings-v2';
 const LEGACY_KEY = 'cz-settings-v1';
@@ -29,12 +30,14 @@ export interface GpuSettings {
 
 export type ImageDefaultEncoder = 'auto' | 'browser' | 'rust-wasm';
 export type ImageDefaultKernel = 'lanczos3' | 'mitchell' | 'catmullrom' | 'bilinear';
+export type WebGpuComputeMode = 'auto' | 'on' | 'off';
+export type VideoHardwareAccelerationMode = 'auto' | 'prefer-hardware' | 'prefer-software';
 
 export interface EngineDefaults {
   rememberPerToolQuality: boolean;
   images: { format: ImageFormat; quality: number; maxDim: number; defaultEncoder: ImageDefaultEncoder; defaultKernel: ImageDefaultKernel };
   pdf:    { level: PdfLevel; renderScale: number; defaultRedactDpi: 150 | 300 | 600 };
-  video:  { codec: VideoCodec; preset: 'ultrafast' | 'fast' | 'medium' | 'slow'; crfQuality: number };
+  video:  { codec: VideoCodec; preset: 'ultrafast' | 'fast' | 'medium' | 'slow'; crfQuality: number; hardwareAcceleration: VideoHardwareAccelerationMode };
   audio:  { format: AudioFormat; bitrate: number };
   gif:    { quality: number };
   ocr:    { engine: 'paddle' | 'tesseract'; lang: string; defaultDpi: 150 | 200 | 300 };
@@ -112,6 +115,7 @@ export interface AppSettings {
   performanceMode: PerformanceTier | 'auto';
   resourceMode: ResourceMode;
   browserProfile: BrowserProfileSetting;
+  webGpuCompute: WebGpuComputeMode;
   ai:      AiSettings;
   recommendations: RecommendationSettings;
   resourceLimits: ResourceLimits;
@@ -131,7 +135,7 @@ function defaults(): AppSettings {
       rememberPerToolQuality: true,
       images: { format: 'image/webp', quality: 82, maxDim: 0, defaultEncoder: 'auto', defaultKernel: 'lanczos3' },
       pdf:    { level: 'recommended', renderScale: 2, defaultRedactDpi: 150 },
-      video:  { codec: 'h264', preset: 'fast', crfQuality: 75 },
+      video:  { codec: 'h264', preset: 'fast', crfQuality: 75, hardwareAcceleration: 'auto' },
       audio:  { format: 'mp3', bitrate: 192 },
       gif:    { quality: 82 },
       // Tesseract is the stable default. PaddleOCR PP-OCRv5 (Rust/WASM RTen ONNX)
@@ -155,6 +159,7 @@ function defaults(): AppSettings {
     performanceMode: 'auto',
     resourceMode: 'auto',
     browserProfile: 'auto',
+    webGpuCompute: 'auto',
     ai: {
       enabled: true,
       modelTier: 'auto',
@@ -267,6 +272,11 @@ export interface ExecutionProfile {
   videoPreset: 'ultrafast' | 'fast' | 'medium' | 'slow';
   /** Preset used if WebCodecs is unavailable/fails and FFmpeg runs as fallback. */
   ffmpegFallbackPreset: 'ultrafast' | 'fast' | 'medium' | 'slow';
+  /** Resolved WebGPU WGSL compute preference (non-fallback desktop adapters in 'auto' mode). */
+  webGpuComputeEnabled: boolean;
+  webGpuComputeMode: WebGpuComputeMode;
+  /** Preferred WebCodecs hardware acceleration hint for video encoding. */
+  videoHardwareAcceleration: VideoHardwareAccelerationMode;
   gpu: EngineRecommendation['gpu'];
   reason: string;
 }
@@ -360,6 +370,23 @@ export function resolveExecutionProfile(
         ? browserProfile.media.defaultVideoPreset
         : 'fast';
 
+  const webGpuComputeMode: WebGpuComputeMode = s.webGpuCompute ?? 'auto';
+  const cachedGpu =
+    infoOverride === undefined ? getCachedHardwareCapabilities()?.webgpu : undefined;
+  const webGpuAutoAllowed = cachedGpu
+    ? cachedGpu.adapterAvailable && !cachedGpu.isFallbackAdapter
+    : Boolean(info?.webgpu);
+  const webGpuComputeEnabled =
+    webGpuComputeMode === 'on'
+      ? Boolean(info?.webgpu ?? true)
+      : webGpuComputeMode === 'off'
+        ? false
+        : Boolean(
+            webGpuAutoAllowed &&
+              browserProfile.formFactor === 'desktop' &&
+              browserProfile.wasm.preferWebGpu,
+          );
+
   return {
     mode: tier,
     resourceMode: s.resourceMode,
@@ -375,6 +402,9 @@ export function resolveExecutionProfile(
     ffmpegThreaded: s.resourceLimits.ffmpegThreads === 'single' ? false : rec.ffmpegThreaded,
     videoPreset: s.engines.video.preset,
     ffmpegFallbackPreset,
+    webGpuComputeEnabled,
+    webGpuComputeMode,
+    videoHardwareAcceleration: s.engines.video.hardwareAcceleration ?? 'auto',
     gpu: rec.gpu,
     reason: rec.reason,
   };
@@ -469,6 +499,7 @@ type SavedSettings = {
   performanceMode?: PerformanceTier | 'auto';
   resourceMode?: string;
   browserProfile?: string;
+  webGpuCompute?: string;
   ai?: Partial<AiSettings>;
   recommendations?: Partial<RecommendationSettings>;
   resourceLimits?: Partial<ResourceLimits>;
@@ -488,6 +519,12 @@ const VIDEO_PRESETS: readonly EngineDefaults['video']['preset'][] = [
   'medium',
   'slow',
 ];
+const VIDEO_HW_MODES: readonly VideoHardwareAccelerationMode[] = [
+  'auto',
+  'prefer-hardware',
+  'prefer-software',
+];
+const WEBGPU_COMPUTE_MODES: readonly WebGpuComputeMode[] = ['auto', 'on', 'off'];
 const AUDIO_FORMATS: readonly AudioFormat[] = [
   'mp3',
   'aac',
@@ -645,6 +682,11 @@ export function mergeSettings(base: AppSettings, raw: unknown): AppSettings {
         codec: asEnum(video.codec, VIDEO_CODECS, base.engines.video.codec),
         preset: asEnum(video.preset, VIDEO_PRESETS, base.engines.video.preset),
         crfQuality: asInt(video.crfQuality, 0, 100, base.engines.video.crfQuality),
+        hardwareAcceleration: asEnum(
+          video.hardwareAcceleration,
+          VIDEO_HW_MODES,
+          base.engines.video.hardwareAcceleration,
+        ),
       },
       audio: {
         format: asEnum(audio.format, AUDIO_FORMATS, base.engines.audio.format),
@@ -719,6 +761,11 @@ export function mergeSettings(base: AppSettings, raw: unknown): AppSettings {
       saved.browserProfile,
       BROWSER_PROFILE_SETTINGS,
       base.browserProfile,
+    ),
+    webGpuCompute: asEnum(
+      saved.webGpuCompute,
+      WEBGPU_COMPUTE_MODES,
+      base.webGpuCompute,
     ),
     ai: {
       enabled: asBoolean(ai.enabled, base.ai.enabled),

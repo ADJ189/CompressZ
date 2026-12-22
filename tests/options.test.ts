@@ -20,6 +20,7 @@ import {
 } from "../src/lib/types.ts";
 import { resolvedAiModelTier, defaultSettings } from "../src/lib/settings.ts";
 import { convertVideo } from "../src/lib/convertMedia.ts";
+import { ffExec } from "../src/lib/ffmpeg.ts";
 import { normalizeSvgForRasterization } from "../src/lib/imageDecode.ts";
 
 Deno.test("options: quality percentages map to the engines' 0–1 range", () => {
@@ -331,6 +332,50 @@ Deno.test("convertMedia: convertVideo rejects unsupported container and codec pa
     errMsg = String((err as Error).message);
   }
   assert(/not supported/i.test(errMsg), `Expected unsupported pair error, got: ${errMsg}`);
+});
+
+Deno.test("convertMedia: convertVideo aborts immediately when passed an aborted signal", async () => {
+  const fakeVideo = new File([new Uint8Array([0, 0, 0, 1])], "clip.mp4", { type: "video/mp4" });
+  const ac = new AbortController();
+  ac.abort();
+  let aborted = false;
+  try {
+    await convertVideo(fakeVideo, "mp4", { codec: "av1", muteAudio: true, signal: ac.signal });
+  } catch (err) {
+    aborted = (err as { name?: string })?.name === "AbortError";
+  }
+  assertEquals(aborted, true);
+});
+
+Deno.test("ffmpeg: ffExec terminates worker and throws AbortError when signal aborts in-flight", async () => {
+  const ac = new AbortController();
+  let terminated = 0;
+  let detachedLog = 0;
+  const fakeFf = {
+    on() {},
+    off() {
+      detachedLog++;
+    },
+    terminate() {
+      terminated++;
+    },
+    exec() {
+      return new Promise<number>(() => {
+        /* never resolves without terminate */
+      });
+    },
+  };
+  const promise = ffExec(fakeFf, ["-i", "in.mp4", "out.mp4"], "convert the video", ac.signal);
+  setTimeout(() => ac.abort(), 5);
+  let aborted = false;
+  try {
+    await promise;
+  } catch (err) {
+    aborted = (err as { name?: string })?.name === "AbortError";
+  }
+  assertEquals(aborted, true);
+  assertEquals(terminated, 1);
+  assertEquals(detachedLog, 1);
 });
 
 Deno.test("options: imageOptions forwards encoder engine, resample kernel, linear scaling, and icoSizes", () => {

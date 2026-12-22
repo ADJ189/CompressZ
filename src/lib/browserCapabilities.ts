@@ -15,6 +15,7 @@ import {
   type BrowserProfileSetting,
 } from "./browserProfile";
 import type { PlatformInfo } from "./platform";
+import { findVideoCodecProbe, getCachedHardwareCapabilities } from "./hardwareProbe";
 
 export type CapabilityToolId =
   | "images"
@@ -31,7 +32,12 @@ export type CapabilityToolId =
 export interface RuntimeCapabilitySnapshot {
   profile: BrowserProfile;
   webCodecs: boolean;
+  webCodecsAudio: boolean;
+  imageDecoder: boolean;
+  imageDecoderGif?: boolean;
   webGpu: boolean;
+  webGpuFallbackAdapter?: boolean;
+  av1HwEncode?: boolean;
   barcodeDetector: boolean;
   offscreenCanvas: boolean;
   crossOriginIsolated: boolean;
@@ -57,12 +63,24 @@ export function probeRuntimeCapabilities(
     | (Navigator & { gpu?: unknown })
     | null;
 
+  const hw = getCachedHardwareCapabilities();
+  const av1Probe = findVideoCodecProbe(hw, "av1");
+
   return {
     profile,
     webCodecs:
       typeof g.VideoEncoder === "function" &&
       typeof g.VideoDecoder === "function",
+    webCodecsAudio:
+      typeof g.AudioEncoder === "function" &&
+      typeof g.AudioDecoder === "function",
+    imageDecoder: typeof g.ImageDecoder === "function",
+    ...(hw ? { imageDecoderGif: hw.imageDecoder.gif } : {}),
     webGpu: Boolean(nav && nav.gpu),
+    ...(hw && hw.webgpu.adapterAvailable
+      ? { webGpuFallbackAdapter: hw.webgpu.isFallbackAdapter }
+      : {}),
+    ...(av1Probe ? { av1HwEncode: av1Probe.hwEncode } : {}),
     barcodeDetector: typeof g.BarcodeDetector === "function",
     offscreenCanvas: typeof g.OffscreenCanvas === "function",
     crossOriginIsolated: Boolean(g.crossOriginIsolated),
@@ -132,6 +150,15 @@ export function getToolCapabilityNotices(
         fallbackPath: "MP4 H.264 fast path + FFmpeg.wasm fallback",
       });
     }
+    if (caps.av1HwEncode === false && caps.webCodecs) {
+      notices.push({
+        id: "av1-no-hw-encode",
+        level: "info",
+        title: "AV1 Uses Software or Rust WASM",
+        detail: "This GPU does not report hardware AV1 encoding. AV1 runs via browser software WebCodecs or self-hosted Rust rav1e WASM.",
+        fallbackPath: "SW WebCodecs / compressz_av1.wasm (rav1e)",
+      });
+    }
     if (!caps.crossOriginIsolated) {
       notices.push({
         id: "ffmpeg-single-thread",
@@ -143,7 +170,46 @@ export function getToolCapabilityNotices(
     }
   }
 
+  if (tool === "audio") {
+    if (caps.webCodecsAudio) {
+      notices.push({
+        id: "audio-webcodecs-native",
+        level: "info",
+        title: "Native Audio Paths Available",
+        detail: "WAV encodes via Web Audio PCM16; AAC (MP4) and Opus (WebM) use WebCodecs when supported by your browser. MP3, OGG, and FLAC route through FFmpeg.wasm.",
+        fallbackPath: "Web Audio / WebCodecs + Mediabunny (FFmpeg fallback)",
+      });
+    } else {
+      notices.push({
+        id: "audio-webaudio-wav",
+        level: "info",
+        title: "Native WAV + FFmpeg Audio",
+        detail: "PCM WAV can encode locally via Web Audio; MP3, AAC, OGG, Opus, and FLAC route through FFmpeg.wasm.",
+        fallbackPath: "Web Audio WAV / FFmpeg.wasm",
+      });
+    }
+  }
+
+  if (tool === "gif" && caps.imageDecoder && caps.imageDecoderGif === true && caps.webCodecs) {
+    notices.push({
+      id: "gif-imagedecoder-native",
+      level: "info",
+      title: "Native ImageDecoder Available",
+      detail: "Animated GIF frames can decode natively with ImageDecoder and stream into WebCodecs for fast GIF-to-Video conversion (AV1/VP9/H.264). Larger GIFs fall back to FFmpeg.wasm.",
+      fallbackPath: "ImageDecoder + WebCodecs (FFmpeg fallback)",
+    });
+  }
+
   if (tool === "ai" || tool === "ocr") {
+    if (caps.webGpuFallbackAdapter) {
+      notices.push({
+        id: "webgpu-fallback-adapter",
+        level: "warn",
+        title: "WebGPU Software Adapter Detected",
+        detail: "This browser exposes only a software fallback WebGPU adapter; Auto mode keeps compute on WebGL2 / Rust WASM SIMD for better speed.",
+        fallbackPath: caps.wasmSimd ? "WebGL2 / WASM SIMD" : "Scalar WASM",
+      });
+    }
     if (!caps.webGpu && tool === "ai") {
       notices.push({
         id: "ai-wasm-fallback",

@@ -170,6 +170,8 @@ export interface VideoOptionState {
   bitrate: number;
   targetSizeMB: number;
   codec: VideoCodec;
+  videoContainer?: "mp4" | "webm" | "mkv";
+  hardwareAcceleration?: "auto" | "no-preference" | "prefer-hardware" | "prefer-software";
   preset: "auto" | "ultrafast" | "fast" | "medium" | "slow";
   maxWidth?: number;
   fps?: number;
@@ -188,6 +190,10 @@ export interface VideoOptionState {
 export function videoOptions(state: VideoOptionState): CompressOptions {
   const options: CompressOptions = {
     videoCodec: state.codec,
+    ...(state.videoContainer ? { videoContainer: state.videoContainer } : {}),
+    ...(state.hardwareAcceleration && state.hardwareAcceleration !== "auto"
+      ? { hardwareAcceleration: state.hardwareAcceleration }
+      : {}),
     ...(state.preset !== "auto" ? { videoPreset: state.preset } : {}),
   };
 
@@ -271,6 +277,7 @@ export function pdfOptions(state: PdfOptionState): CompressOptions {
 export interface GifOptionState {
   quality: number;
   gifToVideo?: boolean;
+  gifVideoPreset?: "webm-vp9" | "mp4-av1" | "webm-av1" | "mp4-h264";
   maxWidth?: number;
   fps?: number;
 }
@@ -280,6 +287,21 @@ export function gifOptions(state: GifOptionState): CompressOptions {
     quality: qualityToUnit(state.quality),
     gifToVideo: Boolean(state.gifToVideo),
   };
+  if (state.gifToVideo && state.gifVideoPreset) {
+    if (state.gifVideoPreset === "mp4-av1") {
+      options.videoCodec = "av1";
+      options.videoContainer = "mp4";
+    } else if (state.gifVideoPreset === "webm-av1") {
+      options.videoCodec = "av1";
+      options.videoContainer = "webm";
+    } else if (state.gifVideoPreset === "mp4-h264") {
+      options.videoCodec = "h264";
+      options.videoContainer = "mp4";
+    } else {
+      options.videoCodec = "vp9";
+      options.videoContainer = "webm";
+    }
+  }
   if (state.maxWidth && state.maxWidth > 0) {
     options.maxWidth = Math.round(state.maxWidth);
   }

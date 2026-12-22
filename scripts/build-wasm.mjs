@@ -21,6 +21,7 @@ const CRATES = [
   { pkg: "compressz-core", wasmName: "compressz_core", simd: true, gzip: false },
   { pkg: "compressz-crypto", wasmName: "compressz_crypto", simd: true, gzip: false },
   { pkg: "compressz-codecs", wasmName: "compressz_codecs", simd: true, gzip: false },
+  { pkg: "compressz-av1", wasmName: "compressz_av1", simd: true, gzip: true },
   { pkg: "compressz-office", wasmName: "compressz_office", simd: false, gzip: true },
   { pkg: "compressz-ai-classify", wasmName: "compressz_ai_classify", simd: true, gzip: true },
   { pkg: "compressz-ai-ocr", wasmName: "compressz_ai_ocr", simd: true, gzip: true },
@@ -159,11 +160,11 @@ function buildVariant(simd) {
     );
   };
 
-  // Build pure no-import crates independently from typst/candle/rten crates so
+  // Build pure no-import crates independently from typst/candle/rten/rav1e crates so
   // Cargo workspace feature unification never injects `__wbindgen_*` imports
   // into `compressz_codecs.wasm` or `compressz_imaging.wasm`.
-  buildSubgroup(activeCrates.filter((c) => !c.pkg.startsWith("compressz-ai-") && c.pkg !== "compressz-office"));
-  buildSubgroup(activeCrates.filter((c) => c.pkg.startsWith("compressz-ai-") || c.pkg === "compressz-office"));
+  buildSubgroup(activeCrates.filter((c) => !c.pkg.startsWith("compressz-ai-") && c.pkg !== "compressz-office" && c.pkg !== "compressz-av1"));
+  buildSubgroup(activeCrates.filter((c) => c.pkg.startsWith("compressz-ai-") || c.pkg === "compressz-office" || c.pkg === "compressz-av1"));
 
   for (const { wasmName, gzip } of activeCrates) {
     const builtWasm = join(targetDir, "wasm32-unknown-unknown", "release", `${wasmName}.wasm`);

@@ -21,7 +21,7 @@
  */
 
 import { openPdfDocument } from "./pdfLibs";
-import { runPrintedOcr, type OcrLanguage } from "./ocrEngines";
+import { runPrintedOcr, createPreprocessedOcrCanvasIfEnabled, type OcrLanguage } from "./ocrEngines";
 import { runHandwritingOcr } from "./ocrHandwriting";
 import { writeZip, type ZipEntryIn } from "./zip";
 import { clampCanvasDimensions } from "./browserProfile";
@@ -734,11 +734,18 @@ export async function convertPdfToMarkdown(
             }));
             if (handwritingResult.warnings) warnings.push(...handwritingResult.warnings);
           } else {
-            // Printed text OCR
+            // Printed text OCR — allocates a separate OCR copy only when WebGPU preprocessing is eligible.
             pageEngine = "tesseract";
-            const ocrResult = await runPrintedOcr(pageCanvas, {
+            const preprocCopy = await createPreprocessedOcrCanvasIfEnabled(pageCanvas);
+            const ocrCanvas: HTMLCanvasElement | OffscreenCanvas = preprocCopy ?? pageCanvas;
+            const ocrResult = await runPrintedOcr(ocrCanvas, {
               language,
               onProgress: (p: number, msg: string) => onProgress?.(0.15 + ((pageNum - 1 + p) / pageCount) * 0.7, msg),
+            }).finally(() => {
+              if (preprocCopy) {
+                preprocCopy.width = 0;
+                preprocCopy.height = 0;
+              }
             });
             pageConfidence = ocrResult.confidence;
             pageBlocks = ocrResult.lines.map((l: any, idx: number) => ({

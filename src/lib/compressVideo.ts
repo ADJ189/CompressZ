@@ -15,6 +15,7 @@ import {
   ffHasMT,
   ffJob,
   setProgressHandler,
+  pickFfmpegAv1Encoder,
 } from "./ffmpeg";
 import { acquireWakeLock } from "./wakeLock";
 import { get2D } from "./gpu";
@@ -22,6 +23,7 @@ import { resolveExecutionProfile } from "./settings";
 import { clampCanvasDimensions } from "./browserProfile";
 import { buildFfmpegScaleFilter, getVideoMeta, planVideoSize } from "./videoMeta";
 import { tryVideoViaWebCodecs, webCodecsFallbackWarningFor } from "./webcodecsVideo";
+import { tryAv1ViaRustWasm } from "./av1WasmVideo";
 
 export async function compressVideo(
   file: File,
@@ -85,6 +87,25 @@ export async function compressVideo(
     } catch (e) {
       if (isAbortError(e)) throw e;
       throwIfAborted(options.signal);
+      const canUseRustAv1Fallback =
+        options.videoCodec === "av1" &&
+        e instanceof Error &&
+        /AV1 encoder is not available/i.test(e.message) &&
+        options.videoContainer !== "mkv" &&
+        !options.videoTenBit &&
+        !options.videoTwoPass &&
+        !options.videoBitrate &&
+        !options.targetSizeKB &&
+        !options.audioPassthrough &&
+        options.audioTrackMode !== "all" &&
+        options.subtitleMode !== "all";
+      if (canUseRustAv1Fallback) {
+        const rustAv1 = await tryAv1ViaRustWasm(file, options, onProgress);
+        if (rustAv1) {
+          const merged = mergeWarnings(rustAv1.warnings, warnings);
+          return merged ? { ...rustAv1, warnings: merged } : rustAv1;
+        }
+      }
       if (webcodecsFallback?.attempt?.status === "unavailable") {
         warnings.push({
           code: "webcodecs-fallback",
@@ -107,9 +128,13 @@ export async function compressVideo(
       const mrRes = await videoViaMediaRecorder(file, options, onProgress);
       const requestedCodec = (options.videoCodec ?? "h264").toUpperCase();
       const requestedContainer =
-        options.subtitleMode === "all" || options.audioTrackMode === "all"
+        options.subtitleMode === "all" ||
+        options.audioTrackMode === "all" ||
+        options.videoContainer === "mkv"
           ? "mkv"
-          : options.videoCodec === "vp8" || options.videoCodec === "vp9"
+          : options.videoCodec === "vp8" ||
+              options.videoCodec === "vp9" ||
+              (options.videoCodec === "av1" && options.videoContainer === "webm")
             ? "webm"
             : "mp4";
       const actualMime = mrRes.blob.type || "video/webm";
@@ -183,9 +208,9 @@ async function videoViaFFmpeg(
   // accepts virtually anything ffmpeg can mux, so we force it whenever
   // either feature is in use, regardless of source codec.
   const container =
-    subtitleMode === "all" || audioTrackMode === "all"
+    subtitleMode === "all" || audioTrackMode === "all" || opts.videoContainer === "mkv"
       ? "mkv"
-      : codec === "vp8" || codec === "vp9"
+      : codec === "vp8" || codec === "vp9" || (codec === "av1" && opts.videoContainer === "webm")
         ? "webm"
         : "mp4";
   const outN = `vout.${container}`;
@@ -198,12 +223,20 @@ async function videoViaFFmpeg(
   // ── Video-encode args — shared between the 2-pass probe run and the
   // real output, so both passes see identical encode settings. ──────
   const vArgs: string[] = [];
+  let av1EncoderUsed: "libsvtav1" | "libaom-av1" | "librav1e" | null = null;
 
   if (codec === "h265") vArgs.push("-c:v", "libx265");
   else if (codec === "vp9") vArgs.push("-c:v", "libvpx-vp9");
   else if (codec === "vp8") vArgs.push("-c:v", "libvpx");
-  else if (codec === "av1") vArgs.push("-c:v", "libaom-av1");
-  else vArgs.push("-c:v", "libx264");
+  else if (codec === "av1") {
+    av1EncoderUsed = await pickFfmpegAv1Encoder(ff);
+    if (!av1EncoderUsed) {
+      throw new Error(
+        "AV1 encoder is not available in the loaded FFmpeg.wasm core.",
+      );
+    }
+    vArgs.push("-c:v", av1EncoderUsed);
+  } else vArgs.push("-c:v", "libx264");
 
   // A bitrate target (explicit bitrate mode, or a computed target-size
   // bitrate) is what makes 2-pass meaningful; CRF mode has no first-pass
@@ -306,12 +339,24 @@ async function videoViaFFmpeg(
     );
     if (preset === "ultrafast") vArgs.push("-deadline", "realtime");
   } else if (codec === "av1") {
-    vArgs.push(
-      "-cpu-used",
-      preset === "slow" ? "4" : preset === "medium" ? "5" : preset === "fast" ? "6" : "8",
-      "-row-mt",
-      "1",
-    );
+    if (av1EncoderUsed === "libsvtav1") {
+      vArgs.push(
+        "-preset",
+        preset === "slow" ? "5" : preset === "medium" ? "7" : preset === "fast" ? "9" : "11",
+      );
+    } else if (av1EncoderUsed === "librav1e") {
+      vArgs.push(
+        "-speed",
+        preset === "slow" ? "4" : preset === "medium" ? "6" : preset === "fast" ? "8" : "10",
+      );
+    } else {
+      vArgs.push(
+        "-cpu-used",
+        preset === "slow" ? "4" : preset === "medium" ? "5" : preset === "fast" ? "6" : "8",
+        "-row-mt",
+        "1",
+      );
+    }
   }
 
   const scaleFilter = buildFfmpegScaleFilter(planned);
@@ -381,7 +426,7 @@ async function videoViaFFmpeg(
     // WebM (vp8/vp9) can only legally carry Opus/Vorbis audio — AAC in a
     // WebM container is invalid and can fail muxing or produce an
     // unplayable file. Only mp4/mkv containers get AAC.
-    if (codec === "vp8" || codec === "vp9")
+    if (container === "webm")
       audioArgs.push("-c:a", "libopus", "-b:a", ab);
     else audioArgs.push("-c:a", "aac", "-b:a", ab);
     if (opts.audioDownmixStereo) audioArgs.push("-ac", "2");

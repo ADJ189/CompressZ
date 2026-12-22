@@ -19,6 +19,10 @@ import {
   detectDocQuadWasm,
   inpaintHarmonicWasm,
 } from "./wasm/imagingWasm.ts";
+import {
+  applyAlphaMaskViaWebGpu,
+  depthBokehViaWebGpu,
+} from "./gpu/computeKernels.ts";
 import type { EngineWarning } from "./types.ts";
 import type { Point2D } from "./imageEdit/geometry.ts";
 
@@ -368,7 +372,7 @@ export function applyDepthBokehRgba(
   return out;
 }
 
-/** Async Rust/WASM depth bokeh lens blur with pure-TS fallback. */
+/** Async WebGPU-first depth bokeh lens blur (WebGPU WGSL → Rust/WASM → pure TS). */
 export async function applyDepthBokehRgbaAsync(
   src: Uint8ClampedArray,
   depthGray: Uint8Array,
@@ -377,9 +381,53 @@ export async function applyDepthBokehRgbaAsync(
   focalDepth = 180,
   blurStrength = 6,
 ): Promise<Uint8ClampedArray> {
+  try {
+    const profile = resolveExecutionProfile();
+    if (profile.webGpuComputeEnabled) {
+      const gpuOut = await depthBokehViaWebGpu(
+        src,
+        depthGray,
+        width,
+        height,
+        focalDepth,
+        blurStrength,
+      );
+      if (gpuOut) return gpuOut;
+    }
+  } catch {
+    /* fall through to Rust/WASM */
+  }
   const wasmOut = await depthBokehWasm(src, depthGray, width, height, focalDepth, blurStrength);
   if (wasmOut) return wasmOut;
   return applyDepthBokehRgba(src, depthGray, width, height, focalDepth, blurStrength);
+}
+
+/**
+ * Apply a dense alpha mask over RGBA pixels using WebGPU WGSL compute when enabled
+ * on a non-fallback adapter, falling back transparently to CPU compositing.
+ */
+export async function applyAlphaMaskRgbaAsync(
+  src: Uint8ClampedArray,
+  alphaMask: Uint8Array,
+  width: number,
+  height: number,
+): Promise<{ rgba: Uint8ClampedArray; postProcessBackend: "webgpu" | "cpu" }> {
+  try {
+    const profile = resolveExecutionProfile();
+    if (profile.webGpuComputeEnabled) {
+      const gpuOut = await applyAlphaMaskViaWebGpu(src, alphaMask, width, height);
+      if (gpuOut) return { rgba: gpuOut, postProcessBackend: "webgpu" };
+    }
+  } catch {
+    /* fall through to CPU */
+  }
+  const out = new Uint8ClampedArray(src);
+  const pixelCount = Math.min(width * height, alphaMask.byteLength);
+  for (let i = 0; i < pixelCount; i++) {
+    const idx = i * 4 + 3;
+    out[idx] = Math.round((out[idx] * alphaMask[i]) / 255);
+  }
+  return { rgba: out, postProcessBackend: "cpu" };
 }
 
 export interface PrivacyDetectionBox {

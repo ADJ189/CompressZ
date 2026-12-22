@@ -25,9 +25,11 @@ import {
   type CompressResult,
   type EngineWarning,
   type VideoCodec,
+  type VideoHardwareAcceleration,
 } from "./types";
 import { getVideoMeta, planVideoSize, type VideoMeta } from "./videoMeta";
 import { importCdnModule } from "./cfCdn";
+import { getSettings } from "./settings";
 
 const MEDIABUNNY_CDN = "https://esm.sh/mediabunny@1.62.1";
 
@@ -91,11 +93,22 @@ export function webCodecsRouteFor(
   if (options.audioPassthrough) return null;
   if (options.audioTrackMode === "all") return null;
   if (options.subtitleMode === "all") return null;
+  if (options.videoContainer === "mkv") return null;
   // Mediabunny/WebCodecs exposes no encoder-speed preset. `"fast"` is the
   // app default, so treating it as "no preference" is honest; an explicit
   // ultrafast/medium/slow choice must reach FFmpeg, which actually applies it.
   if (options.videoPreset && options.videoPreset !== "fast") return null;
-  return ROUTES[options.videoCodec ?? "h264"] ?? null;
+  const codec = options.videoCodec ?? "h264";
+  // Allow AV1 in WebM (with Opus audio) when requested explicitly.
+  if (codec === "av1" && options.videoContainer === "webm") {
+    return {
+      container: "webm",
+      mime: "video/webm",
+      videoCodec: "av1",
+      audioCodec: "opus",
+    };
+  }
+  return ROUTES[codec] ?? null;
 }
 
 /** Audio bitrate reserved out of a target-size budget for this container. */
@@ -142,8 +155,28 @@ export function webCodecsQuality(options: CompressOptions): number {
   return Math.min(0.99, Math.max(0.01, options.quality ?? 0.75));
 }
 
-export function webCodecsRouteLabel(route: WebCodecsRoute): string {
-  return `${route.mime} · WebCodecs / Mediabunny`;
+export function webCodecsRouteLabel(
+  route: WebCodecsRoute,
+  accelPref?: "hardware" | "software" | "auto",
+): string {
+  const tag =
+    accelPref === "hardware"
+      ? "(HW pref)"
+      : accelPref === "software"
+        ? "(SW pref)"
+        : "";
+  return `${route.mime} · WebCodecs${tag ? ` ${tag}` : ""} / Mediabunny`;
+}
+
+export function resolveWebCodecsHwPreference(
+  explicit?: VideoHardwareAcceleration,
+): "auto" | "no-preference" | "prefer-hardware" | "prefer-software" {
+  if (explicit) return explicit;
+  try {
+    return getSettings().engines.video.hardwareAcceleration ?? "auto";
+  } catch {
+    return "auto";
+  }
 }
 
 // ── Minimal structural types for the lazily imported Mediabunny API ──────
@@ -198,7 +231,7 @@ interface MbConversionInit {
   copy?: boolean;
 }
 
-interface MediabunnyModule {
+export interface MediabunnyModule {
   Input: new (options: { formats: unknown; source: unknown }) => MbInput;
   BlobSource: new (blob: Blob) => unknown;
   ALL_FORMATS: unknown;
@@ -208,6 +241,16 @@ interface MediabunnyModule {
   }) => unknown;
   WebMOutputFormat: new (options?: Record<string, unknown>) => unknown;
   BufferTarget: new () => unknown;
+  EncodedVideoPacketSource?: new (codec: string) => {
+    add(packet: unknown, meta?: unknown): Promise<void>;
+    close?(): void;
+  };
+  EncodedPacket?: new (
+    data: Uint8Array,
+    type: "key" | "delta",
+    timestamp: number,
+    duration: number,
+  ) => unknown;
   Conversion: { init(options: MbConversionInit): Promise<MbConversion> };
   Quality: new (
     value: number | string | { bitrate?: number; quantizer?: number },
@@ -218,7 +261,7 @@ interface MediabunnyModule {
 
 let _module: Promise<MediabunnyModule> | null = null;
 
-function loadMediabunny(): Promise<MediabunnyModule> {
+export function loadMediabunny(): Promise<MediabunnyModule> {
   if (!_module) {
     const pending = importCdnModule<MediabunnyModule>(MEDIABUNNY_CDN);
     _module = pending;
@@ -336,14 +379,54 @@ export async function tryVideoViaWebCodecs(
     const quality = new mb.Quality(qualityValue);
 
     // Probe the exact output configuration before allocating the output.
-    // These are the same settings Conversion will use below.
-    const videoProbe: Record<string, unknown> = {
+    // In 'auto' / 'prefer-hardware' mode, try hardware first and fall back
+    // honestly to software/browser-default when HW encoding is unsupported.
+    const hwPref = resolveWebCodecsHwPreference(options.hardwareAcceleration);
+    const videoProbeBase: Record<string, unknown> = {
       width: size.width,
       height: size.height,
       quality,
     };
-    if (options.fps && options.fps > 0) videoProbe.frameRate = options.fps;
-    if (!(await mb.canEncodeVideo(route.videoCodec, videoProbe))) {
+    if (options.fps && options.fps > 0) videoProbeBase.frameRate = options.fps;
+
+    let chosenHwMode: VideoHardwareAcceleration = "no-preference";
+    let accelPref: "hardware" | "software" | "auto" = "auto";
+    let canEncode = false;
+
+    if (hwPref === "prefer-software") {
+      canEncode = await mb.canEncodeVideo(route.videoCodec, {
+        ...videoProbeBase,
+        hardwareAcceleration: "prefer-software",
+      });
+      chosenHwMode = "prefer-software";
+      accelPref = "software";
+    } else if (hwPref === "prefer-hardware" || hwPref === "auto") {
+      if (
+        await mb.canEncodeVideo(route.videoCodec, {
+          ...videoProbeBase,
+          hardwareAcceleration: "prefer-hardware",
+        })
+      ) {
+        canEncode = true;
+        chosenHwMode = "prefer-hardware";
+        accelPref = "hardware";
+      } else if (
+        await mb.canEncodeVideo(route.videoCodec, {
+          ...videoProbeBase,
+          hardwareAcceleration: "no-preference",
+        })
+      ) {
+        canEncode = true;
+        chosenHwMode = "no-preference";
+        accelPref = "auto";
+      }
+    } else {
+      canEncode = await mb.canEncodeVideo(route.videoCodec, videoProbeBase);
+      chosenHwMode = "no-preference";
+      accelPref = "auto";
+    }
+
+    if (!canEncode) {
       return {
         status: "unavailable",
         reason: `Browser cannot encode ${route.videoCodec.toUpperCase()} at ${size.width}×${size.height} via WebCodecs.`,
@@ -376,7 +459,7 @@ export async function tryVideoViaWebCodecs(
     const videoOptions: Record<string, unknown> = {
       codec: route.videoCodec,
       quality,
-      hardwareAcceleration: "no-preference",
+      hardwareAcceleration: chosenHwMode,
     };
     if (size.resized) {
       videoOptions.width = size.width;
@@ -459,7 +542,7 @@ export async function tryVideoViaWebCodecs(
         originalSize: file.size,
         compressedSize: blob.size,
         compressionRatio: file.size / blob.size,
-        format: webCodecsRouteLabel(route),
+        format: webCodecsRouteLabel(route, accelPref),
         width: size.width,
         height: size.height,
         duration: meta.duration,

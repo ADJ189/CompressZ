@@ -12,6 +12,7 @@
     detectDocumentQuadAsync,
     inpaintMaskRgbaAsync,
     applyDepthBokehRgbaAsync,
+    applyAlphaMaskRgbaAsync,
     runBackgroundRemoval,
     runDepthEstimation,
     runSuperResolution2x,
@@ -248,21 +249,26 @@
         const res = await runBackgroundRemoval(snapSrcUrl, updateModelStatus);
         if (destroyed || myGen !== fileGen) return;
         const mask = res.mask;
-        const rgba = new Uint8ClampedArray(mask.width * mask.height * 4);
-        for (let i = 0; i < mask.width * mask.height; i++) {
-          if (mask.channels >= 4) {
+        let rgba: Uint8ClampedArray;
+        let postBackend: "webgpu" | "cpu" = "cpu";
+        if (mask.channels >= 4) {
+          rgba = new Uint8ClampedArray(mask.width * mask.height * 4);
+          for (let i = 0; i < mask.width * mask.height; i++) {
             rgba.set(mask.data.subarray(i * 4, i * 4 + 4), i * 4);
-          } else {
-            const o = i * 4;
-            rgba[o] = snapBase[o] ?? 255;
-            rgba[o + 1] = snapBase[o + 1] ?? 255;
-            rgba[o + 2] = snapBase[o + 2] ?? 255;
-            rgba[o + 3] = mask.data[i * mask.channels] ?? 255;
           }
+        } else {
+          const alphaMask = new Uint8Array(mask.width * mask.height);
+          for (let i = 0; i < alphaMask.length; i++) {
+            alphaMask[i] = mask.data[i * mask.channels] ?? 255;
+          }
+          const composited = await applyAlphaMaskRgbaAsync(snapBase, alphaMask, mask.width, mask.height);
+          if (destroyed || myGen !== fileGen) return;
+          rgba = composited.rgba;
+          postBackend = composited.postProcessBackend;
         }
         await renderRgbaOut(rgba, mask.width, mask.height, myGen);
         if (!destroyed && myGen === fileGen) {
-          statusMsg = `Background removed on ${res.meta.backend.toUpperCase()}.`;
+          statusMsg = `Background removed on ${res.meta.backend.toUpperCase()}${postBackend === "webgpu" ? " (WebGPU composite)" : ""}.`;
         }
       } else if (kind === "depth") {
         const res = await runDepthEstimation(snapSrcUrl, updateModelStatus);
@@ -310,13 +316,15 @@
         );
         if (destroyed || myGen !== fileGen) return;
         const mask = resampleMaskNearest(res.mask, snapW, snapH);
-        const cut = new Uint8ClampedArray(snapBase);
-        for (let i = 0; i < snapW * snapH; i++) {
-          cut[i * 4 + 3] = mask.data[i] ?? 255;
+        const alphaMask = new Uint8Array(snapW * snapH);
+        for (let i = 0; i < alphaMask.length; i++) {
+          alphaMask[i] = mask.data[i] ?? 255;
         }
-        await renderRgbaOut(cut, snapW, snapH, myGen);
+        const composited = await applyAlphaMaskRgbaAsync(snapBase, alphaMask, snapW, snapH);
+        if (destroyed || myGen !== fileGen) return;
+        await renderRgbaOut(composited.rgba, snapW, snapH, myGen);
         if (!destroyed && myGen === fileGen) {
-          statusMsg = `MobileSAM segmented object at (${px}, ${py}).`;
+          statusMsg = `MobileSAM segmented object at (${px}, ${py})${composited.postProcessBackend === "webgpu" ? " (WebGPU composite)" : ""}.`;
         }
       } else if (kind === "privacy") {
         const res = await runPrivacyObjectDetection(

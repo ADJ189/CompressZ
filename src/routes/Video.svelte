@@ -18,10 +18,20 @@ import { entryError } from "../lib/engineError";
   import BrowserCapabilityNotice from "../components/BrowserCapabilityNotice.svelte";
   import { getSettings, resolvedConcurrency } from "../lib/settings";
   import { getToolPreference, saveToolPreference } from "../lib/toolPreferences";
+  import {
+    findVideoCodecProbe,
+    formatCodecAccelBadge,
+    probeHardwareCapabilities,
+    type HardwareCapabilityReport,
+  } from "../lib/hardwareProbe";
 
   let videoState = $state<VideoState>(videoStore.get());
   let isBusy = $state(false);
   let showAdvanced = $state(false);
+  let hwReport = $state<HardwareCapabilityReport | null>(null);
+  const activeCodecBadge = $derived(
+    formatCodecAccelBadge(findVideoCodecProbe(hwReport, videoState.codec)),
+  );
   const activeControllers = new Map<string, AbortController>();
   const queueWarnings = $derived(videoState.files.flatMap((f) => f.warnings ?? []));
 
@@ -99,6 +109,9 @@ import { entryError } from "../lib/engineError";
       }
     }
     applyStagedFile();
+    void probeHardwareCapabilities().then((r) => {
+      hwReport = r;
+    });
   });
 
   $effect(() => {
@@ -310,6 +323,7 @@ import { entryError } from "../lib/engineError";
         <option value="vp9">VP9 (WebM)</option>
         <option value="av1">AV1 (MP4, Next-gen)</option>
       </select>
+      <span class="cz-hint" aria-live="polite">{activeCodecBadge}</span>
     </div>
 
     <div class="cz-setting-item">
@@ -612,8 +626,18 @@ import { entryError } from "../lib/engineError";
   }
   .cz-setting-item {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 0.6rem;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .cz-hint {
+    font-size: 0.78rem;
+    color: var(--text-3);
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
   }
   .cz-setting-label {
     font-size: 0.86rem;

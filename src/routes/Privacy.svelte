@@ -54,7 +54,14 @@
     <p>
       Public runtimes and model weights are downloaded on first use from public CDNs
       (<code>jsdelivr.net</code>, <code>huggingface.co</code> / Hugging Face LFS CDNs,
-      <code>esm.sh</code>, <code>tessdata.projectnaptha.com</code>). SHA-256 verification applies
+      <code>esm.sh</code>, <code>tessdata.projectnaptha.com</code>). Self-hosted Rust/WASM engines
+      (including <code>compressz_av1[_simd].wasm.gz</code> for AV1/AVIF,
+      <code>compressz_codecs[_simd].wasm</code>, <code>compressz_imaging[_simd].wasm</code>,
+      <code>compressz_core[_simd].wasm</code>, <code>compressz_crypto[_simd].wasm</code>,
+      <code>compressz_office.wasm.gz</code>, and
+      <code>compressz_ai_{`{classify,ocr,vision}`}[_simd].wasm.gz</code>)
+      are served directly from this origin under <code>/wasm/</code> and verified by SHA-256 before
+      execution. SHA-256 verification applies
       to commit-pinned AI model weights (cached in <code>cz-ai-models-v1</code>) and the CDN
       assets with configured pins in <code>cdnIntegrity.ts</code> (mammoth.js, html2canvas,
       Tesseract.js runtime/worker/core scripts, PDF.js worker, 7-Zip WASM, QPDF WASM, and ZXing

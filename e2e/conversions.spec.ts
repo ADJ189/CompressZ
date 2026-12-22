@@ -507,6 +507,7 @@ test.describe("conversion matrix", () => {
 
   test("Images: CDN-blocked AVIF fallback surfaces WarningBanner and row warning badge", async ({ page }) => {
     await page.route("**/avif_enc*", (route) => route.abort());
+    await page.route("**/compressz_av1*", (route) => route.abort());
     await runImageCompressionWithFormat(page, "image/avif", fixtures.png);
 
     await expect(page.locator(".cz-warn-banner")).toBeVisible();
@@ -578,6 +579,7 @@ test.describe("conversion matrix", () => {
 
   test("Convert: CDN-blocked AVIF fallback surfaces WarningBanner and row warning badge", async ({ page }) => {
     await page.route("**/avif_enc*", (route) => route.abort());
+    await page.route("**/compressz_av1*", (route) => route.abort());
     const { name } = await runConvertImageToFormat(page, "AVIF", fixtures.png, "is-warn");
 
     await expect(page.locator(".cz-warn-banner")).toBeVisible();
@@ -640,7 +642,7 @@ test.describe("conversion matrix", () => {
   test("GIF → WebM toggle produces a WebM file", async ({ page }) => {
     test.setTimeout(FFMPEG_TIMEOUT);
     await page.goto("/compress/gif");
-    const webmBtn = page.getByRole("button", { name: /Convert to WebM/i });
+    const webmBtn = page.getByRole("button", { name: /Convert to (WebM|Video)/i });
     await expect(webmBtn).toHaveAttribute("aria-pressed", "false");
     await webmBtn.click();
     await expect(webmBtn).toHaveAttribute("aria-pressed", "true");

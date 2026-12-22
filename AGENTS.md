@@ -204,6 +204,8 @@ src/lib/                   pure framework-independent TypeScript engines
   theme.ts                 light / dark / system preference
   platform.ts              device detection + performance-tier recommendation
   gpu.ts / webgl.ts        shared canvas helpers + one shared WebGL2 context
+  gpu/computeKernels.ts    shared WebGPU WGSL compute pipeline (alpha matte, resample, blur, Sobel, 3D LUT+hist, bokeh, OCR preproc, VideoFrame importExternalTexture)
+  hardwareProbe.ts         zero-network WebGPU/WebGL2/WebCodecs HW-SW/Audio/ImageDecoder/WASM capability probe
   aiEngine.ts / aiVision.ts  self-hosted Rust/WASM (Candle + RTen) classifier & Vision Lab
   ai/                      modelManifest.ts, verifiedModelFetch.ts, aiWorker.ts, aiWorkerClient.ts, webgpuKernels.ts
   filters/                 50+ filter presets, .cube 3D LUTs, Tone Curves, WebGL2 ping-pong shaders, 14 dithers + ASCII
@@ -212,8 +214,8 @@ src/lib/                   pure framework-independent TypeScript engines
   color/colorStudio.ts     Color space conversions, WCAG/APCA, 42 palette exporters, scopes & fractals
   vector/tracer.ts         Cleanroom color-quantized Raster → SVG contour tracer
   duplicateFinder.ts       64-bit perceptual dHash & SHA-256 duplicate clustering
-  wasm/                    Self-hosted Rust/WASM (`public/wasm/*[_simd].wasm*`) bridges (`verifiedWasm`, `wasmChecksums`, `imagingWasm`, `coreWasm`, `cryptoWasm`, `codecsWasm`) + TS fallbacks
-crates/                    Rust/WASM workspace: compressz-ffi, compressz-imaging, compressz-core, compressz-crypto, compressz-codecs, compressz-office, compressz-ai-{common,classify,ocr,vision}
+  wasm/                    Self-hosted Rust/WASM (`public/wasm/*[_simd].wasm*`) bridges (`verifiedWasm`, `wasmChecksums`, `imagingWasm`, `coreWasm`, `cryptoWasm`, `codecsWasm`, `av1Wasm`) + TS fallbacks
+crates/                    Rust/WASM workspace: compressz-ffi, compressz-imaging, compressz-core, compressz-crypto, compressz-codecs, compressz-av1, compressz-office, compressz-ai-{common,classify,ocr,vision}
   imageDecode.ts           native decode + lazy heic2any fallback
   batch.ts                 concurrency-limited batch runner
   thumb.ts                 cached preview thumbnails
@@ -224,7 +226,9 @@ crates/                    Rust/WASM workspace: compressz-ffi, compressz-imaging
   exif.ts / imageCompare.ts  lossless container EXIF editor/stripper & pixel diff metrics
   barcodes.ts / batchRename.ts / hashTools.ts / base64Tools.ts  QR, rename, hashes & Base64
   compressImage.ts / compressPdf.ts / compressVideo.ts / compressAudio.ts
-  webcodecsVideo.ts        capability-gated WebCodecs + Mediabunny route
+  webcodecsVideo.ts        capability-gated WebCodecs + Mediabunny route (HW/SW probed, AV1 MP4/WebM)
+  webcodecsAudio.ts        capability-gated WebCodecs + Mediabunny / Web Audio PCM16 WAV fast path
+  av1VideoWorker.ts        isolated worker running streaming pure-Rust `rav1e` AV1 OBU encoding
   videoMeta.ts             shared video metadata + no-upscale size planner
   qualityGuard.ts          SSIM / scale guard for lossy image output
   compressGif.ts / optimizeSvg.ts / convertMedia.ts / convertOffice.ts
@@ -304,7 +308,15 @@ match. Several were previously wrong; don't regress them.
 - Canvas 2D; `OffscreenCanvas` when available; optional WebGL2 texture-draw
   resize (`resizeViaWebGL`) with silent Canvas2D fallback.
 - GPU acceleration for images means **WebGL2 resize + `desynchronized` 2D
-  hint**, nothing else.
+  hint**, plus opt-in/auto **WebGPU WGSL compute** (`src/lib/gpu/computeKernels.ts`)
+  for resampling (`nearest`, `bilinear`, `lanczos2`, `lanczos3`, `mitchell`,
+  `catmull-rom`), Gaussian blur, Sobel edge blend, `.cube` LUT + histogram,
+  alpha masking, depth bokeh, and OCR preprocessing. In `webGpuCompute: "auto"`,
+  WebGPU runs only on non-fallback desktop adapters; explicit `"on"` permits
+  software fallback adapters. Images and OCR additionally check their saved
+  `settings.gpu.images` / `settings.gpu.ocr` toggles, while Image Studio and AI
+  Vision post-processing (`applyAlphaMaskRgbaAsync`, `applyDepthBokehRgbaAsync`)
+  gate solely on `webGpuComputeEnabled`.
 - HEIC/HEIF: native decode first; `heic2any` (lazy CDN) only when native
   decode fails.
 - Default output is WebP at quality **82** (`settings.ts`), not 92.
@@ -319,9 +331,11 @@ match. Several were previously wrong; don't regress them.
   <0.70 (an intentional soft look). It never rescales to chase a score, and a
   remaining warning is shown on the file card via the result `format` note and
   unified `EngineWarning` / `WarningBanner` UI.
-- AVIF fallback (`avifEncode.ts` + `avifWorker.ts`) uses single-threaded
-  `@jsquash/avif` (`codec/enc/avif_enc.js`) inside a same-origin `'self'` module
-  worker (never cross-origin `avif_enc_mt` pthreads under COOP/COEP).
+- AVIF fallback (`avifEncode.ts` + `avifWorker.ts`) runs inside a same-origin
+  `'self'` module worker: it prefers self-hosted pure-Rust `rav1e` +
+  `avif-serialize` (`compressz_av1[_simd].wasm.gz`), falling back to
+  single-threaded `@jsquash/avif` (`codec/enc/avif_enc.js`) in the same worker
+  (never cross-origin `avif_enc_mt` pthreads under COOP/COEP).
 - A browser that can draw to a canvas but cannot read it back (`toBlob` →
   `null`, `OffscreenCanvas.convertToBlob` → `EncodingError`, `getImageData` →
   `InvalidStateError`) throws a typed `canvasEncodeFailure` `EngineError` naming
@@ -363,27 +377,39 @@ match. Several were previously wrong; don't regress them.
     `tableFormat` (GFM / HTML / Text), `stripHeadersFooters`, `pageDelimiters`, and `includeFrontmatter`.
 
 ### Video / Audio / GIF
-- Video: **WebCodecs + Mediabunny fast path → FFmpeg.wasm → MediaRecorder**.
-  Only simple request shapes take the fast path: H.264/HEVC/AV1 in MP4,
-  VP8/VP9 in WebM, AAC (MP4) or Opus (WebM), the default `fast` video preset,
-  and **no** 10-bit, edit proxy, two-pass, audio passthrough, multi-audio or
-  subtitle passthrough. Mediabunny has no encoder-speed preset, so an explicit
-  ultrafast/medium/slow choice routes to FFmpeg.
+- Video: **WebCodecs + Mediabunny fast path → FFmpeg.wasm → Rust `rav1e` AV1
+  WASM fallback (AV1-encoder-unavailable only, video-only MP4/WebM) →
+  MediaRecorder**. Only simple request shapes take the WebCodecs fast path:
+  H.264/HEVC/AV1 in MP4, VP8/VP9/AV1 in WebM, AAC (MP4) or Opus (WebM), the
+  default `fast` video preset, and **no** MKV container preference, 10-bit,
+  edit proxy, two-pass, audio passthrough, multi-audio or subtitle passthrough.
+  Mediabunny has no encoder-speed preset, so an explicit ultrafast/medium/slow
+  choice routes to FFmpeg.
 - The fast path is capability-gated per run: `canEncodeVideo` and
   `canEncodeAudio` must accept the exact output configuration, the input and
   its tracks must decode, and any discarded video/audio track aborts back to
-  FFmpeg. Audio is never silently dropped.
+  FFmpeg. Audio is never silently dropped on the WebCodecs path; the Rust
+  `rav1e` AV1 fallback is video-only and emits a warning.
 - Mediabunny always writes a real container (`Mp4OutputFormat` /
   `WebMOutputFormat` + `BufferTarget`). Never concatenate raw NAL units.
   It is a lazy `esm.sh` import, not an npm dependency.
-- WebCodecs is **not** "GPU acceleration": the browser picks hardware or
-  software encoding. The Settings Video GPU toggle still only affects the
-  MediaRecorder fallback's per-frame canvas.
-- Audio and GIF: FFmpeg.wasm only, CPU/WASM. Their GPU toggles are documented
-  no-ops, shown for layout consistency.
-- VP8/VP9 mux to `.webm`; H.264/H.265/AV1 to `.mp4`; multi-track audio or
-  subtitle passthrough forces `.mkv`. Keep filename, MIME type, and container
-  in sync in `types.ts`.
+- WebCodecs `isConfigSupported({ hardwareAcceleration: "prefer-hardware" })` is
+  an ignorable browser hint, not proof of hardware acceleration. The Settings
+  Video GPU toggle only affects the MediaRecorder/GIF frame canvas hint;
+  `engines.video.hardwareAcceleration` controls WebCodecs preference.
+- Audio: **Web Audio PCM16 WAV** (no WASM) and **WebCodecs + Mediabunny** for
+  AAC (`.m4a`) / Opus (`audio/webm`, `.webm`) when supported, falling back to
+  **FFmpeg.wasm**. MP3, OGG, and standalone FLAC always route through
+  FFmpeg.wasm.
+- GIF: `gifToVideo` attempts a streaming **ImageDecoder** (or Rust GIF decoder)
+  + **WebCodecs + Mediabunny** fast path (64 MiB decoded-pixel budget, skips
+  FPS conversion and MKV requests) before falling back to **FFmpeg.wasm**.
+  Regular GIF optimization is FFmpeg.wasm-only. Audio/GIF Settings GPU toggles
+  remain no-ops for FFmpeg paths.
+- VP8/VP9 mux to `.webm`; H.264/H.265 to `.mp4`; AV1 defaults to `.mp4` and
+  honors `videoContainer: "webm"`; `videoContainer: "mkv"`, multi-track audio,
+  or subtitle passthrough forces `.mkv`. Keep filename, MIME type, and
+  container in sync in `types.ts` (`audio/webm` maps to `.webm`).
 - Multi-track/subtitle handling uses ffmpeg stream wildcards; subtitle burn-in
   is not implemented (no libass guarantee in the CDN core).
 - Video/Audio/GIF queues are intentionally sequential. Canvas-only

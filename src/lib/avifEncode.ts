@@ -16,6 +16,7 @@ import {
   type AvifEncodeOptions,
 } from "./avifWorker";
 import { createWorkerBridge } from "./codecs/workerBridge";
+import { encodeAvifRustWasm, isAv1WasmAvailable } from "./wasm/av1Wasm";
 import { isAbortError, throwIfAborted } from "./types";
 
 export { AVIF_DEFAULT_OPTIONS, JSQUASH_AVIF_ST_URL };
@@ -27,6 +28,12 @@ type AvifEncodeFn = (
 
 let _encoderOverrideForTesting: AvifEncodeFn | null = null;
 let _mainThreadEncoderOverrideForTesting: AvifEncodeFn | null = null;
+
+const runRustAvifWorkerJob = createWorkerBridge(
+  () => new Worker(new URL("./avifWorker.ts", import.meta.url), { type: "module" }),
+  "AVIF Rust",
+  { maxWorkers: 1 },
+);
 
 const runAvifWorkerJob = createWorkerBridge(
   () => new Worker(new URL("./avifWorker.ts", import.meta.url), { type: "module" }),
@@ -62,17 +69,22 @@ async function encodeInWorker(
   imageData: ImageData,
   cqLevel: number,
   speed: number,
+  qualityUnit: number,
+  preferRust: boolean,
   signal?: AbortSignal,
 ): Promise<ArrayBuffer> {
   const pixels = new Uint8ClampedArray(imageData.data.byteLength);
   pixels.set(imageData.data);
-  const res = await runAvifWorkerJob(
+  const runner = preferRust ? runRustAvifWorkerJob : runAvifWorkerJob;
+  const res = await runner(
     {
       data: pixels.buffer,
       width: imageData.width,
       height: imageData.height,
       cqLevel,
       speed,
+      qualityUnit,
+      preferRust,
     },
     [pixels.buffer],
     signal,
@@ -87,7 +99,10 @@ export async function encodeAvifWasm(
   options?: { speed?: number; signal?: AbortSignal },
 ): Promise<Blob> {
   throwIfAborted(options?.signal);
-  const cqLevel = avifCqLevelFromUnit(qualityUnit);
+  const normalizedQuality = Number.isFinite(qualityUnit)
+    ? Math.max(0.01, Math.min(0.99, qualityUnit))
+    : 0.7;
+  const cqLevel = avifCqLevelFromUnit(normalizedQuality);
   const rawSpeed = options?.speed;
   const speed =
     typeof rawSpeed === "number" && Number.isFinite(rawSpeed)
@@ -100,9 +115,36 @@ export async function encodeAvifWasm(
     return new Blob([buffer], { type: "image/avif" });
   }
 
+  // Prefer running self-hosted pure-Rust rav1e + avif-serialize inside a single
+  // dedicated worker (avoids multiplying AV1 WASM heaps across pool slots),
+  // falling back to the @jsquash/avif worker pool if Rust encoding fails.
+  const preferRust = isAv1WasmAvailable();
   if (typeof Worker !== "undefined") {
+    if (preferRust) {
+      try {
+        const buffer = await encodeInWorker(
+          imageData,
+          cqLevel,
+          speed,
+          normalizedQuality,
+          true,
+          options?.signal,
+        );
+        throwIfAborted(options?.signal);
+        return new Blob([buffer], { type: "image/avif" });
+      } catch (err) {
+        if (isAbortError(err) || options?.signal?.aborted) throw err;
+      }
+    }
     try {
-      const buffer = await encodeInWorker(imageData, cqLevel, speed, options?.signal);
+      const buffer = await encodeInWorker(
+        imageData,
+        cqLevel,
+        speed,
+        normalizedQuality,
+        false,
+        options?.signal,
+      );
       throwIfAborted(options?.signal);
       return new Blob([buffer], { type: "image/avif" });
     } catch (err) {
@@ -113,6 +155,20 @@ export async function encodeAvifWasm(
   }
 
   throwIfAborted(options?.signal);
+  if (preferRust && !_mainThreadEncoderOverrideForTesting) {
+    const rustAvif = await encodeAvifRustWasm(
+      imageData.data,
+      imageData.width,
+      imageData.height,
+      normalizedQuality,
+      speed,
+    );
+    throwIfAborted(options?.signal);
+    if (rustAvif && rustAvif.byteLength > 0) {
+      return new Blob([rustAvif as BlobPart], { type: "image/avif" });
+    }
+  }
+
   const buffer = _mainThreadEncoderOverrideForTesting
     ? await _mainThreadEncoderOverrideForTesting(imageData, { cqLevel, speed })
     : await encodeAvifBuffer(imageData.data, imageData.width, imageData.height, {

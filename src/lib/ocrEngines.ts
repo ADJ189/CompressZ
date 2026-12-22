@@ -19,7 +19,9 @@ import { applyScriptSri, fetchVerifiedBlobUrl, fetchVerifiedCdnBytes } from "./c
 import { createTrustedWorkerBlobUrl } from "./trustedTypesGuard";
 import { isPagesProxyActive, probePagesProxy, toPagesCdnUrl } from "./cfCdn";
 import { supportsWasmSimd } from "./browserProfile";
-import { resolveExecutionProfile, resolvedConcurrency } from "./settings";
+import { getSettings, resolveExecutionProfile, resolvedConcurrency } from "./settings";
+import { preprocessOcrViaWebGpu } from "./gpu/computeKernels";
+import { get2D, makeCanvas } from "./gpu";
 import { extractBoundedRgba, runAiWorkerRequest } from "./ai/aiWorkerClient";
 import { TESS_LANGS } from "./tesseractUrls";
 import type { EngineWarning } from "./types";
@@ -474,7 +476,7 @@ function appendLowConfidenceWarning(
 }
 
 async function extractBoundedOcrRgba(
-  imageSource: HTMLCanvasElement | Blob | ImageData,
+  imageSource: HTMLCanvasElement | OffscreenCanvas | Blob | ImageData,
   requestedMaxEdge = 2048,
 ): Promise<{ rgba: Uint8ClampedArray; width: number; height: number; srcWidth: number; srcHeight: number }> {
   let profileCap = requestedMaxEdge;
@@ -526,14 +528,99 @@ async function extractBoundedOcrRgba(
     }
     return { rgba: imageSource.data, width: srcWidth, height: srcHeight, srcWidth, srcHeight };
   }
+  if (
+    typeof OffscreenCanvas !== "undefined" &&
+    imageSource instanceof OffscreenCanvas
+  ) {
+    const srcCtx = get2D(imageSource, "ocr", { willReadFrequently: true });
+    const srcData = srcCtx.getImageData(0, 0, imageSource.width, imageSource.height);
+    return extractBoundedOcrRgba(srcData, requestedMaxEdge);
+  }
   return extractBoundedRgba(imageSource as HTMLCanvasElement | Blob, maxEdge);
 }
 
 /**
  * Run printed text OCR on an image canvas or Blob using Tesseract.
  */
+/**
+ * Fast predicate for whether WebGPU OCR preprocessing is eligible for a canvas
+ * of size `width × height` given the persisted `settings.gpu.ocr` toggle and
+ * active `webGpuComputeEnabled` profile.
+ */
+export function shouldPreprocessOcrCanvas(width: number, height: number): boolean {
+  try {
+    if (width <= 0 || height <= 0 || width * height < 2_000_000) return false;
+    const profile = resolveExecutionProfile();
+    return Boolean(profile.webGpuComputeEnabled && getSettings().gpu.ocr);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Optional WebGPU WGSL preprocessing for large (> 2 MP) OCR scan canvases.
+ * Applies grayscale + mild contrast stretch in place when `settings.gpu.ocr` and
+ * WebGPU compute are enabled on a non-fallback adapter; returns false (no-op) otherwise.
+ * Callers that also embed or preview the original page must pass a separate OCR-only copy.
+ */
+export async function preprocessOcrCanvasIfEnabled(
+  canvas: HTMLCanvasElement | OffscreenCanvas,
+  contrast = 1.2,
+  threshold = 0,
+): Promise<boolean> {
+  try {
+    const w = canvas.width;
+    const h = canvas.height;
+    if (!shouldPreprocessOcrCanvas(w, h)) return false;
+    const ctx = (canvas as HTMLCanvasElement).getContext("2d", { willReadFrequently: true });
+    if (!ctx) return false;
+    const img = ctx.getImageData(0, 0, w, h);
+    const out = await preprocessOcrViaWebGpu(img.data, w, h, contrast, threshold);
+    if (!out) return false;
+    ctx.putImageData(new ImageData(new Uint8ClampedArray(out), w, h), 0, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Non-mutating OCR preprocessing helper: checks `shouldPreprocessOcrCanvas()`
+ * BEFORE allocating a copy so CPU/fallback runtimes and small pages incur zero
+ * extra canvas allocation or pixel copy. Returns the new preprocessed canvas or
+ * `null` when skipped/unavailable.
+ */
+export async function createPreprocessedOcrCanvasIfEnabled(
+  source: HTMLCanvasElement | OffscreenCanvas,
+  contrast = 1.2,
+  threshold = 0,
+): Promise<HTMLCanvasElement | OffscreenCanvas | null> {
+  try {
+    if (!shouldPreprocessOcrCanvas(source.width, source.height)) return null;
+    const copy = makeCanvas(source.width, source.height);
+    let copyCtx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
+    try {
+      copyCtx = get2D(copy, "ocr", { willReadFrequently: true });
+    } catch {
+      copy.width = 0;
+      copy.height = 0;
+      return null;
+    }
+    copyCtx.drawImage(source as CanvasImageSource, 0, 0);
+    const didPreproc = await preprocessOcrCanvasIfEnabled(copy, contrast, threshold);
+    if (!didPreproc) {
+      copy.width = 0;
+      copy.height = 0;
+      return null;
+    }
+    return copy;
+  } catch {
+    return null;
+  }
+}
+
 export async function runPrintedOcr(
-  imageSource: HTMLCanvasElement | Blob | ImageData,
+  imageSource: HTMLCanvasElement | OffscreenCanvas | Blob | ImageData,
   options: {
     language?: OcrLanguage;
     symbolMode?: boolean;

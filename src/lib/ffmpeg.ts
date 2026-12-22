@@ -6,6 +6,8 @@ import { beginEngineWarmup, endEngineWarmup, updateEngineWarmup } from "./engine
 import { resolveExecutionProfile } from "./settings";
 import { fetchViaPagesOrCdn, importCdnModule } from "./cfCdn";
 import { createTrustedWorkerBlobUrl } from "./trustedTypesGuard";
+import { clearDetectedFfmpegEncoders, setDetectedFfmpegEncoders } from "./hardwareProbe";
+import { isAbortError, throwIfAborted } from "./types";
 
 const FFMPEG_PKG = "https://esm.sh/@ffmpeg/ffmpeg@0.12.10";
 const FFMPEG_UTIL = "https://esm.sh/@ffmpeg/util@0.12.2";
@@ -100,6 +102,31 @@ let _loading: Promise<unknown> | null = null;
 let _hasMT = false;
 let _mtFailed = false;
 let _activeJobs = 0;
+let _cachedEncoders: Set<string> | null = null;
+const _terminated = new WeakSet<object>();
+
+function terminateAndResetFFmpeg(ff: unknown): void {
+  if (ff && typeof ff === "object") {
+    if (_terminated.has(ff)) return;
+    _terminated.add(ff);
+  }
+  try {
+    (ff as { terminate?: () => void })?.terminate?.();
+  } catch {
+    // ignore termination errors
+  }
+  if (ff === _instance) {
+    _instance = null;
+    _hasMT = false;
+    _cachedEncoders = null;
+    clearDetectedFfmpegEncoders();
+    _lastProgressHandler = null;
+  }
+}
+
+export function isFFmpegInstanceLive(ff: unknown): boolean {
+  return Boolean(ff) && typeof ff === "object" && !_terminated.has(ff as object) && ff === _instance;
+}
 
 function wantMultithreadedFFmpeg(): boolean {
   return (
@@ -126,6 +153,8 @@ export function resetFFmpegWorkerIfIdle(): boolean {
   }
   _instance = null;
   _hasMT = false;
+  _cachedEncoders = null;
+  clearDetectedFfmpegEncoders();
   _lastProgressHandler = null;
   return true;
 }
@@ -267,7 +296,9 @@ export async function ffExec(
   ff: any,
   args: string[],
   task = "finish the media operation",
+  signal?: AbortSignal,
 ): Promise<void> {
+  throwIfAborted(signal);
   const lines: string[] = [];
   const onLog = ({ message }: { message: string }) => {
     lines.push(message);
@@ -278,18 +309,47 @@ export async function ffExec(
   ff.on("log", onLog);
 
   let exitCode: number | undefined;
+  let aborted = false;
+  let rejectAbort: ((reason: unknown) => void) | null = null;
+  const abortPromise = signal
+    ? new Promise<never>((_, reject) => {
+        rejectAbort = reject;
+      })
+    : null;
+  const onAbort = () => {
+    aborted = true;
+    terminateAndResetFFmpeg(ff);
+    rejectAbort?.(new DOMException("Operation cancelled", "AbortError"));
+  };
+  signal?.addEventListener("abort", onAbort, { once: true });
+
   try {
-    exitCode = await ff.exec(args);
+    const execPromise = Promise.resolve().then(() =>
+      signal ? ff.exec(args, -1, { signal }) : ff.exec(args),
+    );
+    if (abortPromise) {
+      // Prevent unhandled rejection if the underlying exec rejects after terminate/abort wins the race.
+      execPromise.catch(() => {});
+      exitCode = await Promise.race([execPromise, abortPromise]);
+    } else {
+      exitCode = await execPromise;
+    }
   } catch (err) {
+    if (aborted || isAbortError(err) || signal?.aborted) {
+      throwIfAborted(signal);
+      throw err;
+    }
     throw new EngineError(
       `FFmpeg could not ${task}: ${toErrorMessage(err, "the FFmpeg worker stopped unexpectedly")}`,
       "ffmpeg",
       { log: cleanLogLines(lines.join("\n")) },
     );
   } finally {
+    signal?.removeEventListener("abort", onAbort);
     ff.off("log", onLog);
   }
 
+  throwIfAborted(signal);
   if (typeof exitCode === "number" && exitCode !== 0) {
     throw engineFailure("ffmpeg", task, {
       exitCode,
@@ -327,8 +387,10 @@ export function ffJob<T>(job: () => Promise<T>): Promise<T> {
       return await job();
     } finally {
       _activeJobs = Math.max(0, _activeJobs - 1);
-      for (const name of await listFiles()) {
-        if (!before.has(name)) await ff.deleteFile(name).catch(() => {});
+      if (!_terminated.has(ff)) {
+        for (const name of await listFiles()) {
+          if (!before.has(name)) await ff.deleteFile(name).catch(() => {});
+        }
       }
     }
   });
@@ -368,6 +430,7 @@ export async function ffMountInput(
       return {
         inputPath: `${mountDir}/${file.name}`,
         cleanup: async () => {
+          if (_terminated.has(ff)) return;
           await ff.unmount(mountDir).catch(() => {});
           if (typeof ff.deleteDir === "function") {
             await ff.deleteDir(mountDir).catch(() => {});
@@ -388,6 +451,7 @@ export async function ffMountInput(
   return {
     inputPath: fallbackName,
     cleanup: async () => {
+      if (_terminated.has(ff)) return;
       await ff.deleteFile(fallbackName).catch(() => {});
     },
   };
@@ -395,6 +459,75 @@ export async function ffMountInput(
 
 export function ffHasMT(): boolean {
   return _hasMT;
+}
+
+/**
+ * Parse FFmpeg `-hide_banner -encoders` log output into a set of encoder names.
+ * Pure helper so unit tests can verify parsing without loading FFmpeg.wasm.
+ */
+export function parseFfmpegEncoders(lines: readonly string[]): Set<string> {
+  const encoders = new Set<string>();
+  const re = /^\s*[VASFXBD.]{6}\s+([a-zA-Z0-9_.-]+)\s+/;
+  for (const line of lines) {
+    const m = line.match(re);
+    if (m && m[1] && m[1] !== "=") encoders.add(m[1]);
+  }
+  return encoders;
+}
+
+export interface FFmpegCommandLike {
+  exec(args: string[]): Promise<number>;
+  on?(event: "log", listener: (e: { message: string }) => void): void;
+  off?(event: "log", listener: (e: { message: string }) => void): void;
+}
+
+/**
+ * Probe and cache the set of compiled encoders in the loaded FFmpeg.wasm core.
+ * Uses the single-log-listener swap pattern so listeners never leak.
+ * Only caches successful probes so transient failures are retried next call.
+ */
+export async function getFFmpegEncoders(ff: FFmpegCommandLike): Promise<Set<string>> {
+  if (_cachedEncoders) return _cachedEncoders;
+  const lines: string[] = [];
+  const onLog = ({ message }: { message: string }) => {
+    lines.push(message);
+  };
+  ff.on?.("log", onLog);
+  let exitCode = -1;
+  let threw = false;
+  try {
+    exitCode = await ff.exec(["-hide_banner", "-encoders"]);
+  } catch {
+    threw = true;
+  } finally {
+    ff.off?.("log", onLog);
+  }
+  const parsed = parseFfmpegEncoders(lines);
+  if (!threw && exitCode === 0 && parsed.size > 0) {
+    _cachedEncoders = parsed;
+    setDetectedFfmpegEncoders(_cachedEncoders);
+  }
+  return parsed;
+}
+
+/** Check whether the loaded FFmpeg.wasm core includes a specific encoder name. */
+export async function hasFFmpegEncoder(
+  ff: FFmpegCommandLike,
+  encoderName: string,
+): Promise<boolean> {
+  const encoders = await getFFmpegEncoders(ff);
+  return encoders.has(encoderName);
+}
+
+/** Choose the best available AV1 encoder compiled into FFmpeg.wasm, or null if none. */
+export async function pickFfmpegAv1Encoder(
+  ff: FFmpegCommandLike,
+): Promise<"libsvtav1" | "libaom-av1" | "librav1e" | null> {
+  const encoders = await getFFmpegEncoders(ff);
+  if (encoders.has("libsvtav1")) return "libsvtav1";
+  if (encoders.has("libaom-av1")) return "libaom-av1";
+  if (encoders.has("librav1e")) return "librav1e";
+  return null;
 }
 
 // ── Progress handler management ────────────────────────────────

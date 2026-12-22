@@ -3,7 +3,7 @@
   import { formatBytes, type FileEntry } from "../lib/types";
   import { heicPreviewBlob, isHeicFile } from "../lib/imageDecode";
   import { computeComparisonMetrics, renderPixelDiffRgba, type CompareMetrics } from "../lib/imageCompare";
-  import { getFFmpeg, ffExec } from "../lib/ffmpeg";
+  import { getFFmpeg, ffExec, ffJob } from "../lib/ffmpeg";
   import { makeCanvas, get2D } from "../lib/gpu";
   import { encodeCanvasBlob } from "../lib/canvasEncode";
   import { toast } from "../toast";
@@ -277,53 +277,62 @@
       const h = Math.max(2, Math.round(bmpA.height * scale) & ~1);
       const frameCanvas = makeCanvas(w, h);
       const ctx = get2D(frameCanvas, "images");
-      const ff = (await getFFmpeg()) as {
-        writeFile: (name: string, data: Uint8Array) => Promise<void>;
-        readFile: (name: string) => Promise<Uint8Array>;
-        deleteFile: (name: string) => Promise<void>;
-      };
       const totalFrames = 16;
-      const frameNames: string[] = [];
       try {
-        for (let i = 0; i < totalFrames; i++) {
-          const t = i <= totalFrames / 2 ? i / (totalFrames / 2) : (totalFrames - i) / (totalFrames / 2);
-          const splitX = Math.round(w * t);
-          ctx.clearRect(0, 0, w, h);
-          ctx.drawImage(bmpB, 0, 0, w, h);
-          ctx.save();
-          ctx.beginPath();
-          ctx.rect(0, 0, splitX, h);
-          ctx.clip();
-          ctx.drawImage(bmpA, 0, 0, w, h);
-          ctx.restore();
-          ctx.fillStyle = "#10b981";
-          ctx.fillRect(Math.max(0, splitX - 1), 0, 2, h);
-          const pngBlob = await new Promise<Blob>((res, rej) =>
-            frameCanvas instanceof OffscreenCanvas
-              ? frameCanvas.convertToBlob({ type: "image/png" }).then(res, rej)
-              : frameCanvas.toBlob((b) => (b ? res(b) : rej(new Error("Frame blob failed"))), "image/png"),
-          );
-          const fname = `cmp_${String(i).padStart(2, "0")}.png`;
-          frameNames.push(fname);
-          await ff.writeFile(fname, new Uint8Array(await pngBlob.arrayBuffer()));
-        }
-        await ffExec(
-          ff,
-          [
-            "-framerate",
-            "10",
-            "-i",
-            "cmp_%02d.png",
-            "-vf",
-            "split[s0][s1];[s0]palettegen=max_colors=128[p];[s1][p]paletteuse=dither=bayer",
-            "-loop",
-            "0",
-            "compare-wipe.gif",
-          ],
-          "render animated comparison GIF",
-        );
-        const gifData = await ff.readFile("compare-wipe.gif");
-        const gifBlob = new Blob([new Uint8Array(gifData as Uint8Array)], { type: "image/gif" });
+        const gifBlob = await ffJob(async () => {
+          const ff = (await getFFmpeg()) as {
+            writeFile: (name: string, data: Uint8Array) => Promise<void>;
+            readFile: (name: string) => Promise<Uint8Array>;
+            deleteFile: (name: string) => Promise<void>;
+          };
+          const frameNames: string[] = [];
+          try {
+            for (let i = 0; i < totalFrames; i++) {
+              const t = i <= totalFrames / 2 ? i / (totalFrames / 2) : (totalFrames - i) / (totalFrames / 2);
+              const splitX = Math.round(w * t);
+              ctx.clearRect(0, 0, w, h);
+              ctx.drawImage(bmpB, 0, 0, w, h);
+              ctx.save();
+              ctx.beginPath();
+              ctx.rect(0, 0, splitX, h);
+              ctx.clip();
+              ctx.drawImage(bmpA, 0, 0, w, h);
+              ctx.restore();
+              ctx.fillStyle = "#10b981";
+              ctx.fillRect(Math.max(0, splitX - 1), 0, 2, h);
+              const pngBlob = await new Promise<Blob>((res, rej) =>
+                frameCanvas instanceof OffscreenCanvas
+                  ? frameCanvas.convertToBlob({ type: "image/png" }).then(res, rej)
+                  : frameCanvas.toBlob((b) => (b ? res(b) : rej(new Error("Frame blob failed"))), "image/png"),
+              );
+              const fname = `cmp_${String(i).padStart(2, "0")}.png`;
+              frameNames.push(fname);
+              await ff.writeFile(fname, new Uint8Array(await pngBlob.arrayBuffer()));
+            }
+            await ffExec(
+              ff,
+              [
+                "-framerate",
+                "10",
+                "-i",
+                "cmp_%02d.png",
+                "-vf",
+                "split[s0][s1];[s0]palettegen=max_colors=128[p];[s1][p]paletteuse=dither=bayer",
+                "-loop",
+                "0",
+                "compare-wipe.gif",
+              ],
+              "render animated comparison GIF",
+            );
+            const gifData = await ff.readFile("compare-wipe.gif");
+            return new Blob([new Uint8Array(gifData as Uint8Array)], { type: "image/gif" });
+          } finally {
+            for (const f of frameNames) {
+              await ff.deleteFile(f).catch(() => {});
+            }
+            await ff.deleteFile("compare-wipe.gif").catch(() => {});
+          }
+        });
         const url = URL.createObjectURL(gifBlob);
         const a = document.createElement("a");
         a.href = url;
@@ -336,10 +345,6 @@
         frameCanvas.height = 0;
         bmpA.close();
         bmpB.close();
-        for (const f of frameNames) {
-          await ff.deleteFile(f).catch(() => {});
-        }
-        await ff.deleteFile("compare-wipe.gif").catch(() => {});
       }
     } catch (err) {
       toast(`Wipe GIF export failed: ${err instanceof Error ? err.message : String(err)}`, "error");

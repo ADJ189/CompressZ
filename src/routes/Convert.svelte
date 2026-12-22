@@ -6,6 +6,12 @@
   import { navigate } from "../router";
   import { convertVideo, extractAudioFromVideo, VIDEO_CODECS_BY_CONTAINER, type VideoContainer } from "../lib/convertMedia";
   import {
+    probeHardwareCapabilities,
+    findVideoCodecProbe,
+    formatCodecAccelBadge,
+    type HardwareCapabilityReport,
+  } from "../lib/hardwareProbe";
+  import {
     convertWithOfficeWasmDetailed,
     isOfficeWasmAvailable,
   } from "../lib/conversions/officeWasm";
@@ -408,9 +414,13 @@
 
   // macOS Inspector Advanced State
   let videoCodec = $state<VideoCodec>("h264");
+  let hwReport = $state<HardwareCapabilityReport | null>(null);
+  const activeVideoCodecBadge = $derived(
+    hwReport ? formatCodecAccelBadge(findVideoCodecProbe(hwReport, videoCodec)) : "",
+  );
   const VIDEO_CODEC_LABELS: Record<VideoCodec, string> = {
     h264: "H.264 (Universal)",
-    av1: "AV1 (AOMedia Next-Gen)",
+    av1: "AV1 (Next-Gen)",
     h265: "H.265 / HEVC",
     vp9: "VP9 (WebM)",
     vp8: "VP8 (WebM)",
@@ -794,6 +804,9 @@
     loadConvertProfile();
     applyQueryParams();
     applyStagedFile();
+    void probeHardwareCapabilities().then((report) => {
+      hwReport = report;
+    });
   });
 
   $effect(() => {
@@ -991,17 +1004,18 @@
         } else {
           const res = await runScheduled(
             { kind: "video", label: file.name, bytes: file.size },
-            () =>
+            (runSignal) =>
               convertVideo(
                 file,
                 target as VideoContainer,
-                { ...videoSettingsSnapshot },
+                { ...videoSettingsSnapshot, signal: runSignal ?? signal },
                 (p) => patchRowState(fileId, { progress: p }),
               ),
             { signal },
           );
           blob = res.blob;
           formatNote = res.format;
+          itemWarnings = res.warnings;
         }
       } else if (cat === "audio") {
         const { compressAudio } = await import("../lib/compressAudio");
@@ -1398,7 +1412,12 @@
         );
       }
 
-      if (currentGen !== conversionGeneration) return { ok: false, aborted: true };
+      if (currentGen !== conversionGeneration || signal.aborted) {
+        if (currentGen === conversionGeneration) {
+          patchRowState(fileId, { status: "idle", progress: 0, error: undefined, errorLog: undefined });
+        }
+        return { ok: false, aborted: true };
+      }
       if (blob) {
         const row: ConvertResultRow = {
           fileId,
@@ -2370,6 +2389,9 @@
           <div class="cz-mac-prop-row">
             <span class="cz-mac-prop-label">
               <span class="cz-sf-icon"><MacIcon name="video" size={13} /></span> Codec
+              {#if activeVideoCodecBadge}
+                <span class="cz-hint" aria-live="polite">{activeVideoCodecBadge}</span>
+              {/if}
             </span>
             <select
               class="cz-select-pill"
@@ -3316,17 +3338,21 @@
   }
   .cz-mac-prop-row {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 0.5rem;
+    min-width: 0;
   }
   .cz-mac-prop-label {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 0.35rem;
     font-size: 0.8rem;
     font-weight: 500;
     color: var(--text-2);
+    min-width: 0;
   }
   .cz-sf-icon {
     font-size: 0.85rem;
@@ -3339,6 +3365,8 @@
     padding: 0.25rem 0.65rem;
     font-size: 0.76rem;
     outline: none;
+    max-width: 100%;
+    min-width: 0;
   }
   .cz-select-pill:focus-visible {
     outline: 2px solid var(--accent);
@@ -3723,5 +3751,13 @@
     color: #dc2626;
     margin-top: 0.15rem;
     word-break: break-word;
+  }
+
+  .cz-hint {
+    font-size: 0.74rem;
+    color: var(--text-3);
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
   }
 </style>
