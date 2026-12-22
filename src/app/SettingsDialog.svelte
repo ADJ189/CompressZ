@@ -27,6 +27,11 @@
   import { syncEngineSettingsToStores, type EngineSyncScope } from "../store";
   import { ffHasMT, resetFFmpegWorkerIfIdle } from "../lib/ffmpeg";
   import {
+    probeHardwareCapabilities,
+    type HardwareCapabilityReport,
+  } from "../lib/hardwareProbe";
+  import { isAv1WasmAvailable } from "../lib/wasm/av1Wasm";
+  import {
     getThemePreference,
     resolveThemePreference,
     setThemePreference,
@@ -207,6 +212,7 @@
   let telemetryEnabled = $state(isTelemetryActive());
   let dismissedCount = $state(0);
   let resourceSnap = $state<ResourceSnapshot>(getResourceSnapshot());
+  let hwReport = $state<HardwareCapabilityReport | null>(null);
   let dialogEl: HTMLElement | undefined = $state();
 
   function readDomColorScheme(): ColorScheme {
@@ -246,6 +252,9 @@
     telemetrySuppressed = isTelemetryLocallySuppressed();
     telemetryEnabled = isTelemetryActive();
     optOutArmed = false;
+    void probeHardwareCapabilities().then((r) => {
+      hwReport = r;
+    });
   }
 
   const activePersona = $derived(getThemePersona(colorScheme));
@@ -305,7 +314,14 @@
       `- **Hardware Cores:** ${cores}`,
       `- **Cross-Origin Isolation:** ${isIsolated ? "Enabled (COOP/COEP active)" : "Disabled"}`,
       `- **WebCodecs Support:** ${hasWebCodecs ? "Available" : "Unavailable (Fallback to WASM)"}`,
-      `- **WebGPU Support:** ${hasWebGpu ? "Available" : "Unavailable (Fallback to CPU/WASM)"}`,
+      `- **WebGPU Support:** ${hwReport ? (hwReport.webgpu.adapterAvailable ? (hwReport.webgpu.isFallbackAdapter ? "Software fallback adapter" : "Hardware adapter active") : "Unavailable (Fallback to WebGL2/WASM)") : hasWebGpu ? "Available" : "Unavailable (Fallback to CPU/WASM)"}${hwReport?.webgpu.shaderF16 ? " · shader-f16" : ""}`,
+      `- **WebGPU WGSL Compute Mode:** ${settings.webGpuCompute ?? "auto"} (${activeProfile.webGpuComputeEnabled ? "enabled" : "disabled"})`,
+      `- **Self-Hosted AV1 WASM (rav1e):** ${isAv1WasmAvailable() ? "Available" : "Not built"}`,
+      ...(hwReport
+        ? [
+            `- **Video Codec Encode Matrix:** ${hwReport.videoCodecs.map((c) => `${c.codec.toUpperCase()}=${c.hwEncode ? "HW" : c.swEncode ? "SW" : "No"}`).join(", ")}`,
+          ]
+        : []),
       `- **WASM SIMD / WebP Encode:** ${supportsWasmSimd() ? "SIMD ✓" : "Non-SIMD"} · ${supportsWebpCanvasEncode() ? "WebP ✓" : "JPEG fallback"}`,
       `- **Resource Mode:** ${settings.resourceMode} (${resolvedConcurrency(settings)} concurrent jobs)`,
       `- **Anonymous Diagnostics:** ${telemetrySuppressed ? "Suppressed (Local preview)" : telemetryEnabled ? "Active" : isTelemetryOptedOut() ? "Opted out (Disabled)" : "Inactive"}`,
@@ -1137,8 +1153,8 @@
 
             <div class="cz-settings-row">
               <div>
-                <div class="cz-settings-label">WebGL2 Image Resize</div>
-                <div class="cz-settings-desc">Hardware-accelerated bilinear resampling</div>
+                <div class="cz-settings-label">WebGL2 / WebGPU Image Resize</div>
+                <div class="cz-settings-desc">Hardware-accelerated bilinear &amp; WGSL Lanczos-3 resampling</div>
               </div>
               <button
                 type="button"
@@ -1150,6 +1166,72 @@
               >
                 {settings.gpu.images ? "Enabled" : "Disabled"}
               </button>
+            </div>
+
+            <div class="cz-settings-row">
+              <div>
+                <div class="cz-settings-label">GPU Acceleration — PDF, OCR &amp; Video</div>
+                <div class="cz-settings-desc">Per-engine toggles: XObject resize (PDF), WGSL preproc (OCR), and WebCodecs HW / canvas hint (Video)</div>
+              </div>
+              <div class="cz-segmented-track" role="group" aria-label="Per-engine GPU toggles">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={settings.gpu.pdf ? "true" : "false"}
+                  class="cz-segmented-item {settings.gpu.pdf ? 'is-active' : ''}"
+                  onclick={() => saveChanges({ gpu: { ...settings.gpu, pdf: !settings.gpu.pdf } })}
+                >
+                  PDF
+                </button>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={settings.gpu.ocr ? "true" : "false"}
+                  class="cz-segmented-item {settings.gpu.ocr ? 'is-active' : ''}"
+                  onclick={() => saveChanges({ gpu: { ...settings.gpu, ocr: !settings.gpu.ocr } })}
+                >
+                  OCR
+                </button>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={settings.gpu.video ? "true" : "false"}
+                  class="cz-segmented-item {settings.gpu.video ? 'is-active' : ''}"
+                  onclick={() => saveChanges({ gpu: { ...settings.gpu, video: !settings.gpu.video } })}
+                >
+                  Video
+                </button>
+              </div>
+            </div>
+
+            <div class="cz-settings-row">
+              <div>
+                <div class="cz-settings-label">WebGPU WGSL Compute</div>
+                <div class="cz-settings-desc">Auto enables only on non-fallback desktop GPU adapters (resize, blur, LUT, bokeh, alpha matte)</div>
+              </div>
+              <div class="cz-segmented-track" role="group" aria-label="WebGPU compute mode">
+                <button
+                  type="button"
+                  class="cz-segmented-item {(settings.webGpuCompute ?? 'auto') === 'auto' ? 'is-active' : ''}"
+                  onclick={() => saveChanges({ webGpuCompute: 'auto' })}
+                >
+                  Auto
+                </button>
+                <button
+                  type="button"
+                  class="cz-segmented-item {settings.webGpuCompute === 'on' ? 'is-active' : ''}"
+                  onclick={() => saveChanges({ webGpuCompute: 'on' })}
+                >
+                  On
+                </button>
+                <button
+                  type="button"
+                  class="cz-segmented-item {settings.webGpuCompute === 'off' ? 'is-active' : ''}"
+                  onclick={() => saveChanges({ webGpuCompute: 'off' })}
+                >
+                  Off
+                </button>
+              </div>
             </div>
 
             <div class="cz-settings-row">
@@ -1480,6 +1562,36 @@
               </div>
             </div>
 
+            <div class="cz-settings-row">
+              <div>
+                <div class="cz-settings-label">WebCodecs Hardware Acceleration</div>
+                <div class="cz-settings-desc">Auto probes hardware encoding first and falls back cleanly to software</div>
+              </div>
+              <div class="cz-segmented-track" role="group" aria-label="WebCodecs hardware acceleration">
+                <button
+                  type="button"
+                  class="cz-segmented-item {(settings.engines.video.hardwareAcceleration ?? 'auto') === 'auto' ? 'is-active' : ''}"
+                  onclick={() => saveChanges({ engines: { ...settings.engines, video: { ...settings.engines.video, hardwareAcceleration: 'auto' } } })}
+                >
+                  Auto
+                </button>
+                <button
+                  type="button"
+                  class="cz-segmented-item {settings.engines.video.hardwareAcceleration === 'prefer-hardware' ? 'is-active' : ''}"
+                  onclick={() => saveChanges({ engines: { ...settings.engines, video: { ...settings.engines.video, hardwareAcceleration: 'prefer-hardware' } } })}
+                >
+                  Hardware
+                </button>
+                <button
+                  type="button"
+                  class="cz-segmented-item {settings.engines.video.hardwareAcceleration === 'prefer-software' ? 'is-active' : ''}"
+                  onclick={() => saveChanges({ engines: { ...settings.engines, video: { ...settings.engines.video, hardwareAcceleration: 'prefer-software' } } })}
+                >
+                  Software
+                </button>
+              </div>
+            </div>
+
             <!-- Audio Settings -->
             <div class="cz-settings-row">
               <div>
@@ -1729,6 +1841,50 @@
                 {profile.browserProfile.ui.chromeStyle} · blur {profile.browserProfile.ui.backdropBlurPx}px · width {profile.browserProfile.ui.animateLayoutWidth ? "animated" : "instant"} · {profile.browserProfile.ui.hoverMode}
               </span>
             </div>
+            <div class="cz-settings-row device-info-row">
+              <div>
+                <div class="cz-settings-label">WebGPU &amp; Self-Hosted AV1 WASM</div>
+                <div class="cz-settings-desc">Adapter type, shader-f16, max buffer &amp; Rust rav1e/ravif status</div>
+              </div>
+              <span class="cz-tier-tag device-info-val">
+                {#if hwReport}
+                  {hwReport.webgpu.adapterAvailable ? (hwReport.webgpu.isFallbackAdapter ? "WebGPU SW Fallback" : "WebGPU HW ✓") : "WebGPU ✗"}{hwReport.webgpu.shaderF16 ? " · f16" : ""} · {isAv1WasmAvailable() ? "rav1e WASM ✓" : "rav1e pending"}
+                {:else}
+                  Probing…
+                {/if}
+              </span>
+            </div>
+            {#if hwReport}
+              <div class="cz-settings-row device-info-row">
+                <div>
+                  <div class="cz-settings-label">Video Codec Encode Matrix</div>
+                  <div class="cz-settings-desc">Probed 1280×720@30fps via WebCodecs</div>
+                </div>
+                <span class="cz-tier-tag device-info-val">
+                  {hwReport.videoCodecs.map((c) => `${c.codec.toUpperCase()}: ${c.hwEncode ? "HW" : c.swEncode ? "SW" : "—"}`).join(" · ")}
+                </span>
+              </div>
+              <div class="cz-settings-row device-info-row">
+                <div>
+                  <div class="cz-settings-label">Native Accelerators</div>
+                  <div class="cz-settings-desc">AudioEncoder, ImageDecoder, BarcodeDetector, Crypto &amp; Memory64</div>
+                </div>
+                <span class="cz-tier-tag device-info-val">
+                  Audio {hwReport.audioCodecs.aac ? "AAC" : ""}{hwReport.audioCodecs.opus ? "/Opus" : ""} · ImgDec {hwReport.imageDecoder.gif ? "✓" : "✗"} · Barcode {hwReport.barcodeDetector ? "✓" : "✗"} · Crypto {hwReport.webCrypto ? "✓" : "✗"} · M64 {hwReport.wasm64 ? "✓" : "✗"}
+                </span>
+              </div>
+              {#if hwReport.ffmpegEncoders.length > 0}
+                <div class="cz-settings-row device-info-row">
+                  <div>
+                    <div class="cz-settings-label">Loaded FFmpeg AV1 Encoders</div>
+                    <div class="cz-settings-desc">Runtime -encoders probe on active core</div>
+                  </div>
+                  <span class="cz-tier-tag device-info-val">
+                    {hwReport.ffmpegEncoders.filter((e) => /av1|rav1e/i.test(e)).join(", ") || "None in loaded core"}
+                  </span>
+                </div>
+              {/if}
+            {/if}
           </div>
 
         {:else if activeSection === "offline"}
