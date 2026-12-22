@@ -388,9 +388,11 @@ async function encodeWavViaWebAudio(
     };
   }
   const AudioCtx = (globalThis as {
-    AudioContext?: new () => AudioContext;
-    webkitAudioContext?: new () => AudioContext;
-  }).AudioContext ?? (globalThis as { webkitAudioContext?: new () => AudioContext }).webkitAudioContext;
+    AudioContext?: new (contextOptions?: AudioContextOptions) => AudioContext;
+    webkitAudioContext?: new (contextOptions?: AudioContextOptions) => AudioContext;
+  }).AudioContext ?? (globalThis as {
+    webkitAudioContext?: new (contextOptions?: AudioContextOptions) => AudioContext;
+  }).webkitAudioContext;
   if (!AudioCtx) {
     return { status: "unavailable", reason: "Browser does not expose Web Audio API." };
   }
@@ -412,7 +414,35 @@ async function encodeWavViaWebAudio(
         reason: "Could not determine audio duration before decode; routing to FFmpeg.wasm.",
       };
     }
-    ctx = new AudioCtx();
+    const hasTargetRate = Boolean(targetSampleRate && targetSampleRate > 0);
+    const sourceSampleRate =
+      headerMeta?.sampleRate && headerMeta.sampleRate > 0
+        ? Math.round(headerMeta.sampleRate)
+        : undefined;
+    if (!hasTargetRate && !sourceSampleRate) {
+      return {
+        status: "unavailable",
+        reason: "Could not determine source sample rate before decode; routing to FFmpeg.wasm to preserve it.",
+      };
+    }
+    if (!hasTargetRate && sourceSampleRate) {
+      try {
+        ctx = new AudioCtx({ sampleRate: sourceSampleRate });
+      } catch {
+        return {
+          status: "unavailable",
+          reason: `Browser AudioContext rejected source sample rate ${sourceSampleRate} Hz; routing to FFmpeg.wasm.`,
+        };
+      }
+      if (Math.round(ctx.sampleRate) !== sourceSampleRate) {
+        return {
+          status: "unavailable",
+          reason: `Browser AudioContext could not preserve source sample rate (${sourceSampleRate} Hz vs ${ctx.sampleRate} Hz); routing to FFmpeg.wasm.`,
+        };
+      }
+    } else {
+      ctx = new AudioCtx();
+    }
     const guard = evaluateWavPredecodeGuard(
       probedDuration,
       headerMeta,
@@ -428,6 +458,12 @@ async function encodeWavViaWebAudio(
     onProgress?.(10);
     const decoded = await ctx.decodeAudioData(await file.arrayBuffer());
     throwIfAborted(signal);
+    if (!hasTargetRate && sourceSampleRate && Math.round(decoded.sampleRate) !== sourceSampleRate) {
+      return {
+        status: "unavailable",
+        reason: `Decoded sample rate (${decoded.sampleRate} Hz) did not match source (${sourceSampleRate} Hz); routing to FFmpeg.wasm.`,
+      };
+    }
     const decodedBytes = decoded.numberOfChannels * decoded.length * 4;
     const needsResample = Boolean(
       targetSampleRate &&

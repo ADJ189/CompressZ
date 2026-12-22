@@ -50,6 +50,11 @@ function qualityToRav1eQuantizer(quality?: number): number {
   return Math.max(40, Math.min(220, Math.round(180 - q * 115)));
 }
 
+/** Pure keyframe interval helper: all-intra (1) for edit proxies, 2-second GOP otherwise. */
+export function rav1eKeyintFor(fps: number, videoProxy?: boolean): number {
+  return videoProxy ? 1 : fps * 2;
+}
+
 export function av1WasmFallbackWarning(
   hasAudio: boolean,
   container: "mp4" | "webm",
@@ -238,7 +243,7 @@ export async function tryAv1ViaRustWasm(
       fpsDen: 1,
       quantizer,
       speed: options.videoPreset === "slow" ? 6 : options.videoPreset === "medium" ? 8 : 10,
-      keyint: fps * 2,
+      keyint: rav1eKeyintFor(fps, options.videoProxy),
     });
     const seqHeader = initResp.seqHeader ? new Uint8Array(initResp.seqHeader) : new Uint8Array(0);
 
@@ -366,7 +371,7 @@ export async function tryAv1ViaRustWasm(
       originalSize: file.size,
       compressedSize: blob.size,
       compressionRatio: file.size / Math.max(1, blob.size),
-      format: `${mime} · Rust rav1e WASM`,
+      format: `${mime} · Rust rav1e WASM${options.videoProxy ? " · Proxy" : ""}`,
       width,
       height,
       duration: trimDuration,
