@@ -26,8 +26,8 @@ Deno.test("av1Routing: webCodecsRouteFor routes AV1 to MP4 by default and WebM w
   assertEquals(webmRoute?.audioCodec, "opus");
   assertEquals(webmRoute?.videoCodec, "av1");
 
-  assertEquals(webCodecsRouteLabel(mp4Route!, "hardware"), "video/mp4 · WebCodecs HW / Mediabunny");
-  assertEquals(webCodecsRouteLabel(webmRoute!, "software"), "video/webm · WebCodecs SW / Mediabunny");
+  assertEquals(webCodecsRouteLabel(mp4Route!, "hardware"), "video/mp4 · WebCodecs (HW pref) / Mediabunny");
+  assertEquals(webCodecsRouteLabel(webmRoute!, "software"), "video/webm · WebCodecs (SW pref) / Mediabunny");
 });
 
 Deno.test("av1Routing: options.videoOptions passes videoContainer and hardwareAcceleration", () => {
