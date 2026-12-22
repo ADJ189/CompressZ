@@ -21,7 +21,7 @@
  */
 
 import { openPdfDocument } from "./pdfLibs";
-import { runPrintedOcr, type OcrLanguage } from "./ocrEngines";
+import { runPrintedOcr, preprocessOcrCanvasIfEnabled, type OcrLanguage } from "./ocrEngines";
 import { runHandwritingOcr } from "./ocrHandwriting";
 import { writeZip, type ZipEntryIn } from "./zip";
 import { clampCanvasDimensions } from "./browserProfile";
@@ -736,6 +736,7 @@ export async function convertPdfToMarkdown(
           } else {
             // Printed text OCR
             pageEngine = "tesseract";
+            await preprocessOcrCanvasIfEnabled(pageCanvas);
             const ocrResult = await runPrintedOcr(pageCanvas, {
               language,
               onProgress: (p: number, msg: string) => onProgress?.(0.15 + ((pageNum - 1 + p) / pageCount) * 0.7, msg),

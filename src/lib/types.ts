@@ -31,6 +31,9 @@ export type AudioFormat = "mp3" | "aac" | "ogg" | "opus" | "flac" | "wav";
 export type VideoCodec = "h264" | "h265" | "vp9" | "vp8" | "av1";
 export type PdfLevel = "low" | "recommended" | "extreme";
 
+export type VideoHardwareAcceleration = "no-preference" | "prefer-hardware" | "prefer-software";
+export type VideoContainerPreference = "mp4" | "webm" | "mkv";
+
 export interface CompressOptions {
   // Image
   quality?: number;
@@ -46,6 +49,8 @@ export interface CompressOptions {
   // Video
   videoBitrate?: number;
   videoCodec?: VideoCodec;
+  videoContainer?: VideoContainerPreference;
+  hardwareAcceleration?: VideoHardwareAcceleration;
   videoPreset?: "ultrafast" | "fast" | "medium" | "slow";
   fps?: number;
   videoTenBit?: boolean; // 10-bit (yuv420p10le) — only meaningful for h265/av1

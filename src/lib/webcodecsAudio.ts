@@ -1,0 +1,298 @@
+/**
+ * webcodecsAudio.ts — Capability-gated native WebCodecs + Mediabunny audio fast path.
+ *
+ * Avoids downloading the ~30 MB FFmpeg.wasm core for common AAC (`.m4a`), Opus
+ * (`.opus` / WebM), FLAC (when natively supported), and PCM WAV conversions.
+ * Unsupported formats (MP3, OGG/Vorbis) and edge cases return `unsupported-request`
+ * or `unavailable` so `compressAudio.ts` falls back transparently to FFmpeg.wasm.
+ */
+
+import {
+  throwIfAborted,
+  type AudioFormat,
+  type CompressOptions,
+  type CompressResult,
+  type EngineWarning,
+} from "./types";
+import { loadMediabunny } from "./webcodecsVideo";
+
+export interface AudioWebCodecsRoute {
+  format: AudioFormat;
+  codec: "aac" | "opus" | "flac" | "pcm-s16";
+  container: "mp4" | "webm" | "wav";
+  mime: string;
+}
+
+const DEFAULT_BITRATE_KBPS: Record<AudioFormat, number> = {
+  mp3: 192,
+  aac: 160,
+  ogg: 128,
+  opus: 96,
+  flac: 0,
+  wav: 0,
+};
+
+const AUDIO_ROUTES: Partial<Record<AudioFormat, AudioWebCodecsRoute>> = {
+  aac: { format: "aac", codec: "aac", container: "mp4", mime: "audio/mp4" },
+  opus: { format: "opus", codec: "opus", container: "webm", mime: "audio/webm; codecs=opus" },
+  flac: { format: "flac", codec: "flac", container: "mp4", mime: "audio/flac" },
+  wav: { format: "wav", codec: "pcm-s16", container: "wav", mime: "audio/wav" },
+};
+
+/** Pure decision helper: whether an audio request can take the native WebCodecs path. */
+export function audioWebCodecsRouteFor(
+  options: CompressOptions,
+): AudioWebCodecsRoute | null {
+  if (options.audioPassthrough) return null;
+  if (options.stripMetadata) return null;
+  const fmt = options.audioFormat ?? "mp3";
+  return AUDIO_ROUTES[fmt] ?? null;
+}
+
+/**
+ * Pure TypeScript RIFF/WAVE PCM16 encoder (interleaved Float32 channels -> `.wav` bytes).
+ * Zero dependencies, safe in headless unit tests.
+ */
+export function encodePcm16Wav(
+  channels: readonly Float32Array[],
+  sampleRate: number,
+): Uint8Array {
+  const numChannels = Math.max(1, channels.length);
+  const frameCount = channels[0]?.length ?? 0;
+  const bytesPerSample = 2;
+  const blockAlign = numChannels * bytesPerSample;
+  const byteRate = Math.round(sampleRate) * blockAlign;
+  const dataBytes = frameCount * blockAlign;
+  const out = new ArrayBuffer(44 + dataBytes);
+  const dv = new DataView(out);
+
+  const writeAscii = (offset: number, s: string) => {
+    for (let i = 0; i < s.length; i++) dv.setUint8(offset + i, s.charCodeAt(i));
+  };
+
+  writeAscii(0, "RIFF");
+  dv.setUint32(4, 36 + dataBytes, true);
+  writeAscii(8, "WAVE");
+  writeAscii(12, "fmt ");
+  dv.setUint32(16, 16, true); // PCM chunk size
+  dv.setUint16(20, 1, true); // AudioFormat = PCM
+  dv.setUint16(22, numChannels, true);
+  dv.setUint32(24, Math.round(sampleRate), true);
+  dv.setUint32(28, byteRate, true);
+  dv.setUint16(32, blockAlign, true);
+  dv.setUint16(34, 16, true); // BitsPerSample
+  writeAscii(36, "data");
+  dv.setUint32(40, dataBytes, true);
+
+  let offset = 44;
+  for (let i = 0; i < frameCount; i++) {
+    for (let ch = 0; ch < numChannels; ch++) {
+      const sample = Math.max(-1, Math.min(1, channels[ch]?.[i] ?? 0));
+      const int16 = sample < 0 ? sample * 0x8000 : sample * 0x7fff;
+      dv.setInt16(offset, Math.round(int16), true);
+      offset += 2;
+    }
+  }
+  return new Uint8Array(out);
+}
+
+export type AudioWebCodecsAttempt =
+  | { status: "ok"; result: CompressResult }
+  | { status: "unsupported-request" }
+  | { status: "unavailable"; reason: string };
+
+export function audioFallbackWarningFor(
+  attempt: AudioWebCodecsAttempt,
+): EngineWarning | null {
+  if (attempt.status !== "unavailable") return null;
+  return {
+    code: "audio-webcodecs-fallback",
+    engine: "audio",
+    severity: "info",
+    message: "Native WebCodecs audio encoding unavailable; used FFmpeg.wasm instead.",
+    detail: attempt.reason,
+  };
+}
+
+async function encodeWavViaWebAudio(
+  file: File,
+  targetSampleRate?: number,
+  onProgress?: (pct: number) => void,
+): Promise<AudioWebCodecsAttempt> {
+  const AudioCtx = (globalThis as {
+    AudioContext?: new () => AudioContext;
+    webkitAudioContext?: new () => AudioContext;
+  }).AudioContext ?? (globalThis as { webkitAudioContext?: new () => AudioContext }).webkitAudioContext;
+  if (!AudioCtx) {
+    return { status: "unavailable", reason: "Browser does not expose Web Audio API." };
+  }
+  const ctx = new AudioCtx();
+  try {
+    onProgress?.(10);
+    const decoded = await ctx.decodeAudioData(await file.arrayBuffer());
+    let buffer = decoded;
+    if (
+      targetSampleRate &&
+      targetSampleRate > 0 &&
+      Math.round(targetSampleRate) !== Math.round(decoded.sampleRate) &&
+      typeof OfflineAudioContext !== "undefined"
+    ) {
+      const length = Math.max(1, Math.ceil(decoded.duration * targetSampleRate));
+      const offline = new OfflineAudioContext(decoded.numberOfChannels, length, targetSampleRate);
+      const src = offline.createBufferSource();
+      src.buffer = decoded;
+      src.connect(offline.destination);
+      src.start(0);
+      buffer = await offline.startRendering();
+    }
+    onProgress?.(65);
+    const channels: Float32Array[] = [];
+    for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
+      channels.push(buffer.getChannelData(ch));
+    }
+    const wavBytes = encodePcm16Wav(channels, buffer.sampleRate);
+    const blob = new Blob([wavBytes as BlobPart], { type: "audio/wav" });
+    onProgress?.(100);
+    return {
+      status: "ok",
+      result: {
+        blob,
+        originalSize: file.size,
+        compressedSize: blob.size,
+        compressionRatio: file.size / Math.max(1, blob.size),
+        format: "WAV · Web Audio PCM16 (zero WASM)",
+        duration: buffer.duration,
+      },
+    };
+  } catch (err) {
+    return {
+      status: "unavailable",
+      reason: err instanceof Error ? err.message : String(err),
+    };
+  } finally {
+    await ctx.close().catch(() => {});
+  }
+}
+
+/**
+ * Attempt native audio transcoding via Web Audio (WAV) or WebCodecs + Mediabunny (AAC/Opus/FLAC).
+ */
+export async function tryAudioViaWebCodecs(
+  file: File,
+  options: CompressOptions,
+  onProgress?: (pct: number) => void,
+): Promise<AudioWebCodecsAttempt> {
+  throwIfAborted(options.signal);
+  const route = audioWebCodecsRouteFor(options);
+  if (!route) return { status: "unsupported-request" };
+
+  if (route.container === "wav") {
+    return encodeWavViaWebAudio(file, options.audioSampleRate, onProgress);
+  }
+
+  if (
+    typeof AudioEncoder === "undefined" ||
+    typeof AudioDecoder === "undefined"
+  ) {
+    return {
+      status: "unavailable",
+      reason: "Browser does not expose WebCodecs AudioEncoder/AudioDecoder APIs.",
+    };
+  }
+
+  // FLAC standalone container needs specialized muxer; only run AAC/Opus via MP4/WebM Mediabunny.
+  if (route.codec === "flac") {
+    return { status: "unavailable", reason: "Standalone FLAC container muxing routes to FFmpeg.wasm." };
+  }
+
+  const mb = await loadMediabunny();
+  const input = new mb.Input({
+    formats: mb.ALL_FORMATS,
+    source: new mb.BlobSource(file),
+  });
+  let output: { target: { buffer: ArrayBuffer | null }; cancel(): Promise<void> } | null = null;
+  let conversion: {
+    readonly isValid: boolean;
+    onProgress: ((p: number) => void) | null;
+    execute(): Promise<void>;
+    cancel(): Promise<void>;
+  } | null = null;
+  let completed = false;
+
+  try {
+    if (!(await input.canRead())) {
+      return { status: "unavailable", reason: "Input audio container could not be read by Mediabunny." };
+    }
+    const audioTracks = await input.getAudioTracks();
+    if (audioTracks.length === 0 || !(await audioTracks[0].canDecode())) {
+      return { status: "unavailable", reason: "Audio track missing or undecodable by WebCodecs." };
+    }
+    const bitrateKbps = options.audioBitrate ?? DEFAULT_BITRATE_KBPS[route.format];
+    const quality = new mb.Quality({ bitrate: Math.max(16_000, Math.round(bitrateKbps * 1000)) });
+    const probeCfg: Record<string, unknown> = { quality };
+    if (options.audioSampleRate && options.audioSampleRate > 0) {
+      probeCfg.sampleRate = Math.round(options.audioSampleRate);
+    }
+    if (!(await mb.canEncodeAudio(route.codec, probeCfg))) {
+      return {
+        status: "unavailable",
+        reason: `Browser cannot encode ${route.codec.toUpperCase()} via WebCodecs.`,
+      };
+    }
+
+    const format =
+      route.container === "webm"
+        ? new mb.WebMOutputFormat()
+        : new mb.Mp4OutputFormat({ fastStart: "in-memory" });
+    output = new mb.Output({ format, target: new mb.BufferTarget() });
+    conversion = await mb.Conversion.init({
+      input,
+      output,
+      video: { discard: true },
+      audio: {
+        codec: route.codec,
+        quality,
+        ...(options.audioSampleRate ? { sampleRate: Math.round(options.audioSampleRate) } : {}),
+      },
+      tracks: "primary",
+      copy: false,
+    });
+    if (!conversion.isValid) {
+      return { status: "unavailable", reason: "Mediabunny rejected audio conversion configuration." };
+    }
+
+    onProgress?.(10);
+    conversion.onProgress = (p) => onProgress?.(10 + Math.round(p * 85));
+    await conversion.execute();
+    throwIfAborted(options.signal);
+
+    const buf = output.target.buffer;
+    if (!buf || buf.byteLength === 0) {
+      return { status: "unavailable", reason: "Mediabunny produced an empty audio file." };
+    }
+    completed = true;
+    const blob = new Blob([buf], { type: route.mime });
+    onProgress?.(100);
+    return {
+      status: "ok",
+      result: {
+        blob,
+        originalSize: file.size,
+        compressedSize: blob.size,
+        compressionRatio: file.size / Math.max(1, blob.size),
+        format: `${route.format.toUpperCase()} · WebCodecs / Mediabunny`,
+      },
+    };
+  } catch (err) {
+    return {
+      status: "unavailable",
+      reason: err instanceof Error ? err.message : String(err),
+    };
+  } finally {
+    if (!completed) {
+      try { await conversion?.cancel(); } catch { /* ignore */ }
+      try { await output?.cancel(); } catch { /* ignore */ }
+    }
+    try { input.dispose(); } catch { /* ignore */ }
+  }
+}
