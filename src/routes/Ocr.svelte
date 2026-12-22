@@ -8,6 +8,7 @@
   import { ocrStore, type OcrState, consumeStagedUniversalFile, currentRoute, currentRouteUrl, stagedUniversalFile } from "../store";
   import {
     runPrintedOcr,
+    preprocessOcrCanvasIfEnabled,
     PADDLE_LANGUAGES,
     TESSERACT_LANGUAGES,
     type OcrLanguage,
@@ -340,7 +341,9 @@
                 const requestedLanguage = ocrState.language;
                 const requestedSymbolMode = ocrState.symbolMode;
                 let lastLoggedStatus = "";
-                const res = await runPrintedOcr(targetCanvas, {
+                const res = await (async () => {
+                  await preprocessOcrCanvasIfEnabled(targetCanvas);
+                  return runPrintedOcr(targetCanvas, {
                   language: requestedLanguage,
                   symbolMode: requestedSymbolMode,
                   preferredEngine: requestedEngine,
@@ -378,6 +381,7 @@
                     }
                   },
                 });
+                })();
                 if (res.engineWarnings) {
                   entryWarnings.push(...res.engineWarnings);
                   for (const w of res.engineWarnings) {

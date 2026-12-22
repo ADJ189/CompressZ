@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import FileDropzone from "../components/FileDropzone.svelte";
   import FileQueue from "../components/FileQueue.svelte";
-  import { gifStore, type GifState, consumeStagedUniversalFile, currentRoute, stagedUniversalFile } from "../store";
+  import { gifStore, type GifState, type GifVideoPreset, consumeStagedUniversalFile, currentRoute, stagedUniversalFile } from "../store";
   import { compressGif } from "../lib/compressGif";
   import { gifOptions } from "../lib/options";
   import { runScheduled } from "../lib/resourceManager";
@@ -229,7 +229,7 @@ import { entryError } from "../lib/engineError";
   <CompressHubHeader
     activeRoute="compress/gif"
     title="GIF Optimizer"
-    description="Compress animated GIFs using FFmpeg two-pass palettegen/paletteuse optimization or convert to WebM video."
+    description="Compress animated GIFs using FFmpeg two-pass palettegen/paletteuse optimization or convert to WebM/MP4 video (VP9, AV1, H.264)."
     icon="gif"
   />
 
@@ -265,10 +265,30 @@ import { entryError } from "../lib/engineError";
           id="out-webm"
           onclick={() => updateStore({ gifToVideo: true })}
         >
-          Convert to WebM
+          Convert to Video
         </button>
       </div>
     </div>
+
+    {#if gifState.gifToVideo}
+      <div class="cz-setting-item">
+        <label class="cz-setting-label" for="gif-video-preset">Video Format</label>
+        <select
+          id="gif-video-preset"
+          class="cz-select"
+          value={gifState.gifVideoPreset}
+          onchange={(e) =>
+            updateStore({
+              gifVideoPreset: (e.target as HTMLSelectElement).value as GifVideoPreset,
+            })}
+        >
+          <option value="webm-vp9">WebM (VP9)</option>
+          <option value="mp4-av1">MP4 (AV1)</option>
+          <option value="webm-av1">WebM (AV1)</option>
+          <option value="mp4-h264">MP4 (H.264)</option>
+        </select>
+      </div>
+    {/if}
 
     <div class="cz-setting-item">
       <label class="cz-setting-label" for="gif-w">Max Width</label>
