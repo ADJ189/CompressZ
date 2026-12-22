@@ -1412,7 +1412,12 @@
         );
       }
 
-      if (currentGen !== conversionGeneration || signal.aborted) return { ok: false, aborted: true };
+      if (currentGen !== conversionGeneration || signal.aborted) {
+        if (currentGen === conversionGeneration) {
+          patchRowState(fileId, { status: "idle", progress: 0, error: undefined, errorLog: undefined });
+        }
+        return { ok: false, aborted: true };
+      }
       if (blob) {
         const row: ConvertResultRow = {
           fileId,
