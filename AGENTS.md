@@ -311,8 +311,12 @@ match. Several were previously wrong; don't regress them.
   hint**, plus opt-in/auto **WebGPU WGSL compute** (`src/lib/gpu/computeKernels.ts`)
   for resampling (`nearest`, `bilinear`, `lanczos2`, `lanczos3`, `mitchell`,
   `catmull-rom`), Gaussian blur, Sobel edge blend, `.cube` LUT + histogram,
-  alpha masking, depth bokeh, and OCR preprocessing on non-fallback desktop
-  adapters (gated by the saved `settings.gpu.*` toggles and `webGpuCompute`).
+  alpha masking, depth bokeh, and OCR preprocessing. In `webGpuCompute: "auto"`,
+  WebGPU runs only on non-fallback desktop adapters; explicit `"on"` permits
+  software fallback adapters. Images and OCR additionally check their saved
+  `settings.gpu.images` / `settings.gpu.ocr` toggles, while Image Studio and AI
+  Vision post-processing (`applyAlphaMaskRgbaAsync`, `applyDepthBokehRgbaAsync`)
+  gate solely on `webGpuComputeEnabled`.
 - HEIC/HEIF: native decode first; `heic2any` (lazy CDN) only when native
   decode fails.
 - Default output is WebP at quality **82** (`settings.ts`), not 92.
