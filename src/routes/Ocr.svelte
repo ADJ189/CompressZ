@@ -306,7 +306,7 @@
               pageNumber: number,
               pageCount: number,
             ): Promise<{ text: string; words: OcrWordBox[] }> => {
-              let targetCanvas: HTMLCanvasElement | OffscreenCanvas = canvas;
+              let targetCanvas: HTMLCanvasElement = canvas;
               let tempCleanCanvas: HTMLCanvasElement | OffscreenCanvas | null = null;
               if (sauvolaPreclean) {
                 try {
@@ -315,17 +315,18 @@
                     const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
                     const bin = await sauvolaBinarizeWasm(imgData.data, canvas.width, canvas.height, 12, 0.2);
                     if (bin) {
-                      tempCleanCanvas = document.createElement("canvas");
-                      tempCleanCanvas.width = canvas.width;
-                      tempCleanCanvas.height = canvas.height;
-                      const cleanCtx = tempCleanCanvas.getContext("2d");
+                      const cleanCanvas = document.createElement("canvas");
+                      cleanCanvas.width = canvas.width;
+                      cleanCanvas.height = canvas.height;
+                      const cleanCtx = cleanCanvas.getContext("2d");
                       if (cleanCtx) {
                         cleanCtx.putImageData(
                           new ImageData(new Uint8ClampedArray(bin), canvas.width, canvas.height),
                           0,
                           0,
                         );
-                        targetCanvas = tempCleanCanvas;
+                        tempCleanCanvas = cleanCanvas;
+                        targetCanvas = cleanCanvas;
                       }
                     }
                   }
@@ -346,16 +347,17 @@
                   // Never mutate the original page canvas in place: searchable PDF
                   // embedding reads `canvas` via `toBlob()`. Only allocate a copy
                   // when WebGPU OCR preprocessing is actually eligible.
+                  let printedCanvas: HTMLCanvasElement | OffscreenCanvas = targetCanvas;
                   if (targetCanvas === canvas) {
                     const preprocCopy = await createPreprocessedOcrCanvasIfEnabled(canvas);
                     if (preprocCopy) {
                       tempCleanCanvas = preprocCopy;
-                      targetCanvas = preprocCopy;
+                      printedCanvas = preprocCopy;
                     }
                   } else {
                     await preprocessOcrCanvasIfEnabled(targetCanvas);
                   }
-                  return runPrintedOcr(targetCanvas, {
+                  return runPrintedOcr(printedCanvas, {
                   language: requestedLanguage,
                   symbolMode: requestedSymbolMode,
                   preferredEngine: requestedEngine,
