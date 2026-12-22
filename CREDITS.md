@@ -70,6 +70,7 @@ FFmpeg's own are triggered by using it as a dynamically-loaded library.
 | **@jsquash/jxl** and **@jsquash/oxipng** | Lazy-loaded WebAssembly JPEG XL codec and lossless OxiPNG optimizer | Apache 2.0 / MIT | https://github.com/jamsinclair/jSquash |
 | **UTIF.js** and **UPNG.js** | Lazy-loaded TIFF and quantized/animated PNG CDN fallbacks | MIT | https://github.com/photopea/UTIF.js |
 | **CompressZ Rust Codecs (`crates/compressz-codecs`: `image-webp`, `zune-jpeg`, `gif`, `png`, `exoquant`, `image-tiff`)** | Self-hosted pure-Rust WASM codecs for lossless VP8L WebP encoding, WebP/JPEG/GIF/TIFF decoding, and PNG/APNG optimization/quantization | Apache 2.0 / MIT | In-repo (`crates/compressz-codecs/`) |
+| **CompressZ Rust AV1/AVIF (`crates/compressz-av1`: `rav1e`, `avif-serialize`)** | Self-hosted pure-Rust WASM AV1 video encoder (low-overhead OBUs muxed via Mediabunny) and AVIF still encoder | BSD 2-Clause (`rav1e`) / BSD 3-Clause (`avif-serialize`) | https://github.com/xiph/rav1e |
 | **zxing-wasm** | Lazy-loaded WebAssembly QR & 1D/2D barcode scanner/generator | Apache 2.0 | https://github.com/sec-ant/zxing-wasm |
 
 ## Frontend Framework & UI

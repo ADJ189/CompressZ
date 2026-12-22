@@ -204,6 +204,8 @@ src/lib/                   pure framework-independent TypeScript engines
   theme.ts                 light / dark / system preference
   platform.ts              device detection + performance-tier recommendation
   gpu.ts / webgl.ts        shared canvas helpers + one shared WebGL2 context
+  gpu/computeKernels.ts    shared WebGPU WGSL compute pipeline (alpha matte, resample, blur, Sobel, 3D LUT+hist, bokeh, OCR preproc, VideoFrame importExternalTexture)
+  hardwareProbe.ts         zero-network WebGPU/WebGL2/WebCodecs HW-SW/Audio/ImageDecoder/WASM capability probe
   aiEngine.ts / aiVision.ts  self-hosted Rust/WASM (Candle + RTen) classifier & Vision Lab
   ai/                      modelManifest.ts, verifiedModelFetch.ts, aiWorker.ts, aiWorkerClient.ts, webgpuKernels.ts
   filters/                 50+ filter presets, .cube 3D LUTs, Tone Curves, WebGL2 ping-pong shaders, 14 dithers + ASCII
@@ -212,8 +214,8 @@ src/lib/                   pure framework-independent TypeScript engines
   color/colorStudio.ts     Color space conversions, WCAG/APCA, 42 palette exporters, scopes & fractals
   vector/tracer.ts         Cleanroom color-quantized Raster → SVG contour tracer
   duplicateFinder.ts       64-bit perceptual dHash & SHA-256 duplicate clustering
-  wasm/                    Self-hosted Rust/WASM (`public/wasm/*[_simd].wasm*`) bridges (`verifiedWasm`, `wasmChecksums`, `imagingWasm`, `coreWasm`, `cryptoWasm`, `codecsWasm`) + TS fallbacks
-crates/                    Rust/WASM workspace: compressz-ffi, compressz-imaging, compressz-core, compressz-crypto, compressz-codecs, compressz-office, compressz-ai-{common,classify,ocr,vision}
+  wasm/                    Self-hosted Rust/WASM (`public/wasm/*[_simd].wasm*`) bridges (`verifiedWasm`, `wasmChecksums`, `imagingWasm`, `coreWasm`, `cryptoWasm`, `codecsWasm`, `av1Wasm`) + TS fallbacks
+crates/                    Rust/WASM workspace: compressz-ffi, compressz-imaging, compressz-core, compressz-crypto, compressz-codecs, compressz-av1, compressz-office, compressz-ai-{common,classify,ocr,vision}
   imageDecode.ts           native decode + lazy heic2any fallback
   batch.ts                 concurrency-limited batch runner
   thumb.ts                 cached preview thumbnails
@@ -224,7 +226,9 @@ crates/                    Rust/WASM workspace: compressz-ffi, compressz-imaging
   exif.ts / imageCompare.ts  lossless container EXIF editor/stripper & pixel diff metrics
   barcodes.ts / batchRename.ts / hashTools.ts / base64Tools.ts  QR, rename, hashes & Base64
   compressImage.ts / compressPdf.ts / compressVideo.ts / compressAudio.ts
-  webcodecsVideo.ts        capability-gated WebCodecs + Mediabunny route
+  webcodecsVideo.ts        capability-gated WebCodecs + Mediabunny route (HW/SW probed, AV1 MP4/WebM)
+  webcodecsAudio.ts        capability-gated WebCodecs + Mediabunny / Web Audio PCM16 WAV fast path
+  av1VideoWorker.ts        isolated worker running streaming pure-Rust `rav1e` AV1 OBU encoding
   videoMeta.ts             shared video metadata + no-upscale size planner
   qualityGuard.ts          SSIM / scale guard for lossy image output
   compressGif.ts / optimizeSvg.ts / convertMedia.ts / convertOffice.ts

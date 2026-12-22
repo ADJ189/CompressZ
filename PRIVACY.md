@@ -91,8 +91,9 @@ privacy-relevant summary is:
   (`Word` / `HTML → PDF` conversion).
 - **heic2any** — loaded from `esm.sh` only when a HEIC/HEIF file can't
   be decoded natively.
+- **Self-hosted Rust AV1 & AVIF Engine (`compressz_av1.wasm`)** — compiled directly into `'self'` `/wasm/*` using `rav1e` (BSD-2-Clause) and `avif-serialize` (BSD-3-Clause) with zero external CDN requests. Encodes AVIF stills locally and provides an isolated Web Worker (`av1VideoWorker.ts`) fallback for AV1 video when neither WebCodecs AV1 nor FFmpeg AV1 encoders are available. All pixels and frames stay in this tab; nothing is uploaded.
 - **@jsquash/avif** — loaded from `esm.sh` only when AVIF output is requested
-  in a browser without native Canvas AVIF encoding. Image pixels stay in this
+  in a browser without native Canvas AVIF encoding and `compressz_av1.wasm` is unavailable. Image pixels stay in this
   tab; nothing is uploaded.
 - **@jsquash/jpeg** and **@jsquash/webp** — loaded from `esm.sh` only when the
   browser's own canvas encoder cannot produce bytes (some virtualized/restricted
