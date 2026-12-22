@@ -111,6 +111,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let bl = lumaAt(x - 1, y + 1); let bc = lumaAt(x, y + 1); let br = lumaAt(x + 1, y + 1);
   let gx = -tl - 2.0 * ml - bl + tr + 2.0 * mr + br;
   let gy = -tl - 2.0 * tc - tr + bl + 2.0 * bc + br;
+  let idx = gid.y * params.width + gid.x;
   let px = srcRgba[idx];
   let sr = f32(px & 0xffu);
   let sg = f32((px >> 8u) & 0xffu);
