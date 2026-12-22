@@ -43,7 +43,10 @@ function drainPackets(): Array<{ isKey: boolean; frameNo: number; data: ArrayBuf
   if (!_session) return packets;
   while (true) {
     const pkt = _session.receivePacket();
-    if (!pkt || pkt === "need-more" || pkt === "eof") break;
+    if (pkt === null) {
+      throw new Error("rav1e receive_packet failed");
+    }
+    if (pkt === "need-more" || pkt === "eof") break;
     const copy = new Uint8Array(pkt.data.byteLength);
     copy.set(pkt.data);
     packets.push({ isKey: pkt.isKey, frameNo: pkt.frameNo, data: copy.buffer });
@@ -90,7 +93,11 @@ if (
         const rc = _session.pushRgba(pixels);
         const packets = drainPackets();
         if (rc === 1) {
-          _session.pushRgba(pixels);
+          const retryRc = _session.pushRgba(pixels);
+          if (retryRc !== 0) {
+            self.postMessage({ id: msg.id, ok: false, error: `rav1e push retry failed (${retryRc})` });
+            return;
+          }
           packets.push(...drainPackets());
         } else if (rc < 0) {
           self.postMessage({ id: msg.id, ok: false, error: `rav1e push failed (${rc})` });

@@ -553,30 +553,45 @@ void main() {
     if (useWebGpu && !customShader?.fragmentSource?.trim()) {
       const activeFilters = (options.filters ?? []).filter((f) => f.enabled !== false);
       if (activeFilters.length === 0 && options.cubeLut && !options.curves) {
-        const res = await applyCubeLutAndHistogramViaWebGpu(
-          src,
-          width,
-          height,
-          options.cubeLut.table,
-          options.cubeLut.size,
-          options.lutStrength ?? 1,
-        );
-        if (res) {
-          return {
-            rgba: res.rgba,
-            histogram: res.histogram,
-            usedWebGL2: false,
-            usedWebGpu: true,
-          };
+        const { domainMin, domainMax } = options.cubeLut;
+        const hasDefaultDomain =
+          domainMin[0] === 0 &&
+          domainMin[1] === 0 &&
+          domainMin[2] === 0 &&
+          domainMax[0] === 1 &&
+          domainMax[1] === 1 &&
+          domainMax[2] === 1;
+        if (hasDefaultDomain) {
+          const res = await applyCubeLutAndHistogramViaWebGpu(
+            src,
+            width,
+            height,
+            options.cubeLut.table,
+            options.cubeLut.size,
+            options.lutStrength ?? 1,
+          );
+          if (res) {
+            return {
+              rgba: res.rgba,
+              histogram: res.histogram,
+              usedWebGL2: false,
+              usedWebGpu: true,
+            };
+          }
         }
       } else if (activeFilters.length === 1 && !options.cubeLut && !options.curves) {
         const only = activeFilters[0];
         if (only.kind === "gaussianBlur") {
-          const out = await gaussianBlurViaWebGpu(src, width, height, Math.max(1, Math.round(only.intensity || 2)));
+          const rawIntensity = only.intensity ?? 2;
+          if (rawIntensity <= 0) {
+            return { rgba: new Uint8ClampedArray(src), usedWebGL2: false, usedWebGpu: false };
+          }
+          const out = await gaussianBlurViaWebGpu(src, width, height, Math.max(1, Math.round(rawIntensity)));
           if (out) return { rgba: out, usedWebGL2: false, usedWebGpu: true };
         }
         if (only.kind === "sobelEdge") {
-          const out = await sobelEdgeViaWebGpu(src, width, height, only.intensity || 1);
+          const rawIntensity = only.intensity ?? 1;
+          const out = await sobelEdgeViaWebGpu(src, width, height, rawIntensity);
           if (out) return { rgba: out, usedWebGL2: false, usedWebGpu: true };
         }
       }

@@ -28,9 +28,13 @@ export type AccelerationTier = "hardware" | "software" | "unavailable";
 export interface CodecProbeEntry {
   codec: VideoCodec;
   codecString: string;
+  /** Whether `VideoEncoder.isConfigSupported` accepted `prefer-hardware` (an ignorable browser hint, not proof of HW acceleration). */
   hwEncode: boolean;
+  /** Whether `VideoEncoder.isConfigSupported` accepted `prefer-software`. */
   swEncode: boolean;
+  /** Whether `VideoDecoder.isConfigSupported` accepted `prefer-hardware`. */
   hwDecode: boolean;
+  /** Whether `VideoDecoder.isConfigSupported` accepted `prefer-software`. */
   swDecode: boolean;
   encodeTier: AccelerationTier;
   decodeTier: AccelerationTier;
@@ -105,14 +109,14 @@ export function setDetectedFfmpegEncoders(encoders: Iterable<string>): void {
   if (_cachedReport) {
     _cachedReport = {
       ..._cachedReport,
-      ffmpegEncoders: [..._detectedFfmpegEncoders].sort(),
+      ffmpegEncoders: [..._detectedFfmpegEncoders].sort((a, b) => a.localeCompare(b)),
     };
   }
 }
 
 /** Return cached FFmpeg encoder names (empty until FFmpeg has been initialized). */
 export function getDetectedFfmpegEncoders(): string[] {
-  return [..._detectedFfmpegEncoders].sort();
+  return [..._detectedFfmpegEncoders].sort((a, b) => a.localeCompare(b));
 }
 
 export function clearDetectedFfmpegEncoders(): void {
@@ -403,11 +407,27 @@ export function findVideoCodecProbe(
   return report?.videoCodecs.find((c) => c.codec === codec) ?? null;
 }
 
-/** Format a compact human label for a video codec's acceleration tier. */
-export function formatCodecAccelBadge(entry: CodecProbeEntry | null): string {
+/** Format a compact human label for a video codec's probed encoding route. */
+export function formatCodecAccelBadge(
+  entry: CodecProbeEntry | null,
+  ffmpegEncoders?: readonly string[],
+): string {
   if (!entry) return "Probing…";
-  if (entry.hwEncode) return "HW WebCodecs";
-  if (entry.swEncode) return "SW WebCodecs";
-  if (entry.codec === "av1") return "Rust WASM rav1e";
+  if (entry.hwEncode) return "WebCodecs (HW pref)";
+  if (entry.swEncode) return "WebCodecs (SW pref)";
+  if (entry.codec === "av1") {
+    const encList = ffmpegEncoders ?? _cachedReport?.ffmpegEncoders ?? [];
+    if (
+      encList.includes("libsvtav1") ||
+      encList.includes("libaom-av1") ||
+      encList.includes("librav1e")
+    ) {
+      return "FFmpeg AV1 WASM";
+    }
+    if (encList.length > 0) {
+      return "Rust WASM rav1e";
+    }
+    return "FFmpeg / Rust AV1";
+  }
   return "FFmpeg WASM";
 }

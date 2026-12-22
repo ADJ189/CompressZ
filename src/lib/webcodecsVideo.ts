@@ -93,6 +93,7 @@ export function webCodecsRouteFor(
   if (options.audioPassthrough) return null;
   if (options.audioTrackMode === "all") return null;
   if (options.subtitleMode === "all") return null;
+  if (options.videoContainer === "mkv") return null;
   // Mediabunny/WebCodecs exposes no encoder-speed preset. `"fast"` is the
   // app default, so treating it as "no preference" is honest; an explicit
   // ultrafast/medium/slow choice must reach FFmpeg, which actually applies it.

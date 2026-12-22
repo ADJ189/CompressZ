@@ -10,7 +10,7 @@ import { EngineError, toErrorMessage } from "./engineError";
 import { makeCanvas, get2D, resizeViaWebGL } from "./gpu";
 import { resampleRgbaViaWebGpu } from "./gpu/computeKernels";
 import { decodeImageBitmapWithInfo } from "./imageDecode";
-import { resolveExecutionProfile } from "./settings";
+import { getSettings, resolveExecutionProfile } from "./settings";
 import {
   clampCanvasDimensions,
   supportsWebpCanvasEncode,
@@ -127,7 +127,7 @@ export async function compressImage(
       const srcRgba = sctx.getImageData(0, 0, srcBounds.width, srcBounds.height).data;
       const shouldTryWebGpu =
         execProfile.webGpuComputeEnabled &&
-        getSettingsOrTrueImages(execProfile) &&
+        getSettings().gpu.images &&
         Math.max(srcBounds.width, srcBounds.height) >= 512;
       const gpuResampled = shouldTryWebGpu
         ? await resampleRgbaViaWebGpu(
@@ -1036,10 +1036,6 @@ function canvasEncodeFailure(fmt: string, cause: unknown): EngineError {
     "other",
     { log: [detail] },
   );
-}
-
-function getSettingsOrTrueImages(execProfile: ReturnType<typeof resolveExecutionProfile>): boolean {
-  return execProfile.gpu.images || execProfile.webGpuComputeMode === "on";
 }
 
 async function encode(

@@ -19,7 +19,7 @@ import { applyScriptSri, fetchVerifiedBlobUrl, fetchVerifiedCdnBytes } from "./c
 import { createTrustedWorkerBlobUrl } from "./trustedTypesGuard";
 import { isPagesProxyActive, probePagesProxy, toPagesCdnUrl } from "./cfCdn";
 import { supportsWasmSimd } from "./browserProfile";
-import { resolveExecutionProfile, resolvedConcurrency } from "./settings";
+import { getSettings, resolveExecutionProfile, resolvedConcurrency } from "./settings";
 import { preprocessOcrViaWebGpu } from "./gpu/computeKernels";
 import { extractBoundedRgba, runAiWorkerRequest } from "./ai/aiWorkerClient";
 import { TESS_LANGS } from "./tesseractUrls";
@@ -545,7 +545,7 @@ export async function preprocessOcrCanvasIfEnabled(
 ): Promise<boolean> {
   try {
     const profile = resolveExecutionProfile();
-    if (!profile.webGpuComputeEnabled || !profile.gpu.ocr) return false;
+    if (!profile.webGpuComputeEnabled || !getSettings().gpu.ocr) return false;
     const w = canvas.width;
     const h = canvas.height;
     if (w * h < 2_000_000) return false;

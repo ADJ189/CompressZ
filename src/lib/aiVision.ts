@@ -383,7 +383,7 @@ export async function applyDepthBokehRgbaAsync(
 ): Promise<Uint8ClampedArray> {
   try {
     const profile = resolveExecutionProfile();
-    if (profile.webGpuComputeEnabled && profile.aiBackendPreference !== "wasm") {
+    if (profile.webGpuComputeEnabled) {
       const gpuOut = await depthBokehViaWebGpu(
         src,
         depthGray,
@@ -414,7 +414,7 @@ export async function applyAlphaMaskRgbaAsync(
 ): Promise<{ rgba: Uint8ClampedArray; postProcessBackend: "webgpu" | "cpu" }> {
   try {
     const profile = resolveExecutionProfile();
-    if (profile.webGpuComputeEnabled && profile.aiBackendPreference !== "wasm") {
+    if (profile.webGpuComputeEnabled) {
       const gpuOut = await applyAlphaMaskViaWebGpu(src, alphaMask, width, height);
       if (gpuOut) return { rgba: gpuOut, postProcessBackend: "webgpu" };
     }

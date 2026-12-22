@@ -15,6 +15,7 @@ import {
   type BrowserProfileSetting,
 } from "./browserProfile";
 import type { PlatformInfo } from "./platform";
+import { findVideoCodecProbe, getCachedHardwareCapabilities } from "./hardwareProbe";
 
 export type CapabilityToolId =
   | "images"
@@ -33,6 +34,7 @@ export interface RuntimeCapabilitySnapshot {
   webCodecs: boolean;
   webCodecsAudio: boolean;
   imageDecoder: boolean;
+  imageDecoderGif?: boolean;
   webGpu: boolean;
   webGpuFallbackAdapter?: boolean;
   av1HwEncode?: boolean;
@@ -61,6 +63,9 @@ export function probeRuntimeCapabilities(
     | (Navigator & { gpu?: unknown })
     | null;
 
+  const hw = getCachedHardwareCapabilities();
+  const av1Probe = findVideoCodecProbe(hw, "av1");
+
   return {
     profile,
     webCodecs:
@@ -70,7 +75,12 @@ export function probeRuntimeCapabilities(
       typeof g.AudioEncoder === "function" &&
       typeof g.AudioDecoder === "function",
     imageDecoder: typeof g.ImageDecoder === "function",
+    ...(hw ? { imageDecoderGif: hw.imageDecoder.gif } : {}),
     webGpu: Boolean(nav && nav.gpu),
+    ...(hw && hw.webgpu.adapterAvailable
+      ? { webGpuFallbackAdapter: hw.webgpu.isFallbackAdapter }
+      : {}),
+    ...(av1Probe ? { av1HwEncode: av1Probe.hwEncode } : {}),
     barcodeDetector: typeof g.BarcodeDetector === "function",
     offscreenCanvas: typeof g.OffscreenCanvas === "function",
     crossOriginIsolated: Boolean(g.crossOriginIsolated),
@@ -160,23 +170,33 @@ export function getToolCapabilityNotices(
     }
   }
 
-  if (tool === "audio" && caps.webCodecsAudio) {
-    notices.push({
-      id: "audio-webcodecs-native",
-      level: "info",
-      title: "Native AudioEncoder Available",
-      detail: "AAC, Opus, FLAC (when supported), and PCM WAV can encode natively without downloading FFmpeg.wasm.",
-      fallbackPath: "WebCodecs Audio + Mediabunny (FFmpeg for MP3/OGG)",
-    });
+  if (tool === "audio") {
+    if (caps.webCodecsAudio) {
+      notices.push({
+        id: "audio-webcodecs-native",
+        level: "info",
+        title: "Native Audio Paths Available",
+        detail: "WAV encodes via Web Audio PCM16; AAC (MP4) and Opus (WebM) use WebCodecs when supported by your browser. MP3, OGG, and FLAC route through FFmpeg.wasm.",
+        fallbackPath: "Web Audio / WebCodecs + Mediabunny (FFmpeg fallback)",
+      });
+    } else {
+      notices.push({
+        id: "audio-webaudio-wav",
+        level: "info",
+        title: "Native WAV + FFmpeg Audio",
+        detail: "PCM WAV can encode locally via Web Audio; MP3, AAC, OGG, Opus, and FLAC route through FFmpeg.wasm.",
+        fallbackPath: "Web Audio WAV / FFmpeg.wasm",
+      });
+    }
   }
 
-  if (tool === "gif" && caps.imageDecoder) {
+  if (tool === "gif" && caps.imageDecoder && caps.imageDecoderGif === true && caps.webCodecs) {
     notices.push({
       id: "gif-imagedecoder-native",
       level: "info",
-      title: "Hardware ImageDecoder Active",
-      detail: "Animated GIF frames decode natively for fast GIF-to-Video conversion (AV1/VP9/H.264) via WebCodecs.",
-      fallbackPath: "ImageDecoder + WebCodecs (FFmpeg/Rust fallback)",
+      title: "Native ImageDecoder Available",
+      detail: "Animated GIF frames can decode natively with ImageDecoder and stream into WebCodecs for fast GIF-to-Video conversion (AV1/VP9/H.264). Larger GIFs fall back to FFmpeg.wasm.",
+      fallbackPath: "ImageDecoder + WebCodecs (FFmpeg fallback)",
     });
   }
 

@@ -19,6 +19,17 @@ import {
 import { getVideoMeta, planVideoSize } from "./videoMeta";
 import { isAv1WasmAvailable } from "./wasm/av1Wasm";
 import { loadMediabunny } from "./webcodecsVideo";
+import { get2D, makeCanvas } from "./gpu";
+
+interface MuxOutput {
+  target: { buffer: ArrayBuffer | null };
+  addVideoTrack?: (src: unknown) => void;
+  start?: () => Promise<void>;
+  finalize?: () => Promise<void>;
+  cancel: () => Promise<void>;
+}
+
+const MAX_RAV1E_FRAMES = 900;
 
 interface WorkerPacket {
   isKey: boolean;
@@ -62,6 +73,7 @@ export async function tryAv1ViaRustWasm(
 ): Promise<CompressResult | null> {
   if (
     options.videoCodec !== "av1" ||
+    options.videoContainer === "mkv" ||
     !isAv1WasmAvailable() ||
     typeof Worker === "undefined" ||
     typeof document === "undefined"
@@ -71,6 +83,10 @@ export async function tryAv1ViaRustWasm(
 
   let worker: Worker | null = null;
   let videoUrl = "";
+  let output: MuxOutput | null = null;
+  let completed = false;
+  let abortListener: (() => void) | null = null;
+  let workCanvas: HTMLCanvasElement | OffscreenCanvas | null = null;
   const container: "mp4" | "webm" = options.videoContainer === "webm" ? "webm" : "mp4";
   const mime = container === "webm" ? "video/webm" : "video/mp4";
 
@@ -86,15 +102,18 @@ export async function tryAv1ViaRustWasm(
 
     // Cap fallback dimension at 1280px max width to keep CPU-bound WASM rav1e practical.
     const maxCap = options.maxWidth ? Math.min(options.maxWidth, 1280) : 1280;
-    const planned = planVideoSize(meta.width, meta.height, maxCap);
+    const planned = planVideoSize(meta.width, meta.height, maxCap, options.maxHeight);
     const width = Math.max(16, Math.floor(planned.width / 2) * 2);
     const height = Math.max(16, Math.floor(planned.height / 2) * 2);
-    const fps = Math.max(1, Math.min(30, Math.round(options.fps ?? 15)));
+    const fps = Math.max(1, Math.min(60, Math.round(options.fps && options.fps > 0 ? options.fps : 15)));
 
     const trimStart =
       typeof options.trimStartSec === "number" && Number.isFinite(options.trimStartSec) && options.trimStartSec > 0
         ? options.trimStartSec
         : 0;
+    if (trimStart >= meta.duration) {
+      throw new Error(`Invalid trim interval: start (${trimStart}s) is at or past video duration (${meta.duration}s).`);
+    }
     const trimEnd =
       typeof options.trimEndSec === "number" &&
       Number.isFinite(options.trimEndSec) &&
@@ -102,7 +121,14 @@ export async function tryAv1ViaRustWasm(
         ? Math.min(meta.duration, options.trimEndSec)
         : meta.duration;
     const effectiveDuration = Math.max(0.2, trimEnd - trimStart);
-    const maxFrames = Math.max(1, Math.min(900, Math.ceil(effectiveDuration * fps)));
+    const totalFrames = Math.max(1, Math.ceil(effectiveDuration * fps));
+    if (totalFrames > MAX_RAV1E_FRAMES) {
+      console.warn(
+        `[av1WasmVideo] Skipping Rust rav1e fallback: ${totalFrames} frames exceeds ${MAX_RAV1E_FRAMES}-frame safety limit.`,
+      );
+      return null;
+    }
+    const maxFrames = totalFrames;
 
     worker = new Worker(new URL("./av1VideoWorker.ts", import.meta.url), { type: "module" });
     let nextId = 1;
@@ -121,10 +147,26 @@ export async function tryAv1ViaRustWasm(
     };
     const send = (payload: Record<string, unknown>, transfer: Transferable[] = []) =>
       new Promise<WorkerResp>((resolve, reject) => {
+        if (options.signal?.aborted) {
+          reject(new DOMException("Operation cancelled", "AbortError"));
+          return;
+        }
         const id = nextId++;
         pending.set(id, { resolve, reject });
         worker!.postMessage({ ...payload, id }, transfer);
       });
+    if (options.signal) {
+      abortListener = () => {
+        const abortErr = new DOMException("Operation cancelled", "AbortError");
+        for (const entry of pending.values()) entry.reject(abortErr);
+        pending.clear();
+        if (worker) {
+          try { worker.terminate(); } catch { /* ignore */ }
+          worker = null;
+        }
+      };
+      options.signal.addEventListener("abort", abortListener, { once: true });
+    }
 
     const quantizer = qualityToRav1eQuantizer(options.quality);
     const initResp = await send({
@@ -143,24 +185,19 @@ export async function tryAv1ViaRustWasm(
       container === "webm"
         ? new mb.WebMOutputFormat()
         : new mb.Mp4OutputFormat({ fastStart: "in-memory" });
-    const output = new mb.Output({ format, target: new mb.BufferTarget() }) as {
-      target: { buffer: ArrayBuffer | null };
-      addVideoTrack?: (src: unknown) => void;
-      start?: () => Promise<void>;
-      finalize?: () => Promise<void>;
-      cancel: () => Promise<void>;
-    };
+    const createdOutput = new mb.Output({ format, target: new mb.BufferTarget() }) as MuxOutput;
+    output = createdOutput;
     if (
-      typeof output.addVideoTrack !== "function" ||
-      typeof output.start !== "function" ||
-      typeof output.finalize !== "function"
+      typeof createdOutput.addVideoTrack !== "function" ||
+      typeof createdOutput.start !== "function" ||
+      typeof createdOutput.finalize !== "function"
     ) {
       return null;
     }
 
     const packetSource = new mb.EncodedVideoPacketSource("av1");
-    output.addVideoTrack(packetSource);
-    await output.start();
+    createdOutput.addVideoTrack(packetSource);
+    await createdOutput.start();
 
     videoUrl = URL.createObjectURL(file);
     const video = document.createElement("video");
@@ -185,13 +222,11 @@ export async function tryAv1ViaRustWasm(
         ? Boolean((video as HTMLVideoElement & { mozHasAudio?: boolean }).mozHasAudio)
         : Array.isArray((video as HTMLVideoElement & { audioTracks?: unknown[] }).audioTracks)
           ? ((video as HTMLVideoElement & { audioTracks?: unknown[] }).audioTracks?.length ?? 0) > 0
-          : true
+          : false
     );
 
-    const canvas = document.createElement("canvas");
-    canvas.width = width;
-    canvas.height = height;
-    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    workCanvas = makeCanvas(width, height);
+    const ctx = get2D(workCanvas, "video", { willReadFrequently: true });
     if (!ctx) return null;
 
     let sentMeta = false;
@@ -248,7 +283,8 @@ export async function tryAv1ViaRustWasm(
     const flushResp = await send({ op: "flush" });
     await pushPackets(flushResp.packets);
     packetSource.close?.();
-    await output.finalize();
+    await createdOutput.finalize!();
+    completed = true;
 
     const buf = output.target.buffer;
     if (!buf || buf.byteLength === 0) return null;
@@ -270,6 +306,16 @@ export async function tryAv1ViaRustWasm(
     console.warn("[av1WasmVideo] Rust rav1e fallback failed:", err);
     return null;
   } finally {
+    if (options.signal && abortListener) {
+      options.signal.removeEventListener("abort", abortListener);
+    }
+    if (!completed && output) {
+      try { await output.cancel(); } catch { /* ignore */ }
+    }
+    if (workCanvas) {
+      workCanvas.width = 0;
+      workCanvas.height = 0;
+    }
     if (videoUrl) {
       URL.revokeObjectURL(videoUrl);
     }

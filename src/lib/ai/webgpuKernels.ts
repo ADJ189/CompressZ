@@ -9,7 +9,7 @@ export {
   applyAlphaMaskViaWebGpu,
   applyCubeLutAndHistogramViaWebGpu,
   depthBokehViaWebGpu,
-  disposeWebGpuCompute as disposeWebGpuKernels,
+  disposeWebGpuCompute,
   gaussianBlurViaWebGpu,
   hasWebGpuNavigator,
   importVideoFrameExternalTexture,
@@ -18,3 +18,12 @@ export {
   resampleRgbaViaWebGpu,
   sobelEdgeViaWebGpu,
 } from "../gpu/computeKernels";
+
+/**
+ * Legacy AI cache cleanup hook. Kept separate from `disposeWebGpuCompute()` so
+ * unloading AI models does not tear down the shared GPUDevice used by Images,
+ * Image Studio, OCR, and Vision post-processing.
+ */
+export function disposeWebGpuKernels(): void {
+  // No-op: shared WebGPU compute device is managed at the app level.
+}

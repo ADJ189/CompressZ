@@ -19,6 +19,7 @@
  */
 
 import { resolveBrowserProfile } from "../browserProfile";
+import { getSettings } from "../settings";
 import type { ResampleKernel } from "../types";
 
 export interface GpuDeviceLike {
@@ -26,6 +27,7 @@ export interface GpuDeviceLike {
     maxStorageBufferBindingSize?: number;
     maxComputeWorkgroupSizeX?: number;
     maxComputeWorkgroupSizeY?: number;
+    maxComputeWorkgroupsPerDimension?: number;
   };
   features?: { has?: (name: string) => boolean };
   lost?: Promise<{ message?: string }>;
@@ -109,10 +111,17 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let bl = lumaAt(x - 1, y + 1); let bc = lumaAt(x, y + 1); let br = lumaAt(x + 1, y + 1);
   let gx = -tl - 2.0 * ml - bl + tr + 2.0 * mr + br;
   let gy = -tl - 2.0 * tc - tr + bl + 2.0 * bc + br;
-  let mag = u32(clamp(sqrt(gx * gx + gy * gy) * params.intensity, 0.0, 255.0));
-  let idx = gid.y * params.width + gid.x;
-  let origA = srcRgba[idx] & 0xff000000u;
-  dstRgba[idx] = mag | (mag << 8u) | (mag << 16u) | origA;
+  let px = srcRgba[idx];
+  let sr = f32(px & 0xffu);
+  let sg = f32((px >> 8u) & 0xffu);
+  let sb = f32((px >> 16u) & 0xffu);
+  let origA = px & 0xff000000u;
+  let edge = clamp(sqrt(gx * gx + gy * gy), 0.0, 255.0);
+  let mixT = clamp(params.intensity, 0.0, 1.0);
+  let outR = u32(clamp(round(sr + (edge - sr) * mixT), 0.0, 255.0));
+  let outG = u32(clamp(round(sg + (edge - sg) * mixT), 0.0, 255.0));
+  let outB = u32(clamp(round(sb + (edge - sb) * mixT), 0.0, 255.0));
+  dstRgba[idx] = outR | (outG << 8u) | (outB << 16u) | origA;
 }
 `;
 
@@ -217,6 +226,10 @@ fn weight(xIn: f32, kernelId: u32) -> f32 {
     if (x >= 3.0) { return 0.0; }
     return sinc(x) * sinc(x / 3.0);
   }
+  if (kernelId == 5u) { // lanczos2
+    if (x >= 2.0) { return 0.0; }
+    return sinc(x) * sinc(x / 2.0);
+  }
   if (kernelId == 2u) { // mitchell (B=1/3, C=1/3)
     if (x >= 2.0) { return 0.0; }
     let x2 = x * x; let x3 = x2 * x;
@@ -239,6 +252,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (gid.x >= params.dstW || gid.y >= params.dstH) { return; }
   let sxScale = f32(params.srcW) / f32(params.dstW);
   let syScale = f32(params.srcH) / f32(params.dstH);
+  if (params.kernelId == 4u) { // nearest
+    let sx = min(params.srcW - 1u, u32(floor((f32(gid.x) + 0.5) * sxScale)));
+    let sy = min(params.srcH - 1u, u32(floor((f32(gid.y) + 0.5) * syScale)));
+    dstRgba[gid.y * params.dstW + gid.x] = srcRgba[sy * params.srcW + sx];
+    return;
+  }
   let filterX = max(1.0, sxScale);
   let filterY = max(1.0, syScale);
   let sup = supportOf(params.kernelId);
@@ -264,19 +283,29 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       if (params.linear == 1u) {
         r = srgbToLin(r); g = srgbToLin(g); b = srgbToLin(b);
       }
-      sr += r * wt; sg += g * wt; sb += b * wt; sa += a * wt;
+      // Premultiply RGB by alpha so transparent pixels do not bleed dark halos.
+      let wa = a * wt;
+      sr += r * wa; sg += g * wa; sb += b * wa; sa += wa;
       wsum += wt;
     }
   }
-  let inv = select(0.0, 1.0 / wsum, wsum > 1e-6);
-  var r = sr * inv; var g = sg * inv; var b = sb * inv;
+  let inv = select(0.0, 1.0 / wsum, abs(wsum) > 1e-6);
+  let clampedA = clamp(sa * inv, 0.0, 1.0);
+  if (clampedA <= 1e-5) {
+    dstRgba[gid.y * params.dstW + gid.x] = 0u;
+    return;
+  }
+  let invA = 1.0 / clampedA;
+  var r = (sr * inv) * invA;
+  var g = (sg * inv) * invA;
+  var b = (sb * inv) * invA;
   if (params.linear == 1u) {
     r = linToSrgb(r); g = linToSrgb(g); b = linToSrgb(b);
   }
   let or_ = u32(clamp(round(r * 255.0), 0.0, 255.0));
   let og = u32(clamp(round(g * 255.0), 0.0, 255.0));
   let ob = u32(clamp(round(b * 255.0), 0.0, 255.0));
-  let oa = u32(clamp(round(sa * inv * 255.0), 0.0, 255.0));
+  let oa = u32(clamp(round(clampedA * 255.0), 0.0, 255.0));
   dstRgba[gid.y * params.dstW + gid.x] = or_ | (og << 8u) | (ob << 16u) | (oa << 24u);
 }
 `;
@@ -313,8 +342,11 @@ fn sampleLut(rgb: vec3<f32>) -> vec3<f32> {
   return mix(c0, c1, f.z);
 }
 @compute @workgroup_size(64, 1, 1)
-fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
-  let idx = gid.x;
+fn main(
+  @builtin(global_invocation_id) gid: vec3<u32>,
+  @builtin(num_workgroups) nwg: vec3<u32>,
+) {
+  let idx = gid.y * (nwg.x * 64u) + gid.x;
   if (idx >= params.pixelCount) { return; }
   let px = srcRgba[idx];
   let rgb = vec3<f32>(f32(px & 0xffu), f32((px >> 8u) & 0xffu), f32((px >> 16u) & 0xffu)) / 255.0;
@@ -372,17 +404,26 @@ export function isCachedWebGpuFallbackAdapter(): boolean {
   return _cachedIsFallback;
 }
 
+function allowFallbackForCurrentMode(): boolean {
+  try {
+    return getSettings().webGpuCompute === "on";
+  } catch {
+    return false;
+  }
+}
+
 export async function acquireWebGpuDevice(options?: {
   allowFallbackAdapter?: boolean;
 }): Promise<GpuDeviceLike | null> {
   if (!hasWebGpuNavigator()) return null;
+  const allowFallback = options?.allowFallbackAdapter === true;
   if (_cachedDevice) {
-    if (_cachedIsFallback && options?.allowFallbackAdapter === false) return null;
+    if (_cachedIsFallback && !allowFallback) return null;
     return _cachedDevice;
   }
   if (_cachedDevicePromise) {
     const dev = await _cachedDevicePromise;
-    if (dev && _cachedIsFallback && options?.allowFallbackAdapter === false) return null;
+    if (dev && _cachedIsFallback && !allowFallback) return null;
     return dev;
   }
 
@@ -433,7 +474,7 @@ export async function acquireWebGpuDevice(options?: {
   if (!dev && _cachedDevicePromise === pendingPromise) {
     _cachedDevicePromise = null;
   }
-  if (dev && _cachedIsFallback && options?.allowFallbackAdapter === false) return null;
+  if (dev && _cachedIsFallback && !allowFallback) return null;
   return dev;
 }
 
@@ -472,7 +513,9 @@ async function runSimpleImageKernel(
   const dstBytes = outWidth * outHeight * 4;
   if (srcBytes <= 0 || dstBytes <= 0 || srcRgba.byteLength !== srcBytes) return null;
 
-  const device = await acquireWebGpuDevice({ allowFallbackAdapter: false });
+  const device = await acquireWebGpuDevice({
+    allowFallbackAdapter: allowFallbackForCurrentMode(),
+  });
   if (!device || !checkStorageBounds(device, Math.max(srcBytes, dstBytes))) return null;
 
   const bufs: GpuBufferLike[] = [];
@@ -570,7 +613,7 @@ export function applyAlphaMaskViaWebGpu(
   );
 }
 
-/** 2. Resample RGBA image via WebGPU WGSL compute (bilinear, lanczos3, mitchell, catmull-rom). */
+/** 2. Resample RGBA image via WebGPU WGSL compute (nearest, bilinear, lanczos2, lanczos3, mitchell, catmull-rom). */
 export function resampleRgbaViaWebGpu(
   rgba: Uint8ClampedArray,
   srcW: number,
@@ -581,13 +624,17 @@ export function resampleRgbaViaWebGpu(
   linearScaling = false,
 ): Promise<Uint8ClampedArray | null> {
   const kernelId =
-    kernel === "lanczos3" || kernel === "lanczos2"
+    kernel === "lanczos3"
       ? 1
-      : kernel === "mitchell"
-        ? 2
-        : kernel === "catmull-rom"
-          ? 3
-          : 0;
+      : kernel === "lanczos2"
+        ? 5
+        : kernel === "mitchell"
+          ? 2
+          : kernel === "catmull-rom"
+            ? 3
+            : kernel === "nearest"
+              ? 4
+              : 0;
   return runSimpleImageKernel(
     RESAMPLE_WGSL,
     new Uint32Array([
@@ -662,8 +709,18 @@ export async function applyCubeLutAndHistogramViaWebGpu(
   const byteLen = pixelCount * 4;
   if (pixelCount <= 0 || rgba.byteLength !== byteLen) return null;
 
-  const device = await acquireWebGpuDevice({ allowFallbackAdapter: false });
+  const device = await acquireWebGpuDevice({
+    allowFallbackAdapter: allowFallbackForCurrentMode(),
+  });
   if (!device || !checkStorageBounds(device, byteLen)) return null;
+  const maxWorkgroups = Math.max(
+    1,
+    Math.floor(device.limits?.maxComputeWorkgroupsPerDimension ?? 65535),
+  );
+  const totalGroups = Math.ceil(pixelCount / 64);
+  const dispatchX = Math.min(maxWorkgroups, totalGroups);
+  const dispatchY = Math.ceil(totalGroups / dispatchX);
+  if (dispatchY > maxWorkgroups) return null;
 
   const hasLut = Boolean(lutTable && lutSize >= 2 && lutTable.length >= lutSize * lutSize * lutSize * 3);
   const lutCount = hasLut ? lutSize * lutSize * lutSize : 1;
@@ -720,7 +777,7 @@ export async function applyCubeLutAndHistogramViaWebGpu(
     const pass = enc.beginComputePass();
     pass.setPipeline(pipeline);
     pass.setBindGroup(0, bindGroup);
-    pass.dispatchWorkgroups(Math.ceil(pixelCount / 64), 1, 1);
+    pass.dispatchWorkgroups(dispatchX, dispatchY, 1);
     pass.end();
     enc.copyBufferToBuffer(dstBuf, 0, readDst, 0, byteLen);
     enc.copyBufferToBuffer(histBuf, 0, readHist, 0, 1024 * 4);

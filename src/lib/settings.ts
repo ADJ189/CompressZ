@@ -14,6 +14,7 @@ import {
   type BrowserProfile,
   type BrowserProfileSetting,
 } from './browserProfile';
+import { getCachedHardwareCapabilities } from './hardwareProbe';
 
 const KEY = 'cz-settings-v2';
 const LEGACY_KEY = 'cz-settings-v1';
@@ -370,12 +371,20 @@ export function resolveExecutionProfile(
         : 'fast';
 
   const webGpuComputeMode: WebGpuComputeMode = s.webGpuCompute ?? 'auto';
+  const cachedGpu = getCachedHardwareCapabilities()?.webgpu;
+  const webGpuAutoAllowed = cachedGpu
+    ? cachedGpu.adapterAvailable && !cachedGpu.isFallbackAdapter
+    : Boolean(info?.webgpu);
   const webGpuComputeEnabled =
     webGpuComputeMode === 'on'
       ? Boolean(info?.webgpu ?? true)
       : webGpuComputeMode === 'off'
         ? false
-        : Boolean(info?.webgpu && browserProfile.formFactor === 'desktop' && browserProfile.wasm.preferWebGpu);
+        : Boolean(
+            webGpuAutoAllowed &&
+              browserProfile.formFactor === 'desktop' &&
+              browserProfile.wasm.preferWebGpu,
+          );
 
   return {
     mode: tier,

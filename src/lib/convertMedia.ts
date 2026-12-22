@@ -99,6 +99,7 @@ export async function convertVideo(
     // Fast path via WebCodecs + Mediabunny for simple MP4/WebM requests (now including scale/fps/mute/trim)
     const canTryWebCodecs =
       (target === "mp4" || target === "webm") &&
+      !(target === "mp4" && options?.fastStart === false) &&
       !options?.stripMetadata &&
       hasValidAudioBitrate;
     if (canTryWebCodecs) {

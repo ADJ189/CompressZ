@@ -87,7 +87,19 @@ export async function compressVideo(
     } catch (e) {
       if (isAbortError(e)) throw e;
       throwIfAborted(options.signal);
-      if (options.videoCodec === "av1") {
+      const canUseRustAv1Fallback =
+        options.videoCodec === "av1" &&
+        e instanceof Error &&
+        /AV1 encoder is not available/i.test(e.message) &&
+        options.videoContainer !== "mkv" &&
+        !options.videoTenBit &&
+        !options.videoTwoPass &&
+        !options.videoBitrate &&
+        !options.targetSizeKB &&
+        !options.audioPassthrough &&
+        options.audioTrackMode !== "all" &&
+        options.subtitleMode !== "all";
+      if (canUseRustAv1Fallback) {
         const rustAv1 = await tryAv1ViaRustWasm(file, options, onProgress);
         if (rustAv1) {
           const merged = mergeWarnings(rustAv1.warnings, warnings);
@@ -192,7 +204,7 @@ async function videoViaFFmpeg(
   // accepts virtually anything ffmpeg can mux, so we force it whenever
   // either feature is in use, regardless of source codec.
   const container =
-    subtitleMode === "all" || audioTrackMode === "all"
+    subtitleMode === "all" || audioTrackMode === "all" || opts.videoContainer === "mkv"
       ? "mkv"
       : codec === "vp8" || codec === "vp9" || (codec === "av1" && opts.videoContainer === "webm")
         ? "webm"

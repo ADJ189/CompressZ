@@ -299,7 +299,7 @@ const MIME_EXT_SPECS: Record<string, string> = {
   txt: "text/plain",
   html: "text/html",
   md: "text/markdown",
-  webm: "video/webm",
+  webm: "video/webm audio/webm",
   mp4: "video/mp4",
   mov: "video/quicktime",
   mkv: "video/x-matroska",

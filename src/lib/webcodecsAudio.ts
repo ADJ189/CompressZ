@@ -2,12 +2,13 @@
  * webcodecsAudio.ts — Capability-gated native WebCodecs + Mediabunny audio fast path.
  *
  * Avoids downloading the ~30 MB FFmpeg.wasm core for common AAC (`.m4a`), Opus
- * (`.opus` / WebM), FLAC (when natively supported), and PCM WAV conversions.
- * Unsupported formats (MP3, OGG/Vorbis) and edge cases return `unsupported-request`
- * or `unavailable` so `compressAudio.ts` falls back transparently to FFmpeg.wasm.
+ * (WebM `.webm`), and PCM WAV conversions.
+ * Unsupported formats (MP3, OGG/Vorbis, standalone FLAC) and edge cases return
+ * `unsupported-request` or `unavailable` so `compressAudio.ts` falls back transparently to FFmpeg.wasm.
  */
 
 import {
+  isAbortError,
   throwIfAborted,
   type AudioFormat,
   type CompressOptions,
@@ -35,7 +36,6 @@ const DEFAULT_BITRATE_KBPS: Record<AudioFormat, number> = {
 const AUDIO_ROUTES: Partial<Record<AudioFormat, AudioWebCodecsRoute>> = {
   aac: { format: "aac", codec: "aac", container: "mp4", mime: "audio/mp4" },
   opus: { format: "opus", codec: "opus", container: "webm", mime: "audio/webm; codecs=opus" },
-  flac: { format: "flac", codec: "flac", container: "mp4", mime: "audio/flac" },
   wav: { format: "wav", codec: "pcm-s16", container: "wav", mime: "audio/wav" },
 };
 
@@ -118,6 +118,7 @@ async function encodeWavViaWebAudio(
   file: File,
   targetSampleRate?: number,
   onProgress?: (pct: number) => void,
+  signal?: AbortSignal,
 ): Promise<AudioWebCodecsAttempt> {
   const AudioCtx = (globalThis as {
     AudioContext?: new () => AudioContext;
@@ -128,22 +129,36 @@ async function encodeWavViaWebAudio(
   }
   const ctx = new AudioCtx();
   try {
+    throwIfAborted(signal);
     onProgress?.(10);
     const decoded = await ctx.decodeAudioData(await file.arrayBuffer());
+    throwIfAborted(signal);
     let buffer = decoded;
     if (
       targetSampleRate &&
       targetSampleRate > 0 &&
-      Math.round(targetSampleRate) !== Math.round(decoded.sampleRate) &&
-      typeof OfflineAudioContext !== "undefined"
+      Math.round(targetSampleRate) !== Math.round(decoded.sampleRate)
     ) {
+      const OfflineCtx = (globalThis as {
+        OfflineAudioContext?: new (ch: number, len: number, sr: number) => OfflineAudioContext;
+        webkitOfflineAudioContext?: new (ch: number, len: number, sr: number) => OfflineAudioContext;
+      }).OfflineAudioContext ?? (globalThis as {
+        webkitOfflineAudioContext?: new (ch: number, len: number, sr: number) => OfflineAudioContext;
+      }).webkitOfflineAudioContext;
+      if (!OfflineCtx) {
+        return {
+          status: "unavailable",
+          reason: "Browser cannot resample audio to the requested sample rate without OfflineAudioContext.",
+        };
+      }
       const length = Math.max(1, Math.ceil(decoded.duration * targetSampleRate));
-      const offline = new OfflineAudioContext(decoded.numberOfChannels, length, targetSampleRate);
+      const offline = new OfflineCtx(decoded.numberOfChannels, length, targetSampleRate);
       const src = offline.createBufferSource();
       src.buffer = decoded;
       src.connect(offline.destination);
       src.start(0);
       buffer = await offline.startRendering();
+      throwIfAborted(signal);
     }
     onProgress?.(65);
     const channels: Float32Array[] = [];
@@ -165,6 +180,7 @@ async function encodeWavViaWebAudio(
       },
     };
   } catch (err) {
+    if (isAbortError(err) || signal?.aborted) throw err;
     return {
       status: "unavailable",
       reason: err instanceof Error ? err.message : String(err),
@@ -175,7 +191,7 @@ async function encodeWavViaWebAudio(
 }
 
 /**
- * Attempt native audio transcoding via Web Audio (WAV) or WebCodecs + Mediabunny (AAC/Opus/FLAC).
+ * Attempt native audio transcoding via Web Audio (WAV) or WebCodecs + Mediabunny (AAC/Opus).
  */
 export async function tryAudioViaWebCodecs(
   file: File,
@@ -187,7 +203,7 @@ export async function tryAudioViaWebCodecs(
   if (!route) return { status: "unsupported-request" };
 
   if (route.container === "wav") {
-    return encodeWavViaWebAudio(file, options.audioSampleRate, onProgress);
+    return encodeWavViaWebAudio(file, options.audioSampleRate, onProgress, options.signal);
   }
 
   if (
@@ -200,16 +216,11 @@ export async function tryAudioViaWebCodecs(
     };
   }
 
-  // FLAC standalone container needs specialized muxer; only run AAC/Opus via MP4/WebM Mediabunny.
-  if (route.codec === "flac") {
-    return { status: "unavailable", reason: "Standalone FLAC container muxing routes to FFmpeg.wasm." };
-  }
-
-  const mb = await loadMediabunny();
-  const input = new mb.Input({
-    formats: mb.ALL_FORMATS,
-    source: new mb.BlobSource(file),
-  });
+  let input: {
+    canRead(): Promise<boolean>;
+    getAudioTracks(): Promise<Array<{ canDecode(): Promise<boolean> }>>;
+    dispose(): void;
+  } | null = null;
   let output: { target: { buffer: ArrayBuffer | null }; cancel(): Promise<void> } | null = null;
   let conversion: {
     readonly isValid: boolean;
@@ -220,6 +231,12 @@ export async function tryAudioViaWebCodecs(
   let completed = false;
 
   try {
+    const mb = await loadMediabunny();
+    throwIfAborted(options.signal);
+    input = new mb.Input({
+      formats: mb.ALL_FORMATS,
+      source: new mb.BlobSource(file),
+    });
     if (!(await input.canRead())) {
       return { status: "unavailable", reason: "Input audio container could not be read by Mediabunny." };
     }
@@ -246,7 +263,7 @@ export async function tryAudioViaWebCodecs(
         : new mb.Mp4OutputFormat({ fastStart: "in-memory" });
     output = new mb.Output({ format, target: new mb.BufferTarget() });
     conversion = await mb.Conversion.init({
-      input,
+      input: input as Parameters<typeof mb.Conversion.init>[0]["input"],
       output,
       video: { discard: true },
       audio: {
@@ -280,10 +297,11 @@ export async function tryAudioViaWebCodecs(
         originalSize: file.size,
         compressedSize: blob.size,
         compressionRatio: file.size / Math.max(1, blob.size),
-        format: `${route.format.toUpperCase()} · WebCodecs / Mediabunny`,
+        format: `${route.format.toUpperCase()}${route.container === "webm" ? " (WebM)" : ""} · WebCodecs / Mediabunny`,
       },
     };
   } catch (err) {
+    if (isAbortError(err) || options.signal?.aborted) throw err;
     return {
       status: "unavailable",
       reason: err instanceof Error ? err.message : String(err),
@@ -293,6 +311,6 @@ export async function tryAudioViaWebCodecs(
       try { await conversion?.cancel(); } catch { /* ignore */ }
       try { await output?.cancel(); } catch { /* ignore */ }
     }
-    try { input.dispose(); } catch { /* ignore */ }
+    try { input?.dispose(); } catch { /* ignore */ }
   }
 }

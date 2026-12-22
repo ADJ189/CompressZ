@@ -415,36 +415,53 @@ export function parseFfmpegEncoders(lines: readonly string[]): Set<string> {
   return encoders;
 }
 
+export interface FFmpegCommandLike {
+  exec(args: string[]): Promise<number>;
+  on?(event: "log", listener: (e: { message: string }) => void): void;
+  off?(event: "log", listener: (e: { message: string }) => void): void;
+}
+
 /**
  * Probe and cache the set of compiled encoders in the loaded FFmpeg.wasm core.
  * Uses the single-log-listener swap pattern so listeners never leak.
+ * Only caches successful probes so transient failures are retried next call.
  */
-export async function getFFmpegEncoders(ff: any): Promise<Set<string>> {
+export async function getFFmpegEncoders(ff: FFmpegCommandLike): Promise<Set<string>> {
   if (_cachedEncoders) return _cachedEncoders;
   const lines: string[] = [];
   const onLog = ({ message }: { message: string }) => {
     lines.push(message);
   };
   ff.on?.("log", onLog);
+  let exitCode = -1;
+  let threw = false;
   try {
-    await ff.exec(["-hide_banner", "-encoders"]).catch(() => {});
+    exitCode = await ff.exec(["-hide_banner", "-encoders"]);
+  } catch {
+    threw = true;
   } finally {
     ff.off?.("log", onLog);
   }
-  _cachedEncoders = parseFfmpegEncoders(lines);
-  setDetectedFfmpegEncoders(_cachedEncoders);
-  return _cachedEncoders;
+  const parsed = parseFfmpegEncoders(lines);
+  if (!threw && exitCode === 0 && parsed.size > 0) {
+    _cachedEncoders = parsed;
+    setDetectedFfmpegEncoders(_cachedEncoders);
+  }
+  return parsed;
 }
 
 /** Check whether the loaded FFmpeg.wasm core includes a specific encoder name. */
-export async function hasFFmpegEncoder(ff: any, encoderName: string): Promise<boolean> {
+export async function hasFFmpegEncoder(
+  ff: FFmpegCommandLike,
+  encoderName: string,
+): Promise<boolean> {
   const encoders = await getFFmpegEncoders(ff);
   return encoders.has(encoderName);
 }
 
 /** Choose the best available AV1 encoder compiled into FFmpeg.wasm, or null if none. */
 export async function pickFfmpegAv1Encoder(
-  ff: any,
+  ff: FFmpegCommandLike,
 ): Promise<"libsvtav1" | "libaom-av1" | "librav1e" | null> {
   const encoders = await getFFmpegEncoders(ff);
   if (encoders.has("libsvtav1")) return "libsvtav1";
