@@ -321,7 +321,7 @@ import { entryError } from "../lib/engineError";
         <option value="h264">H.264 (MP4, Universal)</option>
         <option value="h265">H.265 / HEVC (MP4, High efficiency)</option>
         <option value="vp9">VP9 (WebM)</option>
-        <option value="av1">AV1 (MP4/WebM, Next-gen)</option>
+        <option value="av1">AV1 (MP4, Next-gen)</option>
       </select>
       <span class="cz-hint" aria-live="polite">{activeCodecBadge}</span>
     </div>

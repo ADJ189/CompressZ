@@ -3746,4 +3746,12 @@
     margin-top: 0.15rem;
     word-break: break-word;
   }
+
+  .cz-hint {
+    font-size: 0.74rem;
+    color: var(--text-3);
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
 </style>

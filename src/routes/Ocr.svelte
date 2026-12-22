@@ -342,7 +342,31 @@
                 const requestedSymbolMode = ocrState.symbolMode;
                 let lastLoggedStatus = "";
                 const res = await (async () => {
-                  await preprocessOcrCanvasIfEnabled(targetCanvas);
+                  // Never mutate the original page canvas in place: searchable PDF
+                  // embedding reads `canvas` via `toBlob()`, so OCR preprocessing
+                  // must operate on a separate OCR-only copy.
+                  if (targetCanvas === canvas) {
+                    const copy = document.createElement("canvas");
+                    copy.width = canvas.width;
+                    copy.height = canvas.height;
+                    const copyCtx = copy.getContext("2d", { willReadFrequently: true });
+                    if (copyCtx) {
+                      copyCtx.drawImage(canvas, 0, 0);
+                      const didPreproc = await preprocessOcrCanvasIfEnabled(copy);
+                      if (didPreproc) {
+                        tempCleanCanvas = copy;
+                        targetCanvas = copy;
+                      } else {
+                        copy.width = 0;
+                        copy.height = 0;
+                      }
+                    } else {
+                      copy.width = 0;
+                      copy.height = 0;
+                    }
+                  } else {
+                    await preprocessOcrCanvasIfEnabled(targetCanvas);
+                  }
                   return runPrintedOcr(targetCanvas, {
                   language: requestedLanguage,
                   symbolMode: requestedSymbolMode,
