@@ -11,24 +11,39 @@ import {
 } from "../src/lib/gpu/computeKernels.ts";
 import { applyAlphaMaskRgbaAsync } from "../src/lib/aiVision.ts";
 
-Deno.test("computeKernels: all WGSL helpers return null cleanly without WebGPU", async () => {
-  disposeWebGpuCompute();
-  const rgba = new Uint8ClampedArray(16 * 16 * 4);
-  const mask = new Uint8Array(16 * 16).fill(128);
-  assertEquals(await applyAlphaMaskViaWebGpu(rgba, mask, 16, 16), null);
-  assertEquals(await resampleRgbaViaWebGpu(rgba, 16, 16, 8, 8, "lanczos3", true), null);
-  assertEquals(await gaussianBlurViaWebGpu(rgba, 16, 16, 2), null);
-  assertEquals(await sobelEdgeViaWebGpu(rgba, 16, 16, 1), null);
-  assertEquals(await applyCubeLutAndHistogramViaWebGpu(rgba, 16, 16), null);
-  assertEquals(await depthBokehViaWebGpu(rgba, mask, 16, 16, 180, 4), null);
-});
-
-Deno.test("computeKernels: rejects software fallback adapters when allowFallbackAdapter is false", async () => {
-  disposeWebGpuCompute();
-  const origNav = globalThis.navigator;
+function withStubbedNavigator<T>(value: unknown, fn: () => Promise<T>): Promise<T> {
+  const origNavDesc = Object.getOwnPropertyDescriptor(globalThis, "navigator");
   Object.defineProperty(globalThis, "navigator", {
     configurable: true,
-    value: {
+    value,
+  });
+  return fn().finally(() => {
+    disposeWebGpuCompute();
+    if (origNavDesc) {
+      Object.defineProperty(globalThis, "navigator", origNavDesc);
+    } else {
+      delete (globalThis as Record<string, unknown>).navigator;
+    }
+  });
+}
+
+Deno.test("computeKernels: all WGSL helpers return null cleanly without WebGPU", async () => {
+  await withStubbedNavigator({}, async () => {
+    disposeWebGpuCompute();
+    const rgba = new Uint8ClampedArray(16 * 16 * 4);
+    const mask = new Uint8Array(16 * 16).fill(128);
+    assertEquals(await applyAlphaMaskViaWebGpu(rgba, mask, 16, 16), null);
+    assertEquals(await resampleRgbaViaWebGpu(rgba, 16, 16, 8, 8, "lanczos3", true), null);
+    assertEquals(await gaussianBlurViaWebGpu(rgba, 16, 16, 2), null);
+    assertEquals(await sobelEdgeViaWebGpu(rgba, 16, 16, 1), null);
+    assertEquals(await applyCubeLutAndHistogramViaWebGpu(rgba, 16, 16), null);
+    assertEquals(await depthBokehViaWebGpu(rgba, mask, 16, 16, 180, 4), null);
+  });
+});
+
+Deno.test("computeKernels: rejects software fallback adapters by default and allows explicit opt-in", async () => {
+  await withStubbedNavigator(
+    {
       gpu: {
         requestAdapter: async () => ({
           isFallbackAdapter: true,
@@ -49,28 +64,27 @@ Deno.test("computeKernels: rejects software fallback adapters when allowFallback
         }),
       },
     },
-  });
-  try {
-    const dev = await acquireWebGpuDevice({ allowFallbackAdapter: false });
-    assertEquals(dev, null);
-    const devAllowed = await acquireWebGpuDevice({ allowFallbackAdapter: true });
-    assertEquals(devAllowed !== null, true);
-  } finally {
-    disposeWebGpuCompute();
-    Object.defineProperty(globalThis, "navigator", {
-      configurable: true,
-      value: origNav,
-    });
-  }
+    async () => {
+      disposeWebGpuCompute();
+      const devDefault = await acquireWebGpuDevice();
+      assertEquals(devDefault, null);
+      const dev = await acquireWebGpuDevice({ allowFallbackAdapter: false });
+      assertEquals(dev, null);
+      const devAllowed = await acquireWebGpuDevice({ allowFallbackAdapter: true });
+      assertEquals(devAllowed !== null, true);
+    },
+  );
 });
 
 Deno.test("aiVision: applyAlphaMaskRgbaAsync falls back to accurate CPU alpha compositing", async () => {
-  disposeWebGpuCompute();
-  const src = new Uint8ClampedArray([255, 100, 50, 200, 0, 20, 30, 255]);
-  const mask = new Uint8Array([128, 0]);
-  const res = await applyAlphaMaskRgbaAsync(src, mask, 2, 1);
-  assertEquals(res.postProcessBackend, "cpu");
-  assertEquals(res.rgba[0], 255);
-  assertEquals(res.rgba[3], Math.round((200 * 128) / 255));
-  assertEquals(res.rgba[7], 0);
+  await withStubbedNavigator({}, async () => {
+    disposeWebGpuCompute();
+    const src = new Uint8ClampedArray([255, 100, 50, 200, 0, 20, 30, 255]);
+    const mask = new Uint8Array([128, 0]);
+    const res = await applyAlphaMaskRgbaAsync(src, mask, 2, 1);
+    assertEquals(res.postProcessBackend, "cpu");
+    assertEquals(res.rgba[0], 255);
+    assertEquals(res.rgba[3], Math.round((200 * 128) / 255));
+    assertEquals(res.rgba[7], 0);
+  });
 });

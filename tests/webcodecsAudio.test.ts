@@ -1,10 +1,11 @@
 import { assert, assertEquals } from "./assert.ts";
 import { audioWebCodecsRouteFor, encodePcm16Wav } from "../src/lib/webcodecsAudio.ts";
 
-Deno.test("webcodecsAudio: routes AAC/Opus/FLAC/WAV and defers MP3/OGG/passthrough to FFmpeg", () => {
+Deno.test("webcodecsAudio: routes AAC/Opus/WAV and defers MP3/OGG/FLAC/passthrough to FFmpeg", () => {
   assertEquals(audioWebCodecsRouteFor({ audioFormat: "aac" })?.codec, "aac");
   assertEquals(audioWebCodecsRouteFor({ audioFormat: "opus" })?.codec, "opus");
-  assertEquals(audioWebCodecsRouteFor({ audioFormat: "flac" })?.codec, "flac");
+  assertEquals(audioWebCodecsRouteFor({ audioFormat: "opus" })?.container, "webm");
+  assertEquals(audioWebCodecsRouteFor({ audioFormat: "flac" }), null);
   assertEquals(audioWebCodecsRouteFor({ audioFormat: "wav" })?.container, "wav");
   assertEquals(audioWebCodecsRouteFor({ audioFormat: "mp3" }), null);
   assertEquals(audioWebCodecsRouteFor({ audioFormat: "ogg" }), null);
