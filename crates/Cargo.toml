@@ -6,6 +6,7 @@ members = [
   "compressz-core",
   "compressz-crypto",
   "compressz-codecs",
+  "compressz-av1",
   "compressz-office",
   "compressz-ai-common",
   "compressz-ai-classify",

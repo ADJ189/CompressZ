@@ -815,6 +815,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "compressz-av1"
+version = "0.1.0"
+dependencies = [
+ "avif-serialize",
+ "compressz-ffi",
+ "rav1e",
+]
+
+[[package]]
 name = "compressz-codecs"
 version = "0.1.0"
 dependencies = [
