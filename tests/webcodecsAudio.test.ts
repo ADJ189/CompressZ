@@ -225,6 +225,14 @@ Deno.test("webcodecsAudio: estimateWavTaskBytes reserves resample buffer on ctxS
   // When ctxSampleRate matches targetSampleRate, no resample buffer is reserved.
   const matching = estimateWavTaskBytes(duration, meta, 48000, 48000);
   assertEquals(matching, expectedDecoded + expectedWav);
+
+  // When targetSampleRate matches ctxSampleRate (48 kHz) but source is higher (96 kHz),
+  // keep conservative decodeRate for decodedBytes and use ctxSampleRate for output WAV bytes.
+  const hiSrc = estimateWavTaskBytes(duration, { channels: 2, sampleRate: 96000 }, 48000, 48000);
+  assertEquals(
+    hiSrc,
+    duration * 96000 * 2 * 4 + (44 + duration * 48000 * 2 * 2),
+  );
 });
 
 Deno.test("webcodecsAudio: hasVerifiedMetadataFreeWav fails closed for tagged WAV and non-WAV inputs", async () => {
