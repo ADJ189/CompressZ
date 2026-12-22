@@ -306,8 +306,8 @@
               pageNumber: number,
               pageCount: number,
             ): Promise<{ text: string; words: OcrWordBox[] }> => {
-              let targetCanvas = canvas;
-              let tempCleanCanvas: HTMLCanvasElement | null = null;
+              let targetCanvas: HTMLCanvasElement | OffscreenCanvas = canvas;
+              let tempCleanCanvas: HTMLCanvasElement | OffscreenCanvas | null = null;
               if (sauvolaPreclean) {
                 try {
                   const ctx = canvas.getContext("2d", { willReadFrequently: true });

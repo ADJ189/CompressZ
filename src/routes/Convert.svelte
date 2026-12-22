@@ -1015,6 +1015,7 @@
           );
           blob = res.blob;
           formatNote = res.format;
+          itemWarnings = res.warnings;
         }
       } else if (cat === "audio") {
         const { compressAudio } = await import("../lib/compressAudio");

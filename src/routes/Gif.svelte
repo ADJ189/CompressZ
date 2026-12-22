@@ -104,13 +104,18 @@ import { entryError } from "../lib/engineError";
     };
   });
 
-  async function compressSingle(entry: FileEntry, notify = true): Promise<boolean> {
-    if (entry.status === "compressing") return false;
+  async function compressSingle(
+    entry: FileEntry,
+    notify = true,
+  ): Promise<{ ok: boolean; warned: boolean }> {
+    if (entry.status === "compressing") return { ok: false, warned: false };
 
     gifStore.update((curr) => ({
       ...curr,
       files: curr.files.map((f) =>
-        f.id === entry.id ? { ...f, status: "compressing", error: undefined } : f,
+        f.id === entry.id
+          ? { ...f, status: "compressing", error: undefined, errorLog: undefined, warnings: undefined }
+          : f,
       ),
     }));
 
@@ -120,6 +125,7 @@ import { entryError } from "../lib/engineError";
         { kind: "gif", label: entry.name, bytes: entry.file.size },
         () => compressGif(entry.file, options),
       );
+      const hasWarnings = Boolean(res.warnings && res.warnings.length > 0);
 
       gifStore.update((curr) => ({
         ...curr,
@@ -131,12 +137,19 @@ import { entryError } from "../lib/engineError";
                 compressedBlob: res.blob,
                 compressedSize: res.blob.size,
                 result: res,
+                warnings: res.warnings,
               }
             : f,
         ),
       }));
-      if (notify) toast(`Compressed ${entry.name}`, "success");
-      return true;
+      if (notify) {
+        if (hasWarnings) {
+          toast(`Compressed ${entry.name} with warnings`, "warn");
+        } else {
+          toast(`Compressed ${entry.name}`, "success");
+        }
+      }
+      return { ok: true, warned: hasWarnings };
     } catch (err) {
       console.error("[gifCompress] error:", err);
       const failure = entryError(err, "GIF compression failed");
@@ -158,7 +171,7 @@ import { entryError } from "../lib/engineError";
           log: failure.errorLog,
         });
       }
-      return false;
+      return { ok: false, warned: false };
     }
   }
 
@@ -166,6 +179,7 @@ import { entryError } from "../lib/engineError";
     isBusy = true;
     let ok = 0;
     let fail = 0;
+    let warned = 0;
     try {
       const idleEntries = gifStore
         .get()
@@ -173,16 +187,24 @@ import { entryError } from "../lib/engineError";
       await runBatch(
         idleEntries,
         async (entry) => {
-          if (await compressSingle(entry, false)) ok++;
-          else fail++;
+          const outcome = await compressSingle(entry, false);
+          if (outcome.ok) {
+            ok++;
+            if (outcome.warned) warned++;
+          } else {
+            fail++;
+          }
         },
         resolvedConcurrency(),
         { schedule: false },
       );
-      if (ok > 0 && fail === 0) {
+      if (ok > 0 && fail === 0 && warned === 0) {
         toast(`Compressed ${ok} ${ok === 1 ? "GIF" : "GIFs"}`, "success");
-      } else if (ok > 0 && fail > 0) {
-        toast(`Compressed ${ok} ${ok === 1 ? "GIF" : "GIFs"} (${fail} failed)`, "warn");
+      } else if (ok > 0 && (fail > 0 || warned > 0)) {
+        const notes: string[] = [];
+        if (warned > 0) notes.push(`${warned} with warnings`);
+        if (fail > 0) notes.push(`${fail} failed`);
+        toast(`Compressed ${ok} ${ok === 1 ? "GIF" : "GIFs"} (${notes.join(", ")})`, "warn");
       } else if (fail > 0) {
         toast(`${fail} ${fail === 1 ? "GIF" : "GIFs"} failed to compress`, "error");
       }
