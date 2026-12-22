@@ -4,6 +4,7 @@ import {
   encodePcm16Wav,
   estimateWavTaskBytes,
   evaluateWavPredecodeGuard,
+  hasVerifiedMetadataFreeWav,
   parseAudioHeaderMeta,
   tryAudioViaWebCodecs,
 } from "../src/lib/webcodecsAudio.ts";
@@ -201,4 +202,64 @@ Deno.test("webcodecsAudio: WAV Source (Auto) preserves input sample rate or defe
     if (origWebkitAudioContext !== undefined) g.webkitAudioContext = origWebkitAudioContext;
     else delete g.webkitAudioContext;
   }
+});
+
+Deno.test("webcodecsAudio: estimateWavTaskBytes reserves resample buffer on ctxSampleRate mismatch", () => {
+  // Source rate matches target (48 kHz), but AudioContext runs at 44.1 kHz -> must reserve resample buffer.
+  const duration = 10;
+  const meta = { channels: 2, sampleRate: 48000 };
+  const withMismatch = estimateWavTaskBytes(duration, meta, 44100, 48000);
+  const expectedDecoded = duration * 48000 * 2 * 4;
+  const expectedResample = duration * 48000 * 2 * 4;
+  const expectedWav = 44 + duration * 48000 * 2 * 2;
+  assertEquals(withMismatch, expectedDecoded + expectedResample + expectedWav);
+
+  // Conservative source rate (96 kHz) matches target (96 kHz), ctx is 48 kHz -> still reserves resample buffer
+  // and keeps conservative 8ch / 96 kHz sizing.
+  const unknownMeta = estimateWavTaskBytes(10, null, 48000, 96000);
+  assertEquals(
+    unknownMeta,
+    10 * 96000 * 8 * 4 + 10 * 96000 * 8 * 4 + (44 + 10 * 96000 * 8 * 2),
+  );
+
+  // When ctxSampleRate matches targetSampleRate, no resample buffer is reserved.
+  const matching = estimateWavTaskBytes(duration, meta, 48000, 48000);
+  assertEquals(matching, expectedDecoded + expectedWav);
+});
+
+Deno.test("webcodecsAudio: hasVerifiedMetadataFreeWav fails closed for tagged WAV and non-WAV inputs", async () => {
+  const bareBytes = encodePcm16Wav([new Float32Array(64), new Float32Array(64)], 48000);
+  const bareFile = new File([bareBytes as BlobPart], "bare.wav", { type: "audio/wav" });
+  assertEquals(await hasVerifiedMetadataFreeWav(bareFile), true);
+
+  // Append a LIST/INFO metadata chunk and update RIFF size.
+  const listChunk = new Uint8Array(20);
+  listChunk.set([0x4c, 0x49, 0x53, 0x54]); // "LIST"
+  new DataView(listChunk.buffer).setUint32(4, 12, true);
+  listChunk.set([0x49, 0x4e, 0x46, 0x4f], 8); // "INFO"
+  listChunk.set([0x49, 0x4e, 0x41, 0x4d], 12); // "INAM"
+  const tagged = new Uint8Array(bareBytes.byteLength + listChunk.byteLength);
+  tagged.set(bareBytes, 0);
+  tagged.set(listChunk, bareBytes.byteLength);
+  new DataView(tagged.buffer).setUint32(4, tagged.byteLength - 8, true);
+  const taggedFile = new File([tagged as BlobPart], "tagged.wav", { type: "audio/wav" });
+  assertEquals(await hasVerifiedMetadataFreeWav(taggedFile), false);
+
+  // Trailing bytes beyond RIFF length fail closed.
+  const trailing = new Uint8Array(bareBytes.byteLength + 4);
+  trailing.set(bareBytes, 0);
+  assertEquals(
+    await hasVerifiedMetadataFreeWav(new File([trailing as BlobPart], "trail.wav", { type: "audio/wav" })),
+    false,
+  );
+
+  // Non-WAV input (MP3/ID3) fails closed so FFmpeg preserves tags.
+  const mp3File = new File([new Uint8Array([0x49, 0x44, 0x33, 0x03, 0, 0, 0, 0, 0, 0, 0, 0])], "song.mp3", {
+    type: "audio/mpeg",
+  });
+  assertEquals(await hasVerifiedMetadataFreeWav(mp3File), false);
+
+  // End-to-end: tryAudioViaWebCodecs defers tagged WAV to FFmpeg when stripMetadata is unset.
+  const deferred = await tryAudioViaWebCodecs(taggedFile, { audioFormat: "wav" });
+  assertEquals(deferred.status, "unavailable");
 });

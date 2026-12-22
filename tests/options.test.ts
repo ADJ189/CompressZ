@@ -333,6 +333,19 @@ Deno.test("convertMedia: convertVideo rejects unsupported container and codec pa
   assert(/not supported/i.test(errMsg), `Expected unsupported pair error, got: ${errMsg}`);
 });
 
+Deno.test("convertMedia: convertVideo aborts immediately when passed an aborted signal", async () => {
+  const fakeVideo = new File([new Uint8Array([0, 0, 0, 1])], "clip.mp4", { type: "video/mp4" });
+  const ac = new AbortController();
+  ac.abort();
+  let aborted = false;
+  try {
+    await convertVideo(fakeVideo, "mp4", { codec: "av1", muteAudio: true, signal: ac.signal });
+  } catch (err) {
+    aborted = (err as { name?: string })?.name === "AbortError";
+  }
+  assertEquals(aborted, true);
+});
+
 Deno.test("options: imageOptions forwards encoder engine, resample kernel, linear scaling, and icoSizes", () => {
   const opts = imageOptions({
     quality: 85,
