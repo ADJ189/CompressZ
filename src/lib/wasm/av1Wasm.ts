@@ -9,8 +9,9 @@ import {
   createWasmShimImports,
   instantiateVerifiedWasm,
   loadTrustedWasmPair,
+  verifyTrustedWasmPayloadBytes,
 } from "./verifiedWasm";
-import { WASM_SHA256, type TrustedWasmUrl } from "./wasmChecksums";
+import { WASM_RAW_SHA256, WASM_SHA256, type TrustedWasmUrl } from "./wasmChecksums";
 
 export interface CompresszAv1Exports extends WebAssembly.Exports {
   memory: WebAssembly.Memory;
@@ -63,7 +64,22 @@ export function resetAv1WasmForTesting(): void {
 export async function initAv1WasmFromBytes(
   bytes: BufferSource,
 ): Promise<CompresszAv1Exports | null> {
+  const view =
+    bytes instanceof ArrayBuffer
+      ? new Uint8Array(bytes)
+      : new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const candidates: TrustedWasmUrl[] = [
+    AV1_WASM_SIMD_URL as TrustedWasmUrl,
+    AV1_WASM_URL as TrustedWasmUrl,
+  ];
+  const matchedUrl = candidates.find((url) =>
+    verifyTrustedWasmPayloadBytes(view, url, true),
+  );
+  if (!matchedUrl) return null;
+  const expectedRawSha = WASM_RAW_SHA256[matchedUrl];
+  if (!expectedRawSha) return null;
   const exp = await instantiateVerifiedWasm<CompresszAv1Exports>(bytes, {
+    expectedSha256: expectedRawSha,
     imports: createWasmShimImports,
   });
   if (exp) {
@@ -124,7 +140,10 @@ export async function encodeAvifRustWasm(
   const exp = await getAv1Wasm();
   if (!exp || typeof exp.cz_encode_avif !== "function") return null;
 
-  const q = Math.max(1, Math.min(100, Math.round(qualityUnit * 100)));
+  const clampedQuality = Number.isFinite(qualityUnit)
+    ? Math.max(0.01, Math.min(0.99, qualityUnit))
+    : 0.7;
+  const q = Math.max(1, Math.min(100, Math.round(clampedQuality * 100)));
   const sp = Math.max(0, Math.min(10, Math.round(speed)));
   let inPtr = 0;
   let lenPtr = 0;
