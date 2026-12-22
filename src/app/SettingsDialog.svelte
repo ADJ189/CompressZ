@@ -27,6 +27,7 @@
   import { syncEngineSettingsToStores, type EngineSyncScope } from "../store";
   import { ffHasMT, resetFFmpegWorkerIfIdle } from "../lib/ffmpeg";
   import {
+    onHardwareCapabilitiesChange,
     probeHardwareCapabilities,
     type HardwareCapabilityReport,
   } from "../lib/hardwareProbe";
@@ -352,6 +353,9 @@
   $effect(() => {
     if (open) {
       untrack(() => reloadSettings());
+      const unsubHw = onHardwareCapabilitiesChange((r) => {
+        if (r) hwReport = r;
+      });
       mobileView = "nav";
       resetArmed = false;
       clearArmed = false;
@@ -361,6 +365,7 @@
         );
         focusTarget?.focus();
       });
+      return unsubHw;
     }
   });
 
