@@ -291,12 +291,16 @@ export function estimateWavTaskBytes(
   const validCtxRate = ctxSampleRate && ctxSampleRate > 0 ? ctxSampleRate : undefined;
   const decodeRate = Math.max(sourceRate, validCtxRate ?? 0);
   const resampleBaseRate = validCtxRate ?? decodeRate;
+  const hasTargetRate = Boolean(targetSampleRate && targetSampleRate > 0);
   const needsResample = Boolean(
-    targetSampleRate &&
-      targetSampleRate > 0 &&
-      Math.round(targetSampleRate) !== Math.round(resampleBaseRate),
+    hasTargetRate &&
+      Math.round(targetSampleRate!) !== Math.round(resampleBaseRate),
   );
-  const outRate = needsResample ? Math.round(targetSampleRate!) : decodeRate;
+  const outRate = needsResample
+    ? Math.round(targetSampleRate!)
+    : hasTargetRate
+      ? resampleBaseRate
+      : decodeRate;
   const decodedBytes = durationSec * decodeRate * channels * 4;
   const resampleBytes = needsResample ? durationSec * outRate * channels * 4 : 0;
   const wavBytes = 44 + durationSec * outRate * channels * 2;

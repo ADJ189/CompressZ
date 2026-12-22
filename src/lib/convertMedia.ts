@@ -17,6 +17,7 @@ import {
   ffJob,
   setProgressHandler,
   ffExec,
+  isFFmpegInstanceLive,
   pickFfmpegAv1Encoder,
 } from "./ffmpeg";
 import { acquireWakeLock } from "./wakeLock";
@@ -178,7 +179,8 @@ export async function convertVideo(
           }
           webcodecsFallbackWarning = webCodecsFallbackWarningFor(attempt, "converted");
         } catch (err) {
-          if (isAbortError(err) || options?.signal?.aborted) throw err;
+          if (isAbortError(err)) throw err;
+          throwIfAborted(options?.signal);
           webcodecsFallbackWarning = {
             code: "webcodecs-fallback",
             engine: "video",
@@ -198,7 +200,8 @@ export async function convertVideo(
         return runConvertVideo(file, target, options, onProgress);
       });
     } catch (err) {
-      if (isAbortError(err) || options?.signal?.aborted) throw err;
+      if (isAbortError(err)) throw err;
+      throwIfAborted(options?.signal);
       if (
         (target === "mp4" || target === "webm") &&
         !(target === "mp4" && options?.fastStart === false) &&
@@ -224,6 +227,7 @@ export async function convertVideo(
       }
       throw err;
     }
+    throwIfAborted(options?.signal);
     if (webcodecsFallbackWarning) {
       res.warnings = [...(res.warnings ?? []), webcodecsFallbackWarning];
     }
@@ -239,13 +243,17 @@ async function runConvertVideo(
   options?: ConvertVideoOptions,
   onProgress?: (pct: number) => void,
 ): Promise<ConvertResult> {
+  const signal = options?.signal;
+  throwIfAborted(signal);
   const ff = (await getFFmpeg()) as any;
+  throwIfAborted(signal);
   onProgress?.(4);
   setProgressHandler(ff, ({ progress }) =>
     onProgress?.(4 + Math.round(progress * 90)),
   );
 
   const mounted = await ffMountInput(ff, file, "cvin");
+  throwIfAborted(signal);
   const inN = mounted.inputPath;
 
   let outN: string;
@@ -280,6 +288,7 @@ async function runConvertVideo(
           "cvpalette.png",
         ],
         "build the GIF colour palette",
+        signal,
       );
       await ffExec(
         ff,
@@ -295,6 +304,7 @@ async function runConvertVideo(
           outN,
         ],
         "convert the video to GIF",
+        signal,
       );
       await ff.deleteFile("cvpalette.png").catch(() => {});
       fmtLabel = `GIF · ${fps}fps/${scale}px`;
@@ -430,11 +440,13 @@ async function runConvertVideo(
         }
       }
       args.push("-y", outN);
-      await ffExec(ff, args, "convert the video");
+      await ffExec(ff, args, "convert the video", signal);
       fmtLabel = `${target.toUpperCase()} · ${codecTag}`;
     }
 
+    throwIfAborted(signal);
     const data = await ff.readFile(outN);
+    throwIfAborted(signal);
     const blob = new Blob([data], { type: VIDEO_MIME[target] });
     onProgress?.(100);
     return {
@@ -448,15 +460,17 @@ async function runConvertVideo(
     // outN may not exist if exec threw before writing it — deleteFile
     // failures are already swallowed above per-file, this just covers the
     // success path's output file too.
-    for (const n of [
-      "cvout.mp4",
-      "cvout.webm",
-      "cvout.mov",
-      "cvout.mkv",
-      "cvout.avi",
-      "cvout.gif",
-    ]) {
-      await ff.deleteFile(n).catch(() => {});
+    if (isFFmpegInstanceLive(ff)) {
+      for (const n of [
+        "cvout.mp4",
+        "cvout.webm",
+        "cvout.mov",
+        "cvout.mkv",
+        "cvout.avi",
+        "cvout.gif",
+      ]) {
+        await ff.deleteFile(n).catch(() => {});
+      }
     }
   }
 }

@@ -380,7 +380,8 @@ export async function tryAv1ViaRustWasm(
       warnings: [av1WasmFallbackWarning(hasAudio, container, usingFallbackFps ? fps : undefined)],
     };
   } catch (err) {
-    if (isAbortError(err) || options.signal?.aborted) throw err;
+    if (isAbortError(err)) throw err;
+    throwIfAborted(options.signal);
     console.warn("[av1WasmVideo] Rust rav1e fallback failed:", err);
     return null;
   } finally {
