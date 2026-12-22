@@ -7,7 +7,11 @@ import {
   type ToneCurves,
 } from "./filterCatalog.ts";
 import { hasWebGL2 } from "../gpu.ts";
-import { getImagingWasm } from "../wasm/imagingWasm.ts";
+import {
+  applyCubeLutAndHistogramViaWebGpu,
+  gaussianBlurViaWebGpu,
+  sobelEdgeViaWebGpu,
+} from "../gpu/computeKernels.ts";
 
 export interface CustomShaderSpec {
   fragmentSource: string;
@@ -381,7 +385,6 @@ export class ShaderPipeline {
     const allGpuFilters = activeFilters.every((f) => FRAG_FILTER_SUPPORTED.has(f.kind));
 
     const gl = this.ensureContext();
-    void getImagingWasm();
     if (!gl || (!hasCustom && !hasGrade && (!allGpuFilters || activeFilters.length === 0))) {
       const cpu = applyFilterChainRgba(src, width, height, options);
       return { rgba: cpu, usedWebGL2: false };
@@ -527,6 +530,59 @@ void main() {
       flipped.set(outBytes.subarray((h - 1 - y) * rowBytes, (h - y) * rowBytes), y * rowBytes);
     }
     return { rgba: flipped, usedWebGL2: true };
+  }
+
+  /**
+   * Async WebGPU-first processing pipeline for Studio exports & heavy filters:
+   *   WebGPU WGSL compute (blur / edge / 3D LUT + histogram) → WebGL2 FBO → CPU TS.
+   */
+  async processRgbaAsync(
+    src: Uint8ClampedArray,
+    width: number,
+    height: number,
+    options: FilterChainOptions,
+    customShader?: CustomShaderSpec | null,
+    useWebGpu = true,
+  ): Promise<{
+    rgba: Uint8ClampedArray;
+    usedWebGL2: boolean;
+    usedWebGpu: boolean;
+    histogram?: Uint32Array;
+    shaderError?: string;
+  }> {
+    if (useWebGpu && !customShader?.fragmentSource?.trim()) {
+      const activeFilters = (options.filters ?? []).filter((f) => f.enabled !== false);
+      if (activeFilters.length === 0 && options.cubeLut && !options.curves) {
+        const res = await applyCubeLutAndHistogramViaWebGpu(
+          src,
+          width,
+          height,
+          options.cubeLut.table,
+          options.cubeLut.size,
+          options.lutStrength ?? 1,
+        );
+        if (res) {
+          return {
+            rgba: res.rgba,
+            histogram: res.histogram,
+            usedWebGL2: false,
+            usedWebGpu: true,
+          };
+        }
+      } else if (activeFilters.length === 1 && !options.cubeLut && !options.curves) {
+        const only = activeFilters[0];
+        if (only.kind === "gaussianBlur") {
+          const out = await gaussianBlurViaWebGpu(src, width, height, Math.max(1, Math.round(only.intensity || 2)));
+          if (out) return { rgba: out, usedWebGL2: false, usedWebGpu: true };
+        }
+        if (only.kind === "sobelEdge") {
+          const out = await sobelEdgeViaWebGpu(src, width, height, only.intensity || 1);
+          if (out) return { rgba: out, usedWebGL2: false, usedWebGpu: true };
+        }
+      }
+    }
+    const sync = this.processRgba(src, width, height, options, customShader);
+    return { ...sync, usedWebGpu: false };
   }
 
   dispose(): void {
