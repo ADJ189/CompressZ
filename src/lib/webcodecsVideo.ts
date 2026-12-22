@@ -157,13 +157,13 @@ export function webCodecsQuality(options: CompressOptions): number {
 
 export function webCodecsRouteLabel(
   route: WebCodecsRoute,
-  accelUsed?: "hardware" | "software" | "auto",
+  accelPref?: "hardware" | "software" | "auto",
 ): string {
   const tag =
-    accelUsed === "hardware"
-      ? "HW"
-      : accelUsed === "software"
-        ? "SW"
+    accelPref === "hardware"
+      ? "(HW pref)"
+      : accelPref === "software"
+        ? "(SW pref)"
         : "";
   return `${route.mime} · WebCodecs${tag ? ` ${tag}` : ""} / Mediabunny`;
 }
@@ -390,7 +390,7 @@ export async function tryVideoViaWebCodecs(
     if (options.fps && options.fps > 0) videoProbeBase.frameRate = options.fps;
 
     let chosenHwMode: VideoHardwareAcceleration = "no-preference";
-    let accelUsed: "hardware" | "software" | "auto" = "auto";
+    let accelPref: "hardware" | "software" | "auto" = "auto";
     let canEncode = false;
 
     if (hwPref === "prefer-software") {
@@ -399,7 +399,7 @@ export async function tryVideoViaWebCodecs(
         hardwareAcceleration: "prefer-software",
       });
       chosenHwMode = "prefer-software";
-      accelUsed = "software";
+      accelPref = "software";
     } else if (hwPref === "prefer-hardware" || hwPref === "auto") {
       if (
         await mb.canEncodeVideo(route.videoCodec, {
@@ -409,7 +409,7 @@ export async function tryVideoViaWebCodecs(
       ) {
         canEncode = true;
         chosenHwMode = "prefer-hardware";
-        accelUsed = "hardware";
+        accelPref = "hardware";
       } else if (
         await mb.canEncodeVideo(route.videoCodec, {
           ...videoProbeBase,
@@ -418,12 +418,12 @@ export async function tryVideoViaWebCodecs(
       ) {
         canEncode = true;
         chosenHwMode = "no-preference";
-        accelUsed = hwPref === "prefer-hardware" ? "software" : "auto";
+        accelPref = "auto";
       }
     } else {
       canEncode = await mb.canEncodeVideo(route.videoCodec, videoProbeBase);
       chosenHwMode = "no-preference";
-      accelUsed = "auto";
+      accelPref = "auto";
     }
 
     if (!canEncode) {
@@ -542,7 +542,7 @@ export async function tryVideoViaWebCodecs(
         originalSize: file.size,
         compressedSize: blob.size,
         compressionRatio: file.size / blob.size,
-        format: webCodecsRouteLabel(route, accelUsed),
+        format: webCodecsRouteLabel(route, accelPref),
         width: size.width,
         height: size.height,
         duration: meta.duration,

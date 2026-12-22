@@ -12,6 +12,7 @@ import {
   gaussianBlurViaWebGpu,
   sobelEdgeViaWebGpu,
 } from "../gpu/computeKernels.ts";
+import { getImagingWasm } from "../wasm/imagingWasm.ts";
 
 export interface CustomShaderSpec {
   fragmentSource: string;
@@ -596,6 +597,8 @@ void main() {
         }
       }
     }
+    // Ensure Rust/WASM imaging kernels are loaded before synchronous CPU fallback runs.
+    await getImagingWasm();
     const sync = this.processRgba(src, width, height, options, customShader);
     return { ...sync, usedWebGpu: false };
   }

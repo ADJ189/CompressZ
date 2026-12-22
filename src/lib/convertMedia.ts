@@ -185,6 +185,7 @@ export async function convertVideo(
     } catch (err) {
       if (
         (target === "mp4" || target === "webm") &&
+        !(target === "mp4" && options?.fastStart === false) &&
         options?.codec === "av1" &&
         err instanceof Error &&
         /AV1 encoder is not available/i.test(err.message)
@@ -193,6 +194,7 @@ export async function convertVideo(
           file,
           buildVideoEngineOptions(target, "av1", options),
           onProgress,
+          { rejectIfHasAudio: !options?.muteAudio },
         );
         if (rustAv1) {
           return {

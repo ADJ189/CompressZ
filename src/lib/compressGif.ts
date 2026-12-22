@@ -19,6 +19,54 @@ const MAX_GIF_DECODED_BYTES = 64 * 1024 * 1024;
 /** Hard frame-count cap matching `av1WasmVideo.ts` so tiny multi-million-frame GIFs fall back to FFmpeg. */
 const MAX_GIF_FRAMES = 900;
 
+/**
+ * Zero-allocation GIF block walker that counts Image Descriptor blocks (`0x2C`)
+ * and stops as soon as `count > limit` so oversized animations bail before decoding.
+ */
+export function countGifFramesUpTo(bytes: Uint8Array, limit: number): number {
+  if (bytes.byteLength < 14) return 0;
+  let pos = 10;
+  const packed = bytes[pos++];
+  pos += 2; // bg color index + pixel aspect ratio
+  if (packed & 0x80) {
+    const gctSize = 3 * (1 << ((packed & 0x07) + 1));
+    pos += gctSize;
+  }
+
+  let frames = 0;
+  const skipSubBlocks = () => {
+    while (pos < bytes.byteLength) {
+      const len = bytes[pos++];
+      if (len === 0) break;
+      pos += len;
+    }
+  };
+
+  while (pos < bytes.byteLength) {
+    const intro = bytes[pos++];
+    if (intro === 0x3b) break; // trailer
+    if (intro === 0x21) {
+      // extension block
+      pos += 1; // label
+      skipSubBlocks();
+    } else if (intro === 0x2c) {
+      frames += 1;
+      if (frames > limit) return frames;
+      if (pos + 9 > bytes.byteLength) break;
+      const imgPacked = bytes[pos + 8];
+      pos += 9;
+      if (imgPacked & 0x80) {
+        pos += 3 * (1 << ((imgPacked & 0x07) + 1));
+      }
+      pos += 1; // LZW minimum code size
+      skipSubBlocks();
+    } else {
+      break;
+    }
+  }
+  return frames;
+}
+
 async function readGifHeaderSize(file: File): Promise<{ width: number; height: number } | null> {
   try {
     const head = new Uint8Array(await file.slice(0, 10).arrayBuffer());
@@ -287,7 +335,11 @@ async function tryGifToVideoViaWebCodecs(
         }
       }
     } else {
-      const decoded = await decodeGifRustWasm(new Uint8Array(await file.arrayBuffer()));
+      const rawBytes = new Uint8Array(await file.arrayBuffer());
+      const frameCount = countGifFramesUpTo(rawBytes, MAX_GIF_FRAMES);
+      if (frameCount <= 0 || frameCount > MAX_GIF_FRAMES) return null;
+      if (frameCount * header.width * header.height * 4 > MAX_GIF_DECODED_BYTES) return null;
+      const decoded = await decodeGifRustWasm(rawBytes);
       if (!decoded || decoded.frames.length === 0 || decoded.frames.length > MAX_GIF_FRAMES) return null;
       if (decoded.frames.length * decoded.width * decoded.height * 4 > MAX_GIF_DECODED_BYTES) return null;
       const sized = computeEvenGifSize(decoded.width, decoded.height, effectiveMaxWidth);

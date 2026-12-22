@@ -50,14 +50,27 @@ function qualityToRav1eQuantizer(quality?: number): number {
   return Math.max(40, Math.min(220, Math.round(180 - q * 115)));
 }
 
-export function av1WasmFallbackWarning(hasAudio: boolean, container: "mp4" | "webm"): EngineWarning {
+export function av1WasmFallbackWarning(
+  hasAudio: boolean,
+  container: "mp4" | "webm",
+  fpsReducedTo?: number,
+): EngineWarning {
+  const parts: string[] = [
+    `Encoded AV1 (${container.toUpperCase()}) via self-hosted Rust rav1e WASM because WebCodecs AV1 and FFmpeg AV1 encoders are unavailable`,
+  ];
+  const notes: string[] = [];
+  if (hasAudio) {
+    notes.push("video-only fallback; source audio track was not muxed");
+  }
+  if (fpsReducedTo) {
+    notes.push(`encoded at ${fpsReducedTo} fps because source frame rate was not specified`);
+  }
+  const suffix = notes.length > 0 ? ` (${notes.join("; ")}).` : ".";
   return {
     code: "av1-rust-wasm-fallback",
     engine: "video",
     severity: "warn",
-    message: hasAudio
-      ? `Encoded AV1 (${container.toUpperCase()}) via self-hosted Rust rav1e WASM because WebCodecs AV1 and FFmpeg AV1 encoders are unavailable (video-only fallback; source audio track was not muxed).`
-      : `Encoded AV1 (${container.toUpperCase()}) via self-hosted Rust rav1e WASM because WebCodecs AV1 and FFmpeg AV1 encoders are unavailable.`,
+    message: `${parts[0]}${suffix}`,
   };
 }
 
@@ -70,6 +83,7 @@ export async function tryAv1ViaRustWasm(
   file: File,
   options: CompressOptions,
   onProgress?: (pct: number) => void,
+  opts?: { rejectIfHasAudio?: boolean },
 ): Promise<CompressResult | null> {
   if (
     options.videoCodec !== "av1" ||
@@ -100,12 +114,56 @@ export async function tryAv1ViaRustWasm(
     const mb = await loadMediabunny();
     if (!mb.EncodedVideoPacketSource || !mb.EncodedPacket) return null;
 
+    interface ProbeInputLike {
+      getPrimaryVideoTrack(): Promise<{ computePacketStats?: (opts?: { targetPacketCount?: number }) => Promise<{ averagePacketRate?: number }> } | null>;
+      getAudioTracks(): Promise<unknown[]>;
+      dispose(): void;
+    }
+    // Probe source FPS/audio via Mediabunny metadata before planning frames.
+    let probedFps: number | null = null;
+    let probedHasAudio: boolean | null = null;
+    if (!options.fps || options.fps <= 0 || !options.muteAudio) {
+      let probeInput: ProbeInputLike | null = null;
+      try {
+        const createdProbe = new mb.Input({
+          formats: mb.ALL_FORMATS,
+          source: new mb.BlobSource(file),
+        }) as unknown as ProbeInputLike;
+        probeInput = createdProbe;
+        if (!options.muteAudio) {
+          const tracks = await createdProbe.getAudioTracks();
+          probedHasAudio = tracks.length > 0;
+        }
+        if (!options.fps || options.fps <= 0) {
+          const vt = await createdProbe.getPrimaryVideoTrack();
+          const stats = await vt?.computePacketStats?.({ targetPacketCount: 30 });
+          const rate = stats?.averagePacketRate;
+          if (typeof rate === "number" && Number.isFinite(rate) && rate > 0) {
+            probedFps = rate;
+          }
+        }
+      } catch {
+        /* keep null (unknown) */
+      } finally {
+        try { probeInput?.dispose(); } catch { /* ignore */ }
+      }
+    }
+
+    if (opts?.rejectIfHasAudio && !options.muteAudio && probedHasAudio !== false) {
+      // Do not silently return a video-only output when the caller did not mute audio
+      // and audio presence is confirmed or unknown.
+      return null;
+    }
+
     // Cap fallback dimension at 1280px max width to keep CPU-bound WASM rav1e practical.
     const maxCap = options.maxWidth ? Math.min(options.maxWidth, 1280) : 1280;
     const planned = planVideoSize(meta.width, meta.height, maxCap, options.maxHeight);
     const width = Math.max(16, Math.floor(planned.width / 2) * 2);
     const height = Math.max(16, Math.floor(planned.height / 2) * 2);
-    const fps = Math.max(1, Math.min(60, Math.round(options.fps && options.fps > 0 ? options.fps : 15)));
+    const requestedFps = options.fps && options.fps > 0 ? options.fps : null;
+    const usingFallbackFps = !requestedFps && probedFps === null;
+    const rawFps = requestedFps ?? probedFps ?? 15;
+    const fps = Math.max(1, Math.min(60, Math.round(rawFps)));
 
     const trimStart =
       typeof options.trimStartSec === "number" && Number.isFinite(options.trimStartSec) && options.trimStartSec > 0
@@ -120,8 +178,11 @@ export async function tryAv1ViaRustWasm(
       options.trimEndSec > trimStart
         ? Math.min(meta.duration, options.trimEndSec)
         : meta.duration;
-    const effectiveDuration = Math.max(0.2, trimEnd - trimStart);
-    const totalFrames = Math.max(1, Math.ceil(effectiveDuration * fps));
+    const trimDuration = trimEnd - trimStart;
+    if (!(trimDuration > 0)) {
+      return null;
+    }
+    const totalFrames = Math.max(1, Math.ceil(trimDuration * fps));
     if (totalFrames > MAX_RAV1E_FRAMES) {
       console.warn(
         `[av1WasmVideo] Skipping Rust rav1e fallback: ${totalFrames} frames exceeds ${MAX_RAV1E_FRAMES}-frame safety limit.`,
@@ -217,22 +278,6 @@ export async function tryAv1ViaRustWasm(
       };
     });
 
-    let probedHasAudio: boolean | null = null;
-    if (!options.muteAudio) {
-      let probeInput: { getAudioTracks(): Promise<unknown[]>; dispose(): void } | null = null;
-      try {
-        probeInput = new mb.Input({
-          formats: mb.ALL_FORMATS,
-          source: new mb.BlobSource(file),
-        });
-        const tracks = await probeInput.getAudioTracks();
-        probedHasAudio = tracks.length > 0;
-      } catch {
-        probedHasAudio = null;
-      } finally {
-        try { probeInput?.dispose(); } catch { /* ignore */ }
-      }
-    }
     const videoEl = video as HTMLVideoElement & {
       mozHasAudio?: boolean;
       audioTracks?: { length?: number };
@@ -246,6 +291,9 @@ export async function tryAv1ViaRustWasm(
             ? videoEl.audioTracks.length > 0
             : true
     );
+    if (opts?.rejectIfHasAudio && hasAudio) {
+      return null;
+    }
 
     workCanvas = makeCanvas(width, height);
     const ctx = get2D(workCanvas, "video", { willReadFrequently: true });
@@ -321,8 +369,8 @@ export async function tryAv1ViaRustWasm(
       format: `${mime} · Rust rav1e WASM`,
       width,
       height,
-      duration: effectiveDuration,
-      warnings: [av1WasmFallbackWarning(hasAudio, container)],
+      duration: trimDuration,
+      warnings: [av1WasmFallbackWarning(hasAudio, container, usingFallbackFps ? fps : undefined)],
     };
   } catch (err) {
     if (isAbortError(err)) throw err;

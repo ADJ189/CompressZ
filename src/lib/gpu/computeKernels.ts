@@ -195,15 +195,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 }
 `;
 
-const RESAMPLE_WGSL = /* wgsl */ `
+const RESAMPLE_COMMON_WGSL = /* wgsl */ `
 struct Params {
   srcW: u32, srcH: u32, dstW: u32, dstH: u32,
   kernelId: u32, linear: u32, _p0: u32, _p1: u32,
 };
-@group(0) @binding(0) var<uniform> params: Params;
-@group(0) @binding(1) var<storage, read> srcRgba: array<u32>;
-@group(0) @binding(2) var<storage, read_write> dstRgba: array<u32>;
-
 fn srgbToLin(v: f32) -> f32 {
   if (v <= 0.04045) { return v / 12.92; }
   return pow((v + 0.055) / 1.055, 2.4);
@@ -248,58 +244,93 @@ fn supportOf(kernelId: u32) -> f32 {
   if (kernelId == 1u) { return 3.0; }
   return 2.0;
 }
+`;
+
+const RESAMPLE_NEAREST_WGSL = /* wgsl */ `
+struct Params {
+  srcW: u32, srcH: u32, dstW: u32, dstH: u32,
+  kernelId: u32, linear: u32, _p0: u32, _p1: u32,
+};
+@group(0) @binding(0) var<uniform> params: Params;
+@group(0) @binding(1) var<storage, read> srcRgba: array<u32>;
+@group(0) @binding(2) var<storage, read_write> dstRgba: array<u32>;
 @compute @workgroup_size(8, 8, 1)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (gid.x >= params.dstW || gid.y >= params.dstH) { return; }
   let sxScale = f32(params.srcW) / f32(params.dstW);
   let syScale = f32(params.srcH) / f32(params.dstH);
-  if (params.kernelId == 4u) { // nearest
-    let sx = min(params.srcW - 1u, u32(floor((f32(gid.x) + 0.5) * sxScale)));
-    let sy = min(params.srcH - 1u, u32(floor((f32(gid.y) + 0.5) * syScale)));
-    dstRgba[gid.y * params.dstW + gid.x] = srcRgba[sy * params.srcW + sx];
-    return;
-  }
+  let sx = min(params.srcW - 1u, u32(floor((f32(gid.x) + 0.5) * sxScale)));
+  let sy = min(params.srcH - 1u, u32(floor((f32(gid.y) + 0.5) * syScale)));
+  dstRgba[gid.y * params.dstW + gid.x] = srcRgba[sy * params.srcW + sx];
+}
+`;
+
+const RESAMPLE_H_WGSL = /* wgsl */ `${RESAMPLE_COMMON_WGSL}
+@group(0) @binding(0) var<uniform> params: Params;
+@group(0) @binding(1) var<storage, read> srcRgba: array<u32>;
+@group(0) @binding(2) var<storage, read_write> interRgba: array<vec4<f32>>;
+@compute @workgroup_size(8, 8, 1)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+  if (gid.x >= params.dstW || gid.y >= params.srcH) { return; }
+  let sxScale = f32(params.srcW) / f32(params.dstW);
   let filterX = max(1.0, sxScale);
-  let filterY = max(1.0, syScale);
   let sup = supportOf(params.kernelId);
   let cx = (f32(gid.x) + 0.5) * sxScale - 0.5;
-  let cy = (f32(gid.y) + 0.5) * syScale - 0.5;
   let x0 = max(0, i32(floor(cx - sup * filterX)));
   let x1 = min(i32(params.srcW) - 1, i32(ceil(cx + sup * filterX)));
+  var sr = 0.0; var sg = 0.0; var sb = 0.0; var sa = 0.0; var wsum = 0.0;
+  let rowOff = gid.y * params.srcW;
+  for (var x = x0; x <= x1; x++) {
+    let wx = weight((f32(x) - cx) / filterX, params.kernelId);
+    if (wx == 0.0) { continue; }
+    let px = srcRgba[rowOff + u32(x)];
+    var r = f32(px & 0xffu) / 255.0;
+    var g = f32((px >> 8u) & 0xffu) / 255.0;
+    var b = f32((px >> 16u) & 0xffu) / 255.0;
+    let a = f32((px >> 24u) & 0xffu) / 255.0;
+    if (params.linear == 1u) {
+      r = srgbToLin(r); g = srgbToLin(g); b = srgbToLin(b);
+    }
+    let wa = a * wx;
+    sr += r * wa; sg += g * wa; sb += b * wa; sa += wa;
+    wsum += wx;
+  }
+  let inv = select(0.0, 1.0 / wsum, abs(wsum) > 1e-6);
+  interRgba[gid.y * params.dstW + gid.x] = vec4<f32>(sr * inv, sg * inv, sb * inv, sa * inv);
+}
+`;
+
+const RESAMPLE_V_WGSL = /* wgsl */ `${RESAMPLE_COMMON_WGSL}
+@group(0) @binding(0) var<uniform> params: Params;
+@group(0) @binding(1) var<storage, read> interRgba: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read_write> dstRgba: array<u32>;
+@compute @workgroup_size(8, 8, 1)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+  if (gid.x >= params.dstW || gid.y >= params.dstH) { return; }
+  let syScale = f32(params.srcH) / f32(params.dstH);
+  let filterY = max(1.0, syScale);
+  let sup = supportOf(params.kernelId);
+  let cy = (f32(gid.y) + 0.5) * syScale - 0.5;
   let y0 = max(0, i32(floor(cy - sup * filterY)));
   let y1 = min(i32(params.srcH) - 1, i32(ceil(cy + sup * filterY)));
-  var sr = 0.0; var sg = 0.0; var sb = 0.0; var sa = 0.0; var wsum = 0.0;
+  var acc = vec4<f32>(0.0);
+  var wsum = 0.0;
   for (var y = y0; y <= y1; y++) {
     let wy = weight((f32(y) - cy) / filterY, params.kernelId);
     if (wy == 0.0) { continue; }
-    for (var x = x0; x <= x1; x++) {
-      let wx = weight((f32(x) - cx) / filterX, params.kernelId);
-      let wt = wx * wy;
-      if (wt == 0.0) { continue; }
-      let px = srcRgba[u32(y) * params.srcW + u32(x)];
-      var r = f32(px & 0xffu) / 255.0;
-      var g = f32((px >> 8u) & 0xffu) / 255.0;
-      var b = f32((px >> 16u) & 0xffu) / 255.0;
-      let a = f32((px >> 24u) & 0xffu) / 255.0;
-      if (params.linear == 1u) {
-        r = srgbToLin(r); g = srgbToLin(g); b = srgbToLin(b);
-      }
-      // Premultiply RGB by alpha so transparent pixels do not bleed dark halos.
-      let wa = a * wt;
-      sr += r * wa; sg += g * wa; sb += b * wa; sa += wa;
-      wsum += wt;
-    }
+    acc += interRgba[u32(y) * params.dstW + gid.x] * wy;
+    wsum += wy;
   }
   let inv = select(0.0, 1.0 / wsum, abs(wsum) > 1e-6);
-  let clampedA = clamp(sa * inv, 0.0, 1.0);
+  let clampedA = clamp(acc.a * inv, 0.0, 1.0);
   if (clampedA <= 1e-5) {
     dstRgba[gid.y * params.dstW + gid.x] = 0u;
     return;
   }
   let invA = 1.0 / clampedA;
-  var r = (sr * inv) * invA;
-  var g = (sg * inv) * invA;
-  var b = (sb * inv) * invA;
+  var r = (acc.r * inv) * invA;
+  var g = (acc.g * inv) * invA;
+  var b = (acc.b * inv) * invA;
   if (params.linear == 1u) {
     r = linToSrgb(r); g = linToSrgb(g); b = linToSrgb(b);
   }
@@ -614,8 +645,8 @@ export function applyAlphaMaskViaWebGpu(
   );
 }
 
-/** 2. Resample RGBA image via WebGPU WGSL compute (nearest, bilinear, lanczos2, lanczos3, mitchell, catmull-rom). */
-export function resampleRgbaViaWebGpu(
+/** 2. Resample RGBA image via separable 2-pass WebGPU WGSL compute (nearest, bilinear, lanczos2, lanczos3, mitchell, catmull-rom). */
+export async function resampleRgbaViaWebGpu(
   rgba: Uint8ClampedArray,
   srcW: number,
   srcH: number,
@@ -636,24 +667,113 @@ export function resampleRgbaViaWebGpu(
             : kernel === "nearest"
               ? 4
               : 0;
-  return runSimpleImageKernel(
-    RESAMPLE_WGSL,
-    new Uint32Array([
-      srcW >>> 0,
-      srcH >>> 0,
-      dstW >>> 0,
-      dstH >>> 0,
-      kernelId,
-      linearScaling ? 1 : 0,
-      0,
-      0,
-    ]),
-    rgba,
-    srcW,
-    srcH,
-    dstW,
-    dstH,
-  );
+  const paramsData = new Uint32Array([
+    srcW >>> 0,
+    srcH >>> 0,
+    dstW >>> 0,
+    dstH >>> 0,
+    kernelId,
+    linearScaling ? 1 : 0,
+    0,
+    0,
+  ]);
+  if (kernelId === 4) {
+    return runSimpleImageKernel(RESAMPLE_NEAREST_WGSL, paramsData, rgba, srcW, srcH, dstW, dstH);
+  }
+
+  const srcBytes = srcW * srcH * 4;
+  const interBytes = dstW * srcH * 16; // vec4<f32> premultiplied-alpha intermediate
+  const dstBytes = dstW * dstH * 4;
+  if (srcBytes <= 0 || interBytes <= 0 || dstBytes <= 0 || rgba.byteLength !== srcBytes) {
+    return null;
+  }
+
+  const device = await acquireWebGpuDevice({
+    allowFallbackAdapter: allowFallbackForCurrentMode(),
+  });
+  if (!device || !checkStorageBounds(device, Math.max(srcBytes, interBytes, dstBytes))) {
+    return null;
+  }
+
+  const bufs: GpuBufferLike[] = [];
+  const track = (b: GpuBufferLike) => { bufs.push(b); return b; };
+  try {
+    const hMod = device.createShaderModule({ code: RESAMPLE_H_WGSL });
+    const vMod = device.createShaderModule({ code: RESAMPLE_V_WGSL });
+    const [hPipe, vPipe] = (await Promise.all([
+      device.createComputePipelineAsync({ layout: "auto", compute: { module: hMod, entryPoint: "main" } }),
+      device.createComputePipelineAsync({ layout: "auto", compute: { module: vMod, entryPoint: "main" } }),
+    ])) as Array<{ getBindGroupLayout(idx: number): unknown }>;
+
+    const paramBuf = track(device.createBuffer({
+      size: Math.max(16, paramsData.byteLength),
+      usage: GPU_BUFFER_USAGE.UNIFORM | GPU_BUFFER_USAGE.COPY_DST,
+    }));
+    const srcBuf = track(device.createBuffer({
+      size: srcBytes,
+      usage: GPU_BUFFER_USAGE.STORAGE | GPU_BUFFER_USAGE.COPY_DST,
+    }));
+    const interBuf = track(device.createBuffer({
+      size: interBytes,
+      usage: GPU_BUFFER_USAGE.STORAGE,
+    }));
+    const dstBuf = track(device.createBuffer({
+      size: dstBytes,
+      usage: GPU_BUFFER_USAGE.STORAGE | GPU_BUFFER_USAGE.COPY_SRC,
+    }));
+    const readBuf = track(device.createBuffer({
+      size: dstBytes,
+      usage: GPU_BUFFER_USAGE.MAP_READ | GPU_BUFFER_USAGE.COPY_DST,
+    }));
+
+    device.queue.writeBuffer(paramBuf, 0, toArrayBufferCopy(paramsData));
+    device.queue.writeBuffer(srcBuf, 0, toArrayBufferCopy(rgba));
+
+    const hBg = device.createBindGroup({
+      layout: hPipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: paramBuf } },
+        { binding: 1, resource: { buffer: srcBuf } },
+        { binding: 2, resource: { buffer: interBuf } },
+      ],
+    });
+    const vBg = device.createBindGroup({
+      layout: vPipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: paramBuf } },
+        { binding: 1, resource: { buffer: interBuf } },
+        { binding: 2, resource: { buffer: dstBuf } },
+      ],
+    });
+
+    const enc = device.createCommandEncoder();
+    const hPass = enc.beginComputePass();
+    hPass.setPipeline(hPipe);
+    hPass.setBindGroup(0, hBg);
+    hPass.dispatchWorkgroups(Math.ceil(dstW / 8), Math.ceil(srcH / 8), 1);
+    hPass.end();
+
+    const vPass = enc.beginComputePass();
+    vPass.setPipeline(vPipe);
+    vPass.setBindGroup(0, vBg);
+    vPass.dispatchWorkgroups(Math.ceil(dstW / 8), Math.ceil(dstH / 8), 1);
+    vPass.end();
+
+    enc.copyBufferToBuffer(dstBuf, 0, readBuf, 0, dstBytes);
+    device.queue.submit([enc.finish()]);
+
+    await readBuf.mapAsync(1);
+    const out = new Uint8ClampedArray(dstBytes);
+    out.set(new Uint8ClampedArray(readBuf.getMappedRange()));
+    readBuf.unmap();
+    return out;
+  } catch {
+    return null;
+  } finally {
+    for (const b of bufs) {
+      try { b.destroy(); } catch { /* ignore */ }
+    }
+  }
 }
 
 /** 3. Separable 2-pass WGSL Gaussian blur. */

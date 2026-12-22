@@ -21,6 +21,7 @@ import { isPagesProxyActive, probePagesProxy, toPagesCdnUrl } from "./cfCdn";
 import { supportsWasmSimd } from "./browserProfile";
 import { getSettings, resolveExecutionProfile, resolvedConcurrency } from "./settings";
 import { preprocessOcrViaWebGpu } from "./gpu/computeKernels";
+import { get2D, makeCanvas } from "./gpu";
 import { extractBoundedRgba, runAiWorkerRequest } from "./ai/aiWorkerClient";
 import { TESS_LANGS } from "./tesseractUrls";
 import type { EngineWarning } from "./types";
@@ -475,7 +476,7 @@ function appendLowConfidenceWarning(
 }
 
 async function extractBoundedOcrRgba(
-  imageSource: HTMLCanvasElement | Blob | ImageData,
+  imageSource: HTMLCanvasElement | OffscreenCanvas | Blob | ImageData,
   requestedMaxEdge = 2048,
 ): Promise<{ rgba: Uint8ClampedArray; width: number; height: number; srcWidth: number; srcHeight: number }> {
   let profileCap = requestedMaxEdge;
@@ -526,6 +527,14 @@ async function extractBoundedOcrRgba(
       }
     }
     return { rgba: imageSource.data, width: srcWidth, height: srcHeight, srcWidth, srcHeight };
+  }
+  if (
+    typeof OffscreenCanvas !== "undefined" &&
+    imageSource instanceof OffscreenCanvas
+  ) {
+    const srcCtx = get2D(imageSource, "ocr", { willReadFrequently: true });
+    const srcData = srcCtx.getImageData(0, 0, imageSource.width, imageSource.height);
+    return extractBoundedOcrRgba(srcData, requestedMaxEdge);
   }
   return extractBoundedRgba(imageSource as HTMLCanvasElement | Blob, maxEdge);
 }
@@ -582,22 +591,22 @@ export async function preprocessOcrCanvasIfEnabled(
  * `null` when skipped/unavailable.
  */
 export async function createPreprocessedOcrCanvasIfEnabled(
-  source: HTMLCanvasElement,
+  source: HTMLCanvasElement | OffscreenCanvas,
   contrast = 1.2,
   threshold = 0,
-): Promise<HTMLCanvasElement | null> {
+): Promise<HTMLCanvasElement | OffscreenCanvas | null> {
   try {
     if (!shouldPreprocessOcrCanvas(source.width, source.height)) return null;
-    const copy = document.createElement("canvas");
-    copy.width = source.width;
-    copy.height = source.height;
-    const copyCtx = copy.getContext("2d", { willReadFrequently: true });
-    if (!copyCtx) {
+    const copy = makeCanvas(source.width, source.height);
+    let copyCtx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
+    try {
+      copyCtx = get2D(copy, "ocr", { willReadFrequently: true });
+    } catch {
       copy.width = 0;
       copy.height = 0;
       return null;
     }
-    copyCtx.drawImage(source, 0, 0);
+    copyCtx.drawImage(source as CanvasImageSource, 0, 0);
     const didPreproc = await preprocessOcrCanvasIfEnabled(copy, contrast, threshold);
     if (!didPreproc) {
       copy.width = 0;
@@ -611,7 +620,7 @@ export async function createPreprocessedOcrCanvasIfEnabled(
 }
 
 export async function runPrintedOcr(
-  imageSource: HTMLCanvasElement | Blob | ImageData,
+  imageSource: HTMLCanvasElement | OffscreenCanvas | Blob | ImageData,
   options: {
     language?: OcrLanguage;
     symbolMode?: boolean;

@@ -102,6 +102,27 @@ const AUDIO_PROBE_SPECS: ReadonlyArray<{
 let _cachedReport: HardwareCapabilityReport | null = null;
 let _pendingProbe: Promise<HardwareCapabilityReport> | null = null;
 let _detectedFfmpegEncoders: Set<string> = new Set();
+const _reportListeners = new Set<(report: HardwareCapabilityReport | null) => void>();
+
+function notifyHardwareListeners(): void {
+  for (const listener of _reportListeners) {
+    try {
+      listener(_cachedReport);
+    } catch {
+      /* ignore listener errors */
+    }
+  }
+}
+
+/** Subscribe to hardware capability report updates (including FFmpeg encoder discovery). */
+export function onHardwareCapabilitiesChange(
+  listener: (report: HardwareCapabilityReport | null) => void,
+): () => void {
+  _reportListeners.add(listener);
+  return () => {
+    _reportListeners.delete(listener);
+  };
+}
 
 /** Record the encoder names discovered from FFmpeg's `-hide_banner -encoders` output. */
 export function setDetectedFfmpegEncoders(encoders: Iterable<string>): void {
@@ -111,6 +132,7 @@ export function setDetectedFfmpegEncoders(encoders: Iterable<string>): void {
       ..._cachedReport,
       ffmpegEncoders: [..._detectedFfmpegEncoders].sort((a, b) => a.localeCompare(b)),
     };
+    notifyHardwareListeners();
   }
 }
 
@@ -123,6 +145,7 @@ export function clearDetectedFfmpegEncoders(): void {
   _detectedFfmpegEncoders = new Set();
   if (_cachedReport) {
     _cachedReport = { ..._cachedReport, ffmpegEncoders: [] };
+    notifyHardwareListeners();
   }
 }
 
@@ -388,6 +411,7 @@ export async function probeHardwareCapabilities(
       ffmpegEncoders: getDetectedFfmpegEncoders(),
     };
     _cachedReport = report;
+    notifyHardwareListeners();
     return report;
   })();
 

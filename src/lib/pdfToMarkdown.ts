@@ -737,7 +737,7 @@ export async function convertPdfToMarkdown(
             // Printed text OCR — allocates a separate OCR copy only when WebGPU preprocessing is eligible.
             pageEngine = "tesseract";
             const preprocCopy = await createPreprocessedOcrCanvasIfEnabled(pageCanvas);
-            const ocrCanvas: HTMLCanvasElement = preprocCopy ?? pageCanvas;
+            const ocrCanvas: HTMLCanvasElement | OffscreenCanvas = preprocCopy ?? pageCanvas;
             const ocrResult = await runPrintedOcr(ocrCanvas, {
               language,
               onProgress: (p: number, msg: string) => onProgress?.(0.15 + ((pageNum - 1 + p) / pageCount) * 0.7, msg),

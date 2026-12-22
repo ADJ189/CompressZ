@@ -114,12 +114,48 @@ export function audioFallbackWarningFor(
   };
 }
 
+/** Audio Engine stated 256 MiB per-task allocation ceiling (decoded PCM + optional resample + WAV bytes). */
+const MAX_WAV_TASK_BYTES = 256 * 1024 * 1024;
+/** Conservative encoded-size threshold above which we defer directly to streaming FFmpeg.wasm. */
+const MAX_WAV_PREDECODE_FILE_BYTES = 32 * 1024 * 1024;
+
+function probeAudioDuration(file: File): Promise<number | null> {
+  if (typeof document === "undefined") return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const el = document.createElement("audio");
+    el.preload = "metadata";
+    let settled = false;
+    const finish = (d: number | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      el.onloadedmetadata = null;
+      el.onerror = null;
+      URL.revokeObjectURL(url);
+      resolve(d);
+    };
+    const timer = setTimeout(() => finish(null), 3_000);
+    el.onloadedmetadata = () => {
+      finish(Number.isFinite(el.duration) && el.duration > 0 ? el.duration : null);
+    };
+    el.onerror = () => finish(null);
+    el.src = url;
+  });
+}
+
 async function encodeWavViaWebAudio(
   file: File,
   targetSampleRate?: number,
   onProgress?: (pct: number) => void,
   signal?: AbortSignal,
 ): Promise<AudioWebCodecsAttempt> {
+  if (file.size > MAX_WAV_PREDECODE_FILE_BYTES) {
+    return {
+      status: "unavailable",
+      reason: "Audio file exceeds safe in-tab WAV decode limit; routing to FFmpeg.wasm.",
+    };
+  }
   const AudioCtx = (globalThis as {
     AudioContext?: new () => AudioContext;
     webkitAudioContext?: new () => AudioContext;
@@ -127,18 +163,45 @@ async function encodeWavViaWebAudio(
   if (!AudioCtx) {
     return { status: "unavailable", reason: "Browser does not expose Web Audio API." };
   }
-  const ctx = new AudioCtx();
+  let ctx: AudioContext | null = null;
   try {
     throwIfAborted(signal);
+    const probedDuration = await probeAudioDuration(file);
+    throwIfAborted(signal);
+    if (probedDuration !== null) {
+      const estRate = Math.max(48_000, targetSampleRate && targetSampleRate > 0 ? targetSampleRate : 48_000);
+      const bytesPerFrame = 2 * (targetSampleRate && targetSampleRate > 0 ? 10 : 6);
+      if (probedDuration * estRate * bytesPerFrame > MAX_WAV_TASK_BYTES) {
+        return {
+          status: "unavailable",
+          reason: "Estimated decoded PCM allocation exceeds 256 MiB per-task cap; routing to FFmpeg.wasm.",
+        };
+      }
+    }
+    ctx = new AudioCtx();
     onProgress?.(10);
     const decoded = await ctx.decodeAudioData(await file.arrayBuffer());
     throwIfAborted(signal);
-    let buffer = decoded;
-    if (
+    const decodedBytes = decoded.numberOfChannels * decoded.length * 4;
+    const needsResample = Boolean(
       targetSampleRate &&
       targetSampleRate > 0 &&
-      Math.round(targetSampleRate) !== Math.round(decoded.sampleRate)
-    ) {
+      Math.round(targetSampleRate) !== Math.round(decoded.sampleRate),
+    );
+    const outRate = needsResample ? Math.round(targetSampleRate!) : decoded.sampleRate;
+    const outFrames = needsResample
+      ? Math.max(1, Math.ceil(decoded.duration * outRate))
+      : decoded.length;
+    const resampleBytes = needsResample ? decoded.numberOfChannels * outFrames * 4 : 0;
+    const wavBytesEstimate = 44 + decoded.numberOfChannels * outFrames * 2;
+    if (decodedBytes + resampleBytes + wavBytesEstimate > MAX_WAV_TASK_BYTES) {
+      return {
+        status: "unavailable",
+        reason: "Decoded PCM and WAV output exceed 256 MiB per-task cap; routing to FFmpeg.wasm.",
+      };
+    }
+    let buffer = decoded;
+    if (needsResample && targetSampleRate) {
       const OfflineCtx = (globalThis as {
         OfflineAudioContext?: new (ch: number, len: number, sr: number) => OfflineAudioContext;
         webkitOfflineAudioContext?: new (ch: number, len: number, sr: number) => OfflineAudioContext;
@@ -186,7 +249,7 @@ async function encodeWavViaWebAudio(
       reason: err instanceof Error ? err.message : String(err),
     };
   } finally {
-    await ctx.close().catch(() => {});
+    if (ctx) await ctx.close().catch(() => {});
   }
 }
 
