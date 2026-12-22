@@ -196,6 +196,7 @@ export async function tryAv1ViaRustWasm(
     }
     const maxFrames = totalFrames;
 
+    throwIfAborted(options.signal);
     worker = new Worker(new URL("./av1VideoWorker.ts", import.meta.url), { type: "module" });
     let nextId = 1;
     const pending = new Map<number, { resolve: (r: WorkerResp) => void; reject: (e: Error) => void }>();
@@ -282,6 +283,7 @@ export async function tryAv1ViaRustWasm(
         reject(new Error("Failed to decode video for AV1 WASM fallback"));
       };
     });
+    throwIfAborted(options.signal);
 
     const videoEl = video as HTMLVideoElement & {
       mozHasAudio?: boolean;
@@ -378,7 +380,7 @@ export async function tryAv1ViaRustWasm(
       warnings: [av1WasmFallbackWarning(hasAudio, container, usingFallbackFps ? fps : undefined)],
     };
   } catch (err) {
-    if (isAbortError(err)) throw err;
+    if (isAbortError(err) || options.signal?.aborted) throw err;
     console.warn("[av1WasmVideo] Rust rav1e fallback failed:", err);
     return null;
   } finally {

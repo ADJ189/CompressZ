@@ -23,7 +23,14 @@ import { acquireWakeLock } from "./wakeLock";
 import { resolveExecutionProfile } from "./settings";
 import { tryVideoViaWebCodecs, webCodecsFallbackWarningFor } from "./webcodecsVideo";
 import { tryAv1ViaRustWasm } from "./av1WasmVideo";
-import type { AudioFormat, CompressOptions, EngineWarning, VideoCodec } from "./types";
+import {
+  isAbortError,
+  throwIfAborted,
+  type AudioFormat,
+  type CompressOptions,
+  type EngineWarning,
+  type VideoCodec,
+} from "./types";
 
 export type VideoContainer = "mp4" | "webm" | "mov" | "mkv" | "avi" | "gif";
 
@@ -56,6 +63,7 @@ export interface ConvertVideoOptions {
   audioBitrate?: string; // "320k", "192k", "128k", "96k"
   trimStartSec?: number;
   trimEndSec?: number;
+  signal?: AbortSignal;
 }
 
 const VIDEO_MIME: Record<VideoContainer, string> = {
@@ -105,6 +113,7 @@ function buildVideoEngineOptions(
     options.trimEndSec > (options.trimStartSec ?? 0)
       ? { trimEndSec: options.trimEndSec }
       : {}),
+    ...(options?.signal ? { signal: options.signal } : {}),
     ...extra,
   };
 }
@@ -130,6 +139,7 @@ export async function convertVideo(
   const releaseWake = await acquireWakeLock();
   let webcodecsFallbackWarning: EngineWarning | null = null;
   try {
+    throwIfAborted(options?.signal);
     // Fast path via WebCodecs + Mediabunny for simple MP4/WebM requests (now including scale/fps/mute/trim)
     const canTryWebCodecs =
       (target === "mp4" || target === "webm") &&
@@ -168,6 +178,7 @@ export async function convertVideo(
           }
           webcodecsFallbackWarning = webCodecsFallbackWarningFor(attempt, "converted");
         } catch (err) {
+          if (isAbortError(err) || options?.signal?.aborted) throw err;
           webcodecsFallbackWarning = {
             code: "webcodecs-fallback",
             engine: "video",
@@ -179,10 +190,15 @@ export async function convertVideo(
       }
     }
 
+    throwIfAborted(options?.signal);
     let res: ConvertResult;
     try {
-      res = await ffJob(() => runConvertVideo(file, target, options, onProgress));
+      res = await ffJob(async () => {
+        throwIfAborted(options?.signal);
+        return runConvertVideo(file, target, options, onProgress);
+      });
     } catch (err) {
+      if (isAbortError(err) || options?.signal?.aborted) throw err;
       if (
         (target === "mp4" || target === "webm") &&
         !(target === "mp4" && options?.fastStart === false) &&
@@ -194,6 +210,7 @@ export async function convertVideo(
           file,
           buildVideoEngineOptions(target, "av1", options),
           onProgress,
+          { rejectIfHasAudio: true },
         );
         if (rustAv1) {
           return {

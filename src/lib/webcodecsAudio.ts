@@ -288,11 +288,13 @@ export function estimateWavTaskBytes(
     meta?.channels && meta.channels > 0 ? meta.channels : CONSERVATIVE_MAX_CHANNELS;
   const sourceRate =
     meta?.sampleRate && meta.sampleRate > 0 ? meta.sampleRate : CONSERVATIVE_MAX_SAMPLE_RATE;
-  const decodeRate = Math.max(sourceRate, ctxSampleRate && ctxSampleRate > 0 ? ctxSampleRate : 0);
+  const validCtxRate = ctxSampleRate && ctxSampleRate > 0 ? ctxSampleRate : undefined;
+  const decodeRate = Math.max(sourceRate, validCtxRate ?? 0);
+  const resampleBaseRate = validCtxRate ?? decodeRate;
   const needsResample = Boolean(
     targetSampleRate &&
       targetSampleRate > 0 &&
-      Math.round(targetSampleRate) !== Math.round(decodeRate),
+      Math.round(targetSampleRate) !== Math.round(resampleBaseRate),
   );
   const outRate = needsResample ? Math.round(targetSampleRate!) : decodeRate;
   const decodedBytes = durationSec * decodeRate * channels * 4;
@@ -375,6 +377,49 @@ function probeAudioDuration(file: File, signal?: AbortSignal): Promise<number | 
   });
 }
 
+const WAV_STRUCTURAL_CHUNKS = new Set(["fmt ", "data", "fact"]);
+
+/**
+ * Returns `true` only when `file` is a well-formed RIFF/WAVE file containing
+ * strictly structural audio chunks (`fmt `, `data`, `fact`) spanning the full
+ * file length with no metadata chunks or trailing bytes. Fails closed (`false`).
+ */
+export async function hasVerifiedMetadataFreeWav(file: File): Promise<boolean> {
+  if (file.size < 12) return false;
+  try {
+    const head = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+    if (head.byteLength < 12) return false;
+    if (readAscii(head, 0, 4) !== "RIFF" || readAscii(head, 8, 4) !== "WAVE") return false;
+    const headView = new DataView(head.buffer, head.byteOffset, head.byteLength);
+    const riffSize = headView.getUint32(4, true);
+    if (riffSize === 0xffffffff) return false;
+    const riffEnd = 8 + riffSize;
+    if (riffEnd !== file.size) return false;
+
+    let offset = 12;
+    let sawFmt = false;
+    let sawData = false;
+    let chunks = 0;
+    while (offset + 8 <= riffEnd) {
+      if (++chunks > 64) return false;
+      const hdr = new Uint8Array(await file.slice(offset, offset + 8).arrayBuffer());
+      if (hdr.byteLength < 8) return false;
+      const id = readAscii(hdr, 0, 4);
+      if (!WAV_STRUCTURAL_CHUNKS.has(id)) return false;
+      const size = new DataView(hdr.buffer, hdr.byteOffset, hdr.byteLength).getUint32(4, true);
+      if (size === 0xffffffff) return false;
+      if (id === "fmt ") sawFmt = true;
+      else if (id === "data") sawData = true;
+      const next = offset + 8 + size + (size & 1);
+      if (next <= offset || next > riffEnd) return false;
+      offset = next;
+    }
+    return offset === riffEnd && sawFmt && sawData;
+  } catch {
+    return false;
+  }
+}
+
 async function encodeWavViaWebAudio(
   file: File,
   targetSampleRate?: number,
@@ -387,6 +432,14 @@ async function encodeWavViaWebAudio(
       reason: "Audio file exceeds safe in-tab WAV decode limit; routing to FFmpeg.wasm.",
     };
   }
+  throwIfAborted(signal);
+  if (!(await hasVerifiedMetadataFreeWav(file))) {
+    return {
+      status: "unavailable",
+      reason: "Source may contain metadata tags that the native PCM16 WAV writer does not preserve; routing to FFmpeg.wasm.",
+    };
+  }
+  throwIfAborted(signal);
   const AudioCtx = (globalThis as {
     AudioContext?: new (contextOptions?: AudioContextOptions) => AudioContext;
     webkitAudioContext?: new (contextOptions?: AudioContextOptions) => AudioContext;
