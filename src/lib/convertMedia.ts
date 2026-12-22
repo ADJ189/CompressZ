@@ -253,7 +253,6 @@ async function runConvertVideo(
   );
 
   const mounted = await ffMountInput(ff, file, "cvin");
-  throwIfAborted(signal);
   const inN = mounted.inputPath;
 
   let outN: string;
@@ -272,6 +271,7 @@ async function runConvertVideo(
   }
 
   try {
+    throwIfAborted(signal);
     if (target === "gif") {
       outN = "cvout.gif";
       const fps = options?.fps && options.fps > 0 ? options.fps : 12;
