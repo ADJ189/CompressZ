@@ -1,0 +1,285 @@
+/**
+ * av1WasmVideo.ts — Self-hosted pure-Rust `rav1e` AV1 video fallback client.
+ *
+ * Only invoked when the user explicitly selects AV1 AND both:
+ *   1. WebCodecs AV1 encoding is unavailable in the browser, and
+ *   2. the loaded FFmpeg.wasm core lacks `libsvtav1` / `libaom-av1` / `librav1e`.
+ *
+ * Decodes frames via an offscreen `<video>` element + Canvas2D, encodes them
+ * off-main-thread in `av1VideoWorker.ts` (`compressz_av1[_simd].wasm.gz`), and
+ * muxes the low-overhead AV1 OBU packets into MP4 or WebM via Mediabunny.
+ */
+import {
+  isAbortError,
+  throwIfAborted,
+  type CompressOptions,
+  type CompressResult,
+  type EngineWarning,
+} from "./types";
+import { getVideoMeta, planVideoSize } from "./videoMeta";
+import { isAv1WasmAvailable } from "./wasm/av1Wasm";
+import { loadMediabunny } from "./webcodecsVideo";
+
+interface WorkerPacket {
+  isKey: boolean;
+  frameNo: number;
+  data: ArrayBuffer;
+}
+
+interface WorkerResp {
+  id: number;
+  ok: boolean;
+  error?: string;
+  seqHeader?: ArrayBuffer;
+  packets?: WorkerPacket[];
+}
+
+function qualityToRav1eQuantizer(quality?: number): number {
+  const q = Math.max(0.01, Math.min(0.99, quality ?? 0.72));
+  return Math.max(40, Math.min(220, Math.round(180 - q * 115)));
+}
+
+export function av1WasmFallbackWarning(hasAudio: boolean, container: "mp4" | "webm"): EngineWarning {
+  return {
+    code: "av1-rust-wasm-fallback",
+    engine: "video",
+    severity: "warn",
+    message: hasAudio
+      ? `Encoded AV1 (${container.toUpperCase()}) via self-hosted Rust rav1e WASM because WebCodecs AV1 and FFmpeg AV1 encoders are unavailable (video-only fallback; source audio track was not muxed).`
+      : `Encoded AV1 (${container.toUpperCase()}) via self-hosted Rust rav1e WASM because WebCodecs AV1 and FFmpeg AV1 encoders are unavailable.`,
+  };
+}
+
+/**
+ * Attempt a pure-Rust `rav1e` AV1 encode using `av1VideoWorker.ts` + Mediabunny.
+ * Returns `null` when prerequisites (`Worker`, `document`, `compressz_av1.wasm`,
+ * Mediabunny `EncodedVideoPacketSource`) are unavailable or the encode cannot start.
+ */
+export async function tryAv1ViaRustWasm(
+  file: File,
+  options: CompressOptions,
+  onProgress?: (pct: number) => void,
+): Promise<CompressResult | null> {
+  if (
+    options.videoCodec !== "av1" ||
+    !isAv1WasmAvailable() ||
+    typeof Worker === "undefined" ||
+    typeof document === "undefined"
+  ) {
+    return null;
+  }
+
+  let worker: Worker | null = null;
+  let videoUrl = "";
+  const container: "mp4" | "webm" = options.videoContainer === "webm" ? "webm" : "mp4";
+  const mime = container === "webm" ? "video/webm" : "video/mp4";
+
+  try {
+    throwIfAborted(options.signal);
+    const meta = await getVideoMeta(file);
+    if (!meta.width || !meta.height || !meta.duration || meta.duration <= 0) {
+      return null;
+    }
+
+    const mb = await loadMediabunny();
+    if (!mb.EncodedVideoPacketSource || !mb.EncodedPacket) return null;
+
+    // Cap fallback dimension at 1280px max width to keep CPU-bound WASM rav1e practical.
+    const maxCap = options.maxWidth ? Math.min(options.maxWidth, 1280) : 1280;
+    const planned = planVideoSize(meta.width, meta.height, maxCap);
+    const width = Math.max(16, Math.floor(planned.width / 2) * 2);
+    const height = Math.max(16, Math.floor(planned.height / 2) * 2);
+    const fps = Math.max(1, Math.min(30, Math.round(options.fps ?? 15)));
+
+    const trimStart =
+      typeof options.trimStartSec === "number" && Number.isFinite(options.trimStartSec) && options.trimStartSec > 0
+        ? options.trimStartSec
+        : 0;
+    const trimEnd =
+      typeof options.trimEndSec === "number" &&
+      Number.isFinite(options.trimEndSec) &&
+      options.trimEndSec > trimStart
+        ? Math.min(meta.duration, options.trimEndSec)
+        : meta.duration;
+    const effectiveDuration = Math.max(0.2, trimEnd - trimStart);
+    const maxFrames = Math.max(1, Math.min(900, Math.ceil(effectiveDuration * fps)));
+
+    worker = new Worker(new URL("./av1VideoWorker.ts", import.meta.url), { type: "module" });
+    let nextId = 1;
+    const pending = new Map<number, { resolve: (r: WorkerResp) => void; reject: (e: Error) => void }>();
+    worker.onmessage = (event: MessageEvent<WorkerResp>) => {
+      const entry = pending.get(event.data.id);
+      if (!entry) return;
+      pending.delete(event.data.id);
+      if (event.data.ok) entry.resolve(event.data);
+      else entry.reject(new Error(event.data.error ?? "AV1 worker error"));
+    };
+    worker.onerror = (event) => {
+      const err = new Error(event.message || "AV1 worker crashed");
+      for (const entry of pending.values()) entry.reject(err);
+      pending.clear();
+    };
+    const send = (payload: Record<string, unknown>, transfer: Transferable[] = []) =>
+      new Promise<WorkerResp>((resolve, reject) => {
+        const id = nextId++;
+        pending.set(id, { resolve, reject });
+        worker!.postMessage({ ...payload, id }, transfer);
+      });
+
+    const quantizer = qualityToRav1eQuantizer(options.quality);
+    const initResp = await send({
+      op: "init",
+      width,
+      height,
+      fpsNum: fps,
+      fpsDen: 1,
+      quantizer,
+      speed: options.videoPreset === "slow" ? 6 : options.videoPreset === "medium" ? 8 : 10,
+      keyint: fps * 2,
+    });
+    const seqHeader = initResp.seqHeader ? new Uint8Array(initResp.seqHeader) : new Uint8Array(0);
+
+    const format =
+      container === "webm"
+        ? new mb.WebMOutputFormat()
+        : new mb.Mp4OutputFormat({ fastStart: "in-memory" });
+    const output = new mb.Output({ format, target: new mb.BufferTarget() }) as {
+      target: { buffer: ArrayBuffer | null };
+      addVideoTrack?: (src: unknown) => void;
+      start?: () => Promise<void>;
+      finalize?: () => Promise<void>;
+      cancel: () => Promise<void>;
+    };
+    if (
+      typeof output.addVideoTrack !== "function" ||
+      typeof output.start !== "function" ||
+      typeof output.finalize !== "function"
+    ) {
+      return null;
+    }
+
+    const packetSource = new mb.EncodedVideoPacketSource("av1");
+    output.addVideoTrack(packetSource);
+    await output.start();
+
+    videoUrl = URL.createObjectURL(file);
+    const video = document.createElement("video");
+    video.src = videoUrl;
+    video.muted = true;
+    video.playsInline = true;
+    video.preload = "auto";
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("Timed out loading video metadata")), 10_000);
+      video.onloadedmetadata = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      video.onerror = () => {
+        clearTimeout(timer);
+        reject(new Error("Failed to decode video for AV1 WASM fallback"));
+      };
+    });
+
+    const hasAudio = !options.muteAudio && (
+      typeof (video as HTMLVideoElement & { mozHasAudio?: boolean }).mozHasAudio === "boolean"
+        ? Boolean((video as HTMLVideoElement & { mozHasAudio?: boolean }).mozHasAudio)
+        : Array.isArray((video as HTMLVideoElement & { audioTracks?: unknown[] }).audioTracks)
+          ? ((video as HTMLVideoElement & { audioTracks?: unknown[] }).audioTracks?.length ?? 0) > 0
+          : true
+    );
+
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (!ctx) return null;
+
+    let sentMeta = false;
+    const pushPackets = async (packets: WorkerPacket[] | undefined) => {
+      if (!packets || packets.length === 0) return;
+      for (const pkt of packets) {
+        const data = new Uint8Array(pkt.data);
+        const encoded = new mb.EncodedPacket!(
+          data,
+          pkt.isKey ? "key" : "delta",
+          pkt.frameNo / fps,
+          1 / fps,
+        );
+        const chunkMeta: EncodedVideoChunkMetadata | undefined =
+          !sentMeta && pkt.isKey
+            ? {
+                decoderConfig: {
+                  codec: "av01.0.04M.08",
+                  codedWidth: width,
+                  codedHeight: height,
+                  ...(seqHeader.byteLength > 0 ? { description: seqHeader } : {}),
+                },
+              }
+            : undefined;
+        await packetSource.add(encoded, chunkMeta);
+        if (chunkMeta) sentMeta = true;
+      }
+    };
+
+    onProgress?.(5);
+    for (let i = 0; i < maxFrames; i++) {
+      throwIfAborted(options.signal);
+      const t = Math.min(trimEnd, trimStart + i / fps);
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("Timed out seeking video frame")), 5_000);
+        video.onseeked = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+        video.onerror = () => {
+          clearTimeout(timer);
+          reject(new Error("Video seek error during AV1 WASM encode"));
+        };
+        video.currentTime = t;
+      });
+      ctx.drawImage(video, 0, 0, width, height);
+      const rgba = ctx.getImageData(0, 0, width, height).data;
+      const copy = new Uint8ClampedArray(rgba);
+      const resp = await send({ op: "push", rgba: copy.buffer }, [copy.buffer]);
+      await pushPackets(resp.packets);
+      onProgress?.(5 + Math.round(((i + 1) / maxFrames) * 85));
+    }
+
+    const flushResp = await send({ op: "flush" });
+    await pushPackets(flushResp.packets);
+    packetSource.close?.();
+    await output.finalize();
+
+    const buf = output.target.buffer;
+    if (!buf || buf.byteLength === 0) return null;
+    const blob = new Blob([buf], { type: mime });
+    onProgress?.(100);
+    return {
+      blob,
+      originalSize: file.size,
+      compressedSize: blob.size,
+      compressionRatio: file.size / Math.max(1, blob.size),
+      format: `${mime} · Rust rav1e WASM`,
+      width,
+      height,
+      duration: effectiveDuration,
+      warnings: [av1WasmFallbackWarning(hasAudio, container)],
+    };
+  } catch (err) {
+    if (isAbortError(err)) throw err;
+    console.warn("[av1WasmVideo] Rust rav1e fallback failed:", err);
+    return null;
+  } finally {
+    if (videoUrl) {
+      URL.revokeObjectURL(videoUrl);
+    }
+    if (worker) {
+      try {
+        worker.postMessage({ id: 0, op: "dispose" });
+      } catch {
+        /* ignore */
+      }
+      worker.terminate();
+    }
+  }
+}

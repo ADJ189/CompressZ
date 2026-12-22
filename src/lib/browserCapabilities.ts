@@ -31,7 +31,11 @@ export type CapabilityToolId =
 export interface RuntimeCapabilitySnapshot {
   profile: BrowserProfile;
   webCodecs: boolean;
+  webCodecsAudio: boolean;
+  imageDecoder: boolean;
   webGpu: boolean;
+  webGpuFallbackAdapter?: boolean;
+  av1HwEncode?: boolean;
   barcodeDetector: boolean;
   offscreenCanvas: boolean;
   crossOriginIsolated: boolean;
@@ -62,6 +66,10 @@ export function probeRuntimeCapabilities(
     webCodecs:
       typeof g.VideoEncoder === "function" &&
       typeof g.VideoDecoder === "function",
+    webCodecsAudio:
+      typeof g.AudioEncoder === "function" &&
+      typeof g.AudioDecoder === "function",
+    imageDecoder: typeof g.ImageDecoder === "function",
     webGpu: Boolean(nav && nav.gpu),
     barcodeDetector: typeof g.BarcodeDetector === "function",
     offscreenCanvas: typeof g.OffscreenCanvas === "function",
@@ -132,6 +140,15 @@ export function getToolCapabilityNotices(
         fallbackPath: "MP4 H.264 fast path + FFmpeg.wasm fallback",
       });
     }
+    if (caps.av1HwEncode === false && caps.webCodecs) {
+      notices.push({
+        id: "av1-no-hw-encode",
+        level: "info",
+        title: "AV1 Uses Software or Rust WASM",
+        detail: "This GPU does not report hardware AV1 encoding. AV1 runs via browser software WebCodecs or self-hosted Rust rav1e WASM.",
+        fallbackPath: "SW WebCodecs / compressz_av1.wasm (rav1e)",
+      });
+    }
     if (!caps.crossOriginIsolated) {
       notices.push({
         id: "ffmpeg-single-thread",
@@ -143,7 +160,36 @@ export function getToolCapabilityNotices(
     }
   }
 
+  if (tool === "audio" && caps.webCodecsAudio) {
+    notices.push({
+      id: "audio-webcodecs-native",
+      level: "info",
+      title: "Native AudioEncoder Available",
+      detail: "AAC, Opus, FLAC (when supported), and PCM WAV can encode natively without downloading FFmpeg.wasm.",
+      fallbackPath: "WebCodecs Audio + Mediabunny (FFmpeg for MP3/OGG)",
+    });
+  }
+
+  if (tool === "gif" && caps.imageDecoder) {
+    notices.push({
+      id: "gif-imagedecoder-native",
+      level: "info",
+      title: "Hardware ImageDecoder Active",
+      detail: "Animated GIF frames decode natively for fast GIF-to-Video conversion (AV1/VP9/H.264) via WebCodecs.",
+      fallbackPath: "ImageDecoder + WebCodecs (FFmpeg/Rust fallback)",
+    });
+  }
+
   if (tool === "ai" || tool === "ocr") {
+    if (caps.webGpuFallbackAdapter) {
+      notices.push({
+        id: "webgpu-fallback-adapter",
+        level: "warn",
+        title: "WebGPU Software Adapter Detected",
+        detail: "This browser exposes only a software fallback WebGPU adapter; Auto mode keeps compute on WebGL2 / Rust WASM SIMD for better speed.",
+        fallbackPath: caps.wasmSimd ? "WebGL2 / WASM SIMD" : "Scalar WASM",
+      });
+    }
     if (!caps.webGpu && tool === "ai") {
       notices.push({
         id: "ai-wasm-fallback",

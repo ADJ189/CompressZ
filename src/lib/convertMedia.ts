@@ -10,19 +10,28 @@
  * compression tier. Audio conversion is already fully format-parameterised
  * in compressAudio.ts, so it's reused directly with a high-quality bitrate.
  */
-import { getFFmpeg, ffMountInput, ffHasMT, ffJob, setProgressHandler, ffExec } from "./ffmpeg";
+import {
+  getFFmpeg,
+  ffMountInput,
+  ffHasMT,
+  ffJob,
+  setProgressHandler,
+  ffExec,
+  pickFfmpegAv1Encoder,
+} from "./ffmpeg";
 import { acquireWakeLock } from "./wakeLock";
 import { resolveExecutionProfile } from "./settings";
 import { tryVideoViaWebCodecs, webCodecsFallbackWarningFor } from "./webcodecsVideo";
+import { tryAv1ViaRustWasm } from "./av1WasmVideo";
 import type { AudioFormat, EngineWarning, VideoCodec } from "./types";
 
 export type VideoContainer = "mp4" | "webm" | "mov" | "mkv" | "avi" | "gif";
 
 export const VIDEO_CODECS_BY_CONTAINER: Record<VideoContainer, readonly VideoCodec[]> = {
-  mp4: ["h264", "h265"],
-  webm: ["vp9"],
+  mp4: ["h264", "h265", "av1"],
+  webm: ["vp9", "vp8", "av1"],
   mov: ["h264", "h265"],
-  mkv: ["h264", "h265", "vp9"],
+  mkv: ["h264", "h265", "vp9", "av1"],
   avi: [],
   gif: [],
 };
@@ -96,8 +105,10 @@ export async function convertVideo(
       const requestedCodec: VideoCodec =
         options?.codec ?? (target === "webm" ? "vp9" : "h264");
       const compatible =
-        (target === "mp4" && (requestedCodec === "h264" || requestedCodec === "h265")) ||
-        (target === "webm" && (requestedCodec === "vp9" || requestedCodec === "vp8"));
+        (target === "mp4" &&
+          (requestedCodec === "h264" || requestedCodec === "h265" || requestedCodec === "av1")) ||
+        (target === "webm" &&
+          (requestedCodec === "vp9" || requestedCodec === "vp8" || requestedCodec === "av1"));
       if (compatible) {
         try {
           const crf = options?.crf ?? (target === "webm" ? 24 : 18);
@@ -114,6 +125,7 @@ export async function convertVideo(
             file,
             {
               videoCodec: requestedCodec,
+              videoContainer: target,
               videoPreset: "fast",
               quality,
               ...(maxHeight ? { maxHeight } : {}),
@@ -155,7 +167,57 @@ export async function convertVideo(
       }
     }
 
-    const res = await ffJob(() => runConvertVideo(file, target, options, onProgress));
+    let res: ConvertResult;
+    try {
+      res = await ffJob(() => runConvertVideo(file, target, options, onProgress));
+    } catch (err) {
+      if (
+        (target === "mp4" || target === "webm") &&
+        options?.codec === "av1" &&
+        err instanceof Error &&
+        /AV1 encoder is not available/i.test(err.message)
+      ) {
+        const crf = options?.crf ?? (target === "webm" ? 24 : 18);
+        const quality = Math.max(0.01, Math.min(0.99, 1 - (crf - 18) / 17));
+        const maxHeight =
+          options?.resolution === "1080p"
+            ? 1080
+            : options?.resolution === "720p"
+              ? 720
+              : options?.resolution === "480p"
+                ? 480
+                : undefined;
+        const rustAv1 = await tryAv1ViaRustWasm(
+          file,
+          {
+            videoCodec: "av1",
+            videoContainer: target,
+            quality,
+            ...(maxHeight ? { maxHeight } : {}),
+            ...(options?.fps && options.fps > 0 ? { fps: options.fps } : {}),
+            ...(options?.muteAudio ? { muteAudio: true } : {}),
+            ...(typeof options?.trimStartSec === "number" && options.trimStartSec > 0
+              ? { trimStartSec: options.trimStartSec }
+              : {}),
+            ...(typeof options?.trimEndSec === "number" &&
+            options.trimEndSec > (options.trimStartSec ?? 0)
+              ? { trimEndSec: options.trimEndSec }
+              : {}),
+          },
+          onProgress,
+        );
+        if (rustAv1) {
+          return {
+            blob: rustAv1.blob,
+            originalSize: file.size,
+            convertedSize: rustAv1.compressedSize,
+            format: rustAv1.format,
+            ...(rustAv1.warnings ? { warnings: rustAv1.warnings } : {}),
+          };
+        }
+      }
+      throw err;
+    }
     if (webcodecsFallbackWarning) {
       res.warnings = [...(res.warnings ?? []), webcodecsFallbackWarning];
     }
@@ -261,20 +323,36 @@ async function runConvertVideo(
       let codecTag = "";
 
       if (target === "webm") {
-        args.push(
-          "-c:v",
-          "libvpx-vp9",
-          "-crf",
-          crfVal,
-          "-b:v",
-          "0",
-          "-speed",
-          ffPreset === "ultrafast" ? "4" : ffPreset === "fast" ? "3" : "2",
-          "-row-mt",
-          "1",
-        );
-        if (ffPreset === "ultrafast") args.push("-deadline", "realtime");
-        codecTag = "VP9/Opus";
+        if (requestedCodec === "av1") {
+          const av1Enc = await pickFfmpegAv1Encoder(ff);
+          if (!av1Enc) {
+            throw new Error(
+              "AV1 encoder is not available in the loaded FFmpeg.wasm core. Use a WebCodecs AV1-capable browser or switch to VP9.",
+            );
+          }
+          args.push("-c:v", av1Enc, "-crf", crfVal, "-b:v", "0");
+          if (av1Enc === "libaom-av1") args.push("-cpu-used", ffPreset === "ultrafast" ? "8" : "6", "-row-mt", "1");
+          else if (av1Enc === "libsvtav1") args.push("-preset", ffPreset === "ultrafast" ? "10" : "7");
+          codecTag = "AV1/Opus";
+        } else if (requestedCodec === "vp8") {
+          args.push("-c:v", "libvpx", "-crf", crfVal, "-b:v", "1M");
+          codecTag = "VP8/Opus";
+        } else {
+          args.push(
+            "-c:v",
+            "libvpx-vp9",
+            "-crf",
+            crfVal,
+            "-b:v",
+            "0",
+            "-speed",
+            ffPreset === "ultrafast" ? "4" : ffPreset === "fast" ? "3" : "2",
+            "-row-mt",
+            "1",
+          );
+          if (ffPreset === "ultrafast") args.push("-deadline", "realtime");
+          codecTag = "VP9/Opus";
+        }
         if (options?.muteAudio) {
           args.push("-an");
         } else {
@@ -295,7 +373,18 @@ async function runConvertVideo(
         }
       } else {
         // mp4 / mov / mkv
-        if (requestedCodec === "h265") {
+        if (requestedCodec === "av1") {
+          const av1Enc = await pickFfmpegAv1Encoder(ff);
+          if (!av1Enc) {
+            throw new Error(
+              "AV1 encoder is not available in the loaded FFmpeg.wasm core. Use a WebCodecs AV1-capable browser or switch to H.264/VP9.",
+            );
+          }
+          args.push("-c:v", av1Enc, "-crf", crfVal, "-b:v", "0", "-pix_fmt", "yuv420p");
+          if (av1Enc === "libaom-av1") args.push("-cpu-used", ffPreset === "ultrafast" ? "8" : "6", "-row-mt", "1");
+          else if (av1Enc === "libsvtav1") args.push("-preset", ffPreset === "ultrafast" ? "10" : "7");
+          codecTag = "AV1/AAC";
+        } else if (requestedCodec === "h265") {
           args.push("-c:v", "libx265", "-crf", crfVal, "-preset", ffPreset, "-pix_fmt", "yuv420p");
           codecTag = "H.265/AAC";
         } else if (requestedCodec === "vp9" && target === "mkv") {

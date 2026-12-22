@@ -12,7 +12,7 @@ import {
   openPdfDocument,
 } from "./pdfLibs";
 import { toErrorMessage } from "./engineError";
-import { get2D, makeCanvas } from "./gpu";
+import { get2D, makeCanvas, resizeViaWebGL } from "./gpu";
 import { resolveExecutionProfile } from "./settings";
 import { clampCanvasDimensions } from "./browserProfile";
 
@@ -1135,14 +1135,20 @@ async function reencodeToJpeg(
   const safe = clampCanvasDimensions(w, h, resolveExecutionProfile().browserProfile);
   const targetW = safe.clamped ? safe.width : w;
   const targetH = safe.clamped ? safe.height : h;
-  const osc = makeCanvas(targetW, targetH);
+  const gpuResized =
+    bitmap.width !== targetW || bitmap.height !== targetH
+      ? resizeViaWebGL(bitmap, targetW, targetH, "pdf", "#ffffff")
+      : null;
+  const osc = gpuResized ?? makeCanvas(targetW, targetH);
   try {
-    const ctx = get2D(osc, "pdf") as
-      | CanvasRenderingContext2D
-      | OffscreenCanvasRenderingContext2D;
-    ctx.fillStyle = "#ffffff"; // flatten transparency before JPEG
-    ctx.fillRect(0, 0, targetW, targetH);
-    ctx.drawImage(bitmap, 0, 0, targetW, targetH);
+    if (!gpuResized) {
+      const ctx = get2D(osc, "pdf") as
+        | CanvasRenderingContext2D
+        | OffscreenCanvasRenderingContext2D;
+      ctx.fillStyle = "#ffffff"; // flatten transparency before JPEG
+      ctx.fillRect(0, 0, targetW, targetH);
+      ctx.drawImage(bitmap, 0, 0, targetW, targetH);
+    }
     const out =
       typeof OffscreenCanvas !== "undefined" && osc instanceof OffscreenCanvas
         ? await osc.convertToBlob({ type: "image/jpeg", quality })

@@ -16,6 +16,7 @@ import {
   type AvifEncodeOptions,
 } from "./avifWorker";
 import { createWorkerBridge } from "./codecs/workerBridge";
+import { encodeAvifRustWasm, isAv1WasmAvailable } from "./wasm/av1Wasm";
 import { isAbortError, throwIfAborted } from "./types";
 
 export { AVIF_DEFAULT_OPTIONS, JSQUASH_AVIF_ST_URL };
@@ -98,6 +99,21 @@ export async function encodeAvifWasm(
     const buffer = await _encoderOverrideForTesting(imageData, { cqLevel, speed });
     throwIfAborted(options?.signal);
     return new Blob([buffer], { type: "image/avif" });
+  }
+
+  // Prefer self-hosted pure-Rust rav1e + avif-serialize WASM (zero CDN, offline-ready, SHA-256 verified).
+  if (isAv1WasmAvailable()) {
+    const rustAvif = await encodeAvifRustWasm(
+      imageData.data,
+      imageData.width,
+      imageData.height,
+      qualityUnit,
+      speed,
+    );
+    throwIfAborted(options?.signal);
+    if (rustAvif && rustAvif.byteLength > 0) {
+      return new Blob([rustAvif as BlobPart], { type: "image/avif" });
+    }
   }
 
   if (typeof Worker !== "undefined") {

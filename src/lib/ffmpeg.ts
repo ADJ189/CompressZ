@@ -6,6 +6,7 @@ import { beginEngineWarmup, endEngineWarmup, updateEngineWarmup } from "./engine
 import { resolveExecutionProfile } from "./settings";
 import { fetchViaPagesOrCdn, importCdnModule } from "./cfCdn";
 import { createTrustedWorkerBlobUrl } from "./trustedTypesGuard";
+import { clearDetectedFfmpegEncoders, setDetectedFfmpegEncoders } from "./hardwareProbe";
 
 const FFMPEG_PKG = "https://esm.sh/@ffmpeg/ffmpeg@0.12.10";
 const FFMPEG_UTIL = "https://esm.sh/@ffmpeg/util@0.12.2";
@@ -100,6 +101,7 @@ let _loading: Promise<unknown> | null = null;
 let _hasMT = false;
 let _mtFailed = false;
 let _activeJobs = 0;
+let _cachedEncoders: Set<string> | null = null;
 
 function wantMultithreadedFFmpeg(): boolean {
   return (
@@ -126,6 +128,8 @@ export function resetFFmpegWorkerIfIdle(): boolean {
   }
   _instance = null;
   _hasMT = false;
+  _cachedEncoders = null;
+  clearDetectedFfmpegEncoders();
   _lastProgressHandler = null;
   return true;
 }
@@ -395,6 +399,58 @@ export async function ffMountInput(
 
 export function ffHasMT(): boolean {
   return _hasMT;
+}
+
+/**
+ * Parse FFmpeg `-hide_banner -encoders` log output into a set of encoder names.
+ * Pure helper so unit tests can verify parsing without loading FFmpeg.wasm.
+ */
+export function parseFfmpegEncoders(lines: readonly string[]): Set<string> {
+  const encoders = new Set<string>();
+  const re = /^\s*[VASFXBD.]{6}\s+([a-zA-Z0-9_.-]+)\s+/;
+  for (const line of lines) {
+    const m = line.match(re);
+    if (m && m[1] && m[1] !== "=") encoders.add(m[1]);
+  }
+  return encoders;
+}
+
+/**
+ * Probe and cache the set of compiled encoders in the loaded FFmpeg.wasm core.
+ * Uses the single-log-listener swap pattern so listeners never leak.
+ */
+export async function getFFmpegEncoders(ff: any): Promise<Set<string>> {
+  if (_cachedEncoders) return _cachedEncoders;
+  const lines: string[] = [];
+  const onLog = ({ message }: { message: string }) => {
+    lines.push(message);
+  };
+  ff.on?.("log", onLog);
+  try {
+    await ff.exec(["-hide_banner", "-encoders"]).catch(() => {});
+  } finally {
+    ff.off?.("log", onLog);
+  }
+  _cachedEncoders = parseFfmpegEncoders(lines);
+  setDetectedFfmpegEncoders(_cachedEncoders);
+  return _cachedEncoders;
+}
+
+/** Check whether the loaded FFmpeg.wasm core includes a specific encoder name. */
+export async function hasFFmpegEncoder(ff: any, encoderName: string): Promise<boolean> {
+  const encoders = await getFFmpegEncoders(ff);
+  return encoders.has(encoderName);
+}
+
+/** Choose the best available AV1 encoder compiled into FFmpeg.wasm, or null if none. */
+export async function pickFfmpegAv1Encoder(
+  ff: any,
+): Promise<"libsvtav1" | "libaom-av1" | "librav1e" | null> {
+  const encoders = await getFFmpegEncoders(ff);
+  if (encoders.has("libsvtav1")) return "libsvtav1";
+  if (encoders.has("libaom-av1")) return "libaom-av1";
+  if (encoders.has("librav1e")) return "librav1e";
+  return null;
 }
 
 // ── Progress handler management ────────────────────────────────

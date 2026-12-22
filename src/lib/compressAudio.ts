@@ -2,6 +2,8 @@ import type { CompressOptions, CompressResult, AudioFormat } from "./types";
 import { getFFmpeg, ffMountInput, ffHasMT, ffJob, setProgressHandler, ffExec } from "./ffmpeg";
 import { acquireWakeLock } from "./wakeLock";
 import { resolveExecutionProfile } from "./settings";
+import { audioFallbackWarningFor, tryAudioViaWebCodecs } from "./webcodecsAudio";
+import { mergeWarnings } from "./warnings";
 
 const DEFAULT_BITRATE: Record<AudioFormat, number> = {
   mp3: 192,
@@ -21,12 +23,20 @@ const MIME_TYPE: Record<AudioFormat, string> = {
   wav: "audio/wav",
 };
 
-export function compressAudio(
+export async function compressAudio(
   file: File,
   options: CompressOptions,
   onProgress?: (pct: number) => void,
 ): Promise<CompressResult> {
-  return ffJob(() => runCompressAudio(file, options, onProgress));
+  const attempt = await tryAudioViaWebCodecs(file, options, onProgress);
+  if (attempt.status === "ok") return attempt.result;
+  const warn = audioFallbackWarningFor(attempt);
+  const res = await ffJob(() => runCompressAudio(file, options, onProgress));
+  if (warn) {
+    const merged = mergeWarnings(res.warnings, [warn]);
+    return merged ? { ...res, warnings: merged } : res;
+  }
+  return res;
 }
 
 async function runCompressAudio(
