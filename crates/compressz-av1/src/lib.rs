@@ -176,7 +176,11 @@ fn encode_single_alpha_still(
 pub fn encode_avif_bytes(rgba: &[u8], width: u32, height: u32, quality: f32, speed: u8) -> Result<Vec<u8>, String> {
     let w = width as usize;
     let h = height as usize;
-    if w == 0 || h == 0 || rgba.len() < w * h * 4 {
+    let needed = w
+        .checked_mul(h)
+        .and_then(|p| p.checked_mul(4))
+        .ok_or_else(|| "AVIF image size overflow".to_string())?;
+    if needed == 0 || rgba.len() < needed {
         return Err("Invalid RGBA dimensions or buffer length".to_string());
     }
     let q_clamped = quality.clamp(1.0, 100.0);
