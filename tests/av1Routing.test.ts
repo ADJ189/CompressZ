@@ -2,6 +2,7 @@ import { assert, assertEquals } from "./assert.ts";
 import { VIDEO_CODECS_BY_CONTAINER, isSupportedVideoCodec } from "../src/lib/convertMedia.ts";
 import { parseFfmpegEncoders } from "../src/lib/ffmpeg.ts";
 import { webCodecsRouteFor, webCodecsRouteLabel } from "../src/lib/webcodecsVideo.ts";
+import { rav1eKeyintFor } from "../src/lib/av1WasmVideo.ts";
 import { videoOptions } from "../src/lib/options.ts";
 
 Deno.test("av1Routing: convertMedia supports AV1 across MP4, WebM, and MKV", () => {
@@ -62,4 +63,11 @@ Deno.test("av1Routing: parseFfmpegEncoders extracts compiled encoders accurately
   assert(parsed.has("libsvtav1"));
   assert(parsed.has("libopus"));
   assertEquals(parsed.has("libaom-av1"), false);
+});
+
+Deno.test("av1Routing: rav1eKeyintFor forces all-intra keyframes for edit proxies", () => {
+  assertEquals(rav1eKeyintFor(30, true), 1);
+  assertEquals(rav1eKeyintFor(24, true), 1);
+  assertEquals(rav1eKeyintFor(30, false), 60);
+  assertEquals(rav1eKeyintFor(24), 48);
 });

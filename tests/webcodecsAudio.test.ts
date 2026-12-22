@@ -5,6 +5,7 @@ import {
   estimateWavTaskBytes,
   evaluateWavPredecodeGuard,
   parseAudioHeaderMeta,
+  tryAudioViaWebCodecs,
 } from "../src/lib/webcodecsAudio.ts";
 
 Deno.test("webcodecsAudio: routes AAC/Opus/WAV and defers MP3/OGG/FLAC/passthrough to FFmpeg", () => {
@@ -80,6 +81,7 @@ Deno.test("webcodecsAudio: parseAudioHeaderMeta parses OGG Opus/Vorbis, rejects 
   const opus = new Uint8Array(64);
   opus.set([0x4f, 0x67, 0x67, 0x53]); // OggS
   opus[26] = 1;
+  opus[27] = 19; // OpusHead packet length (RFC 7845)
   opus.set([0x4f, 0x70, 0x75, 0x73, 0x48, 0x65, 0x61, 0x64], 28); // OpusHead
   opus[28 + 9] = 2;
   assertEquals(parseAudioHeaderMeta(opus), { channels: 2, sampleRate: 48000 });
@@ -88,6 +90,7 @@ Deno.test("webcodecsAudio: parseAudioHeaderMeta parses OGG Opus/Vorbis, rejects 
   const vorbis = new Uint8Array(64);
   vorbis.set([0x4f, 0x67, 0x67, 0x53]);
   vorbis[26] = 1;
+  vorbis[27] = 30; // Vorbis identification header length (Vorbis I)
   vorbis[28] = 0x01;
   vorbis.set([0x76, 0x6f, 0x72, 0x62, 0x69, 0x73], 29); // vorbis
   vorbis[28 + 11] = 1;
@@ -110,4 +113,92 @@ Deno.test("webcodecsAudio: parseAudioHeaderMeta parses OGG Opus/Vorbis, rejects 
   // Two consecutive valid frames at 0 and 417 match cleanly
   mp3.set([0xff, 0xfb, 0x90, 0x00], 417);
   assertEquals(parseAudioHeaderMeta(mp3), { channels: 2, sampleRate: 44100 });
+});
+
+Deno.test("webcodecsAudio: WAV Source (Auto) preserves input sample rate or defers to FFmpeg", async () => {
+  const g = globalThis as { AudioContext?: unknown; webkitAudioContext?: unknown };
+  const origAudioContext = g.AudioContext;
+  const origWebkitAudioContext = g.webkitAudioContext;
+
+  const wavBytes = encodePcm16Wav([new Float32Array(441), new Float32Array(441)], 44100);
+  const wavFile = new File([wavBytes as BlobPart], "clip.wav", { type: "audio/wav" });
+
+  let requestedRate: number | undefined;
+  let closedCount = 0;
+
+  const makeMockAudioCtx = (effectiveRate: number) =>
+    class MockAudioContext {
+      sampleRate: number;
+      constructor(opts?: { sampleRate?: number }) {
+        requestedRate = opts?.sampleRate;
+        this.sampleRate = effectiveRate;
+      }
+      async decodeAudioData() {
+        const ch = new Float32Array(441);
+        return {
+          numberOfChannels: 2,
+          length: 441,
+          sampleRate: this.sampleRate,
+          duration: 441 / this.sampleRate,
+          getChannelData: () => ch,
+        };
+      }
+      async close() {
+        closedCount++;
+      }
+    };
+
+  try {
+    // 1. When AudioContext honors the source sample rate (44.1 kHz), output WAV keeps 44.1 kHz.
+    g.AudioContext = makeMockAudioCtx(44100);
+    delete g.webkitAudioContext;
+    requestedRate = undefined;
+    closedCount = 0;
+    const ok = await tryAudioViaWebCodecs(wavFile, { audioFormat: "wav" });
+    assertEquals(ok.status, "ok");
+    assertEquals(requestedRate, 44100);
+    assertEquals(closedCount, 1);
+    if (ok.status === "ok") {
+      const outMeta = parseAudioHeaderMeta(new Uint8Array(await ok.result.blob.arrayBuffer()));
+      assertEquals(outMeta?.sampleRate, 44100);
+    }
+
+    // 2. When AudioContext ignores the requested rate and falls back to 48 kHz, defer to FFmpeg.
+    g.AudioContext = makeMockAudioCtx(48000);
+    closedCount = 0;
+    const mismatch = await tryAudioViaWebCodecs(wavFile, { audioFormat: "wav" });
+    assertEquals(mismatch.status, "unavailable");
+    assertEquals(closedCount, 1);
+
+    // 3. When AudioContext constructor throws for the source rate, defer to FFmpeg.
+    g.AudioContext = class ThrowingAudioContext {
+      constructor() {
+        throw new Error("Unsupported sampleRate");
+      }
+    };
+    const rejected = await tryAudioViaWebCodecs(wavFile, { audioFormat: "wav" });
+    assertEquals(rejected.status, "unavailable");
+
+    // 4. When decoded sampleRate differs even if ctx.sampleRate matched, defer to FFmpeg.
+    g.AudioContext = class MismatchedDecodeAudioContext {
+      sampleRate = 44100;
+      async decodeAudioData() {
+        return {
+          numberOfChannels: 2,
+          length: 480,
+          sampleRate: 48000,
+          duration: 480 / 48000,
+          getChannelData: () => new Float32Array(480),
+        };
+      }
+      async close() {}
+    };
+    const decodedMismatch = await tryAudioViaWebCodecs(wavFile, { audioFormat: "wav" });
+    assertEquals(decodedMismatch.status, "unavailable");
+  } finally {
+    if (origAudioContext !== undefined) g.AudioContext = origAudioContext;
+    else delete g.AudioContext;
+    if (origWebkitAudioContext !== undefined) g.webkitAudioContext = origWebkitAudioContext;
+    else delete g.webkitAudioContext;
+  }
 });
