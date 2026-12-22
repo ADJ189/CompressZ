@@ -135,7 +135,8 @@ test.describe("Archives, Vault & Navigation discovery", () => {
     await expect(codecSel).toBeVisible();
     await expect(codecSel.locator('option[value="h264"]')).toContainText(/H\.264/i);
     await expect(codecSel.locator('option[value="h265"]')).toContainText(/H\.265/i);
-    await expect(codecSel.locator('option[value="av1"]')).toHaveCount(0);
+    await expect(codecSel.locator('option[value="av1"]')).toContainText(/AV1/i);
+    await expect(codecSel.locator('option[value="vp9"]')).toHaveCount(0);
   });
 
   test("Home category pills filter cleanly without breaking search", async ({ page }) => {

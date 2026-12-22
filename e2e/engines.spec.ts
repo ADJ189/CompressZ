@@ -116,16 +116,17 @@ test.describe("WebCodecs routing", () => {
     expect(videoBitrateFor({ quality: 0.8 }, 30, MP4_AVC)).toBeNull();
   });
 
-  test("validates container/codec compatibility while keeping MKV+VP9", () => {
+  test("validates container/codec compatibility while keeping MKV+VP9 and AV1", () => {
     expect(VIDEO_CODECS_BY_CONTAINER.mkv).toContain("vp9");
     expect(isSupportedVideoCodec("mkv", "vp9")).toBe(true);
     expect(isSupportedVideoCodec("mp4", "vp9")).toBe(false);
     expect(isSupportedVideoCodec("webm", "h264")).toBe(false);
     expect(isSupportedVideoCodec("mp4", "h264")).toBe(true);
     expect(isSupportedVideoCodec("webm", "vp9")).toBe(true);
-    expect(isSupportedVideoCodec("webm", "av1")).toBe(false);
-    expect(isSupportedVideoCodec("mp4", "av1")).toBe(false);
-    expect(isSupportedVideoCodec("mkv", "av1")).toBe(false);
+    expect(isSupportedVideoCodec("webm", "av1")).toBe(true);
+    expect(isSupportedVideoCodec("mp4", "av1")).toBe(true);
+    expect(isSupportedVideoCodec("mkv", "av1")).toBe(true);
+    expect(isSupportedVideoCodec("mov", "av1")).toBe(false);
   });
 
   test("matchesWorkbenchTool enforces both activeCategory and search query", () => {
