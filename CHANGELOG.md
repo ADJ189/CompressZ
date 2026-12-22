@@ -11,6 +11,21 @@ The suffix is dropped on the release that ships it (`1.12.0`).
 
 
 
+## [Unreleased]
+
+### WebGPU WGSL Compute, Native Audio/GIF Fast Paths, AV1/AVIF Rust WASM & Hardware Probe
+
+- **AV1 Video & AVIF Stills (`crates/compressz-av1`, `av1Wasm.ts`, `av1VideoWorker.ts`, `av1WasmVideo.ts`, `avifWorker.ts`, `avifEncode.ts`)**:
+  - Added self-hosted pure-Rust `rav1e` + `avif-serialize` WASM (`compressz_av1[_simd].wasm.gz`, SHA-256 verified) executed inside same-origin module workers (`avifWorker.ts` with `@jsquash/avif` fallback, and `av1VideoWorker.ts` video-only fallback when WebCodecs AV1 and FFmpeg AV1 encoders are unavailable).
+  - Enabled AV1 in WebM (`videoContainer: "webm"`) and MP4, and honored `videoContainer: "mkv"` via FFmpeg.wasm. Limits: the Rust AV1 fallback caps width at 1280px, rejects intervals over 900 frames or invalid trim starts, and produces video-only output with an `EngineWarning`.
+- **WebCodecs Audio & GIF → Video Fast Paths (`webcodecsAudio.ts`, `compressAudio.ts`, `compressGif.ts`, `Gif.svelte`)**:
+  - Added Web Audio PCM16 WAV encoding (falls back to FFmpeg if sample-rate resampling needs unavailable `OfflineAudioContext`), capability-gated WebCodecs + Mediabunny AAC (`.m4a`) and Opus (`audio/webm` → `.webm`), with MP3/OGG/FLAC routing through FFmpeg.wasm.
+  - Added GIF → Video format presets (`WebM VP9`, `MP4 AV1`, `WebM AV1`, `MP4 H.264`) with streaming `ImageDecoder` / Rust GIF decode + WebCodecs encoding (64 MiB decoded-pixel bomb cap, respects profile caps & HW pref, bypasses for FPS requests), plus an `EngineWarning` when FFmpeg falls back from AV1 to VP9 WebM.
+- **Shared WebGPU WGSL Compute & Hardware Probe (`src/lib/gpu/computeKernels.ts`, `src/lib/hardwareProbe.ts`, `src/lib/browserCapabilities.ts`, `SettingsDialog.svelte`)**:
+  - Added shared WGSL kernels (premultiplied-alpha resampling with `nearest`/`lanczos2`/`lanczos3`/`mitchell`/`catmull-rom`/`bilinear`, Gaussian blur, Sobel edge blend, `.cube` LUT + 2D-dispatched atomic histogram, alpha masking, depth bokeh, OCR preprocessing), gated on `settings.gpu.*` and `webGpuCompute` (`auto`/`on`/`off`) with software fallback adapters skipped by default.
+  - Added zero-network `probeHardwareCapabilities()` and refreshed `BrowserCapabilityNotice.svelte` after async probing, qualifying WebCodecs `prefer-hardware`/`prefer-software` hints accurately.
+  - Fixed `Ocr.svelte` to preprocess an OCR-only canvas copy (preserving original page colors for searchable PDFs), fixed `SettingsDialog.svelte` `saveChanges()` persistence for `webGpuCompute`, and wired `processRgbaAsync` (`ImageStudio.svelte`) and `applyAlphaMaskRgbaAsync` (`AiVisionLab.svelte`).
+
 ## [1.16.5] - 2026-12-20
 
 - Fixed Trusted Types (`TrustedScriptURL` / `TrustedHTML`) enforcement in Tesseract OCR and FFmpeg `core-mt` classic workers and Office HTML→PDF rendering, addressed vertical-sidebar / mobile-header / settings / preview review polish, and preserved unknown settings keys and unsupported saved color schemes across versions.
