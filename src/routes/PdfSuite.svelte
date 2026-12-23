@@ -1271,19 +1271,41 @@
               protectedName,
             );
             if (snapSecurity.par2Redundancy === 5 || snapSecurity.par2Redundancy === 10 || snapSecurity.par2Redundancy === 20) {
-              const { createPar2Async } = await import("../lib/recoveryWorker");
-              const par2 = await createPar2Async(
-                [{ name: protectedName, data: out }],
-                {
-                  redundancyPct: snapSecurity.par2Redundancy,
-                  onProgress: (r) => (progressPct = 90 + Math.round(r * 10)),
-                },
-              );
-              downloadBlob(
-                bytesBlob(par2.combinedPar2, "application/octet-stream"),
-                `${protectedName}.par2`,
-              );
-              toast(`PDF encrypted with PDF 2.0 AES-256 + ${snapSecurity.par2Redundancy}% PAR2 recovery file`, "success");
+              try {
+                const { createPar2Async } = await import("../lib/recoveryWorker");
+                const par2 = await createPar2Async(
+                  [{ name: protectedName, data: out }],
+                  {
+                    redundancyPct: snapSecurity.par2Redundancy,
+                    onProgress: (r) => (progressPct = 90 + Math.round(r * 10)),
+                  },
+                );
+                downloadBlob(
+                  bytesBlob(par2.combinedPar2, "application/octet-stream"),
+                  `${protectedName}.par2`,
+                );
+                toast(`PDF encrypted with PDF 2.0 AES-256 + ${snapSecurity.par2Redundancy}% PAR2 recovery file`, "success");
+              } catch (par2Err) {
+                const isAbort = (par2Err as { name?: string })?.name === "AbortError";
+                const failure = entryError(par2Err, "PAR2 sidecar generation failed");
+                const detail = isAbort
+                  ? "The recovery sidecar job was stopped before finishing."
+                  : failure.error;
+                suiteWarnings = [
+                  {
+                    code: isAbort ? "par2-aborted" : "par2-failed",
+                    engine: "par2",
+                    severity: "warn",
+                    message: `Protected PDF "${protectedName}" was downloaded and remains usable, but its .par2 recovery sidecar is missing. ${detail}`,
+                  },
+                ];
+                toast(
+                  suiteWarnings[0].message,
+                  "warn",
+                  undefined,
+                  isAbort ? undefined : { log: failure.errorLog },
+                );
+              }
             } else {
               toast("PDF encrypted with PDF 2.0 AES-256 password", "success");
             }
