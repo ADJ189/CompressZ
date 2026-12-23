@@ -237,6 +237,8 @@ function redactEmailsLinear(text: string): string {
     while (start > pos && isEmailLocalChar(text[start - 1])) start--;
     let end = at + 1;
     while (end < text.length && isEmailDomainChar(text[end])) end++;
+    // Exclude trailing sentence punctuation (e.g. "alice@example.technology.")
+    while (end > at + 1 && (text[end - 1] === "." || text[end - 1] === "-")) end--;
     const domain = text.slice(at + 1, end);
     const dot = domain.lastIndexOf(".");
     const tld = dot >= 0 ? domain.slice(dot + 1) : "";

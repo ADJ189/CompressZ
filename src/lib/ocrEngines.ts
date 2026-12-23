@@ -267,7 +267,7 @@ async function createSlotWorker(
   });
 }
 
-async function withTesseractSlot<T>(
+export async function withTesseractSlot<T>(
   lang: string,
   onProgress: ((progress: number, status: string) => void) | undefined,
   fn: (worker: any) => Promise<T>,
@@ -358,64 +358,22 @@ async function withTesseractSlot<T>(
   }
 }
 
+/**
+ * Returns a dedicated, unpooled Tesseract worker owned by the caller.
+ * Call `worker.terminate()` when finished; prefer `withTesseractSlot` for pooled reuse.
+ */
 export async function getTesseractWorker(
   lang: string,
   onProgress?: (progress: number, status: string) => void,
 ): Promise<any> {
   const targetLang = lang === "auto" ? "eng" : lang;
-  while (true) {
-    const existing = tessPool.find((s) => s.lang === targetLang && !s.busy);
-    if (existing) {
-      existing.activeProgress = onProgress;
-      return existing.worker;
-    }
-    if (tessPool.length + tessCreating < getMaxTessPoolSize()) {
-      const slot: TessWorkerSlot = {
-        worker: null,
-        lang: targetLang,
-        busy: true,
-        activeProgress: onProgress,
-      };
-      tessCreating++;
-      try {
-        slot.worker = await createSlotWorker(slot, targetLang);
-        tessPool.push(slot);
-        return slot.worker;
-      } finally {
-        slot.busy = false;
-        tessCreating--;
-        wakeTessWaiter();
-      }
-    }
-    const idleSlot = tessPool.find((s) => !s.busy);
-    if (idleSlot) {
-      idleSlot.busy = true;
-      idleSlot.activeProgress = onProgress;
-      try {
-        try {
-          await idleSlot.worker?.terminate();
-        } catch {
-          // Ignored
-        }
-        idleSlot.lang = targetLang;
-        idleSlot.worker = await createSlotWorker(idleSlot, targetLang);
-        return idleSlot.worker;
-      } catch (err) {
-        const idx = tessPool.indexOf(idleSlot);
-        if (idx >= 0) tessPool.splice(idx, 1);
-        try {
-          await idleSlot.worker?.terminate?.();
-        } catch {
-          // Ignored
-        }
-        throw err;
-      } finally {
-        idleSlot.busy = false;
-        wakeTessWaiter();
-      }
-    }
-    await waitForTessSlot();
-  }
+  const slot: TessWorkerSlot = {
+    worker: null,
+    lang: targetLang,
+    busy: true,
+    activeProgress: onProgress,
+  };
+  return await createSlotWorker(slot, targetLang);
 }
 
 /** Release active Tesseract workers and cached WASM blob URLs once in-flight recognition finishes. */

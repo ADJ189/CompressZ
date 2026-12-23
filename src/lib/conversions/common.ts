@@ -51,7 +51,11 @@ export function escapeHtml(str: string | null | undefined): string {
  * `/xl/worksheets/sheet1.xml`, `../xl/worksheets/sheet1.xml`) relative to `baseDir`.
  */
 export function normalizeOoxmlPartPath(rawTarget: string, baseDir = "xl"): string {
-  const cleanBase = baseDir.replace(/^\/+|\/+$/g, "");
+  let baseStart = 0;
+  while (baseStart < baseDir.length && baseDir[baseStart] === "/") baseStart++;
+  let baseEnd = baseDir.length;
+  while (baseEnd > baseStart && baseDir[baseEnd - 1] === "/") baseEnd--;
+  const cleanBase = baseDir.slice(baseStart, baseEnd);
   const slash = rawTarget.replace(/\\/g, "/");
   const lowerSlash = slash.toLowerCase();
   const basePrefix = cleanBase ? `${cleanBase.toLowerCase()}/` : "";
@@ -62,12 +66,20 @@ export function normalizeOoxmlPartPath(rawTarget: string, baseDir = "xl"): strin
       : `${cleanBase}/${slash}`;
   const parts: string[] = [];
   for (const seg of combined.split("/")) {
-    if (!seg || seg === ".") continue;
-    if (seg === "..") {
+    let decoded = seg;
+    if (seg.includes("%")) {
+      try {
+        decoded = decodeURIComponent(seg);
+      } catch {
+        // Preserve literal segment when percent-encoding is malformed.
+      }
+    }
+    if (!decoded || decoded === ".") continue;
+    if (decoded === "..") {
       parts.pop();
       continue;
     }
-    parts.push(seg);
+    parts.push(decoded);
   }
   return parts.join("/");
 }
@@ -87,6 +99,7 @@ export function selectWorkbookWorksheetTargets(
   entries: Map<string, Uint8Array>,
   declaredSheets: WorkbookSheetDeclaration[],
   sortMode: "numeric" | "lexical" = "numeric",
+  baseDir = "xl",
 ): { key: string; name?: string }[] {
   const ordered: { key: string; name?: string }[] = [];
   const explicitlyHiddenPaths = new Set<string>();
@@ -95,7 +108,7 @@ export function selectWorkbookWorksheetTargets(
   for (const sheet of declaredSheets) {
     const state = (sheet.state || "visible").toLowerCase();
     const normalizedTarget = sheet.target
-      ? normalizeOoxmlPartPath(sheet.target, "xl")
+      ? normalizeOoxmlPartPath(sheet.target, baseDir)
       : undefined;
     if (state === "hidden" || state === "veryhidden") {
       hasHiddenSheet = true;

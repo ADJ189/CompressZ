@@ -2029,7 +2029,7 @@ export async function convertXlsxToVectorPdf(
     }
   }
 
-  const sheetTargets = selectWorkbookWorksheetTargets(entries, declaredSheets, "lexical");
+  const sheetTargets = selectWorkbookWorksheetTargets(entries, declaredSheets, "lexical", "");
   for (let i = 0; i < sheetTargets.length; i++) {
     const target = sheetTargets[i];
     const sheetDoc = parseXmlDoc(entries.get(target.key)!);

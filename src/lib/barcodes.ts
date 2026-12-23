@@ -69,6 +69,8 @@ function unescapeWifiField(val: string): string {
   return val.replace(/\\([\\;,:"])/g, "$1");
 }
 
+let fallbackIcalUidCounter = 0;
+
 /** Build a standard QR/barcode payload string from structured user fields. */
 export function buildBarcodePayload(
   kind: BarcodePayloadKind,
@@ -129,7 +131,8 @@ export function buildBarcodePayload(
         globalThis.crypto.getRandomValues(randBytes);
         generatedUidSuffix = Array.from(randBytes, (b) => b.toString(16).padStart(2, "0")).join("");
       } else {
-        generatedUidSuffix = `${Date.now().toString(36)}`;
+        fallbackIcalUidCounter = (fallbackIcalUidCounter + 1) >>> 0;
+        generatedUidSuffix = `${Date.now().toString(36)}-${fallbackIcalUidCounter.toString(36)}`;
       }
       const uid = fields.uid?.trim()
         ? clean(fields.uid)
@@ -242,6 +245,7 @@ export function parseBarcodePayload(raw: string): ParsedBarcodePayload {
       if (/^END:VEVENT$/i.test(line)) {
         if (eventDepth > 0) eventDepth--;
         nestedDepth = 0;
+        if (eventDepth === 0) break;
         continue;
       }
       if (eventDepth > 0) {
