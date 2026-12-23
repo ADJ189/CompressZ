@@ -534,7 +534,9 @@ export async function extractAudioFromVideo(
         const kbps = Math.max(64, Math.min(320, Math.round(options?.bitrateKbps ?? 192)));
         args.push(...spec.codecArgs(kbps), "-y", outN);
         await ffExec(ff, args, `extract ${targetFormat.toUpperCase()} audio from video`, options?.signal);
+        throwIfAborted(options?.signal);
         const data = await ff.readFile(outN);
+        throwIfAborted(options?.signal);
         if (!data || data.byteLength === 0) {
           throw new Error("Audio extraction produced empty output (0 bytes).");
         }

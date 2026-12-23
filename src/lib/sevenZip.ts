@@ -314,19 +314,19 @@ export async function extractSevenZip(
   const maxBytes = isMobile ? MAX_SEVENZIP_MOBILE_BYTES : MAX_SEVENZIP_DESKTOP_BYTES;
 
   opts.onProgress?.(0.2, "Loading 7-Zip WASM runtime from CDN...");
-  const inputSize = archiveInput instanceof Uint8Array ? archiveInput.byteLength : archiveInput.size;
-  if (inputSize > maxBytes) {
-    throw new Error(`Archive size (${inputSize} bytes) exceeds safety limit (${maxBytes} bytes).`);
-  }
-  const rawBytes =
-    archiveInput instanceof Uint8Array
-      ? archiveInput
-      : new Uint8Array(await archiveInput.arrayBuffer());
-  const copy = new Uint8Array(rawBytes.byteLength);
-  copy.set(rawBytes);
-
-  opts.onProgress?.(0.5, "Extracting 7z archive...");
   try {
+    const inputSize = archiveInput instanceof Uint8Array ? archiveInput.byteLength : archiveInput.size;
+    if (inputSize > maxBytes) {
+      throw new Error(`Archive size (${inputSize} bytes) exceeds safety limit (${maxBytes} bytes).`);
+    }
+    const rawBytes =
+      archiveInput instanceof Uint8Array
+        ? archiveInput
+        : new Uint8Array(await archiveInput.arrayBuffer());
+    const copy = new Uint8Array(rawBytes.byteLength);
+    copy.set(rawBytes);
+
+    opts.onProgress?.(0.5, "Extracting 7z archive...");
     const res = await runInWorkerOrDirect({
       op: "extract",
       archiveName: filename || "archive.7z",

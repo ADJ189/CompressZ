@@ -218,6 +218,9 @@ async function openOpfsTempFile(
       }
       cleanupPromise = (async () => {
         try {
+          if (closePromise) {
+            await closePromise.catch(() => {});
+          }
           if (!closed) {
             closed = true;
             if (typeof writable.abort === "function") {

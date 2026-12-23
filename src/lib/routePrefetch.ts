@@ -81,13 +81,11 @@ export function prefetchRoute(route: string): void {
   const loader = lookupRouteLoader(key);
   if (!loader) return;
   prefetchedKeys.add(key);
-  try {
-    void Promise.resolve(loader()).catch(() => {
+  void Promise.resolve()
+    .then(loader)
+    .catch(() => {
       prefetchedKeys.delete(key);
     });
-  } catch {
-    prefetchedKeys.delete(key);
-  }
 }
 
 /** Preload any lazy component/dialog without risking an unhandled rejection. */

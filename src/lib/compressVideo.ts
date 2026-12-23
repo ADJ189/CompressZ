@@ -530,7 +530,7 @@ async function videoViaMediaRecorder(
       )
     : (opts.videoBitrate ?? 1_500_000);
 
-  const size = planVideoSize(ow, oh, opts.maxWidth);
+  const size = planVideoSize(ow, oh, opts.maxWidth, opts.maxHeight);
   const execProfile = resolveExecutionProfile();
   const profile = execProfile.browserProfile;
   // Clamp MediaRecorder canvas to the browser's safe pixel ceiling (e.g. 4096 px /

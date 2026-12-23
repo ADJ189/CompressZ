@@ -72,9 +72,10 @@ export async function runBatch<T>(
       const item = items[i];
       try {
         if (useSchedule) {
-          await runScheduled(opts.describe?.(item, i) ?? inferDescriptor(item), () =>
-            worker(item, i),
-          );
+          await runScheduled(opts.describe?.(item, i) ?? inferDescriptor(item), async () => {
+            if (failed) return;
+            await worker(item, i);
+          });
         } else {
           await worker(item, i);
         }

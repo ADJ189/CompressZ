@@ -363,20 +363,32 @@ export async function getTesseractWorker(
   onProgress?: (progress: number, status: string) => void,
 ): Promise<any> {
   const targetLang = lang === "auto" ? "eng" : lang;
-  const existing = tessPool.find((s) => s.lang === targetLang && !s.busy);
-  if (existing) {
-    existing.activeProgress = onProgress;
-    return existing.worker;
+  while (true) {
+    const existing = tessPool.find((s) => s.lang === targetLang && !s.busy);
+    if (existing) {
+      existing.activeProgress = onProgress;
+      return existing.worker;
+    }
+    if (tessPool.length + tessCreating < getMaxTessPoolSize()) {
+      const slot: TessWorkerSlot = {
+        worker: null,
+        lang: targetLang,
+        busy: true,
+        activeProgress: onProgress,
+      };
+      tessCreating++;
+      try {
+        slot.worker = await createSlotWorker(slot, targetLang);
+        tessPool.push(slot);
+        return slot.worker;
+      } finally {
+        slot.busy = false;
+        tessCreating--;
+        wakeTessWaiter();
+      }
+    }
+    await waitForTessSlot();
   }
-  const slot: TessWorkerSlot = {
-    worker: null,
-    lang: targetLang,
-    busy: false,
-    activeProgress: onProgress,
-  };
-  slot.worker = await createSlotWorker(slot, targetLang);
-  tessPool.push(slot);
-  return slot.worker;
 }
 
 /** Release active Tesseract workers and cached WASM blob URLs once in-flight recognition finishes. */

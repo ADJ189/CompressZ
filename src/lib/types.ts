@@ -85,8 +85,8 @@ export function isAbortError(err: unknown): boolean {
 export function throwIfAborted(signal?: AbortSignal): void {
   if (signal?.aborted) {
     const reason = (signal as AbortSignal & { reason?: unknown }).reason;
-    if (reason instanceof Error) throw reason;
-    throw new DOMException(typeof reason === "string" ? reason : "Operation cancelled", "AbortError");
+    if (reason !== undefined) throw reason;
+    throw new DOMException("Operation cancelled", "AbortError");
   }
 }
 
@@ -94,13 +94,12 @@ export function assertNonEmptyOutput(
   data: Blob | ArrayBuffer | ArrayBufferView | null | undefined,
   label = "Output",
 ): void {
-  const size = !data
-    ? 0
-    : data instanceof Blob
-      ? data.size
-      : data instanceof ArrayBuffer
-        ? data.byteLength
-        : data.byteLength;
+  let size = 0;
+  if (data instanceof Blob) {
+    size = data.size;
+  } else if (data) {
+    size = data.byteLength;
+  }
   if (!Number.isFinite(size) || size <= 0) {
     throw new Error(`${label} produced empty output (0 bytes).`);
   }

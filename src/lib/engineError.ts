@@ -87,7 +87,7 @@ export function cleanLogLines(
   max = 20,
   maxLineLength = MAX_LINE_LENGTH,
 ): string[] {
-  if (!Number.isFinite(max) || max <= 0) return [];
+  if (!Number.isFinite(max) || max < 1) return [];
   return splitLogLines(text)
     .slice(-Math.floor(max))
     .map((line) => trimLine(line, maxLineLength));

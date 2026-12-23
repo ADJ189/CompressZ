@@ -136,7 +136,21 @@ async function tryHtmlCanvasToBlob(
     if (!ctx) return null;
     ctx.drawImage(source, 0, 0);
     return await new Promise<Blob | null>((res) =>
-      htmlCanvas.toBlob((b) => res(b && b.size > 0 ? b : null), mime, quality),
+      htmlCanvas.toBlob(
+        (b) => {
+          if (!b || b.size === 0) {
+            res(null);
+            return;
+          }
+          if (b.type && mime && b.type.toLowerCase() !== mime.toLowerCase()) {
+            res(null);
+            return;
+          }
+          res(b);
+        },
+        mime,
+        quality,
+      ),
     );
   } catch {
     return null;

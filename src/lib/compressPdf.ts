@@ -15,6 +15,7 @@ import { toErrorMessage } from "./engineError";
 import { get2D, makeCanvas, resizeViaWebGL } from "./gpu";
 import { resolveExecutionProfile } from "./settings";
 import { clampCanvasDimensions } from "./browserProfile";
+import { stripPdfPrivateMetadata } from "./pdfTools/metadataPdf";
 
 interface Preset {
   targetDpi: number;
@@ -1023,7 +1024,7 @@ async function structuralCompress(
     onProgress?.(6 + Math.floor(((p + 1) / total) * 82));
   }
 
-  if (stripMeta) stripMetadata(pdfDoc);
+  if (stripMeta) stripMetadata(pdfDoc, PDFName);
 
   onProgress?.(92);
   const bytes = await pdfDoc.save({
@@ -1355,32 +1356,9 @@ function base64ToBytes(b64: string): Uint8Array {
   return arr;
 }
 
-function stripMetadata(doc: any) {
+function stripMetadata(doc: Record<string, unknown>, PDFName?: { of: (name: string) => unknown }) {
   try {
-    doc.setTitle("");
-    doc.setAuthor("");
-    doc.setSubject("");
-    doc.setKeywords([]);
-    doc.setProducer("");
-    doc.setCreator("");
-    const catalog = doc.catalog;
-    if (catalog && typeof catalog.keys === "function" && typeof catalog.delete === "function") {
-      for (const k of Array.from(catalog.keys()) as Array<{ decodeText?: () => string }>) {
-        const name = typeof k?.decodeText === "function" ? k.decodeText() : String(k);
-        if (name === "/Metadata" || name === "Metadata" || name === "/PieceInfo" || name === "PieceInfo") {
-          catalog.delete(k);
-        }
-      }
-    }
-    const infoDict = doc.context?.trailerInfo?.Info
-      ? doc.context.lookup?.(doc.context.trailerInfo.Info)
-      : null;
-    if (infoDict && typeof infoDict.keys === "function" && typeof infoDict.delete === "function") {
-      for (const k of Array.from(infoDict.keys()) as unknown[]) {
-        infoDict.delete(k);
-      }
-      delete doc.context.trailerInfo.Info;
-    }
+    stripPdfPrivateMetadata(doc, PDFName);
   } catch {
     /**/
   }

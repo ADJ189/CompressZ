@@ -109,7 +109,7 @@ export function buildBarcodePayload(
     }
     case "vcard": {
       const clean = (v: string) =>
-        v.replace(/\\/g, "\\\\").replace(/\r?\n/g, "\\n").replace(/;/g, "\\;").replace(/,/g, "\\,").trim();
+        v.replace(/\\/g, "\\\\").replace(/\r\n|\r|\n/g, "\\n").replace(/;/g, "\\;").replace(/,/g, "\\,").trim();
       const lines = ["BEGIN:VCARD", "VERSION:3.0"];
       if (fields.name?.trim()) lines.push(`FN:${clean(fields.name)}`);
       if (fields.org?.trim()) lines.push(`ORG:${clean(fields.org)}`);
@@ -121,8 +121,19 @@ export function buildBarcodePayload(
     }
     case "ical": {
       const clean = (v: string) =>
-        v.replace(/\\/g, "\\\\").replace(/\r?\n/g, "\\n").replace(/;/g, "\\;").replace(/,/g, "\\,").trim();
-      const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "BEGIN:VEVENT"];
+        v.replace(/\\/g, "\\\\").replace(/\r\n|\r|\n/g, "\\n").replace(/;/g, "\\;").replace(/,/g, "\\,").trim();
+      const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
+      const uid =
+        fields.uid?.replace(/[\r\n]/g, "").trim() ||
+        `${stamp}-${Math.random().toString(36).slice(2, 10)}@compressz`;
+      const lines = [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "PRODID:-//CompressZ//Barcode Studio//EN",
+        "BEGIN:VEVENT",
+        `UID:${uid}`,
+        `DTSTAMP:${stamp}`,
+      ];
       if (fields.summary?.trim()) lines.push(`SUMMARY:${clean(fields.summary)}`);
       if (fields.start?.trim()) lines.push(`DTSTART:${fields.start.replace(/[\r\n]/g, "").trim()}`);
       if (fields.end?.trim()) lines.push(`DTEND:${fields.end.replace(/[\r\n]/g, "").trim()}`);
@@ -193,21 +204,47 @@ export function parseBarcodePayload(raw: string): ParsedBarcodePayload {
     };
   }
   if (/^BEGIN:VCARD/i.test(trimmed)) {
+    const unescapeVCard = (v: string) =>
+      v.replace(/\\([nN,;\\])/g, (_m, ch: string) => (ch === "n" || ch === "N" ? "\n" : ch));
     const fields: Record<string, string> = {};
-    for (const line of trimmed.split(/\r?\n/)) {
+    for (const line of trimmed.split(/\r\n|\r|\n/)) {
       const idx = line.indexOf(":");
       if (idx <= 0) continue;
       const k = line.slice(0, idx).toUpperCase();
       const v = line.slice(idx + 1).trim();
-      if (k.startsWith("FN")) fields.name = v;
+      if (k.startsWith("FN")) fields.name = unescapeVCard(v);
       else if (k.startsWith("TEL")) fields.phone = v;
       else if (k.startsWith("EMAIL")) fields.email = v;
-      else if (k.startsWith("ORG")) fields.org = v;
+      else if (k.startsWith("ORG")) fields.org = unescapeVCard(v);
     }
     return { kind: "vcard", raw, fields };
   }
-  if (/^BEGIN:VEVENT/i.test(trimmed)) {
-    return { kind: "ical", raw, fields: { summary: trimmed } };
+  if (/^BEGIN:(?:VCALENDAR|VEVENT)/i.test(trimmed)) {
+    const unescapeIcal = (v: string) =>
+      v.replace(/\\([nN,;\\])/g, (_m, ch: string) => (ch === "n" || ch === "N" ? "\n" : ch));
+    const fields: Record<string, string> = {};
+    let inEvent = /^BEGIN:VEVENT/i.test(trimmed);
+    for (const line of trimmed.split(/\r\n|\r|\n/)) {
+      if (/^BEGIN:VEVENT/i.test(line)) {
+        inEvent = true;
+        continue;
+      }
+      if (/^END:VEVENT/i.test(line)) {
+        inEvent = false;
+        continue;
+      }
+      if (!inEvent) continue;
+      const idx = line.indexOf(":");
+      if (idx <= 0) continue;
+      const k = line.slice(0, idx).split(";")[0].toUpperCase();
+      const v = line.slice(idx + 1).trim();
+      if (k === "SUMMARY") fields.summary = unescapeIcal(v);
+      else if (k === "DTSTART") fields.start = v;
+      else if (k === "DTEND") fields.end = v;
+      else if (k === "LOCATION") fields.location = unescapeIcal(v);
+    }
+    if (!fields.summary) fields.summary = trimmed;
+    return { kind: "ical", raw, fields };
   }
   return { kind: "plain", raw, fields: { text: raw } };
 }

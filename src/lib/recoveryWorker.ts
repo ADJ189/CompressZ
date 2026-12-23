@@ -295,13 +295,21 @@ export async function createPar2Async(
       settled = true;
       _pending.delete(id);
       cleanupAbort();
-      try {
-        worker.terminate();
-      } catch {
-        /* ignore */
+      const abortErr = new DOMException("PAR2 operation aborted", "AbortError");
+      if (_worker === worker) {
+        const remaining = Array.from(_pending.entries());
+        _pending.clear();
+        _worker = null;
+        try {
+          worker.terminate();
+        } catch {
+          /* ignore */
+        }
+        for (const [, pending] of remaining) {
+          pending.reject(new DOMException("PAR2 worker terminated due to cancellation", "AbortError"));
+        }
       }
-      if (_worker === worker) _worker = null;
-      reject(new DOMException("PAR2 operation aborted", "AbortError"));
+      reject(abortErr);
     };
     if (signal) {
       signal.addEventListener("abort", onAbort, { once: true });
