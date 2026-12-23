@@ -259,7 +259,16 @@ export function parseBarcodePayload(raw: string): ParsedBarcodePayload {
         }
       }
       if (eventDepth !== 1 || nestedDepth > 0) continue;
-      const idx = line.indexOf(":");
+      let idx = -1;
+      let inQuotes = false;
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (ch === '"') inQuotes = !inQuotes;
+        else if (ch === ":" && !inQuotes) {
+          idx = i;
+          break;
+        }
+      }
       if (idx <= 0) continue;
       const k = line.slice(0, idx).split(";")[0].toUpperCase();
       const v = line.slice(idx + 1).trim();

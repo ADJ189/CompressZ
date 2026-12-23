@@ -241,10 +241,11 @@ export async function applyTrueRedaction(
       }
     }
     if (clipped.length === 0) {
-      redactionsMap.delete(pageIdx);
-    } else {
-      redactionsMap.set(pageIdx, clipped);
+      throw new Error(
+        `Redaction regions on page ${pageIdx + 1} did not intersect the visible page box. Refusing to return an unredacted page.`,
+      );
     }
+    redactionsMap.set(pageIdx, clipped);
   }
   if (redactionsMap.size === 0) {
     throw new Error("No valid redaction regions intersected the document pages. Refusing to return an unredacted PDF.");
