@@ -7,7 +7,7 @@
 **Private, browser-native file compression and OCR.**  
 Your files never leave your device.
 
-[![Cloudflare Pages](https://img.shields.io/badge/Cloudflare_Pages-deployed-F38020?logo=cloudflare&logoColor=white)](https://compressz.pages.dev)
+[![Cloudflare Pages](https://img.shields.io/badge/Cloudflare_Pages-deployed-F38020?logo=cloudflare&logoColor=white)](https://compressly26.pages.dev)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Vite](https://img.shields.io/badge/Vite-8-646CFF?logo=vite&logoColor=white)](https://vitejs.dev/)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-22c55e.svg)](LICENSE)
@@ -18,7 +18,7 @@ Your files never leave your device.
 
 ## Overview
 
-CompressZ compresses images, PDFs, video, audio, and GIFs; converts between video, audio, image, PDF, DOCX, and PPTX formats; and runs OCR on scanned PDFs — entirely inside your browser using WebAssembly, the Canvas API, and Web platform APIs. No backend. No uploads. No tracking.
+CompressZ compresses images, PDFs, video, audio, and GIFs; converts between video, audio, image, PDF, DOCX, and PPTX formats; and runs OCR on scanned PDFs — entirely inside your browser using WebAssembly, the Canvas API, and Web platform APIs. No backend. No uploads. No ads or tracking. Anonymous crash diagnostics are on by default and can be turned off in Settings.
 
 CompressZ is forked from [CompressF](https://github.com/ADJ189/CompressF).
 CompressF is still maintained as its own project.
@@ -365,7 +365,7 @@ CompressZ runs 100% client-side. See [LIMITATIONS.md](LIMITATIONS.md) for detail
 
 ## Privacy
 
-CompressZ has no backend. Files never leave your browser. See [PRIVACY.md](PRIVACY.md) (also live at [/privacy](https://compressz.pages.dev/privacy)) for full details.
+CompressZ has no backend. Files never leave your browser. See [PRIVACY.md](PRIVACY.md) (also live at [/privacy](https://compressly26.pages.dev/privacy)) for full details.
 
 ### Architecture & Policy Documentation
 - [AGENT_ROADMAP.md](AGENT_ROADMAP.md) — Fast-lookup codebase index, architecture graph, and route/crate map for contributors and AI agents.

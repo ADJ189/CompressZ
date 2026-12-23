@@ -1,5 +1,12 @@
 {
   "name": "compressz",
+  "description": "Client-side, no-backend file compression, conversion, OCR, PDF suite, encryption vault, and studio labs running locally in the browser.",
+  "license": "Apache-2.0",
+  "homepage": "https://compressly26.pages.dev",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ADJ189/CompressZ.git"
+  },
   "private": true,
   "version": "1.16.5",
   "type": "module",
