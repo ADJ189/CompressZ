@@ -56,6 +56,9 @@
             class="cz-nf-link"
             data-nav={tool.route}
             onclick={(e) => {
+              if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) {
+                return;
+              }
               e.preventDefault();
               navigate(tool.route);
             }}
@@ -126,11 +129,9 @@
     text-align: left;
   }
   .cz-nf-sub {
-    font-size: 0.85rem;
+    font-size: 0.9rem;
     font-weight: 700;
     color: var(--text-3);
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
     margin: 0 0 0.75rem;
   }
   .cz-nf-grid {

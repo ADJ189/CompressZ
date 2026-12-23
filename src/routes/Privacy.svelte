@@ -70,9 +70,10 @@
       codecs, and Tesseract language data) are loaded by versioned CDN URL without SHA-256 checks.
       You can remove cached engine binaries and model weights anytime from AI Vision Lab or by
       clearing site data / storage in your browser settings. Your document content is never
-      included in these download requests. Typography stylesheets are also loaded from
-      <code>fonts.googleapis.com</code> / <code>fonts.gstatic.com</code> on startup, which may log
-      standard request metadata (IP address and user agent) per Google’s privacy policy.
+      included in these download requests. Typography assets are also loaded from
+      <code>fonts.googleapis.com</code> (stylesheet) and <code>fonts.gstatic.com</code> (font files)
+      on startup, which may log standard request metadata (IP address and user agent) per Google’s
+      privacy policy.
     </p>
   </section>
 

@@ -2302,7 +2302,7 @@
             <div class="cz-panel-section">
               <div class="cz-section-header">
                 <h3>PDF Metadata Inspector & Privacy Stripper</h3>
-                <p>View, modify, or strip PDF Info fields (Author, Title, timestamps) and catalog/page XMP metadata before sharing. Annotations/comments, AcroForm values, embedded files, outlines, actions, trailer ID, and embedded image metadata are not removed by this tool — use Redact or Flatten for those.</p>
+                <p>View, modify, or strip PDF Info fields (Author, Title, timestamps) and catalog/page XMP metadata before sharing. Annotations/comments, AcroForm values, embedded files, outlines, actions, trailer ID, and embedded image metadata are not removed by this tool. Redact removes content only inside selected regions on redacted pages (untouched pages keep annotations), and Flatten burns AcroForm values into page graphics permanently while keeping attachments, comments, and outlines. Removing those remaining objects requires a dedicated PDF sanitizer.</p>
               </div>
 
               <div class="cz-settings-grid">
