@@ -311,9 +311,11 @@ export function scrubDiagnosticText(text: string): string {
 
   // 1. Strip double and single quoted strings before email redaction so email
   //    local-part matching (which allows `'`) cannot consume the opening quote.
+  //    Require a non-local-part boundary before `'` so apostrophes inside email
+  //    local parts (e.g. `bob.o'conn@example.org'`) are not split before email redaction.
   const withoutQuotes = withoutUrls
     .replace(/"[^"\r\n]+"/g, '"[redacted]"')
-    .replace(/'[^'\r\n]+'/g, "'[redacted]'");
+    .replace(/(^|[^\p{L}\p{N}._%+-])'[^'\r\n]+'/gu, "$1'[redacted]'");
 
   const preScrubbed = redactIpv6Linear(redactEmailsLinear(withoutQuotes));
   return preScrubbed
