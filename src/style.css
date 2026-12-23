@@ -683,6 +683,9 @@ img, svg { display: block; }
   background: var(--accent-solid);
   color: var(--accent-solid-fg); font-size: .67rem; font-weight: 700;
   flex-shrink: 0;
+  white-space: nowrap;
+  align-self: center;
+  line-height: 1.25;
 }
 .home-title {
   font-family: var(--display);
@@ -770,7 +773,9 @@ img, svg { display: block; }
 .htc-link {
   text-decoration: none;
   color: inherit;
-  display: block;
+  display: flex;
+  align-items: center;
+  min-height: 26px;
 }
 .htc-link::after {
   content: '';
