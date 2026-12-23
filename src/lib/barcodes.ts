@@ -123,9 +123,17 @@ export function buildBarcodePayload(
       const clean = (v: string) =>
         v.replace(/\\/g, "\\\\").replace(/\r\n|\r|\n/g, "\\n").replace(/;/g, "\\;").replace(/,/g, "\\,").trim();
       const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
-      const uid =
-        fields.uid?.replace(/[\r\n]/g, "").trim() ||
-        `${stamp}-${Math.random().toString(36).slice(2, 10)}@compressz`;
+      let generatedUidSuffix: string;
+      if (typeof globalThis.crypto?.getRandomValues === "function") {
+        const randBytes = new Uint8Array(6);
+        globalThis.crypto.getRandomValues(randBytes);
+        generatedUidSuffix = Array.from(randBytes, (b) => b.toString(16).padStart(2, "0")).join("");
+      } else {
+        generatedUidSuffix = `${Date.now().toString(36)}`;
+      }
+      const uid = fields.uid?.trim()
+        ? clean(fields.uid)
+        : `${stamp}-${generatedUidSuffix}@compressz`;
       const lines = [
         "BEGIN:VCALENDAR",
         "VERSION:2.0",
@@ -139,7 +147,7 @@ export function buildBarcodePayload(
       if (fields.end?.trim()) lines.push(`DTEND:${fields.end.replace(/[\r\n]/g, "").trim()}`);
       if (fields.location?.trim()) lines.push(`LOCATION:${clean(fields.location)}`);
       lines.push("END:VEVENT", "END:VCALENDAR");
-      return lines.join("\n");
+      return lines.join("\r\n");
     }
     case "plain":
     default:
@@ -222,23 +230,37 @@ export function parseBarcodePayload(raw: string): ParsedBarcodePayload {
   if (/^BEGIN:(?:VCALENDAR|VEVENT)/i.test(trimmed)) {
     const unescapeIcal = (v: string) =>
       v.replace(/\\([nN,;\\])/g, (_m, ch: string) => (ch === "n" || ch === "N" ? "\n" : ch));
+    const unfolded = trimmed.replace(/(?:\r\n|\r|\n)[ \t]/g, "");
     const fields: Record<string, string> = {};
-    let inEvent = /^BEGIN:VEVENT/i.test(trimmed);
-    for (const line of trimmed.split(/\r\n|\r|\n/)) {
-      if (/^BEGIN:VEVENT/i.test(line)) {
-        inEvent = true;
+    let eventDepth = 0;
+    let nestedDepth = 0;
+    for (const line of unfolded.split(/\r\n|\r|\n/)) {
+      if (/^BEGIN:VEVENT$/i.test(line)) {
+        eventDepth++;
         continue;
       }
-      if (/^END:VEVENT/i.test(line)) {
-        inEvent = false;
+      if (/^END:VEVENT$/i.test(line)) {
+        if (eventDepth > 0) eventDepth--;
+        nestedDepth = 0;
         continue;
       }
-      if (!inEvent) continue;
+      if (eventDepth > 0) {
+        if (/^BEGIN:/i.test(line)) {
+          nestedDepth++;
+          continue;
+        }
+        if (/^END:/i.test(line)) {
+          if (nestedDepth > 0) nestedDepth--;
+          continue;
+        }
+      }
+      if (eventDepth !== 1 || nestedDepth > 0) continue;
       const idx = line.indexOf(":");
       if (idx <= 0) continue;
       const k = line.slice(0, idx).split(";")[0].toUpperCase();
       const v = line.slice(idx + 1).trim();
       if (k === "SUMMARY") fields.summary = unescapeIcal(v);
+      else if (k === "UID") fields.uid = unescapeIcal(v);
       else if (k === "DTSTART") fields.start = v;
       else if (k === "DTEND") fields.end = v;
       else if (k === "LOCATION") fields.location = unescapeIcal(v);
