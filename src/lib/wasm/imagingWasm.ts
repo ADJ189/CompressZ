@@ -940,6 +940,7 @@ export async function traceRgbaToSvgWasm(
     const palCount = dv.getUint32(4, true);
     const palStart = 8;
     const svgLenOffset = palStart + palCount * 3;
+    if (palCount > outLen || svgLenOffset + 4 > outLen) return null;
     const palette: string[] = [];
     const mem = new Uint8Array(exp.memory.buffer);
     for (let i = 0; i < palCount; i++) {
@@ -948,6 +949,7 @@ export async function traceRgbaToSvgWasm(
       palette.push(hex);
     }
     const svgLen = dv.getUint32(svgLenOffset, true);
+    if (svgLenOffset + 4 + svgLen > outLen) return null;
     const svgBytes = mem.subarray(outPtr + svgLenOffset + 4, outPtr + svgLenOffset + 4 + svgLen);
     const svg = new TextDecoder().decode(svgBytes);
     return { svg, pathCount, palette, width: w, height: h };
