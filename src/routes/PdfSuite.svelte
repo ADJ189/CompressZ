@@ -100,6 +100,7 @@
   let isProcessing = $state<boolean>(false);
   let progressPct = $state<number>(0);
   let suiteWarnings = $state<EngineWarning[]>([]);
+  let securityWarnings = $state<EngineWarning[]>([]);
 
   // Split tool state
   let splitMode = $state<"ranges" | "chunk" | "burst">("ranges");
@@ -785,6 +786,7 @@
     if (mySeq !== loadSeq) return;
     selectedFile = file;
     suiteWarnings = [];
+    securityWarnings = [];
     isFileLoading = true;
     totalPages = 0;
     pdfBytes = null;
@@ -1084,6 +1086,7 @@
     isProcessing = true;
     progressPct = 10;
     suiteWarnings = [];
+    securityWarnings = [];
 
     try {
       const jobBytes = snapBytes?.byteLength ?? snapFile?.size ?? 0;
@@ -1291,7 +1294,7 @@
                 const detail = isAbort
                   ? "The recovery sidecar job was stopped before finishing."
                   : failure.error;
-                suiteWarnings = [
+                securityWarnings = [
                   {
                     code: isAbort ? "par2-aborted" : "par2-failed",
                     engine: "par2",
@@ -1300,7 +1303,7 @@
                   },
                 ];
                 toast(
-                  suiteWarnings[0].message,
+                  securityWarnings[0].message,
                   "warn",
                   undefined,
                   isAbort ? undefined : { log: failure.errorLog },
@@ -1563,6 +1566,7 @@
                 isReviewingOutput = false;
                 selectedFile = null;
                 suiteWarnings = [];
+                securityWarnings = [];
                 lastOutput = null;
                 pageCropSpecs = {};
                 splitCutAfterPages = new Set();
@@ -2672,6 +2676,12 @@
                 <h3>Security & Password Control</h3>
                 <p>Enforce ISO 32000-2 PDF 2.0 AES-256 (R=6) encryption with dual user/owner passwords or unlock legacy protected documents.</p>
               </div>
+
+              <WarningBanner
+                warnings={securityWarnings}
+                title="Recovery sidecar notice"
+                onDismiss={() => (securityWarnings = [])}
+              />
 
               <div class="cz-segmented-track" style="margin-bottom: 1rem;">
                 <button
