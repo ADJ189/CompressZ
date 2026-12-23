@@ -38,7 +38,7 @@ Before any error event is dispatched over the network, it passes through a multi
 3. **HTTP Headers & Cookies**:
    - `event.request.headers` is completely purged. No cookies, authorization tokens, or browser fingerprints are transmitted.
 4. **URL Sanitization**:
-   - Request URLs are stripped of query parameters and route paths, transmitting only the root origin (`https://compressz.pages.dev/`).
+   - Request URLs are stripped of query parameters and route paths, transmitting only the root origin (`https://compressly26.pages.dev/`).
 5. **No Context Leaks**:
    - Custom tags and application state contexts are cleared (`event.extra = {}; event.tags = {};`).
 
