@@ -528,7 +528,13 @@ function toArrayBufferCopy(view: Uint8Array | Uint8ClampedArray | Float32Array |
 
 function checkStorageBounds(device: GpuDeviceLike, bytes: number): boolean {
   const maxBinding = device.limits?.maxStorageBufferBindingSize ?? 128 * 1024 * 1024;
-  return bytes > 0 && bytes <= maxBinding;
+  const maxBuf = (device.limits as { maxBufferSize?: number } | undefined)?.maxBufferSize ?? maxBinding;
+  return bytes > 0 && bytes <= maxBinding && bytes <= maxBuf;
+}
+
+function checkWorkgroupBounds(device: GpuDeviceLike, w: number, h: number): boolean {
+  const maxWg = (device.limits as { maxComputeWorkgroupsPerDimension?: number } | undefined)?.maxComputeWorkgroupsPerDimension ?? 65_535;
+  return Math.ceil(w / 8) <= maxWg && Math.ceil(h / 8) <= maxWg;
 }
 
 function createGpuBufferScope(device: GpuDeviceLike) {
@@ -602,9 +608,21 @@ async function runSimpleImageKernel(
   const device = await acquireWebGpuDevice({
     allowFallbackAdapter: allowFallbackForCurrentMode(),
   });
-  if (!device || !checkStorageBounds(device, Math.max(srcBytes, dstBytes))) return null;
+  if (!device || !checkStorageBounds(device, Math.max(srcBytes, dstBytes)) || !checkWorkgroupBounds(device, outWidth, outHeight)) {
+    return null;
+  }
 
   const scope = createGpuBufferScope(device);
+  const devWithScope = device as GpuDeviceLike & {
+    pushErrorScope?: (filter: string) => void;
+    popErrorScope?: () => Promise<unknown>;
+  };
+  const hasErrorScope =
+    typeof devWithScope.pushErrorScope === "function" &&
+    typeof devWithScope.popErrorScope === "function";
+  if (hasErrorScope) {
+    devWithScope.pushErrorScope!("validation");
+  }
   try {
     const module = device.createShaderModule({ code: shader });
     const pipeline = (await device.createComputePipelineAsync({
@@ -641,8 +659,16 @@ async function runSimpleImageKernel(
     pass.setBindGroup(0, bindGroup);
     pass.dispatchWorkgroups(Math.ceil(outWidth / 8), Math.ceil(outHeight / 8), 1);
     pass.end();
-    return await submitAndReadUint8(device, enc, dstBuf, readBuf, dstBytes);
+    const result = await submitAndReadUint8(device, enc, dstBuf, readBuf, dstBytes);
+    if (hasErrorScope) {
+      const gpuErr = await devWithScope.popErrorScope!();
+      if (gpuErr) return null;
+    }
+    return result;
   } catch {
+    if (hasErrorScope) {
+      await devWithScope.popErrorScope!().catch(() => null);
+    }
     return null;
   } finally {
     scope.destroyAll();
@@ -715,11 +741,26 @@ export async function resampleRgbaViaWebGpu(
   const device = await acquireWebGpuDevice({
     allowFallbackAdapter: allowFallbackForCurrentMode(),
   });
-  if (!device || !checkStorageBounds(device, Math.max(srcBytes, interBytes, dstBytes))) {
+  if (
+    !device ||
+    !checkStorageBounds(device, Math.max(srcBytes, interBytes, dstBytes)) ||
+    !checkWorkgroupBounds(device, dstW, srcH) ||
+    !checkWorkgroupBounds(device, dstW, dstH)
+  ) {
     return null;
   }
 
   const scope = createGpuBufferScope(device);
+  const devWithScope = device as GpuDeviceLike & {
+    pushErrorScope?: (filter: string) => void;
+    popErrorScope?: () => Promise<unknown>;
+  };
+  const hasErrorScope =
+    typeof devWithScope.pushErrorScope === "function" &&
+    typeof devWithScope.popErrorScope === "function";
+  if (hasErrorScope) {
+    devWithScope.pushErrorScope!("validation");
+  }
   try {
     const hMod = device.createShaderModule({ code: RESAMPLE_H_WGSL });
     const vMod = device.createShaderModule({ code: RESAMPLE_V_WGSL });
@@ -763,8 +804,16 @@ export async function resampleRgbaViaWebGpu(
     vPass.setBindGroup(0, vBg);
     vPass.dispatchWorkgroups(Math.ceil(dstW / 8), Math.ceil(dstH / 8), 1);
     vPass.end();
-    return await submitAndReadUint8(device, enc, dstBuf, readBuf, dstBytes);
+    const result = await submitAndReadUint8(device, enc, dstBuf, readBuf, dstBytes);
+    if (hasErrorScope) {
+      const gpuErr = await devWithScope.popErrorScope!();
+      if (gpuErr) return null;
+    }
+    return result;
   } catch {
+    if (hasErrorScope) {
+      await devWithScope.popErrorScope!().catch(() => null);
+    }
     return null;
   } finally {
     scope.destroyAll();
