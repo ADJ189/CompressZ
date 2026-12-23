@@ -40,7 +40,12 @@ import {
   isOfficeWasmLoaded,
   resetOfficeWasmForTesting,
 } from "../src/lib/conversions/officeWasm.ts";
-import { stripInvalidXml, escapeXml, normalizeOoxmlPartPath } from "../src/lib/conversions/common.ts";
+import {
+  stripInvalidXml,
+  escapeXml,
+  normalizeOoxmlPartPath,
+  selectWorkbookWorksheetTargets,
+} from "../src/lib/conversions/common.ts";
 
 Deno.test("conversions: pdfToWord generates valid WordprocessingML tags and packages .docx", async () => {
   const heading = buildHeadingXml("Test Title", 1);
@@ -522,4 +527,26 @@ Deno.test("conversions: normalizeOoxmlPartPath trims slashes linearly and percen
   assertEquals(normalizeOoxmlPartPath("worksheets/100%.xml", "xl"), "xl/worksheets/100%.xml");
   assertEquals(normalizeOoxmlPartPath("../%78l/worksheets/sheet1.xml", "xl"), "xl/worksheets/sheet1.xml");
   assertEquals(normalizeOoxmlPartPath("worksheets/%2e%2e/other/sheet1.xml", "xl"), "xl/other/sheet1.xml");
+});
+
+Deno.test("conversions: selectWorkbookWorksheetTargets prefers normalized escaped key before decoded fallback", () => {
+  const dummy = new TextEncoder().encode("<worksheet/>");
+  // When both escaped and decoded archive entries exist, prefer the normalized escaped key.
+  const bothEntries = new Map<string, Uint8Array>([
+    ["xl/worksheets/my%20sheet.xml", dummy],
+    ["xl/worksheets/my sheet.xml", dummy],
+  ]);
+  const bothResult = selectWorkbookWorksheetTargets(bothEntries, [
+    { name: "Encoded", state: "visible", target: "./worksheets/my%20sheet.xml" },
+  ]);
+  assertEquals(bothResult, [{ key: "xl/worksheets/my%20sheet.xml", name: "Encoded" }]);
+
+  // When only the decoded entry exists, fall back cleanly to the decoded path.
+  const decodedOnly = new Map<string, Uint8Array>([
+    ["xl/worksheets/my sheet.xml", dummy],
+  ]);
+  const fallbackResult = selectWorkbookWorksheetTargets(decodedOnly, [
+    { name: "Decoded", state: "visible", target: "worksheets/my%20sheet.xml" },
+  ]);
+  assertEquals(fallbackResult, [{ key: "xl/worksheets/my sheet.xml", name: "Decoded" }]);
 });

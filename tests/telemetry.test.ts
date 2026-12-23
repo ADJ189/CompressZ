@@ -368,11 +368,33 @@ Deno.test("telemetry: scrubDiagnosticText and sanitizeSentryEvent redact emails 
   const invalid = scrubDiagnosticText("Malformed alice@example. left alone");
   assertEquals(invalid, "Malformed alice@example. left alone");
 
+  const quotedEmail = scrubDiagnosticText('Failed for user "alice@example.com" during export');
+  assertEquals(quotedEmail.includes("alice@example.com"), false);
+  assertEquals(quotedEmail.includes("[email]"), false);
+  assertEquals(quotedEmail, 'Failed for user "[redacted]" during export');
+
+  const singleQuotedEmail = scrubDiagnosticText("Failed for user 'bob@example.org' during export");
+  assertEquals(singleQuotedEmail.includes("bob@example.org"), false);
+  assertEquals(singleQuotedEmail.includes("[email]"), false);
+  assertEquals(singleQuotedEmail, "Failed for user '[redacted]' during export");
+
   withMockStorage(() => {
     const clean = sanitizeSentryEvent({
       message: "Failed to contact alice@example.technology.",
+      exception: {
+        values: [
+          {
+            type: "Error",
+            value: 'Failed to contact alice@example.technology. Header: "owner alice@example.com"',
+          },
+        ],
+      },
     });
     assertEquals(clean !== null, true);
     assertEquals(clean?.message, "Failed to contact [email].");
+    assertEquals(
+      clean?.exception?.values?.[0]?.value,
+      'Failed to contact [email]. Header: "[redacted]"',
+    );
   });
 });
