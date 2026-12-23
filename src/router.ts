@@ -101,7 +101,7 @@ export function dispatch(path: string) {
 
   currentRouteUrl.set(routeWithQuery);
   currentRoute.set(route);
-  if (isKnownRoute) {
+  if (isKnownRoute && route) {
     trackRecent(routeWithQuery);
     const trackHabits = getSettings().ai.trackWorkflowHabits;
     if (trackHabits) {
@@ -162,8 +162,7 @@ export function init() {
       }
     }
     e.preventDefault();
-    const dest = el.dataset.nav ?? (href ? getRouteFromPath(new URL(href, location.href).pathname) : "");
-    navigate(dest);
+    navigate(el.dataset.nav ?? "");
   });
   dispatch(location.pathname + location.search);
 }
