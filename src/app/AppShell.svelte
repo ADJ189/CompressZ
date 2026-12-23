@@ -3,7 +3,7 @@
   import Navigation from "./Navigation.svelte";
   import MacIcon from "../components/MacIcon.svelte";
   import ToolLoadingView from "../components/ToolLoadingView.svelte";
-  import { currentRoute } from "../store";
+  import { currentRoute, currentRouteUrl } from "../store";
   import { navigate } from "../router";
   import { onMount } from "svelte";
   import { getSettings, onSettingsChange, resolveExecutionProfile, updateSettings, type NavLayout, type NavSide } from "../lib/settings";
@@ -403,6 +403,34 @@
     bootReplayOpen = true;
   }
 
+  function syncRouteMetadata(route: string, routeUrl?: string) {
+    const origin = "https://compressly26.pages.dev";
+    let title: string;
+    let canonicalPath: string;
+    if (route === "" || route === "home") {
+      title = "CompressZ — Private Browser-Native Compression, OCR & Document Extraction";
+      canonicalPath = "/";
+    } else if (getRouteLoader(route)) {
+      const meta = getRouteLoadingMeta(routeUrl || route);
+      title = `${meta.name} — CompressZ`;
+      canonicalPath = `/${(routeUrl || route).replace(/^\/+/, "")}`;
+    } else {
+      title = "Page Not Found — CompressZ";
+      canonicalPath = `/${route.replace(/^\/+/, "")}`;
+    }
+    document.title = title;
+    const canonicalUrl = `${origin}${canonicalPath}`;
+    const canonicalEl = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+    if (canonicalEl) canonicalEl.href = canonicalUrl;
+    const ogUrlEl = document.querySelector<HTMLMetaElement>('meta[property="og:url"]');
+    if (ogUrlEl) ogUrlEl.content = canonicalUrl;
+  }
+
+  function closeSettings() {
+    settingsOpen = false;
+    syncRouteMetadata(activeRoute, currentRouteUrl.get());
+  }
+
   function openSettings(opener?: HTMLElement | null) {
     toolsOpen = false;
     shortcutsOpen = false;
@@ -505,21 +533,20 @@
         return;
       }
       activeRoute = r;
-      if (r === "" || r === "home") {
-        document.title = "CompressZ — Private Browser-Native Compression, OCR & Document Extraction";
-      } else if (getRouteLoader(r)) {
-        const meta = getRouteLoadingMeta(r);
-        document.title = `${meta.name} — CompressZ`;
-      } else {
-        document.title = "Page Not Found — CompressZ";
-      }
+      syncRouteMetadata(r, currentRouteUrl.get());
       scrollCompact = false;
       window.scrollTo(0, 0);
+    });
+    const unsubUrl = currentRouteUrl.subscribe((url) => {
+      if (activeRoute && activeRoute !== "settings" && url) {
+        syncRouteMetadata(activeRoute, url);
+      }
     });
     return () => {
       document.removeEventListener(COLOR_SCHEME_EVENT, syncColorScheme);
       unsubSettings();
       unsub();
+      unsubUrl();
     };
   });
 </script>
@@ -883,7 +910,7 @@
         open={settingsOpen}
         suspended={settingsChildModalOpen}
         returnFocusTo={settingsReturnFocusEl}
-        onClose={() => (settingsOpen = false)}
+        onClose={closeSettings}
         onReplayIntro={handleReplayIntro}
         onOpenWinver={handleOpenWinver}
       />
