@@ -1016,11 +1016,15 @@
     display: flex;
     align-items: center;
     gap: 0.55rem;
+    min-width: 0;
+    max-width: 100%;
   }
   .cz-setting-pw-col {
     flex-direction: column;
     align-items: stretch;
     gap: 0.2rem;
+    min-width: 0;
+    max-width: 100%;
   }
   .cz-select {
     padding: 0.42rem 0.72rem;
@@ -1052,11 +1056,15 @@
     color: var(--text);
     font-size: 0.84rem;
     max-width: 100%;
+    min-width: 0;
+    flex: 1 1 auto;
   }
   .cz-pw-row {
     display: flex;
     align-items: center;
     gap: 0.4rem;
+    min-width: 0;
+    max-width: 100%;
   }
   .cz-checkbox-label {
     display: flex;
@@ -1065,6 +1073,12 @@
     font-size: 0.85rem;
     color: var(--text-2);
     cursor: pointer;
+    min-height: 32px;
+  }
+  .cz-checkbox-label input[type="checkbox"] {
+    width: 18px;
+    height: 18px;
+    flex-shrink: 0;
   }
   .cz-vault-panel,
   .cz-vault-result {
@@ -1101,15 +1115,25 @@
   }
   @media (max-width: 640px) {
     .cz-tool-view {
-      padding: 1rem 0.85rem 2.5rem;
+      padding: 1rem 0.75rem 2.5rem;
     }
     .cz-tool-settings-bar {
       flex-direction: column;
       align-items: stretch;
+      padding: 0.85rem;
     }
     .cz-setting-item {
       flex-direction: column;
       align-items: stretch;
+      width: 100%;
+    }
+    .cz-pw-row {
+      width: 100%;
+    }
+    .cz-select {
+      width: 100%;
+      min-height: 40px;
+      font-size: 16px;
     }
     .cz-input {
       width: 100%;

@@ -46,7 +46,7 @@
   let ecLevel = $state<"L" | "M" | "Q" | "H">("M");
   let scale = $state(6);
 
-  let fieldText = $state("https://compressz.pages.dev");
+  let fieldText = $state("https://compressly26.pages.dev");
   let wifiSsid = $state("");
   let wifiPass = $state("");
   let wifiSec = $state("WPA");
