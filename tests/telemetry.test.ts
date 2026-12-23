@@ -387,6 +387,28 @@ Deno.test("telemetry: scrubDiagnosticText and sanitizeSentryEvent redact emails 
   assertEquals(contractionBeforeQuote.includes("alice@example.com"), false);
   assertEquals(contractionBeforeQuote, "Couldn't open '[redacted]'");
 
+  const contractionsOnly = scrubDiagnosticText("Won't save, can't load. It's ready.");
+  assertEquals(contractionsOnly, "Won't save, can't load. It's ready.");
+
+  const quotedAfterLetter = scrubDiagnosticText("Failed processing key'my secret value' and file's.pdf'");
+  assertEquals(quotedAfterLetter.includes("my secret value"), false);
+  assertEquals(quotedAfterLetter.includes("s.pdf"), false);
+  assertEquals(quotedAfterLetter, "Failed processing key'[redacted]' and file'[redacted]'");
+
+  const singleLetterQuotedAfterLetter = scrubDiagnosticText("Invalid flag prefix's' in config");
+  assertEquals(singleLetterQuotedAfterLetter, "Invalid flag prefix'[redacted]' in config");
+
+  const cppException = scrubDiagnosticText("Native error std::bad_alloc in foo::bar");
+  assertEquals(cppException, "Native error std::bad_alloc in foo::bar");
+
+  const standaloneIpv6 = scrubDiagnosticText("Connection failed at 2001:db8::1 (loopback ::1)");
+  assertEquals(standaloneIpv6.includes("2001:db8::1"), false);
+  assertEquals(standaloneIpv6.includes("::1"), false);
+  assertEquals(standaloneIpv6, "Connection failed at [ip] (loopback [ip])");
+
+  const bracketedIpv6 = scrubDiagnosticText("Upstream [2001:db8::1] refused connection");
+  assertEquals(bracketedIpv6, "Upstream [[ip]] refused connection");
+
   withMockStorage(() => {
     const clean = sanitizeSentryEvent({
       message: "Failed to contact alice@example.technology.",
