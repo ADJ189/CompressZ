@@ -398,6 +398,30 @@ Deno.test("telemetry: scrubDiagnosticText and sanitizeSentryEvent redact emails 
   const singleLetterQuotedAfterLetter = scrubDiagnosticText("Invalid flag prefix's' in config");
   assertEquals(singleLetterQuotedAfterLetter, "Invalid flag prefix'[redacted]' in config");
 
+  const apostropheInConsecutiveQuotes = scrubDiagnosticText(
+    "Cannot open 'O'Brien' alongside 'Private Customer Record'",
+  );
+  assertEquals(apostropheInConsecutiveQuotes.includes("Brien"), false);
+  assertEquals(apostropheInConsecutiveQuotes.includes("Private Customer Record"), false);
+  assertEquals(apostropheInConsecutiveQuotes, "Cannot open '[redacted]' alongside '[redacted]'");
+
+  const nameWithContractionBeforeQuote = scrubDiagnosticText(
+    "O'Brien couldn't open 'Private Customer Record'",
+  );
+  assertEquals(nameWithContractionBeforeQuote.includes("Private Customer Record"), false);
+  assertEquals(nameWithContractionBeforeQuote, "O'Brien couldn't open '[redacted]'");
+
+  const quotedApostropheEmailAndNext = scrubDiagnosticText(
+    "Failed for 'bob.o'conn@example.org' and 'Private Customer Record'",
+  );
+  assertEquals(quotedApostropheEmailAndNext.includes("bob.o"), false);
+  assertEquals(quotedApostropheEmailAndNext.includes("Private Customer Record"), false);
+  assertEquals(quotedApostropheEmailAndNext, "Failed for '[redacted]' and '[redacted]'");
+
+  const emptyPairBeforeQuote = scrubDiagnosticText("Error '' and 'Private Customer Record'");
+  assertEquals(emptyPairBeforeQuote.includes("Private Customer Record"), false);
+  assertEquals(emptyPairBeforeQuote, "Error '' and '[redacted]'");
+
   const cppException = scrubDiagnosticText("Native error std::bad_alloc in foo::bar");
   assertEquals(cppException, "Native error std::bad_alloc in foo::bar");
 
@@ -427,5 +451,13 @@ Deno.test("telemetry: scrubDiagnosticText and sanitizeSentryEvent redact emails 
       clean?.exception?.values?.[0]?.value,
       'Failed to contact [email]. Header: "[redacted]"',
     );
+
+    const multiQuoted = sanitizeSentryEvent({
+      message: "Cannot open 'O'Brien' alongside 'Private Customer Record'",
+    });
+    assertEquals(multiQuoted !== null, true);
+    assertEquals(multiQuoted?.message?.includes("Brien"), false);
+    assertEquals(multiQuoted?.message?.includes("Private Customer Record"), false);
+    assertEquals(multiQuoted?.message, "Cannot open '[redacted]' alongside '[redacted]'");
   });
 });
