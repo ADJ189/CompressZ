@@ -94,7 +94,17 @@ export function groupRedactionsByPage(
   const map = new Map<number, RedactionRegion[]>();
 
   for (const r of regions) {
-    if (r.pageIndex >= 0 && r.pageIndex < totalPages && r.width > 0 && r.height > 0) {
+    if (
+      Number.isInteger(r.pageIndex) &&
+      r.pageIndex >= 0 &&
+      r.pageIndex < totalPages &&
+      Number.isFinite(r.x) &&
+      Number.isFinite(r.y) &&
+      Number.isFinite(r.width) &&
+      Number.isFinite(r.height) &&
+      r.width > 0 &&
+      r.height > 0
+    ) {
       const list = map.get(r.pageIndex) || [];
       list.push(r);
       map.set(r.pageIndex, list);
@@ -131,7 +141,10 @@ export async function renderSanitizedRasterPage(
   canvas.width = Math.round(viewport.width);
   canvas.height = Math.round(viewport.height);
   try {
-    const ctx = canvas.getContext("2d")!;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      throw new Error("Could not initialize 2D canvas context for PDF redaction.");
+    }
 
     // Render base PDF page
     await page.render({
@@ -210,8 +223,7 @@ export async function applyTrueRedaction(
 
   const redactionsMap = groupRedactionsByPage(options.regions, totalPages);
   if (redactionsMap.size === 0) {
-    options.onProgress?.(100);
-    return pdfBytes;
+    throw new Error("No valid redaction regions remained for this document. Refusing to return an unredacted PDF.");
   }
 
   const pdfJsDoc = await openPdfDocument(pdfBytes);

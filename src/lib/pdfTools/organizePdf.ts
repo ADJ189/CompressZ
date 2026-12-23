@@ -30,7 +30,8 @@ export function computeTargetSequence(specs: PageSpec[]): PlannedPageAction[] {
   for (const spec of specs) {
     if (spec.deleted) continue;
 
-    const count = Math.max(1, spec.duplicateCount ?? 1);
+    const rawCount = spec.duplicateCount ?? 1;
+    const count = Number.isFinite(rawCount) ? Math.max(1, Math.min(100, Math.floor(rawCount))) : 1;
     for (let c = 0; c < count; c++) {
       sequence.push({
         sourceIndex: spec.originalIndex,
