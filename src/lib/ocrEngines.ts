@@ -334,9 +334,14 @@ async function withTesseractSlot<T>(
           idleSlot.worker = await createSlotWorker(idleSlot, targetLang);
           return await fn(idleSlot.worker);
         } catch (err) {
-          // Remove broken slot so pool can recover on subsequent calls.
+          // Remove and terminate broken slot so pool can recover cleanly without leaking workers.
           const idx = tessPool.indexOf(idleSlot);
           if (idx >= 0) tessPool.splice(idx, 1);
+          try {
+            await idleSlot.worker?.terminate?.();
+          } catch {
+            // Ignored
+          }
           throw err;
         } finally {
           idleSlot.activeProgress = undefined;
@@ -358,7 +363,7 @@ export async function getTesseractWorker(
   onProgress?: (progress: number, status: string) => void,
 ): Promise<any> {
   const targetLang = lang === "auto" ? "eng" : lang;
-  const existing = tessPool.find((s) => s.lang === targetLang);
+  const existing = tessPool.find((s) => s.lang === targetLang && !s.busy);
   if (existing) {
     existing.activeProgress = onProgress;
     return existing.worker;

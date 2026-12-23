@@ -517,8 +517,11 @@ async function runCompressGif(
           finalOutName,
         ];
         try {
-          await ffExec(ff, vidArgs, "convert the GIF to video");
+          await ffExec(ff, vidArgs, "convert the GIF to video", options.signal);
           const d = await ff.readFile(finalOutName);
+          if (!d || d.byteLength === 0) {
+            throw new Error("GIF to video conversion produced empty output (0 bytes).");
+          }
           blob = new Blob([d], { type: finalOutName.endsWith(".mp4") ? "video/mp4" : "video/webm" });
           fmt = `${labelCodec} (from GIF)`;
         } finally {
@@ -552,6 +555,7 @@ async function runCompressGif(
               "palette.png",
             ],
             "build the GIF colour palette",
+            options.signal,
           );
 
           await ffExec(
@@ -573,9 +577,13 @@ async function runCompressGif(
               "output.gif",
             ],
             "optimise the GIF",
+            options.signal,
           );
 
           const d = await ff.readFile("output.gif");
+          if (!d || d.byteLength === 0) {
+            throw new Error("GIF optimisation produced empty output (0 bytes).");
+          }
           blob = new Blob([d], { type: "image/gif" });
           fmt = `GIF · ${colors} colours`;
         } finally {

@@ -24,12 +24,20 @@ export const ALLOWED_TRUSTED_SCRIPT_HOSTS: ReadonlySet<string> = new Set([
  * Mirrors the classic-worker bootstrap snippet in `WORKER_TRUSTED_TYPES_SHIM`.
  */
 export function isTrustedScriptUrl(url: string, origin?: string): boolean {
-  if (url.startsWith("blob:") || (url.startsWith("/") && !url.startsWith("//"))) {
+  if (!url || url.includes("\\")) return false;
+  const hasOrigin = Boolean(origin && origin !== "null");
+  if (url.startsWith("/") && !url.startsWith("//")) {
     return true;
   }
   try {
-    const hasOrigin = Boolean(origin && origin !== "null");
     const parsed = new URL(url, hasOrigin ? origin : undefined);
+    if (parsed.protocol === "blob:") {
+      if (!hasOrigin) return false;
+      const inner = parsed.pathname;
+      if (!inner || inner.startsWith("null")) return false;
+      const innerParsed = new URL(inner);
+      return innerParsed.origin === origin;
+    }
     if (hasOrigin && parsed.origin === origin) {
       return true;
     }
@@ -50,7 +58,7 @@ export function isTrustedScriptUrl(url: string, origin?: string): boolean {
  * `window.trustedTypes.defaultPolicy`.
  */
 export const WORKER_TRUSTED_TYPES_SHIM =
-  '(function(){var t=self.trustedTypes;if(!t||t.defaultPolicy)return;try{var a=new Set(["cdn.jsdelivr.net","esm.sh"]),o=self.location&&self.location.origin;t.createPolicy("default",{createScriptURL:function(u){var s=String(u);if(s.indexOf("blob:")===0||(s.charAt(0)==="/"&&s.charAt(1)!=="/"))return s;try{var h=Boolean(o&&o!=="null"),p=new URL(s,h?o:undefined);if(h&&p.origin===o)return p.toString();if(p.protocol==="https:"&&a.has(p.hostname))return p.toString();}catch(e){}throw new TypeError("Blocked untrusted script URL under Trusted Types policy: "+s);},createScript:function(){throw new TypeError("Inline string script execution is disabled by Trusted Types policy.");}});}catch(e){}})();\n';
+  '(function(){var t=self.trustedTypes;if(!t||t.defaultPolicy)return;try{var a=new Set(["cdn.jsdelivr.net","esm.sh"]),o=self.location&&self.location.origin;t.createPolicy("default",{createScriptURL:function(u){var s=String(u);if(!s||s.indexOf("\\\\")!==-1)throw new TypeError("Blocked untrusted script URL under Trusted Types policy: "+s);if(s.charAt(0)==="/"&&s.charAt(1)!=="/")return s;try{var h=Boolean(o&&o!=="null"),p=new URL(s,h?o:undefined);if(p.protocol==="blob:"){if(h&&p.pathname&&p.pathname.indexOf("null")!==0&&new URL(p.pathname).origin===o)return p.toString();throw new TypeError("Blocked cross-origin blob script URL");}if(h&&p.origin===o)return p.toString();if(p.protocol==="https:"&&a.has(p.hostname))return p.toString();}catch(e){}throw new TypeError("Blocked untrusted script URL under Trusted Types policy: "+s);},createScript:function(){throw new TypeError("Inline string script execution is disabled by Trusted Types policy.");}});}catch(e){}})();\n';
 
 /**
  * Wrap already-verified worker bytes in a same-origin `blob:` URL prefixed

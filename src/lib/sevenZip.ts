@@ -50,6 +50,9 @@ export function resetSevenZipForTesting(): void {
     }
     _worker = null;
   }
+  for (const [, p] of _pending) {
+    p.reject(new Error("7-Zip worker was reset."));
+  }
   _pending.clear();
 }
 
@@ -131,7 +134,10 @@ function getOrCreateWorker(): Worker {
       _worker = null;
     }
     for (const job of _pending.values()) job.reject(err);
-    _pending.clear();
+    for (const [, p] of _pending) {
+    p.reject(new Error("7-Zip worker was reset."));
+  }
+  _pending.clear();
   };
   _worker = worker;
   return worker;
@@ -270,7 +276,10 @@ export async function packSevenZip(
       archivePath: archiveName,
       files: cleanEntries,
     });
-    const outputBytes = new Uint8Array(res.archiveBytes ?? new ArrayBuffer(0));
+    if (!res.archiveBytes || res.archiveBytes.byteLength === 0) {
+      throw new Error("7-Zip worker returned an empty or missing archive payload.");
+    }
+    const outputBytes = new Uint8Array(res.archiveBytes);
     opts.onProgress?.(1.0, "7z archive complete.");
     const compressedBytes = outputBytes.length;
     const ratio =
@@ -305,6 +314,10 @@ export async function extractSevenZip(
   const maxBytes = isMobile ? MAX_SEVENZIP_MOBILE_BYTES : MAX_SEVENZIP_DESKTOP_BYTES;
 
   opts.onProgress?.(0.2, "Loading 7-Zip WASM runtime from CDN...");
+  const inputSize = archiveInput instanceof Uint8Array ? archiveInput.byteLength : archiveInput.size;
+  if (inputSize > maxBytes) {
+    throw new Error(`Archive size (${inputSize} bytes) exceeds safety limit (${maxBytes} bytes).`);
+  }
   const rawBytes =
     archiveInput instanceof Uint8Array
       ? archiveInput
@@ -321,8 +334,11 @@ export async function extractSevenZip(
       password: opts.password,
       maxTotalBytes: maxBytes,
     });
+    if (!Array.isArray(res.files)) {
+      throw new Error("7-Zip worker returned an invalid extraction payload.");
+    }
     opts.onProgress?.(1.0, "Extraction complete.");
-    return (res.files ?? []).map((f) => ({
+    return res.files.map((f) => ({
       name: f.name,
       data: new Uint8Array(f.data),
     }));

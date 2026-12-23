@@ -64,17 +64,23 @@ export async function runBatch<T>(
       : describeOrOpts ?? { schedule: true };
   const useSchedule = opts.schedule !== false;
   let cursor = 0;
+  let failed = false;
 
   async function lane() {
-    while (cursor < items.length) {
+    while (!failed && cursor < items.length) {
       const i = cursor++;
       const item = items[i];
-      if (useSchedule) {
-        await runScheduled(opts.describe?.(item, i) ?? inferDescriptor(item), () =>
-          worker(item, i),
-        );
-      } else {
-        await worker(item, i);
+      try {
+        if (useSchedule) {
+          await runScheduled(opts.describe?.(item, i) ?? inferDescriptor(item), () =>
+            worker(item, i),
+          );
+        } else {
+          await worker(item, i);
+        }
+      } catch (err) {
+        failed = true;
+        throw err;
       }
     }
   }

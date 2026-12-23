@@ -321,6 +321,9 @@ export async function createPar2(
   }
   await getCoreWasm();
   const redundancyPct = opts.redundancyPct ?? 10;
+  if (!Number.isFinite(redundancyPct) || redundancyPct <= 0 || redundancyPct > 100) {
+    throw new Error(`Invalid PAR2 redundancy percentage: ${redundancyPct}. Must be between 1 and 100.`);
+  }
   const totalBytes = files.reduce((sum, f) => sum + f.data.length, 0);
   const sliceSize = chooseSliceSize(totalBytes, opts.blockSize);
 

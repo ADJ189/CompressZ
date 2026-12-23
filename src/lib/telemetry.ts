@@ -117,6 +117,9 @@ export function isTelemetryOptedOut(): boolean {
  */
 export function setTelemetryOptOut(optOut: boolean): boolean {
   runtimeOptOut = optOut;
+  if (optOut) {
+    _earlyErrorQueue.length = 0;
+  }
   try {
     const storage = getStorage();
     if (!storage) return false;
@@ -234,8 +237,11 @@ export function scrubDiagnosticText(text: string): string {
     // 2. Strip complete Unix filesystem paths with spaces (e.g. /Users/jane doe/docs/My Tax 2024.pdf)
     .replace(/(^|[\s(,:])((?:~|\.{1,2})?\/(?:[^"'\n\r\t<>:*?|/:]+\/)+[^"'\n\r\t<>:*?|/:]+)/g, "$1[path]")
     // 3. Strip double and single quoted strings (frequent container of raw user filenames)
-    .replace(/"[^"\r\n]{1,250}"/g, '"[redacted]"')
-    .replace(/'[^'\r\n]{1,250}'/g, "'[redacted]'")
+    .replace(/"[^"\r\n]+"/g, '"[redacted]"')
+    .replace(/'[^'\r\n]+'/g, "'[redacted]'")
+    // 3b. Strip email addresses and IPv4 addresses
+    .replace(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, "[email]")
+    .replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, "[ip]")
     // 4. Strip filenames containing spaces following context verbs, nouns or delimiters (using non-backtracking groups)
     .replace(
       new RegExp(`(\\b(?:${CONTEXT_PREFIX_WORDS})\\b[:\\s]+)([^\\r\\n/\\\\:?*"<>|]+?\\.(?:${KNOWN_FILE_EXTENSIONS}))\\b`, "giu"),
@@ -449,7 +455,7 @@ export async function initTelemetryAsync(dsnOverride?: string): Promise<boolean>
     return true;
   }
 
-  const appVersion = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "1.16.0";
+  const appVersion = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "1.16.5";
   const envMode =
     typeof import.meta !== "undefined" && (import.meta as any).env
       ? (import.meta as any).env.MODE || ((import.meta as any).env.DEV ? "development" : "production")

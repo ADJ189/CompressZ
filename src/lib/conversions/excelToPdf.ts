@@ -297,11 +297,13 @@ export async function extractWorksheetGrids(
   // Parse workbook.xml to get tab order and filter out hidden/veryHidden sheets
   const wbBytes = entries.get("xl/workbook.xml");
   const orderedParts: { key: string; name: string }[] = [];
+  let workbookDeclaredSheets = false;
   if (wbBytes) {
     const wbXml = new TextDecoder().decode(wbBytes);
     const sheetRegex = /<sheet\b([^>]*?)(?:\/>|>(.*?)<\/sheet>)/gs;
     let sMatch: RegExpExecArray | null;
     while ((sMatch = sheetRegex.exec(wbXml)) !== null) {
+      workbookDeclaredSheets = true;
       const attrs = sMatch[1];
       const stateMatch = /\bstate="([^"]+)"/i.exec(attrs);
       const state = stateMatch ? stateMatch[1].toLowerCase() : "visible";
@@ -323,8 +325,8 @@ export async function extractWorksheetGrids(
 
   let sheetTargets: { key: string; name?: string }[] = orderedParts;
 
-  // Fallback if workbook.xml was missing or had no valid sheets
-  if (sheetTargets.length === 0) {
+  // Fallback only if workbook.xml was missing or declared no sheets
+  if (sheetTargets.length === 0 && !workbookDeclaredSheets) {
     const sheetKeys: string[] = [];
     for (const k of entries.keys()) {
       if (/^xl\/worksheets\/sheet\d+\.xml$/i.test(k)) {

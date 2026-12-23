@@ -80,7 +80,7 @@ export function buildBarcodePayload(
       return /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
     }
     case "wifi": {
-      const sec = (fields.security ?? "WPA").trim() || "WPA";
+      const sec = escapeWifiField((fields.security ?? "WPA").trim() || "WPA");
       const ssid = escapeWifiField(fields.ssid ?? "");
       const pass = escapeWifiField(fields.password ?? "");
       const hidden = fields.hidden === "true" ? ";H:true" : "";
@@ -108,22 +108,26 @@ export function buildBarcodePayload(
       return msg ? `SMSTO:${phone}:${msg}` : `SMSTO:${phone}`;
     }
     case "vcard": {
+      const clean = (v: string) =>
+        v.replace(/\\/g, "\\\\").replace(/\r?\n/g, "\\n").replace(/;/g, "\\;").replace(/,/g, "\\,").trim();
       const lines = ["BEGIN:VCARD", "VERSION:3.0"];
-      if (fields.name?.trim()) lines.push(`FN:${fields.name.trim()}`);
-      if (fields.org?.trim()) lines.push(`ORG:${fields.org.trim()}`);
-      if (fields.phone?.trim()) lines.push(`TEL:${fields.phone.trim()}`);
-      if (fields.email?.trim()) lines.push(`EMAIL:${fields.email.trim()}`);
-      if (fields.url?.trim()) lines.push(`URL:${fields.url.trim()}`);
+      if (fields.name?.trim()) lines.push(`FN:${clean(fields.name)}`);
+      if (fields.org?.trim()) lines.push(`ORG:${clean(fields.org)}`);
+      if (fields.phone?.trim()) lines.push(`TEL:${fields.phone.replace(/[\r\n]/g, "").trim()}`);
+      if (fields.email?.trim()) lines.push(`EMAIL:${fields.email.replace(/[\r\n]/g, "").trim()}`);
+      if (fields.url?.trim()) lines.push(`URL:${fields.url.replace(/[\r\n]/g, "").trim()}`);
       lines.push("END:VCARD");
       return lines.join("\n");
     }
     case "ical": {
-      const lines = ["BEGIN:VEVENT"];
-      if (fields.summary?.trim()) lines.push(`SUMMARY:${fields.summary.trim()}`);
-      if (fields.start?.trim()) lines.push(`DTSTART:${fields.start.trim()}`);
-      if (fields.end?.trim()) lines.push(`DTEND:${fields.end.trim()}`);
-      if (fields.location?.trim()) lines.push(`LOCATION:${fields.location.trim()}`);
-      lines.push("END:VEVENT");
+      const clean = (v: string) =>
+        v.replace(/\\/g, "\\\\").replace(/\r?\n/g, "\\n").replace(/;/g, "\\;").replace(/,/g, "\\,").trim();
+      const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "BEGIN:VEVENT"];
+      if (fields.summary?.trim()) lines.push(`SUMMARY:${clean(fields.summary)}`);
+      if (fields.start?.trim()) lines.push(`DTSTART:${fields.start.replace(/[\r\n]/g, "").trim()}`);
+      if (fields.end?.trim()) lines.push(`DTEND:${fields.end.replace(/[\r\n]/g, "").trim()}`);
+      if (fields.location?.trim()) lines.push(`LOCATION:${clean(fields.location)}`);
+      lines.push("END:VEVENT", "END:VCALENDAR");
       return lines.join("\n");
     }
     case "plain":
@@ -291,17 +295,20 @@ export async function scanBarcodesFromImage(
         input instanceof Blob && typeof createImageBitmap === "function"
           ? await createImageBitmap(input)
           : input;
-      const detector = new DetectorCtor();
-      const hits = await detector.detect(source);
-      if (source && "close" in source && typeof source.close === "function") {
-        source.close();
-      }
-      if (hits.length > 0) {
-        return hits.map((h) => ({
-          text: h.rawValue,
-          format: h.format,
-          parsed: parseBarcodePayload(h.rawValue),
-        }));
+      try {
+        const detector = new DetectorCtor();
+        const hits = await detector.detect(source);
+        if (hits.length > 0) {
+          return hits.map((h) => ({
+            text: h.rawValue,
+            format: h.format,
+            parsed: parseBarcodePayload(h.rawValue),
+          }));
+        }
+      } finally {
+        if (source !== input && source && "close" in source && typeof source.close === "function") {
+          source.close();
+        }
       }
     } catch {
       /* fall through to zxing-wasm */
@@ -314,7 +321,7 @@ export async function scanBarcodesFromImage(
     maxNumberOfSymbols: 8,
   });
   return res
-    .filter((r) => r.text)
+    .filter((r) => r.text && (r as { isValid?: boolean }).isValid !== false)
     .map((r) => ({
       text: r.text,
       format: r.format,

@@ -1176,12 +1176,15 @@ export function parseDocxToBlocks(entries: Map<string, Uint8Array>): {
 
       for (const rc of childElements(child)) {
         const ln = localName(rc);
-        if (ln === "t" || ln === "delText") {
+        if (ln === "t") {
           const txt = rc.textContent ?? "";
           if (txt) {
             runs.push({ text: txt, bold, italic, sizePt, color });
             allTexts.push(txt);
           }
+        } else if (ln === "delText") {
+          // Tracked deletions must never appear in exported PDF/text output
+          continue;
         } else if (ln === "tab") {
           runs.push({ text: "    ", bold, italic, sizePt, color });
         } else if (ln === "br") {
@@ -2009,9 +2012,12 @@ export async function convertXlsxToVectorPdf(
   const sheets: { name: string; grid: string[][] }[] = [];
 
   const wbBytes = entries.get("xl/workbook.xml");
+  let workbookDeclaredSheets = false;
   if (wbBytes) {
-    const wbDoc = parseXmlDoc(wbBytes);
-    for (const sEl of elementsByLocalName(wbDoc, "sheet")) {
+    const wbXmlDoc = parseXmlDoc(wbBytes);
+    const sheetEls = elementsByLocalName(wbXmlDoc, "sheet");
+    workbookDeclaredSheets = sheetEls.length > 0;
+    for (const sEl of sheetEls) {
       const state = (sEl.getAttribute("state") || "visible").toLowerCase();
       if (state === "hidden" || state === "veryhidden") continue;
       const rId = sEl.getAttribute("r:id") ?? attrAny(sEl, "id");
@@ -2026,7 +2032,7 @@ export async function convertXlsxToVectorPdf(
     }
   }
 
-  if (sheets.length === 0) {
+  if (sheets.length === 0 && !workbookDeclaredSheets) {
     const keys = [...entries.keys()]
       .filter((k) => /^xl\/worksheets\/sheet\d+\.xml$/i.test(k))
       .sort((a, b) => a.localeCompare(b));

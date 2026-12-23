@@ -532,6 +532,15 @@ export function resolveAndStripDocTypeEntities(svg: string): string {
   }
 
   if (bracketStart === -1 || bracketEnd === -1) {
+    if (/\b(?:SYSTEM|PUBLIC)\b/i.test(rawDocType)) {
+      const isStandardW3cSvgDtd =
+        /^<!DOCTYPE\s+svg\s+PUBLIC\s+"-\/\/W3C\/\/DTD SVG\s+1\.[01](?:\s+Basic|\s+Tiny)?\/\/EN"\s+"https?:\/\/www\.w3\.org\/Graphics\/SVG\/1\.[01]\/DTD\/svg1[01](?:-(?:basic|tiny))?\.dtd"\s*>$/i.test(
+          rawDocType.trim(),
+        );
+      if (!isStandardW3cSvgDtd) {
+        throw new Error("External DTD declarations (SYSTEM/PUBLIC) are not supported in SVG");
+      }
+    }
     return svg;
   }
 

@@ -238,8 +238,15 @@ export function traceRgbaToSvg(
     }
   }
 
-  const bgRect = options.background
-    ? `<rect width="${width}" height="${height}" fill="${options.background}"/>`
+  const safeBg = options.background
+    ? options.background
+        .replace(/&/g, "&amp;")
+        .replace(/"/g, "&quot;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+    : "";
+  const bgRect = safeBg
+    ? `<rect width="${width}" height="${height}" fill="${safeBg}"/>`
     : "";
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">\n  ${bgRect}\n  ${pathElements.join("\n  ")}\n</svg>`;
   return {

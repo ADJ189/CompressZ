@@ -28,8 +28,15 @@ export async function pdfToImages(
   dpi: number,
   onProgress?: (pct: number) => void,
 ): Promise<PdfToImagesResult> {
+  if (!Number.isFinite(dpi) || dpi <= 0) {
+    throw new Error(`Invalid PDF render DPI: ${dpi}. Must be a positive number.`);
+  }
   const bytes = new Uint8Array(await file.arrayBuffer());
   const doc = await openPdfDocument(bytes);
+  if (doc.numPages <= 0) {
+    await doc.destroy().catch(() => {});
+    throw new Error("PDF contains no pages to render.");
+  }
 
   const execProfile = resolveExecutionProfile();
   const maxScale = execProfile.browserProfile.wasm.pdfMaxRenderScale;

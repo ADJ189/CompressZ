@@ -295,6 +295,12 @@ export async function createPar2Async(
       settled = true;
       _pending.delete(id);
       cleanupAbort();
+      try {
+        worker.terminate();
+      } catch {
+        /* ignore */
+      }
+      if (_worker === worker) _worker = null;
       reject(new DOMException("PAR2 operation aborted", "AbortError"));
     };
     if (signal) {
