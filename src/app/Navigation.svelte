@@ -466,7 +466,7 @@
   }
   .cz-tabbar-center {
     width: 100%;
-    max-width: var(--cz-workbench-max-w, 1040px);
+    max-width: min(100%, max(1180px, var(--cz-workbench-max-w, 1180px)));
     display: flex;
     justify-content: center;
     padding: 0 0.75rem;
@@ -478,7 +478,7 @@
     align-items: center;
     justify-content: flex-start;
     max-width: 100%;
-    gap: 0.35rem;
+    gap: 0.22rem;
     overflow-x: auto;
     overflow-y: hidden;
     scrollbar-width: none;
@@ -503,8 +503,8 @@
   .cz-tab {
     display: inline-flex;
     align-items: center;
-    gap: 0.45rem;
-    padding: 0.35rem 0.85rem;
+    gap: 0.4rem;
+    padding: 0.35rem 0.68rem;
     height: 33px;
     font-size: 0.85rem;
     font-weight: 500;

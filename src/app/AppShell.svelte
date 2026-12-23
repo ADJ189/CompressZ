@@ -12,6 +12,8 @@
   import { toast } from "../toast";
   import { getRouteLoader, prefetchRoute, preloadModule, scheduleIdlePrefetch } from "../lib/routePrefetch";
   import Home from "../routes/Home.svelte";
+  import NotFound from "../routes/NotFound.svelte";
+  import { getRouteLoadingMeta } from "../lib/toolRegistry";
 
   const loadToolsDialog = () => import("./ToolsDialog.svelte");
   const loadSettingsDialog = () => import("./SettingsDialog.svelte");
@@ -499,9 +501,18 @@
         openSettings();
         history.replaceState({}, "", import.meta.env.BASE_URL || "/");
         activeRoute = "";
+        document.title = "Settings — CompressZ";
         return;
       }
       activeRoute = r;
+      if (r === "" || r === "home") {
+        document.title = "CompressZ — Private Browser-Native Compression, OCR & Document Extraction";
+      } else if (getRouteLoader(r)) {
+        const meta = getRouteLoadingMeta(r);
+        document.title = `${meta.name} — CompressZ`;
+      } else {
+        document.title = "Page Not Found — CompressZ";
+      }
       scrollCompact = false;
       window.scrollTo(0, 0);
     });
@@ -650,7 +661,7 @@
         </div>
       {/await}
     {:else}
-      <Home />
+      <NotFound />
     {/if}
   </main>
 
@@ -1187,6 +1198,9 @@
     color: var(--text);
     text-decoration: none;
     transition: color var(--t);
+    display: inline-flex;
+    align-items: center;
+    min-height: 28px;
   }
   @media (hover: hover) and (pointer: fine) {
     .cz-footer-brand:hover {
@@ -1250,6 +1264,10 @@
   .cz-footer-links a {
     color: var(--text-2);
     transition: color var(--t);
+    display: inline-flex;
+    align-items: center;
+    min-height: 28px;
+    padding: 0 0.2rem;
   }
   @media (hover: hover) and (pointer: fine) {
     .cz-footer-links a:hover {
