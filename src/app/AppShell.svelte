@@ -416,7 +416,12 @@
       canonicalPath = `/${(routeUrl || route).replace(/^\/+/, "")}`;
     } else {
       title = "Page Not Found — CompressZ";
-      canonicalPath = `/${route.replace(/^\/+/, "")}`;
+      const encodedPath = route
+        .replace(/^\/+/, "")
+        .split("/")
+        .map((seg) => encodeURIComponent(seg))
+        .join("/");
+      canonicalPath = `/${encodedPath}`;
     }
     document.title = title;
     const canonicalUrl = `${origin}${canonicalPath}`;
