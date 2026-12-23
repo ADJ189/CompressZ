@@ -142,6 +142,8 @@
     const nextSearch = url.search;
     if (nextSearch !== window.location.search) {
       history.replaceState({}, "", `${url.pathname}${nextSearch}${url.hash}`);
+      const base = currentRoute.get();
+      currentRouteUrl.set(nextSearch ? `${base}${nextSearch}` : base);
     }
     lastQuerySearch = nextSearch;
   }
