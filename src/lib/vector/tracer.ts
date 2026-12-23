@@ -238,13 +238,7 @@ export function traceRgbaToSvg(
     }
   }
 
-  const safeBg = options.background
-    ? options.background
-        .replace(/&/g, "&amp;")
-        .replace(/"/g, "&quot;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-    : "";
+  const safeBg = escapeSvgAttr(options.background);
   const bgRect = safeBg
     ? `<rect width="${width}" height="${height}" fill="${safeBg}"/>`
     : "";
@@ -258,6 +252,15 @@ export function traceRgbaToSvg(
   };
 }
 
+function escapeSvgAttr(value?: string | null): string {
+  if (!value) return "";
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
 /** Async Rust/WASM raster-to-SVG tracer with zero-GC packed edge lattice and TS fallback. */
 export async function traceRgbaToSvgAsync(
   src: Uint8ClampedArray,
@@ -269,6 +272,7 @@ export async function traceRgbaToSvgAsync(
   const alphaMin = options.alphaThreshold ?? 32;
   const epsilon = options.simplifyEpsilon ?? 0.75;
   const smoothPasses = Math.max(0, Math.min(2, Math.round(options.smoothPasses ?? 1)));
+  const safeBackground = options.background ? escapeSvgAttr(options.background) : undefined;
   const wasmRes = await traceRgbaToSvgWasm(
     src,
     width,
@@ -277,8 +281,8 @@ export async function traceRgbaToSvgAsync(
     alphaMin,
     epsilon,
     smoothPasses,
-    options.background,
+    safeBackground,
   );
   if (wasmRes) return wasmRes;
-  return traceRgbaToSvg(src, width, height, options);
+  return traceRgbaToSvg(src, width, height, { ...options, background: safeBackground });
 }

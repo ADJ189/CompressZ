@@ -222,8 +222,32 @@ export async function applyTrueRedaction(
   const totalPages = srcDoc.getPageCount();
 
   const redactionsMap = groupRedactionsByPage(options.regions, totalPages);
+  // Validate/clip each region against the actual page visible box (CropBox or MediaBox)
+  for (const [pageIdx, pageRegions] of Array.from(redactionsMap.entries())) {
+    const page = srcDoc.getPage(pageIdx);
+    const box = typeof page.getCropBox === "function" ? page.getCropBox() : page.getMediaBox();
+    const boxMinX = box.x;
+    const boxMinY = box.y;
+    const boxMaxX = box.x + box.width;
+    const boxMaxY = box.y + box.height;
+    const clipped: RedactionRegion[] = [];
+    for (const r of pageRegions) {
+      const ix0 = Math.max(boxMinX, r.x);
+      const iy0 = Math.max(boxMinY, r.y);
+      const ix1 = Math.min(boxMaxX, r.x + r.width);
+      const iy1 = Math.min(boxMaxY, r.y + r.height);
+      if (ix1 > ix0 && iy1 > iy0) {
+        clipped.push({ ...r, x: ix0, y: iy0, width: ix1 - ix0, height: iy1 - iy0 });
+      }
+    }
+    if (clipped.length === 0) {
+      redactionsMap.delete(pageIdx);
+    } else {
+      redactionsMap.set(pageIdx, clipped);
+    }
+  }
   if (redactionsMap.size === 0) {
-    throw new Error("No valid redaction regions remained for this document. Refusing to return an unredacted PDF.");
+    throw new Error("No valid redaction regions intersected the document pages. Refusing to return an unredacted PDF.");
   }
 
   const pdfJsDoc = await openPdfDocument(pdfBytes);

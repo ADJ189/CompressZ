@@ -244,7 +244,10 @@ async function verifyAndInstantiateFetchedWasm<T extends { cz_alloc: unknown; me
       if (bytesToHex(sha256(raw)) !== expectedSha256) {
         return { exports: null, digestMismatch: true };
       }
-      const decompressed = await gunzipBytes(raw);
+      const decompressed = await gunzipBytes(
+        raw,
+        options.maxBytes ?? DEFAULT_MAX_SELF_HOSTED_WASM_BYTES,
+      );
       if (expectedRawSha && bytesToHex(sha256(decompressed)) !== expectedRawSha) {
         return { exports: null, digestMismatch: true };
       }
