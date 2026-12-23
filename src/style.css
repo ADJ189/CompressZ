@@ -773,9 +773,10 @@ img, svg { display: block; }
 .htc-link {
   text-decoration: none;
   color: inherit;
-  display: flex;
-  align-items: center;
+  display: block;
   min-height: 26px;
+  line-height: 1.45;
+  padding-block: 0.15rem;
 }
 .htc-link::after {
   content: '';
