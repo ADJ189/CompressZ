@@ -549,4 +549,23 @@ Deno.test("conversions: selectWorkbookWorksheetTargets prefers normalized escape
     { name: "Decoded", state: "visible", target: "worksheets/my%20sheet.xml" },
   ]);
   assertEquals(fallbackResult, [{ key: "xl/worksheets/my sheet.xml", name: "Decoded" }]);
+
+  // Encoded dot segments resolve to the decoded canonical target instead of a literal decoy.
+  const dotEntries = new Map<string, Uint8Array>([
+    ["xl/worksheets/%2e%2e/other/sheet1.xml", dummy],
+    ["xl/other/sheet1.xml", dummy],
+  ]);
+  const dotResult = selectWorkbookWorksheetTargets(dotEntries, [
+    { name: "Canonical", state: "visible", target: "worksheets/%2e%2e/other/sheet1.xml" },
+  ]);
+  assertEquals(dotResult, [{ key: "xl/other/sheet1.xml", name: "Canonical" }]);
+
+  // Encoded dot segments do not fall back to a literal decoy when canonical target is absent.
+  const decoyOnly = new Map<string, Uint8Array>([
+    ["xl/worksheets/%2e%2e/other/sheet1.xml", dummy],
+  ]);
+  const decoyResult = selectWorkbookWorksheetTargets(decoyOnly, [
+    { name: "Decoy", state: "visible", target: "worksheets/%2e%2e/other/sheet1.xml" },
+  ]);
+  assertEquals(decoyResult, []);
 });

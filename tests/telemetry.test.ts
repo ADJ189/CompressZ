@@ -378,6 +378,15 @@ Deno.test("telemetry: scrubDiagnosticText and sanitizeSentryEvent redact emails 
   assertEquals(singleQuotedEmail.includes("[email]"), false);
   assertEquals(singleQuotedEmail, "Failed for user '[redacted]' during export");
 
+  const apostropheEmail = scrubDiagnosticText("Failed for bob.o'conn@example.org' during export");
+  assertEquals(apostropheEmail.includes("bob.o"), false);
+  assertEquals(apostropheEmail.includes("conn@example.org"), false);
+  assertEquals(apostropheEmail, "Failed for [email]' during export");
+
+  const contractionBeforeQuote = scrubDiagnosticText("Couldn't open 'alice@example.com'");
+  assertEquals(contractionBeforeQuote.includes("alice@example.com"), false);
+  assertEquals(contractionBeforeQuote, "Couldn't open '[redacted]'");
+
   withMockStorage(() => {
     const clean = sanitizeSentryEvent({
       message: "Failed to contact alice@example.technology.",
