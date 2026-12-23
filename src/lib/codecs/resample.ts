@@ -177,6 +177,9 @@ export function resampleRgba(
   if (srcPixels > MAX_RESAMPLE_PIXELS || dstPixels > MAX_RESAMPLE_PIXELS) {
     throw new Error("Image dimensions exceed resampler safety limit");
   }
+  if (dstW * srcH > MAX_RESAMPLE_PIXELS) {
+    throw new Error("Intermediate resample buffer exceeds safety limit");
+  }
   if (src.length < srcPixels * 4) {
     throw new Error("Source RGBA buffer is smaller than declared dimensions");
   }

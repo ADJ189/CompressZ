@@ -71,7 +71,10 @@ interface QueuedJob {
   resolve: (res: WorkerJobResult) => void;
   reject: (err: Error) => void;
   onAbort?: () => void;
+  timeoutTimer?: ReturnType<typeof setTimeout> | null;
 }
+
+const DEFAULT_JOB_TIMEOUT_MS = 120_000;
 
 function makeAbortError(): Error {
   const err = new Error("Operation cancelled");
@@ -129,6 +132,10 @@ export function createWorkerBridge(
         if (flight.job.signal && flight.job.onAbort) {
           flight.job.signal.removeEventListener("abort", flight.job.onAbort);
         }
+        if (flight.job.timeoutTimer) {
+          clearTimeout(flight.job.timeoutTimer);
+          flight.job.timeoutTimer = null;
+        }
         if (failReason) {
           flight.job.reject(failReason);
         }
@@ -174,10 +181,14 @@ export function createWorkerBridge(
       if (flight.job.signal && flight.job.onAbort) {
         flight.job.signal.removeEventListener("abort", flight.job.onAbort);
       }
+      if (flight.job.timeoutTimer) {
+        clearTimeout(flight.job.timeoutTimer);
+        flight.job.timeoutTimer = null;
+      }
       slot.busy = false;
       slot.activeJobId = null;
 
-      if (msg.ok && msg.buffer) {
+      if (msg.ok && msg.buffer && msg.buffer.byteLength > 0) {
         flight.job.resolve({
           buffer: msg.buffer,
           width: msg.width,
@@ -185,7 +196,14 @@ export function createWorkerBridge(
           warnings: msg.warnings,
         });
       } else {
-        flight.job.reject(new Error(msg.error || `${label} worker operation failed`));
+        flight.job.reject(
+          new Error(
+            msg.error ||
+              (msg.ok
+                ? `${label} worker returned empty output (0 bytes)`
+                : `${label} worker operation failed`),
+          ),
+        );
       }
 
       if (queue.length > 0) {
@@ -193,6 +211,12 @@ export function createWorkerBridge(
       } else {
         scheduleIdleEviction(slot);
       }
+    };
+
+    w.onmessageerror = () => {
+      const err = new WorkerUnavailableError(`${label} worker message deserialization failed`);
+      destroySlot(slot, err);
+      pump();
     };
 
     w.onerror = (event: ErrorEvent) => {
@@ -250,6 +274,12 @@ export function createWorkerBridge(
       slot.busy = true;
       slot.activeJobId = job.id;
       inFlight.set(job.id, { slot, job });
+      job.timeoutTimer = setTimeout(() => {
+        if (inFlight.has(job.id)) {
+          destroySlot(slot, new WorkerUnavailableError(`${label} worker timed out after ${DEFAULT_JOB_TIMEOUT_MS}ms`));
+          pump();
+        }
+      }, DEFAULT_JOB_TIMEOUT_MS);
 
       try {
         slot.worker.postMessage({ ...job.payload, id: job.id }, job.transfer);

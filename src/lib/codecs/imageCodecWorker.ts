@@ -179,6 +179,14 @@ if (
           );
           return;
         }
+        default: {
+          self.postMessage({
+            id: (req as { id?: number }).id,
+            ok: false,
+            error: `Unsupported codec worker op: ${String((req as { op?: unknown }).op)}`,
+          });
+          return;
+        }
       }
     } catch (err) {
       self.postMessage({
