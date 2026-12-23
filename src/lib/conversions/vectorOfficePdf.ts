@@ -2012,16 +2012,18 @@ export async function convertXlsxToVectorPdf(
   const sheets: { name: string; grid: string[][] }[] = [];
 
   const wbBytes = entries.get("xl/workbook.xml");
-  let workbookDeclaredSheets = false;
+  const explicitlyHiddenPaths = new Set<string>();
   if (wbBytes) {
     const wbXmlDoc = parseXmlDoc(wbBytes);
     const sheetEls = elementsByLocalName(wbXmlDoc, "sheet");
-    workbookDeclaredSheets = sheetEls.length > 0;
     for (const sEl of sheetEls) {
       const state = (sEl.getAttribute("state") || "visible").toLowerCase();
-      if (state === "hidden" || state === "veryhidden") continue;
       const rId = sEl.getAttribute("r:id") ?? attrAny(sEl, "id");
       const target = rId ? rels.get(rId) : undefined;
+      if (state === "hidden" || state === "veryhidden") {
+        if (target) explicitlyHiddenPaths.add(target);
+        continue;
+      }
       if (target && entries.has(target)) {
         const sheetDoc = parseXmlDoc(entries.get(target)!);
         sheets.push({
@@ -2032,9 +2034,9 @@ export async function convertXlsxToVectorPdf(
     }
   }
 
-  if (sheets.length === 0 && !workbookDeclaredSheets) {
+  if (sheets.length === 0) {
     const keys = [...entries.keys()]
-      .filter((k) => /^xl\/worksheets\/sheet\d+\.xml$/i.test(k))
+      .filter((k) => /^xl\/worksheets\/sheet\d+\.xml$/i.test(k) && !explicitlyHiddenPaths.has(k))
       .sort((a, b) => a.localeCompare(b));
     for (let i = 0; i < keys.length; i++) {
       const sheetDoc = parseXmlDoc(entries.get(keys[i])!);

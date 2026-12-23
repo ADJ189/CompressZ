@@ -297,39 +297,37 @@ export async function extractWorksheetGrids(
   // Parse workbook.xml to get tab order and filter out hidden/veryHidden sheets
   const wbBytes = entries.get("xl/workbook.xml");
   const orderedParts: { key: string; name: string }[] = [];
-  let workbookDeclaredSheets = false;
+  const explicitlyHiddenPaths = new Set<string>();
   if (wbBytes) {
     const wbXml = new TextDecoder().decode(wbBytes);
     const sheetRegex = /<sheet\b([^>]*?)(?:\/>|>(.*?)<\/sheet>)/gs;
     let sMatch: RegExpExecArray | null;
     while ((sMatch = sheetRegex.exec(wbXml)) !== null) {
-      workbookDeclaredSheets = true;
       const attrs = sMatch[1];
       const stateMatch = /\bstate="([^"]+)"/i.exec(attrs);
       const state = stateMatch ? stateMatch[1].toLowerCase() : "visible";
+      const rIdMatch = /\br:id="([^"]+)"/i.exec(attrs) || /\bid="([^"]+)"/i.exec(attrs);
+      const target = rIdMatch ? relsMap.get(rIdMatch[1]) : undefined;
       if (state === "hidden" || state === "veryhidden") {
+        if (target) explicitlyHiddenPaths.add(target);
         continue;
       }
       const nameMatch = /\bname="([^"]+)"/.exec(attrs);
       const name = nameMatch ? decodeXmlEntities(nameMatch[1]) : "Sheet";
 
-      const rIdMatch = /\br:id="([^"]+)"/i.exec(attrs) || /\bid="([^"]+)"/i.exec(attrs);
-      if (rIdMatch) {
-        const target = relsMap.get(rIdMatch[1]);
-        if (target && entries.has(target)) {
-          orderedParts.push({ key: target, name });
-        }
+      if (target && entries.has(target)) {
+        orderedParts.push({ key: target, name });
       }
     }
   }
 
   let sheetTargets: { key: string; name?: string }[] = orderedParts;
 
-  // Fallback only if workbook.xml was missing or declared no sheets
-  if (sheetTargets.length === 0 && !workbookDeclaredSheets) {
+  // Fallback for missing workbook.xml or unresolved visible declarations, excluding explicitly hidden sheets
+  if (sheetTargets.length === 0) {
     const sheetKeys: string[] = [];
     for (const k of entries.keys()) {
-      if (/^xl\/worksheets\/sheet\d+\.xml$/i.test(k)) {
+      if (/^xl\/worksheets\/sheet\d+\.xml$/i.test(k) && !explicitlyHiddenPaths.has(k)) {
         sheetKeys.push(k);
       }
     }

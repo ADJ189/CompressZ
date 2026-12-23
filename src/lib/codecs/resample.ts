@@ -177,9 +177,6 @@ export function resampleRgba(
   if (srcPixels > MAX_RESAMPLE_PIXELS || dstPixels > MAX_RESAMPLE_PIXELS) {
     throw new Error("Image dimensions exceed resampler safety limit");
   }
-  if (dstW * srcH > MAX_RESAMPLE_PIXELS) {
-    throw new Error("Intermediate resample buffer exceeds safety limit");
-  }
   if (src.length < srcPixels * 4) {
     throw new Error("Source RGBA buffer is smaller than declared dimensions");
   }
@@ -190,6 +187,10 @@ export function resampleRgba(
 
   const effectiveKernel: Exclude<ResampleKernel, "auto"> =
     kernel === "auto" ? "bilinear" : kernel;
+
+  if (effectiveKernel !== "nearest" && dstW * srcH > MAX_RESAMPLE_PIXELS) {
+    throw new Error("Intermediate resample buffer exceeds safety limit");
+  }
 
   if (effectiveKernel === "nearest") {
     const out = new Uint8ClampedArray(dstPixels * 4);
@@ -308,6 +309,9 @@ export async function resampleRgbaAsyncDirect(
   kernel: ResampleKernel = "lanczos3",
   linearScaling = false,
 ): Promise<Uint8ClampedArray> {
+  if (kernel !== "nearest" && dstW * srcH > MAX_RESAMPLE_PIXELS) {
+    throw new Error("Intermediate resample buffer exceeds safety limit");
+  }
   if (srcW !== dstW || srcH !== dstH) {
     const wasmOut = await resampleRgbaWasm(src, srcW, srcH, dstW, dstH, kernel, linearScaling);
     if (wasmOut) return wasmOut;
