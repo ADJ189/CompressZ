@@ -86,7 +86,7 @@
   }
 
   function openTools(opener?: HTMLElement | null) {
-    settingsOpen = false;
+    closeSettings();
     shortcutsOpen = false;
     toolsReturnFocusEl =
       opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
@@ -95,7 +95,7 @@
 
   function openShortcuts(opener?: HTMLElement | null) {
     toolsOpen = false;
-    settingsOpen = false;
+    closeSettings();
     shortcutsReturnFocusEl =
       opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     shortcutsOpen = true;
@@ -294,7 +294,7 @@
     let cancelled = false;
     p.then(() => {
       if (!cancelled && bootReplayOpen && closeSettingsOnBoot) {
-        settingsOpen = false;
+        closeSettings();
         closeSettingsOnBoot = false;
       }
     }).catch(() => {
@@ -311,7 +311,7 @@
     let cancelled = false;
     p.then(() => {
       if (!cancelled && winverOpen && closeSettingsOnWinver) {
-        settingsOpen = false;
+        closeSettings();
         closeSettingsOnWinver = false;
       }
     }).catch(() => {
@@ -427,8 +427,11 @@
   }
 
   function closeSettings() {
+    const wasOpen = settingsOpen;
     settingsOpen = false;
-    syncRouteMetadata(activeRoute, currentRouteUrl.get());
+    if (wasOpen) {
+      syncRouteMetadata(activeRoute, currentRouteUrl.get());
+    }
   }
 
   function openSettings(opener?: HTMLElement | null) {
@@ -902,7 +905,7 @@
   {#if settingsPromise}
     {#await settingsPromise}
       {@render lazyModalLoading("Opening settings…", () => {
-        settingsOpen = false;
+        closeSettings();
         settingsReturnFocusEl?.focus?.();
       })}
     {:then SettingsMod}
@@ -920,7 +923,7 @@
         err,
         () => (settingsLoadNonce += 1),
         () => {
-          settingsOpen = false;
+          closeSettings();
           settingsReturnFocusEl?.focus?.();
         },
       )}
