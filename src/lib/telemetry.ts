@@ -303,12 +303,17 @@ function isContractionApostrophe(text: string, quoteIdx: number): boolean {
   return /[\s,;:!?)\]}"]/.test(after);
 }
 
+function isWordLikeChar(ch: string | undefined): boolean {
+  return Boolean(ch) && /[\p{L}\p{N}_]/u.test(ch!);
+}
+
 function redactSingleQuotedLinear(text: string): string {
   if (!text.includes("'")) return text;
   let out = "";
   let i = 0;
   let noEmailUntil = -1;
   let lineWithoutClosingQuoteEnd = -1;
+  let noWordQuoteCloseBefore = -1;
   while (i < text.length) {
     const ch = text[i];
     if (ch !== "'") {
@@ -337,7 +342,21 @@ function redactSingleQuotedLinear(text: string): string {
       i++;
       continue;
     }
+    const precededByWord = i > 0 && isWordLikeChar(text[i - 1]);
+    if (precededByWord && i < noWordQuoteCloseBefore) {
+      out += ch;
+      i++;
+      continue;
+    }
+    // Skip empty '' pairs when not followed by a word so they cannot pair with the next quote
+    if (i + 1 < text.length && text[i + 1] === "'" && !isWordLikeChar(text[i + 2])) {
+      out += "''";
+      i += 2;
+      continue;
+    }
     let close = -1;
+    let fallbackClose = -1;
+    let hitSpaceBeforeWord = false;
     let lineEnd = text.length;
     for (let k = i + 1; k < text.length; k++) {
       const c = text[k];
@@ -345,19 +364,41 @@ function redactSingleQuotedLinear(text: string): string {
         lineEnd = k;
         break;
       }
-      if (c === "'") {
-        close = k;
-        break;
+      if (c !== "'") continue;
+      if (k === i + 1) continue;
+      const prevK = text[k - 1];
+      const nextK = text[k + 1];
+      // Treat word'word as an interior apostrophe (e.g. 'O'Brien', 'bob.o'conn@example.org')
+      if (isWordLikeChar(prevK) && isWordLikeChar(nextK)) {
+        if (fallbackClose === -1) fallbackClose = k;
+        continue;
       }
+      // Treat whitespace'word as the opening quote of a following value rather than a close
+      if ((prevK === " " || prevK === "\t") && isWordLikeChar(nextK)) {
+        if (precededByWord) {
+          noWordQuoteCloseBefore = k;
+          hitSpaceBeforeWord = true;
+          break;
+        }
+        if (fallbackClose === -1) fallbackClose = k;
+        continue;
+      }
+      close = k;
+      break;
     }
     if (close > i + 1) {
       out += "'[redacted]'";
       i = close + 1;
-    } else if (close === -1) {
-      lineWithoutClosingQuoteEnd = lineEnd;
+    } else if (!precededByWord && fallbackClose > i + 1) {
+      out += "'[redacted]'";
+      i = fallbackClose + 1;
+    } else if (precededByWord && hitSpaceBeforeWord) {
       out += ch;
       i++;
     } else {
+      if (fallbackClose === -1) {
+        lineWithoutClosingQuoteEnd = lineEnd;
+      }
       out += ch;
       i++;
     }
