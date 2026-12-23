@@ -12,6 +12,10 @@ import { fetchViaPagesOrCdn, importCdnModule } from "../cfCdn";
 import { FONTKIT_ESM, NOTO_SANS_UNICODE_FONT, getPdfLib } from "../pdfLibs";
 import type { EngineWarning } from "../types";
 import {
+  selectWorkbookWorksheetTargets,
+  type WorkbookSheetDeclaration,
+} from "./common";
+import {
   MAX_WORKSHEET_CELLS,
   MAX_WORKSHEET_COLS,
   MAX_WORKSHEET_ROWS,
@@ -2012,39 +2016,27 @@ export async function convertXlsxToVectorPdf(
   const sheets: { name: string; grid: string[][] }[] = [];
 
   const wbBytes = entries.get("xl/workbook.xml");
-  const explicitlyHiddenPaths = new Set<string>();
+  const declaredSheets: WorkbookSheetDeclaration[] = [];
   if (wbBytes) {
     const wbXmlDoc = parseXmlDoc(wbBytes);
-    const sheetEls = elementsByLocalName(wbXmlDoc, "sheet");
-    for (const sEl of sheetEls) {
-      const state = (sEl.getAttribute("state") || "visible").toLowerCase();
+    for (const sEl of elementsByLocalName(wbXmlDoc, "sheet")) {
       const rId = sEl.getAttribute("r:id") ?? attrAny(sEl, "id");
-      const target = rId ? rels.get(rId) : undefined;
-      if (state === "hidden" || state === "veryhidden") {
-        if (target) explicitlyHiddenPaths.add(target);
-        continue;
-      }
-      if (target && entries.has(target)) {
-        const sheetDoc = parseXmlDoc(entries.get(target)!);
-        sheets.push({
-          name: sEl.getAttribute("name") || `Sheet ${sheets.length + 1}`,
-          grid: extractGridFromSheetDoc(sheetDoc, sharedStrings),
-        });
-      }
+      declaredSheets.push({
+        name: sEl.getAttribute("name") || undefined,
+        state: sEl.getAttribute("state") || "visible",
+        target: rId ? rels.get(rId) : undefined,
+      });
     }
   }
 
-  if (sheets.length === 0) {
-    const keys = [...entries.keys()]
-      .filter((k) => /^xl\/worksheets\/sheet\d+\.xml$/i.test(k) && !explicitlyHiddenPaths.has(k))
-      .sort((a, b) => a.localeCompare(b));
-    for (let i = 0; i < keys.length; i++) {
-      const sheetDoc = parseXmlDoc(entries.get(keys[i])!);
-      sheets.push({
-        name: `Sheet ${i + 1}`,
-        grid: extractGridFromSheetDoc(sheetDoc, sharedStrings),
-      });
-    }
+  const sheetTargets = selectWorkbookWorksheetTargets(entries, declaredSheets, "lexical");
+  for (let i = 0; i < sheetTargets.length; i++) {
+    const target = sheetTargets[i];
+    const sheetDoc = parseXmlDoc(entries.get(target.key)!);
+    sheets.push({
+      name: target.name || `Sheet ${i + 1}`,
+      grid: extractGridFromSheetDoc(sheetDoc, sharedStrings),
+    });
   }
   if (sheets.length === 0) {
     throw new Error("No worksheet found in Excel file.");

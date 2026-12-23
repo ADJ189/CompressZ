@@ -560,7 +560,7 @@ async function withDeviceValidationScope<T>(
   devWithScope.pushErrorScope!("validation");
   try {
     const result = await fn();
-    const gpuErr = await devWithScope.popErrorScope!().catch(() => null);
+    const gpuErr = await devWithScope.popErrorScope!();
     return { result, hasError: Boolean(gpuErr) };
   } catch {
     await devWithScope.popErrorScope!().catch(() => null);

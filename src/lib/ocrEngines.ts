@@ -387,6 +387,33 @@ export async function getTesseractWorker(
         wakeTessWaiter();
       }
     }
+    const idleSlot = tessPool.find((s) => !s.busy);
+    if (idleSlot) {
+      idleSlot.busy = true;
+      idleSlot.activeProgress = onProgress;
+      try {
+        try {
+          await idleSlot.worker?.terminate();
+        } catch {
+          // Ignored
+        }
+        idleSlot.lang = targetLang;
+        idleSlot.worker = await createSlotWorker(idleSlot, targetLang);
+        return idleSlot.worker;
+      } catch (err) {
+        const idx = tessPool.indexOf(idleSlot);
+        if (idx >= 0) tessPool.splice(idx, 1);
+        try {
+          await idleSlot.worker?.terminate?.();
+        } catch {
+          // Ignored
+        }
+        throw err;
+      } finally {
+        idleSlot.busy = false;
+        wakeTessWaiter();
+      }
+    }
     await waitForTessSlot();
   }
 }

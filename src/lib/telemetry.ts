@@ -217,6 +217,82 @@ function replaceUrlsBalanced(
   return out;
 }
 
+function isEmailLocalChar(ch: string): boolean {
+  return /[\p{L}\p{N}._%+'-]/u.test(ch);
+}
+
+function isEmailDomainChar(ch: string): boolean {
+  return /[\p{L}\p{N}.-]/u.test(ch);
+}
+
+function redactEmailsLinear(text: string): string {
+  if (!text.includes("@")) return text;
+  let out = "";
+  let pos = 0;
+  let searchFrom = 0;
+  while (searchFrom < text.length) {
+    const at = text.indexOf("@", searchFrom);
+    if (at === -1) break;
+    let start = at;
+    while (start > pos && isEmailLocalChar(text[start - 1])) start--;
+    let end = at + 1;
+    while (end < text.length && isEmailDomainChar(text[end])) end++;
+    const domain = text.slice(at + 1, end);
+    const dot = domain.lastIndexOf(".");
+    const tld = dot >= 0 ? domain.slice(dot + 1) : "";
+    const valid =
+      start < at &&
+      dot > 0 &&
+      /^[\p{L}]{2,}$/u.test(tld);
+    if (valid) {
+      out += text.slice(pos, start) + "[email]";
+      pos = end;
+      searchFrom = end;
+    } else {
+      searchFrom = at + 1;
+    }
+  }
+  return pos === 0 ? text : out + text.slice(pos);
+}
+
+function isValidIpv6Candidate(raw: string): boolean {
+  if (!raw.includes(":")) return false;
+  const dbl = raw.split("::");
+  if (dbl.length > 2) return false;
+  const left = dbl[0] ? dbl[0].split(":") : [];
+  const right = dbl.length === 2 && dbl[1] ? dbl[1].split(":") : [];
+  const groupOk = (g: string) => /^[0-9a-fA-F]{1,4}$/.test(g);
+  if (!left.every(groupOk) || !right.every(groupOk)) return false;
+  if (dbl.length === 2) {
+    return left.length + right.length <= 7;
+  }
+  return left.length === 8;
+}
+
+function redactIpv6Linear(text: string): string {
+  if (!text.includes(":")) return text;
+  let out = "";
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i];
+    if (/[0-9a-fA-F:]/.test(ch)) {
+      let j = i + 1;
+      while (j < text.length && /[0-9a-fA-F:]/.test(text[j])) j++;
+      const token = text.slice(i, j);
+      if (isValidIpv6Candidate(token)) {
+        out += "[ip]";
+      } else {
+        out += token;
+      }
+      i = j;
+    } else {
+      out += ch;
+      i++;
+    }
+  }
+  return out;
+}
+
 /**
  * Thoroughly scrub filenames, system paths, and user-controlled strings from error text.
  * Handles Unicode, spaces, Windows/Unix paths, and unfamiliar extensions (e.g. HEIC, MOV, FLAC).
@@ -231,7 +307,8 @@ export function scrubDiagnosticText(text: string): string {
     false,
   );
 
-  return withoutUrls
+  const preScrubbed = redactIpv6Linear(redactEmailsLinear(withoutUrls));
+  return preScrubbed
     // 1. Strip complete Windows filesystem paths with spaces (e.g. C:\Users\Jane Doe\Docs\My Tax 2024.pdf)
     .replace(/[a-zA-Z]:\\(?:[^"'\n\r\t<>:*?/|:\\]+\\)*[^"'\n\r\t<>:*?/|\\:]+/g, "[path]")
     // 2. Strip complete Unix filesystem paths with spaces (e.g. /Users/jane doe/docs/My Tax 2024.pdf)
@@ -239,10 +316,8 @@ export function scrubDiagnosticText(text: string): string {
     // 3. Strip double and single quoted strings (frequent container of raw user filenames)
     .replace(/"[^"\r\n]+"/g, '"[redacted]"')
     .replace(/'[^'\r\n]+'/g, "'[redacted]'")
-    // 3b. Strip email addresses (Unicode-aware) and IPv4 / IPv6 literals
-    .replace(/[\p{L}\p{N}._%+'-]+@[\p{L}\p{N}.-]+\.[\p{L}]{2,}/gu, "[email]")
+    // 3b. Strip IPv4 literals (Unicode email & IPv6 scrubbed in linear passes above, no lookbehind for Safari 14/15)
     .replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, "[ip]")
-    .replace(/(?<![0-9a-fA-F:])(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}(?![0-9a-fA-F:])|(?<![0-9a-fA-F:])(?:[0-9a-fA-F]{1,4}:){1,7}:(?![0-9a-fA-F:])|(?<![0-9a-fA-F:])::(?:[0-9a-fA-F]{1,4}:){0,6}[0-9a-fA-F]{1,4}(?![0-9a-fA-F:])|(?<![0-9a-fA-F:])(?:[0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}(?![0-9a-fA-F:])|(?<![0-9a-fA-F:])(?:[0-9a-fA-F]{1,4}:){1,5}(?::[0-9a-fA-F]{1,4}){1,2}(?![0-9a-fA-F:])|(?<![0-9a-fA-F:])(?:[0-9a-fA-F]{1,4}:){1,4}(?::[0-9a-fA-F]{1,4}){1,3}(?![0-9a-fA-F:])|(?<![0-9a-fA-F:])(?:[0-9a-fA-F]{1,4}:){1,3}(?::[0-9a-fA-F]{1,4}){1,4}(?![0-9a-fA-F:])|(?<![0-9a-fA-F:])(?:[0-9a-fA-F]{1,4}:){1,2}(?::[0-9a-fA-F]{1,4}){1,5}(?![0-9a-fA-F:])|(?<![0-9a-fA-F:])[0-9a-fA-F]{1,4}:(?::[0-9a-fA-F]{1,4}){1,6}(?![0-9a-fA-F:])/g, "[ip]")
     // 4. Strip filenames containing spaces following context verbs, nouns or delimiters (using non-backtracking groups)
     .replace(
       new RegExp(`(\\b(?:${CONTEXT_PREFIX_WORDS})\\b[:\\s]+)([^\\r\\n/\\\\:?*"<>|]+?\\.(?:${KNOWN_FILE_EXTENSIONS}))\\b`, "giu"),
