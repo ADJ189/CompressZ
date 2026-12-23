@@ -2,9 +2,11 @@ import { assert, assertEquals } from "./assert.ts";
 import { AI_MODEL_MANIFEST } from "../src/lib/ai/modelManifest.ts";
 import { resetSettings, updateSettings } from "../src/lib/settings.ts";
 import {
+  getTesseractWorker,
   isLanguageSupported,
   runPrintedOcr,
   terminateOcrWorkers,
+  withTesseractSlot,
   TESSERACT_LANGUAGES,
   PADDLE_LANGUAGES,
 } from "../src/lib/ocrEngines.ts";
@@ -351,5 +353,56 @@ Deno.test("ocrEngines: paddle fallback reports exact reason for unsupported lang
     await terminateOcrWorkers();
     globalObj.window = origWindow;
     globalObj.Worker = origWorker;
+  }
+});
+
+Deno.test("ocrEngines: getTesseractWorker returns an isolated worker never recycled by withTesseractSlot", async () => {
+  const terminatedLangs: string[] = [];
+  const globalObj = globalThis as unknown as { window?: unknown };
+  const origWindow = globalObj.window;
+  globalObj.window = {
+    Tesseract: {
+      createWorker: async (lang: string) => {
+        let terminated = false;
+        return {
+          lang,
+          recognize: async () => {
+            if (terminated) throw new Error("Worker was terminated while checked out");
+            return { data: { text: lang, confidence: 90, lines: [] } };
+          },
+          terminate: async () => {
+            terminated = true;
+            terminatedLangs.push(lang);
+          },
+        };
+      },
+    },
+  };
+
+  try {
+    updateSettings((s) => {
+      s.resourceLimits.concurrency = 1;
+    });
+    const standalone = await getTesseractWorker("eng");
+    // Exercise pooled checkout and language switching under concurrency=1
+    await withTesseractSlot("fra", undefined, async (w) => {
+      assert(w !== standalone, "withTesseractSlot must not share standalone worker");
+      const res = await w.recognize();
+      assertEquals(res.data.text, "fra");
+    });
+    await withTesseractSlot("deu", undefined, async (w) => {
+      const res = await w.recognize();
+      assertEquals(res.data.text, "deu");
+    });
+    // Standalone worker must still be alive and usable
+    const standaloneRes = await standalone.recognize();
+    assertEquals(standaloneRes.data.text, "eng");
+    assertEquals(terminatedLangs.includes("fra"), true);
+    assertEquals(terminatedLangs.includes("eng"), false);
+    await standalone.terminate();
+  } finally {
+    resetSettings();
+    await terminateOcrWorkers();
+    globalObj.window = origWindow;
   }
 });

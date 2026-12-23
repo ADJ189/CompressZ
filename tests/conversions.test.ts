@@ -40,7 +40,7 @@ import {
   isOfficeWasmLoaded,
   resetOfficeWasmForTesting,
 } from "../src/lib/conversions/officeWasm.ts";
-import { stripInvalidXml, escapeXml } from "../src/lib/conversions/common.ts";
+import { stripInvalidXml, escapeXml, normalizeOoxmlPartPath } from "../src/lib/conversions/common.ts";
 
 Deno.test("conversions: pdfToWord generates valid WordprocessingML tags and packages .docx", async () => {
   const heading = buildHeadingXml("Test Title", 1);
@@ -513,4 +513,13 @@ Deno.test("conversions: pdfToExcel sheet name sanitization replaces edge apostro
   assertEquals(wbXml.includes('name="_"'), true);
   assertEquals(wbXml.includes('name="A&apos;B_"'), true);
   assertEquals(wbXml.includes('name="_A_"'), true);
+});
+
+Deno.test("conversions: normalizeOoxmlPartPath trims slashes linearly and percent-decodes segments", () => {
+  assertEquals(normalizeOoxmlPartPath("worksheets/sheet%31.xml", "//xl//"), "xl/worksheets/sheet1.xml");
+  assertEquals(normalizeOoxmlPartPath("/worksheets/my%20sheet.xml", "xl"), "worksheets/my sheet.xml");
+  assertEquals(normalizeOoxmlPartPath("worksheets/sheet%31.xml", ""), "worksheets/sheet1.xml");
+  assertEquals(normalizeOoxmlPartPath("worksheets/100%.xml", "xl"), "xl/worksheets/100%.xml");
+  assertEquals(normalizeOoxmlPartPath("../%78l/worksheets/sheet1.xml", "xl"), "xl/worksheets/sheet1.xml");
+  assertEquals(normalizeOoxmlPartPath("worksheets/%2e%2e/other/sheet1.xml", "xl"), "xl/other/sheet1.xml");
 });

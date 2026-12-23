@@ -354,3 +354,25 @@ Deno.test("telemetry: scrubDiagnosticText scrubs parenthesized URLs and queries 
   assertEquals(queryParens.includes("token=secret"), false);
   assertEquals(queryParens, "Ref ([url])");
 });
+
+Deno.test("telemetry: scrubDiagnosticText and sanitizeSentryEvent redact emails with trailing sentence punctuation", () => {
+  const scrubbed = scrubDiagnosticText("Failed to contact alice@example.technology.");
+  assertEquals(scrubbed.includes("alice@example.technology"), false);
+  assertEquals(scrubbed, "Failed to contact [email].");
+
+  const multiDot = scrubDiagnosticText("Addresses: bob@sub.example.co.uk... and carol@example.org-");
+  assertEquals(multiDot.includes("bob@sub.example.co.uk"), false);
+  assertEquals(multiDot.includes("carol@example.org"), false);
+  assertEquals(multiDot, "Addresses: [email]... and [email]-");
+
+  const invalid = scrubDiagnosticText("Malformed alice@example. left alone");
+  assertEquals(invalid, "Malformed alice@example. left alone");
+
+  withMockStorage(() => {
+    const clean = sanitizeSentryEvent({
+      message: "Failed to contact alice@example.technology.",
+    });
+    assertEquals(clean !== null, true);
+    assertEquals(clean?.message, "Failed to contact [email].");
+  });
+});
