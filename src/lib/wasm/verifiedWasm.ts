@@ -153,12 +153,38 @@ function verifyWasmBytes(
   return verified;
 }
 
-export async function gunzipBytes(compressed: Uint8Array): Promise<Uint8Array> {
+export async function gunzipBytes(
+  compressed: Uint8Array,
+  maxOutputBytes = 128 * 1024 * 1024,
+): Promise<Uint8Array> {
   if (typeof DecompressionStream !== "undefined") {
     const stream = new Blob([compressed as Uint8Array<ArrayBuffer>])
       .stream()
       .pipeThrough(new DecompressionStream("gzip"));
-    return new Uint8Array(await new Response(stream).arrayBuffer());
+    const reader = stream.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > maxOutputBytes) {
+          await reader.cancel().catch(() => {});
+          throw new Error(`Decompressed WASM exceeded safety cap (${maxOutputBytes} bytes).`);
+        }
+        chunks.push(value);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    const out = new Uint8Array(total);
+    let offset = 0;
+    for (const c of chunks) {
+      out.set(c, offset);
+      offset += c.byteLength;
+    }
+    return out;
   }
   throw new Error("DecompressionStream('gzip') is unavailable in this runtime.");
 }
@@ -218,7 +244,10 @@ async function verifyAndInstantiateFetchedWasm<T extends { cz_alloc: unknown; me
       if (bytesToHex(sha256(raw)) !== expectedSha256) {
         return { exports: null, digestMismatch: true };
       }
-      const decompressed = await gunzipBytes(raw);
+      const decompressed = await gunzipBytes(
+        raw,
+        options.maxBytes ?? DEFAULT_MAX_SELF_HOSTED_WASM_BYTES,
+      );
       if (expectedRawSha && bytesToHex(sha256(decompressed)) !== expectedRawSha) {
         return { exports: null, digestMismatch: true };
       }
@@ -320,7 +349,9 @@ export async function fetchAndInstantiateTrusted<T extends { cz_alloc: unknown; 
           options,
         );
         if (cachedRes.exports) return cachedRes.exports;
-        await cache.delete(versionedUrl).catch(() => {});
+        if (cachedRes.digestMismatch) {
+          await cache.delete(versionedUrl).catch(() => {});
+        }
       }
     } catch {
       /* CacheStorage unavailable or unreadable; fall through to network */

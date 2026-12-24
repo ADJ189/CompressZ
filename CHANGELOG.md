@@ -13,6 +13,20 @@ The suffix is dropped on the release that ships it (`1.12.0`).
 
 ## [Unreleased]
 
+### Audit Remediation: Not Found View, Route Titles, Security & Reliability Fixes
+
+- **Navigation, Not Found & Metadata (`NotFound.svelte`, `AppShell.svelte`, `router.ts`, `index.html`, `robots.txt`, `sitemap.xml`)**:
+  - Added a dedicated Not Found page for unknown routes instead of silently falling back to Home, with modifier-click-safe tool suggestion links.
+  - Added query-aware per-route `document.title` updates (restored cleanly when closing Settings) and dynamic `<link rel="canonical">` / `og:url` syncing, and updated canonical links and QR default payload to `https://compressly26.pages.dev`.
+  - Fixed desktop top nav clipping ("Docs"), Vault 320px overflow, Privacy inline code wrapping, mobile "New" pill wrapping, footer/tool-card tap target sizes (preserving ellipsis truncation), and `router.ts` normalization/history edge cases.
+- **Privacy & Security Hardening (`Home.svelte`, `Privacy.svelte`, `telemetry.ts`, `trustedTypesGuard.ts`, `optimizeSvg.ts`, `vector/tracer.ts`, `redactPdf.ts`, `metadataPdf.ts`, `compressPdf.ts`, `vectorOfficePdf.ts`, `excelToPdf.ts`)**:
+  - Clarified privacy headlines/trust chips for default-on anonymous Sentry diagnostics (opt-out in Settings), disclosed Google Fonts stylesheet (`fonts.googleapis.com`) and font files (`fonts.gstatic.com`), and expanded `scrubDiagnosticText` with Unicode-aware email, IPv6, and long-quoted-string redaction.
+  - Hardened Trusted Types URL validation (rejecting `\`, `\t`, `\r`, `\n`, and cross-origin `blob:` URLs), SVG external DTD validation (both with and without internal subsets, comment/CDATA-aware, single/double-quoted standard W3C DTDs), and SVG tracer `background` attribute escaping across both WASM and TypeScript paths.
+  - Made PDF redaction fail closed with finite coordinate and page-box intersection clipping, shared `stripPdfPrivateMetadata` between Metadata Inspector and PDF compression, clarified exact Redact/Flatten limits in PDF Suite UI, excluded DOCX `w:delText`, and excluded explicitly hidden Excel worksheets while preserving fallback for unresolved visible declarations.
+- **Reliability, Cancellation & Output Validation (`types.ts`, `compressVideo.ts`, `compressAudio.ts`, `compressGif.ts`, `convertMedia.ts`, `canvasEncode.ts`, `computeKernels.ts`, `shaderPipeline.ts`, `resample.ts`, `sevenZip.ts`, `recoveryWorker.ts`, `par2.ts`, `workerBridge.ts`, `imageCodecWorker.ts`, `aiWorker.ts`, `aiWorkerClient.ts`, `ocrEngines.ts`, `ocrHandwriting.ts`, `opfsStream.ts`, `batch.ts`, `settings.ts`, `routePrefetch.ts`, `verifiedWasm.ts`, `barcodes.ts`, `organizePdf.ts`, `convertPdf.ts`, `cdnIntegrity.ts`, `engineError.ts`)**:
+  - Added shared `assertNonEmptyOutput` and canvas MIME-mismatch rejection (including OffscreenCanvas HTML fallback), `maxHeight` enforcement across FFmpeg and MediaRecorder video paths, video `stripMetadata`, and `AbortSignal` wiring into FFmpeg jobs (including video-to-audio extraction).
+  - Added 120s codec worker timeouts, `onmessageerror` handlers, stale-worker guards in AI client, per-device WebGPU validation error scope locking, `dstW * srcH` resampler caps before WASM dispatch (exempting `nearest`), loader-scoped `gunzipBytes` caps, safe PAR2 worker cancellation, Tesseract pool-cap enforcement, OPFS close-before-cleanup serialization, fail-fast gating for queued `runScheduled` batch items, and Barcode vCard/iCalendar escaping, required iCal headers (`PRODID`, `UID`, `DTSTAMP`), and `BEGIN:VCALENDAR` round-trip parsing.
+
 ### WebGPU WGSL Compute, Native Audio/GIF Fast Paths, AV1/AVIF Rust WASM & Hardware Probe
 
 - **AV1 Video & AVIF Stills (`crates/compressz-av1`, `av1Wasm.ts`, `av1VideoWorker.ts`, `av1WasmVideo.ts`, `avifWorker.ts`, `avifEncode.ts`)**:

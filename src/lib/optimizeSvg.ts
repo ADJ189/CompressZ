@@ -500,13 +500,40 @@ function forEachUnprotectedSpan(
   }
 }
 
+function isAllowedStandardSvgDocType(headerBeforeBracket: string): boolean {
+  const m = headerBeforeBracket
+    .trim()
+    .match(/^<!DOCTYPE\s+svg\s+PUBLIC\s+(['"])([^'"]+)\1\s+(['"])([^'"]+)\3(?:\s*\[|\s*>)$/i);
+  if (!m) return false;
+  const pubId = m[2].trim();
+  const sysId = m[4].trim();
+  return (
+    /^-\/\/W3C\/\/DTD SVG\s+1\.[01](?:\s+Basic|\s+Tiny)?\/\/EN$/i.test(pubId) &&
+    /^https?:\/\/www\.w3\.org\/Graphics\/SVG\/1\.[01]\/DTD\/svg1[01](?:-(?:basic|tiny))?\.dtd$/i.test(sysId)
+  );
+}
+
+function findUnprotectedDocTypeStart(svg: string): number {
+  let found = -1;
+  let offset = 0;
+  forEachUnprotectedSpan(svg, (segment, isProtected) => {
+    if (found === -1 && !isProtected) {
+      const m = segment.match(/<!doctype\b/i);
+      if (m && m.index !== undefined) {
+        found = offset + m.index;
+      }
+    }
+    offset += segment.length;
+  });
+  return found;
+}
+
 export function resolveAndStripDocTypeEntities(svg: string): string {
-  const docTypeMatch = svg.match(/<!doctype\b/i);
-  if (!docTypeMatch || docTypeMatch.index === undefined) {
+  const tagStart = findUnprotectedDocTypeStart(svg);
+  if (tagStart === -1) {
     return svg;
   }
 
-  const tagStart = docTypeMatch.index;
   const docTypeEnd = findDocTypeEnd(svg, tagStart);
   if (docTypeEnd === -1) return svg;
 
@@ -528,6 +555,15 @@ export function resolveAndStripDocTypeEntities(svg: string): string {
     } else if (ch === "]" && bracketStart !== -1) {
       bracketEnd = i;
       break;
+    }
+  }
+
+  // Always check the DOCTYPE header (outside any internal subset) for SYSTEM/PUBLIC
+  // so an internal subset cannot bypass external DTD validation.
+  const docTypeHeader = bracketStart === -1 ? rawDocType : rawDocType.slice(0, bracketStart + 1);
+  if (/\b(?:SYSTEM|PUBLIC)\b/i.test(docTypeHeader)) {
+    if (!isAllowedStandardSvgDocType(docTypeHeader)) {
+      throw new Error("External DTD declarations (SYSTEM/PUBLIC) are not supported in SVG");
     }
   }
 

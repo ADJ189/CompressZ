@@ -8,7 +8,11 @@
  */
 
 import { readZip, zipSupported } from "../zip";
-import { escapeHtml } from "./common";
+import {
+  escapeHtml,
+  selectWorkbookWorksheetTargets,
+  type WorkbookSheetDeclaration,
+} from "./common";
 import { convertXlsxToVectorPdf } from "./vectorOfficePdf";
 import type { EngineWarning } from "../types";
 export { escapeHtml };
@@ -272,7 +276,7 @@ export async function extractWorksheetGrids(
     sharedStrings = parseSharedStringsXml(sstXml);
   }
 
-  // Parse workbook relationships to resolve sheet r:id -> worksheet part path
+  // Parse workbook relationships to resolve sheet r:id -> normalized worksheet part path
   const relsBytes = entries.get("xl/_rels/workbook.xml.rels");
   const relsMap = new Map<string, string>();
   if (relsBytes) {
@@ -284,19 +288,14 @@ export async function extractWorksheetGrids(
       const idMatch = /\bId="([^"]+)"/.exec(attrs);
       const targetMatch = /\bTarget="([^"]+)"/.exec(attrs);
       if (idMatch && targetMatch) {
-        let target = targetMatch[1].replace(/\\/g, "/");
-        if (target.startsWith("/")) target = target.slice(1);
-        if (!target.toLowerCase().startsWith("xl/")) {
-          target = `xl/${target}`;
-        }
-        relsMap.set(idMatch[1], target);
+        relsMap.set(idMatch[1], targetMatch[1]);
       }
     }
   }
 
   // Parse workbook.xml to get tab order and filter out hidden/veryHidden sheets
   const wbBytes = entries.get("xl/workbook.xml");
-  const orderedParts: { key: string; name: string }[] = [];
+  const declaredSheets: WorkbookSheetDeclaration[] = [];
   if (wbBytes) {
     const wbXml = new TextDecoder().decode(wbBytes);
     const sheetRegex = /<sheet\b([^>]*?)(?:\/>|>(.*?)<\/sheet>)/gs;
@@ -304,40 +303,17 @@ export async function extractWorksheetGrids(
     while ((sMatch = sheetRegex.exec(wbXml)) !== null) {
       const attrs = sMatch[1];
       const stateMatch = /\bstate="([^"]+)"/i.exec(attrs);
-      const state = stateMatch ? stateMatch[1].toLowerCase() : "visible";
-      if (state === "hidden" || state === "veryhidden") {
-        continue;
-      }
-      const nameMatch = /\bname="([^"]+)"/.exec(attrs);
-      const name = nameMatch ? decodeXmlEntities(nameMatch[1]) : "Sheet";
-
       const rIdMatch = /\br:id="([^"]+)"/i.exec(attrs) || /\bid="([^"]+)"/i.exec(attrs);
-      if (rIdMatch) {
-        const target = relsMap.get(rIdMatch[1]);
-        if (target && entries.has(target)) {
-          orderedParts.push({ key: target, name });
-        }
-      }
+      const nameMatch = /\bname="([^"]+)"/.exec(attrs);
+      declaredSheets.push({
+        name: nameMatch ? decodeXmlEntities(nameMatch[1]) : "Sheet",
+        state: stateMatch ? stateMatch[1] : "visible",
+        target: rIdMatch ? relsMap.get(rIdMatch[1]) : undefined,
+      });
     }
   }
 
-  let sheetTargets: { key: string; name?: string }[] = orderedParts;
-
-  // Fallback if workbook.xml was missing or had no valid sheets
-  if (sheetTargets.length === 0) {
-    const sheetKeys: string[] = [];
-    for (const k of entries.keys()) {
-      if (/^xl\/worksheets\/sheet\d+\.xml$/i.test(k)) {
-        sheetKeys.push(k);
-      }
-    }
-    sheetKeys.sort((a, b) => {
-      const numA = Number.parseInt(a.match(/\d+/)![0], 10);
-      const numB = Number.parseInt(b.match(/\d+/)![0], 10);
-      return numA - numB;
-    });
-    sheetTargets = sheetKeys.map((k) => ({ key: k }));
-  }
+  const sheetTargets = selectWorkbookWorksheetTargets(entries, declaredSheets, "numeric");
 
   if (sheetTargets.length === 0) {
     throw new Error("No worksheet found in Excel file.");

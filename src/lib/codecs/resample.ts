@@ -188,6 +188,10 @@ export function resampleRgba(
   const effectiveKernel: Exclude<ResampleKernel, "auto"> =
     kernel === "auto" ? "bilinear" : kernel;
 
+  if (effectiveKernel !== "nearest" && dstW * srcH > MAX_RESAMPLE_PIXELS) {
+    throw new Error("Intermediate resample buffer exceeds safety limit");
+  }
+
   if (effectiveKernel === "nearest") {
     const out = new Uint8ClampedArray(dstPixels * 4);
     for (let y = 0; y < dstH; y++) {
@@ -305,6 +309,9 @@ export async function resampleRgbaAsyncDirect(
   kernel: ResampleKernel = "lanczos3",
   linearScaling = false,
 ): Promise<Uint8ClampedArray> {
+  if (kernel !== "nearest" && dstW * srcH > MAX_RESAMPLE_PIXELS) {
+    throw new Error("Intermediate resample buffer exceeds safety limit");
+  }
   if (srcW !== dstW || srcH !== dstH) {
     const wasmOut = await resampleRgbaWasm(src, srcW, srcH, dstW, dstH, kernel, linearScaling);
     if (wasmOut) return wasmOut;

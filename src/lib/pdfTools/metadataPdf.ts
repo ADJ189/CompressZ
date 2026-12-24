@@ -174,6 +174,109 @@ function walkReachableRefs(
   return visited;
 }
 
+interface PdfDictLike {
+  get?: (key: unknown) => unknown;
+  delete?: (key: unknown) => void;
+  keys?: () => Iterable<unknown>;
+}
+
+interface PdfDocLike {
+  catalog?: PdfDictLike;
+  context?: {
+    trailerInfo?: Record<string, unknown>;
+    lookup?: (ref: unknown) => PdfDictLike | undefined;
+    delete?: (ref: unknown) => void;
+  };
+  getPages?: () => Array<{ ref?: unknown; node?: PdfDictLike }>;
+  setTitle?: (v: string) => void;
+  setAuthor?: (v: string) => void;
+  setSubject?: (v: string) => void;
+  setKeywords?: (v: string[]) => void;
+  setCreator?: (v: string) => void;
+  setProducer?: (v: string) => void;
+}
+
+interface PdfNameFactoryLike {
+  of: (name: string) => unknown;
+}
+
+export function stripPdfPrivateMetadata(pdfDoc: PdfDocLike, PDFName?: PdfNameFactoryLike): void {
+  // 1. Remove Info entries, timestamps, XMP Metadata streams, and private app data (PieceInfo, LastModified, SpiderInfo)
+  const candidateSeeds: unknown[] = [];
+
+  if (PDFName) {
+    const stripPrivateDictKeys = (dict: PdfDictLike | undefined) => {
+      if (!dict || typeof dict.get !== "function" || typeof dict.delete !== "function") return;
+      for (const keyName of PRIVATE_PDF_DICT_KEYS) {
+        const key = PDFName.of(keyName);
+        const entry = dict.get(key);
+        dict.delete(key);
+        if (entry) {
+          candidateSeeds.push(entry);
+        }
+      }
+    };
+
+    stripPrivateDictKeys(pdfDoc.catalog);
+    if (typeof pdfDoc.getPages === "function") {
+      for (const page of pdfDoc.getPages()) {
+        stripPrivateDictKeys(page?.node);
+      }
+    }
+  }
+
+  const ctx = pdfDoc.context;
+  const trailerInfo = ctx?.trailerInfo;
+  if (trailerInfo) {
+    const infoRef = trailerInfo.Info;
+    if (infoRef) {
+      const infoDict = (
+        typeof ctx.lookup === "function" ? ctx.lookup(infoRef) : infoRef
+      ) as PdfDictLike | undefined;
+      if (infoDict && typeof infoDict.keys === "function" && typeof infoDict.delete === "function") {
+        for (const key of Array.from(infoDict.keys())) {
+          infoDict.delete(key);
+        }
+      }
+      candidateSeeds.push(infoRef);
+      delete trailerInfo.Info;
+    }
+  } else {
+    pdfDoc.setTitle?.("");
+    pdfDoc.setAuthor?.("");
+    pdfDoc.setSubject?.("");
+    pdfDoc.setKeywords?.([]);
+    pdfDoc.setCreator?.("");
+    pdfDoc.setProducer?.("");
+  }
+
+  // 2. After unlinking private entries, delete only objects no longer reachable from the retained document
+  if (candidateSeeds.length > 0 && ctx && typeof ctx.delete === "function") {
+    const candidateRefs = walkReachableRefs(ctx, candidateSeeds, true);
+    if (candidateRefs.size > 0) {
+      const retainedSeeds: unknown[] = [];
+      if (trailerInfo?.Root) retainedSeeds.push(trailerInfo.Root);
+      if (trailerInfo?.Info) retainedSeeds.push(trailerInfo.Info);
+      if (trailerInfo?.Encrypt) retainedSeeds.push(trailerInfo.Encrypt);
+      if (trailerInfo?.ID) retainedSeeds.push(trailerInfo.ID);
+      if (pdfDoc.catalog) retainedSeeds.push(pdfDoc.catalog);
+      if (typeof pdfDoc.getPages === "function") {
+        for (const page of pdfDoc.getPages()) {
+          if (page?.ref) retainedSeeds.push(page.ref);
+          if (page?.node) retainedSeeds.push(page.node);
+        }
+      }
+
+      const retainedRefs = walkReachableRefs(ctx, retainedSeeds, false);
+      for (const [key, ref] of candidateRefs) {
+        if (!retainedRefs.has(key)) {
+          ctx.delete(ref);
+        }
+      }
+    }
+  }
+}
+
 /**
  * Update PDF metadata fields or strip all metadata for privacy.
  */
@@ -192,79 +295,7 @@ export async function updatePdfMetadata(
   }
 
   if (stripAll) {
-    // 1. Remove Info entries, timestamps, XMP Metadata streams, and private app data (PieceInfo, LastModified, SpiderInfo)
-    const candidateSeeds: unknown[] = [];
-
-    if (PDFName) {
-      const stripPrivateDictKeys = (dict: any) => {
-        if (!dict || typeof dict.get !== "function" || typeof dict.delete !== "function") return;
-        for (const keyName of PRIVATE_PDF_DICT_KEYS) {
-          const key = PDFName.of(keyName);
-          const entry = dict.get(key);
-          dict.delete(key);
-          if (entry) {
-            candidateSeeds.push(entry);
-          }
-        }
-      };
-
-      stripPrivateDictKeys(pdfDoc.catalog);
-      if (typeof pdfDoc.getPages === "function") {
-        for (const page of pdfDoc.getPages()) {
-          stripPrivateDictKeys(page?.node);
-        }
-      }
-    }
-
-    const trailerInfo = pdfDoc.context?.trailerInfo;
-    if (trailerInfo) {
-      const infoRef = trailerInfo.Info;
-      if (infoRef) {
-        const infoDict = typeof pdfDoc.context.lookup === "function"
-          ? pdfDoc.context.lookup(infoRef)
-          : infoRef;
-        if (infoDict && typeof infoDict.keys === "function" && typeof infoDict.delete === "function") {
-          for (const key of Array.from(infoDict.keys())) {
-            infoDict.delete(key);
-          }
-        }
-        candidateSeeds.push(infoRef);
-        delete trailerInfo.Info;
-      }
-    } else {
-      pdfDoc.setTitle("");
-      pdfDoc.setAuthor("");
-      pdfDoc.setSubject("");
-      pdfDoc.setKeywords([]);
-      pdfDoc.setCreator("");
-      pdfDoc.setProducer("");
-    }
-
-    // 2. After unlinking private entries, delete only objects no longer reachable from the retained document
-    if (candidateSeeds.length > 0 && typeof pdfDoc.context?.delete === "function") {
-      const candidateRefs = walkReachableRefs(pdfDoc.context, candidateSeeds, true);
-      if (candidateRefs.size > 0) {
-        const retainedSeeds: unknown[] = [];
-        if (trailerInfo?.Root) retainedSeeds.push(trailerInfo.Root);
-        if (trailerInfo?.Info) retainedSeeds.push(trailerInfo.Info);
-        if (trailerInfo?.Encrypt) retainedSeeds.push(trailerInfo.Encrypt);
-        if (trailerInfo?.ID) retainedSeeds.push(trailerInfo.ID);
-        if (pdfDoc.catalog) retainedSeeds.push(pdfDoc.catalog);
-        if (typeof pdfDoc.getPages === "function") {
-          for (const page of pdfDoc.getPages()) {
-            if (page?.ref) retainedSeeds.push(page.ref);
-            if (page?.node) retainedSeeds.push(page.node);
-          }
-        }
-
-        const retainedRefs = walkReachableRefs(pdfDoc.context, retainedSeeds, false);
-        for (const [key, ref] of candidateRefs) {
-          if (!retainedRefs.has(key)) {
-            pdfDoc.context.delete(ref);
-          }
-        }
-      }
-    }
+    stripPdfPrivateMetadata(pdfDoc, PDFName);
   } else {
     if (metadata.title !== undefined) {
       pdfDoc.setTitle(sanitizeMetadataString(metadata.title));

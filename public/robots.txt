@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://compressz.pages.dev/sitemap.xml
+Sitemap: https://compressly26.pages.dev/sitemap.xml

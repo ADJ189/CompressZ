@@ -47,6 +47,130 @@ export function escapeHtml(str: string | null | undefined): string {
 }
 
 /**
+ * Normalize an OOXML relationship target path (e.g. `./worksheets/sheet1.xml`,
+ * `/xl/worksheets/sheet1.xml`, `../xl/worksheets/sheet1.xml`) relative to `baseDir`.
+ */
+export function normalizeOoxmlPartPath(
+  rawTarget: string,
+  baseDir = "xl",
+  decodeSegments = true,
+): string {
+  let baseStart = 0;
+  while (baseStart < baseDir.length && baseDir[baseStart] === "/") baseStart++;
+  let baseEnd = baseDir.length;
+  while (baseEnd > baseStart && baseDir[baseEnd - 1] === "/") baseEnd--;
+  const cleanBase = baseDir.slice(baseStart, baseEnd);
+  const slash = rawTarget.replace(/\\/g, "/");
+  const lowerSlash = slash.toLowerCase();
+  const basePrefix = cleanBase ? `${cleanBase.toLowerCase()}/` : "";
+  const combined = slash.startsWith("/")
+    ? slash.slice(1)
+    : !cleanBase || (basePrefix && lowerSlash.startsWith(basePrefix))
+      ? slash
+      : `${cleanBase}/${slash}`;
+  const parts: string[] = [];
+  for (const seg of combined.split("/")) {
+    let decoded = seg;
+    if (decodeSegments && seg.includes("%")) {
+      try {
+        decoded = decodeURIComponent(seg);
+      } catch {
+        // Preserve literal segment when percent-encoding is malformed.
+      }
+    }
+    if (!decoded || decoded === ".") continue;
+    if (decoded === "..") {
+      parts.pop();
+      continue;
+    }
+    parts.push(decoded);
+  }
+  return parts.join("/");
+}
+
+export interface WorkbookSheetDeclaration {
+  name?: string;
+  state?: string;
+  target?: string;
+}
+
+function hasEncodedDotSegment(rawTarget: string): boolean {
+  for (const seg of rawTarget.replace(/\\/g, "/").split("/")) {
+    if (!seg.includes("%")) continue;
+    try {
+      const decoded = decodeURIComponent(seg);
+      if (decoded === "." || decoded === "..") return true;
+    } catch {
+      // Malformed percent-encoding is preserved literally.
+    }
+  }
+  return false;
+}
+
+/**
+ * Shared Excel worksheet target selection across CSV/ODF and PDF exporters.
+ * Normalizes relationship targets, omits hidden/veryHidden sheets, and refuses
+ * to scan unidentified worksheet XML when the workbook declares hidden sheets.
+ */
+export function selectWorkbookWorksheetTargets(
+  entries: Map<string, Uint8Array>,
+  declaredSheets: WorkbookSheetDeclaration[],
+  sortMode: "numeric" | "lexical" = "numeric",
+  baseDir = "xl",
+): { key: string; name?: string }[] {
+  const ordered: { key: string; name?: string }[] = [];
+  const explicitlyHiddenPaths = new Set<string>();
+  let hasHiddenSheet = false;
+
+  for (const sheet of declaredSheets) {
+    const state = (sheet.state || "visible").toLowerCase();
+    const escapedTarget = sheet.target
+      ? normalizeOoxmlPartPath(sheet.target, baseDir, false)
+      : undefined;
+    const decodedTarget = sheet.target
+      ? normalizeOoxmlPartPath(sheet.target, baseDir, true)
+      : undefined;
+    const encodedDot = sheet.target ? hasEncodedDotSegment(sheet.target) : false;
+    if (state === "hidden" || state === "veryhidden") {
+      hasHiddenSheet = true;
+      if (escapedTarget) explicitlyHiddenPaths.add(escapedTarget);
+      if (decodedTarget) explicitlyHiddenPaths.add(decodedTarget);
+      continue;
+    }
+    const resolvedKey = encodedDot
+      ? decodedTarget && entries.has(decodedTarget)
+        ? decodedTarget
+        : undefined
+      : escapedTarget && entries.has(escapedTarget)
+        ? escapedTarget
+        : decodedTarget && entries.has(decodedTarget)
+          ? decodedTarget
+          : undefined;
+    if (resolvedKey) {
+      ordered.push({ key: resolvedKey, name: sheet.name });
+    }
+  }
+
+  if (ordered.length > 0) return ordered;
+  // Never blindly scan unidentified worksheet parts when the workbook declares hidden sheets.
+  if (hasHiddenSheet) return [];
+
+  const fallbackKeys = [...entries.keys()].filter(
+    (k) => /^xl\/worksheets\/sheet\d+\.xml$/i.test(k) && !explicitlyHiddenPaths.has(k),
+  );
+  if (sortMode === "numeric") {
+    fallbackKeys.sort((a, b) => {
+      const numA = Number.parseInt(a.match(/\d+/)![0], 10);
+      const numB = Number.parseInt(b.match(/\d+/)![0], 10);
+      return numA - numB;
+    });
+  } else {
+    fallbackKeys.sort((a, b) => a.localeCompare(b));
+  }
+  return fallbackKeys.map((k) => ({ key: k }));
+}
+
+/**
  * Extract reading-order blocks for every page in a PDF document.
  */
 export async function extractPdfPageBlocks(

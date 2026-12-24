@@ -385,3 +385,36 @@ Deno.test("vectorOfficePdf: reports unsupported glyphs (e.g. 中文) and dedupli
     resetPdfLibForTesting();
   }
 });
+
+Deno.test("vectorOfficePdf: XLSX resolves root-relative and percent-encoded worksheet targets without double-rebasing", async () => {
+  const enc = new TextEncoder();
+  const relsXml = `<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="/worksheets/sheet%31.xml"/>
+</Relationships>`;
+  const wbXml = `<?xml version="1.0" encoding="UTF-8"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets><sheet name="RootSheet" sheetId="1" r:id="rId1"/></sheets>
+</workbook>`;
+  const sheetXml = `<?xml version="1.0" encoding="UTF-8"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <sheetData>
+    <row r="1"><c r="A1" t="inlineStr"><is><t>RootTargetFound</t></is></c></row>
+  </sheetData>
+</worksheet>`;
+
+  const fake = createFakePdfLib();
+  setPdfLibForTesting(fake.lib);
+  try {
+    const xlsx = await writeZip([
+      { name: "xl/_rels/workbook.xml.rels", data: enc.encode(relsXml) },
+      { name: "xl/workbook.xml", data: enc.encode(wbXml) },
+      { name: "worksheets/sheet1.xml", data: enc.encode(sheetXml) },
+    ]);
+    await convertXlsxToVectorPdf(xlsx);
+    const drawn = fake.pages.flatMap((p) => p.texts.map((t) => t.text));
+    assertEquals(drawn.some((t) => t.includes("RootTargetFound")), true);
+  } finally {
+    resetPdfLibForTesting();
+  }
+});

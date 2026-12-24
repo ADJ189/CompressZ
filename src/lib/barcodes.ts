@@ -69,6 +69,8 @@ function unescapeWifiField(val: string): string {
   return val.replace(/\\([\\;,:"])/g, "$1");
 }
 
+let fallbackIcalUidCounter = 0;
+
 /** Build a standard QR/barcode payload string from structured user fields. */
 export function buildBarcodePayload(
   kind: BarcodePayloadKind,
@@ -80,7 +82,7 @@ export function buildBarcodePayload(
       return /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
     }
     case "wifi": {
-      const sec = (fields.security ?? "WPA").trim() || "WPA";
+      const sec = escapeWifiField((fields.security ?? "WPA").trim() || "WPA");
       const ssid = escapeWifiField(fields.ssid ?? "");
       const pass = escapeWifiField(fields.password ?? "");
       const hidden = fields.hidden === "true" ? ";H:true" : "";
@@ -108,23 +110,47 @@ export function buildBarcodePayload(
       return msg ? `SMSTO:${phone}:${msg}` : `SMSTO:${phone}`;
     }
     case "vcard": {
+      const clean = (v: string) =>
+        v.replace(/\\/g, "\\\\").replace(/\r\n|\r|\n/g, "\\n").replace(/;/g, "\\;").replace(/,/g, "\\,").trim();
       const lines = ["BEGIN:VCARD", "VERSION:3.0"];
-      if (fields.name?.trim()) lines.push(`FN:${fields.name.trim()}`);
-      if (fields.org?.trim()) lines.push(`ORG:${fields.org.trim()}`);
-      if (fields.phone?.trim()) lines.push(`TEL:${fields.phone.trim()}`);
-      if (fields.email?.trim()) lines.push(`EMAIL:${fields.email.trim()}`);
-      if (fields.url?.trim()) lines.push(`URL:${fields.url.trim()}`);
+      if (fields.name?.trim()) lines.push(`FN:${clean(fields.name)}`);
+      if (fields.org?.trim()) lines.push(`ORG:${clean(fields.org)}`);
+      if (fields.phone?.trim()) lines.push(`TEL:${fields.phone.replace(/[\r\n]/g, "").trim()}`);
+      if (fields.email?.trim()) lines.push(`EMAIL:${fields.email.replace(/[\r\n]/g, "").trim()}`);
+      if (fields.url?.trim()) lines.push(`URL:${fields.url.replace(/[\r\n]/g, "").trim()}`);
       lines.push("END:VCARD");
       return lines.join("\n");
     }
     case "ical": {
-      const lines = ["BEGIN:VEVENT"];
-      if (fields.summary?.trim()) lines.push(`SUMMARY:${fields.summary.trim()}`);
-      if (fields.start?.trim()) lines.push(`DTSTART:${fields.start.trim()}`);
-      if (fields.end?.trim()) lines.push(`DTEND:${fields.end.trim()}`);
-      if (fields.location?.trim()) lines.push(`LOCATION:${fields.location.trim()}`);
-      lines.push("END:VEVENT");
-      return lines.join("\n");
+      const clean = (v: string) =>
+        v.replace(/\\/g, "\\\\").replace(/\r\n|\r|\n/g, "\\n").replace(/;/g, "\\;").replace(/,/g, "\\,").trim();
+      const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
+      let generatedUidSuffix: string;
+      if (typeof globalThis.crypto?.getRandomValues === "function") {
+        const randBytes = new Uint8Array(6);
+        globalThis.crypto.getRandomValues(randBytes);
+        generatedUidSuffix = Array.from(randBytes, (b) => b.toString(16).padStart(2, "0")).join("");
+      } else {
+        fallbackIcalUidCounter = (fallbackIcalUidCounter + 1) >>> 0;
+        generatedUidSuffix = `${Date.now().toString(36)}-${fallbackIcalUidCounter.toString(36)}`;
+      }
+      const uid = fields.uid?.trim()
+        ? clean(fields.uid)
+        : `${stamp}-${generatedUidSuffix}@compressz`;
+      const lines = [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "PRODID:-//CompressZ//Barcode Studio//EN",
+        "BEGIN:VEVENT",
+        `UID:${uid}`,
+        `DTSTAMP:${stamp}`,
+      ];
+      if (fields.summary?.trim()) lines.push(`SUMMARY:${clean(fields.summary)}`);
+      if (fields.start?.trim()) lines.push(`DTSTART:${fields.start.replace(/[\r\n]/g, "").trim()}`);
+      if (fields.end?.trim()) lines.push(`DTEND:${fields.end.replace(/[\r\n]/g, "").trim()}`);
+      if (fields.location?.trim()) lines.push(`LOCATION:${clean(fields.location)}`);
+      lines.push("END:VEVENT", "END:VCALENDAR");
+      return lines.join("\r\n");
     }
     case "plain":
     default:
@@ -189,21 +215,71 @@ export function parseBarcodePayload(raw: string): ParsedBarcodePayload {
     };
   }
   if (/^BEGIN:VCARD/i.test(trimmed)) {
+    const unescapeVCard = (v: string) =>
+      v.replace(/\\([nN,;\\])/g, (_m, ch: string) => (ch === "n" || ch === "N" ? "\n" : ch));
     const fields: Record<string, string> = {};
-    for (const line of trimmed.split(/\r?\n/)) {
+    for (const line of trimmed.split(/\r\n|\r|\n/)) {
       const idx = line.indexOf(":");
       if (idx <= 0) continue;
       const k = line.slice(0, idx).toUpperCase();
       const v = line.slice(idx + 1).trim();
-      if (k.startsWith("FN")) fields.name = v;
+      if (k.startsWith("FN")) fields.name = unescapeVCard(v);
       else if (k.startsWith("TEL")) fields.phone = v;
       else if (k.startsWith("EMAIL")) fields.email = v;
-      else if (k.startsWith("ORG")) fields.org = v;
+      else if (k.startsWith("ORG")) fields.org = unescapeVCard(v);
     }
     return { kind: "vcard", raw, fields };
   }
-  if (/^BEGIN:VEVENT/i.test(trimmed)) {
-    return { kind: "ical", raw, fields: { summary: trimmed } };
+  if (/^BEGIN:(?:VCALENDAR|VEVENT)/i.test(trimmed)) {
+    const unescapeIcal = (v: string) =>
+      v.replace(/\\([nN,;\\])/g, (_m, ch: string) => (ch === "n" || ch === "N" ? "\n" : ch));
+    const unfolded = trimmed.replace(/(?:\r\n|\r|\n)[ \t]/g, "");
+    const fields: Record<string, string> = {};
+    let eventDepth = 0;
+    let nestedDepth = 0;
+    for (const line of unfolded.split(/\r\n|\r|\n/)) {
+      if (/^BEGIN:VEVENT$/i.test(line)) {
+        eventDepth++;
+        continue;
+      }
+      if (/^END:VEVENT$/i.test(line)) {
+        if (eventDepth > 0) eventDepth--;
+        nestedDepth = 0;
+        if (eventDepth === 0) break;
+        continue;
+      }
+      if (eventDepth > 0) {
+        if (/^BEGIN:/i.test(line)) {
+          nestedDepth++;
+          continue;
+        }
+        if (/^END:/i.test(line)) {
+          if (nestedDepth > 0) nestedDepth--;
+          continue;
+        }
+      }
+      if (eventDepth !== 1 || nestedDepth > 0) continue;
+      let idx = -1;
+      let inQuotes = false;
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (ch === '"') inQuotes = !inQuotes;
+        else if (ch === ":" && !inQuotes) {
+          idx = i;
+          break;
+        }
+      }
+      if (idx <= 0) continue;
+      const k = line.slice(0, idx).split(";")[0].toUpperCase();
+      const v = line.slice(idx + 1).trim();
+      if (k === "SUMMARY") fields.summary = unescapeIcal(v);
+      else if (k === "UID") fields.uid = unescapeIcal(v);
+      else if (k === "DTSTART") fields.start = v;
+      else if (k === "DTEND") fields.end = v;
+      else if (k === "LOCATION") fields.location = unescapeIcal(v);
+    }
+    if (!fields.summary) fields.summary = trimmed;
+    return { kind: "ical", raw, fields };
   }
   return { kind: "plain", raw, fields: { text: raw } };
 }
@@ -291,17 +367,20 @@ export async function scanBarcodesFromImage(
         input instanceof Blob && typeof createImageBitmap === "function"
           ? await createImageBitmap(input)
           : input;
-      const detector = new DetectorCtor();
-      const hits = await detector.detect(source);
-      if (source && "close" in source && typeof source.close === "function") {
-        source.close();
-      }
-      if (hits.length > 0) {
-        return hits.map((h) => ({
-          text: h.rawValue,
-          format: h.format,
-          parsed: parseBarcodePayload(h.rawValue),
-        }));
+      try {
+        const detector = new DetectorCtor();
+        const hits = await detector.detect(source);
+        if (hits.length > 0) {
+          return hits.map((h) => ({
+            text: h.rawValue,
+            format: h.format,
+            parsed: parseBarcodePayload(h.rawValue),
+          }));
+        }
+      } finally {
+        if (source !== input && source && "close" in source && typeof source.close === "function") {
+          source.close();
+        }
       }
     } catch {
       /* fall through to zxing-wasm */
@@ -314,7 +393,7 @@ export async function scanBarcodesFromImage(
     maxNumberOfSymbols: 8,
   });
   return res
-    .filter((r) => r.text)
+    .filter((r) => r.text && (r as { isValid?: boolean }).isValid !== false)
     .map((r) => ({
       text: r.text,
       format: r.format,

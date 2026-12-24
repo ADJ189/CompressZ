@@ -151,7 +151,16 @@ function copyToWasm(exp: BaseAiExports, bytes: Uint8Array): [number, number] {
   if (bytes.byteLength === 0) return [0, 0];
   const ptr = exp.cz_alloc(bytes.byteLength);
   if (!ptr) throw new Error("WASM linear memory allocation failed.");
-  new Uint8Array(exp.memory.buffer, ptr, bytes.byteLength).set(bytes);
+  try {
+    new Uint8Array(exp.memory.buffer, ptr, bytes.byteLength).set(bytes);
+  } catch (err) {
+    try {
+      exp.cz_free(ptr, bytes.byteLength);
+    } catch {
+      /* ignore free error */
+    }
+    throw err;
+  }
   return [ptr, bytes.byteLength];
 }
 
@@ -163,8 +172,9 @@ function withOutLen(exp: BaseAiExports, fn: (outLenPtr: number) => number): Uint
   try {
     outPtr = fn(outLenPtr);
     outLen = new DataView(exp.memory.buffer, outLenPtr, 4).getUint32(0, true);
-    if (!outPtr || outLen === 0) {
-      throw new Error("Rust AI WASM returned an empty status buffer.");
+    const memLen = exp.memory.buffer.byteLength;
+    if (!outPtr || outLen === 0 || outPtr < 0 || outPtr + outLen > memLen) {
+      throw new Error("Rust AI WASM returned an invalid or out-of-bounds status buffer.");
     }
     const view = new Uint8Array(exp.memory.buffer, outPtr, outLen);
     const status = view[0];
@@ -175,7 +185,7 @@ function withOutLen(exp: BaseAiExports, fn: (outLenPtr: number) => number): Uint
     return payload;
   } finally {
     exp.cz_free(outLenPtr, 4);
-    if (outPtr && outLen > 0) {
+    if (outPtr > 0 && outLen > 0 && outPtr + outLen <= exp.memory.buffer.byteLength) {
       exp.cz_free(outPtr, outLen);
     }
   }
@@ -596,6 +606,9 @@ if (
       if (ev.origin !== self.location?.origin) return;
     }
     const req = ev.data;
+    if (!req || typeof req !== "object" || req.id === undefined) {
+      return;
+    }
     try {
       const { result, transfer } = await handleRequest(req);
       self.postMessage(

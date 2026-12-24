@@ -26,7 +26,7 @@
       <li>We do not collect names, email addresses, user accounts, or persistent identifiers.</li>
       <li>We do not run tracking scripts, third-party analytics, user profiling, or ad pixels.</li>
       <li>All compression, conversion, and OCR execute locally on your device in temporary browser memory (and, for large streaming jobs, temporary Origin Private File System scratch files).</li>
-      <li>Anonymous error diagnostics are enabled by default to detect software crashes and engine bugs; event payloads strictly scrub all filenames, file paths, and URLs, exclude user IDs and IPs, and can be disabled anytime in Settings.</li>
+      <li>Anonymous crash diagnostics (Sentry) are enabled by default to catch software bugs and crashes; event payloads are rebuilt via an allowlist that strips filenames, file paths, query strings, and user IDs. As with any HTTPS request, Sentry and CDN hosts receive standard transport metadata (your public IP address and user agent). You can turn diagnostics off anytime in Settings.</li>
     </ul>
   </section>
 
@@ -70,7 +70,10 @@
       codecs, and Tesseract language data) are loaded by versioned CDN URL without SHA-256 checks.
       You can remove cached engine binaries and model weights anytime from AI Vision Lab or by
       clearing site data / storage in your browser settings. Your document content is never
-      included in these download requests.
+      included in these download requests. Typography assets are also loaded from
+      <code>fonts.googleapis.com</code> (stylesheet) and <code>fonts.gstatic.com</code> (font files)
+      on startup, which may log standard request metadata (IP address and user agent) per Google’s
+      privacy policy.
     </p>
   </section>
 
@@ -128,6 +131,10 @@
     font-size: 0.94rem;
     line-height: 1.6;
     color: var(--text-2);
+  }
+  .cz-content-section code {
+    overflow-wrap: anywhere;
+    word-break: break-word;
   }
   .cz-content-heading {
     font-family: var(--display);

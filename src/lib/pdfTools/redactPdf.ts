@@ -94,7 +94,17 @@ export function groupRedactionsByPage(
   const map = new Map<number, RedactionRegion[]>();
 
   for (const r of regions) {
-    if (r.pageIndex >= 0 && r.pageIndex < totalPages && r.width > 0 && r.height > 0) {
+    if (
+      Number.isInteger(r.pageIndex) &&
+      r.pageIndex >= 0 &&
+      r.pageIndex < totalPages &&
+      Number.isFinite(r.x) &&
+      Number.isFinite(r.y) &&
+      Number.isFinite(r.width) &&
+      Number.isFinite(r.height) &&
+      r.width > 0 &&
+      r.height > 0
+    ) {
       const list = map.get(r.pageIndex) || [];
       list.push(r);
       map.set(r.pageIndex, list);
@@ -131,7 +141,10 @@ export async function renderSanitizedRasterPage(
   canvas.width = Math.round(viewport.width);
   canvas.height = Math.round(viewport.height);
   try {
-    const ctx = canvas.getContext("2d")!;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      throw new Error("Could not initialize 2D canvas context for PDF redaction.");
+    }
 
     // Render base PDF page
     await page.render({
@@ -209,9 +222,33 @@ export async function applyTrueRedaction(
   const totalPages = srcDoc.getPageCount();
 
   const redactionsMap = groupRedactionsByPage(options.regions, totalPages);
+  // Validate/clip each region against the actual page visible box (CropBox or MediaBox)
+  for (const [pageIdx, pageRegions] of Array.from(redactionsMap.entries())) {
+    const page = srcDoc.getPage(pageIdx);
+    const box = typeof page.getCropBox === "function" ? page.getCropBox() : page.getMediaBox();
+    const boxMinX = Math.min(box.x, box.x + box.width);
+    const boxMinY = Math.min(box.y, box.y + box.height);
+    const boxMaxX = Math.max(box.x, box.x + box.width);
+    const boxMaxY = Math.max(box.y, box.y + box.height);
+    const clipped: RedactionRegion[] = [];
+    for (const r of pageRegions) {
+      const ix0 = Math.max(boxMinX, r.x);
+      const iy0 = Math.max(boxMinY, r.y);
+      const ix1 = Math.min(boxMaxX, r.x + r.width);
+      const iy1 = Math.min(boxMaxY, r.y + r.height);
+      if (ix1 > ix0 && iy1 > iy0) {
+        clipped.push({ ...r, x: ix0, y: iy0, width: ix1 - ix0, height: iy1 - iy0 });
+      }
+    }
+    if (clipped.length === 0) {
+      throw new Error(
+        `Redaction regions on page ${pageIdx + 1} did not intersect the visible page box. Refusing to return an unredacted page.`,
+      );
+    }
+    redactionsMap.set(pageIdx, clipped);
+  }
   if (redactionsMap.size === 0) {
-    options.onProgress?.(100);
-    return pdfBytes;
+    throw new Error("No valid redaction regions intersected the document pages. Refusing to return an unredacted PDF.");
   }
 
   const pdfJsDoc = await openPdfDocument(pdfBytes);

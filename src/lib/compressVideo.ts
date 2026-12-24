@@ -1,4 +1,5 @@
 import {
+  assertNonEmptyOutput,
   isAbortError,
   randomToken,
   throwIfAborted,
@@ -182,7 +183,7 @@ async function videoViaFFmpeg(
 ): Promise<CompressResult> {
   // FIX 1: get actual duration BEFORE bitrate calc so we never divide by 60
   const meta = await getVideoMeta(file);
-  const planned = planVideoSize(meta.width, meta.height, opts.maxWidth);
+  const planned = planVideoSize(meta.width, meta.height, opts.maxWidth, opts.maxHeight);
   onProgress?.(2);
 
   const ff = (await getFFmpeg()) as any;
@@ -402,7 +403,7 @@ async function videoViaFFmpeg(
       "-y",
       "null_out",
     ];
-    await ffExec(ff, pass1, "run the first video encoding pass");
+    await ffExec(ff, pass1, "run the first video encoding pass", opts.signal);
   }
 
   // ── Stream mapping: video always, audio per audioTrackMode/muteAudio, subtitles
@@ -439,6 +440,7 @@ async function videoViaFFmpeg(
     "-i",
     inN,
     ...mapArgs,
+    ...(opts.stripMetadata ? ["-map_metadata", "-1", "-map_chapters", "-1"] : []),
     ...vArgs,
     ...(twoPass ? ["-pass", "2", "-passlogfile", passPrefix] : []),
     ...audioArgs,
@@ -447,7 +449,7 @@ async function videoViaFFmpeg(
   if (container === "mp4") finalArgs.push("-movflags", "+faststart");
   finalArgs.push("-y", outN);
 
-  await ffExec(ff, finalArgs, "compress the video");
+  await ffExec(ff, finalArgs, "compress the video", opts.signal);
 
   const data = await ff.readFile(outN);
   await ff.deleteFile(outN).catch(() => {});
@@ -456,6 +458,7 @@ async function videoViaFFmpeg(
     await ff.deleteFile(`${passPrefix}-0.log.mbtree`).catch(() => {});
     await ff.deleteFile("null_out").catch(() => {});
   }
+  assertNonEmptyOutput(data, "FFmpeg video compression");
 
   const mime =
     container === "webm"
@@ -527,7 +530,7 @@ async function videoViaMediaRecorder(
       )
     : (opts.videoBitrate ?? 1_500_000);
 
-  const size = planVideoSize(ow, oh, opts.maxWidth);
+  const size = planVideoSize(ow, oh, opts.maxWidth, opts.maxHeight);
   const execProfile = resolveExecutionProfile();
   const profile = execProfile.browserProfile;
   // Clamp MediaRecorder canvas to the browser's safe pixel ceiling (e.g. 4096 px /

@@ -319,8 +319,11 @@ export async function createPar2(
   if (files.length === 0) {
     throw new Error("Cannot create PAR2 parity: no input files provided.");
   }
-  await getCoreWasm();
   const redundancyPct = opts.redundancyPct ?? 10;
+  if (!Number.isFinite(redundancyPct) || redundancyPct < 1 || redundancyPct > 100) {
+    throw new Error(`Invalid PAR2 redundancy percentage: ${redundancyPct}. Must be between 1 and 100.`);
+  }
+  await getCoreWasm();
   const totalBytes = files.reduce((sum, f) => sum + f.data.length, 0);
   const sliceSize = chooseSliceSize(totalBytes, opts.blockSize);
 

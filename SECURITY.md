@@ -14,7 +14,7 @@ the CDN hosts, versions and licenses are listed in [CREDITS.md](CREDITS.md).
 ## Supported versions
 
 Security fixes land on `main` and in the latest deployed build at
-<https://compressz.pages.dev>. Older `1.x` prereleases are not separately
+<https://compressly26.pages.dev>. Older `1.x` prereleases are not separately
 maintained; please reproduce against the latest `main` before reporting.
 
 ## Reporting a vulnerability

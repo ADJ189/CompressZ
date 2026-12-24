@@ -528,7 +528,51 @@ function toArrayBufferCopy(view: Uint8Array | Uint8ClampedArray | Float32Array |
 
 function checkStorageBounds(device: GpuDeviceLike, bytes: number): boolean {
   const maxBinding = device.limits?.maxStorageBufferBindingSize ?? 128 * 1024 * 1024;
-  return bytes > 0 && bytes <= maxBinding;
+  const maxBuf = (device.limits as { maxBufferSize?: number } | undefined)?.maxBufferSize ?? maxBinding;
+  return bytes > 0 && bytes <= maxBinding && bytes <= maxBuf;
+}
+
+const deviceScopeLocks = new WeakMap<GpuDeviceLike, Promise<void>>();
+
+async function withDeviceValidationScope<T>(
+  device: GpuDeviceLike,
+  fn: () => Promise<T>,
+): Promise<{ result: T | null; hasError: boolean }> {
+  const devWithScope = device as GpuDeviceLike & {
+    pushErrorScope?: (filter: string) => void;
+    popErrorScope?: () => Promise<unknown>;
+  };
+  const hasErrorScope =
+    typeof devWithScope.pushErrorScope === "function" &&
+    typeof devWithScope.popErrorScope === "function";
+  if (!hasErrorScope) {
+    return { result: await fn(), hasError: false };
+  }
+
+  const prev = deviceScopeLocks.get(device) ?? Promise.resolve();
+  let release!: () => void;
+  const next = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  deviceScopeLocks.set(device, prev.then(() => next));
+  await prev;
+
+  devWithScope.pushErrorScope!("validation");
+  try {
+    const result = await fn();
+    const gpuErr = await devWithScope.popErrorScope!();
+    return { result, hasError: Boolean(gpuErr) };
+  } catch {
+    await devWithScope.popErrorScope!().catch(() => null);
+    return { result: null, hasError: true };
+  } finally {
+    release();
+  }
+}
+
+function checkWorkgroupBounds(device: GpuDeviceLike, w: number, h: number): boolean {
+  const maxWg = (device.limits as { maxComputeWorkgroupsPerDimension?: number } | undefined)?.maxComputeWorkgroupsPerDimension ?? 65_535;
+  return Math.ceil(w / 8) <= maxWg && Math.ceil(h / 8) <= maxWg;
 }
 
 function createGpuBufferScope(device: GpuDeviceLike) {
@@ -602,46 +646,51 @@ async function runSimpleImageKernel(
   const device = await acquireWebGpuDevice({
     allowFallbackAdapter: allowFallbackForCurrentMode(),
   });
-  if (!device || !checkStorageBounds(device, Math.max(srcBytes, dstBytes))) return null;
+  if (!device || !checkStorageBounds(device, Math.max(srcBytes, dstBytes)) || !checkWorkgroupBounds(device, outWidth, outHeight)) {
+    return null;
+  }
 
   const scope = createGpuBufferScope(device);
   try {
-    const module = device.createShaderModule({ code: shader });
-    const pipeline = (await device.createComputePipelineAsync({
-      layout: "auto",
-      compute: { module, entryPoint: "main" },
-    })) as { getBindGroupLayout(idx: number): unknown };
+    const { result, hasError } = await withDeviceValidationScope(device, async () => {
+      const module = device.createShaderModule({ code: shader });
+      const pipeline = (await device.createComputePipelineAsync({
+        layout: "auto",
+        compute: { module, entryPoint: "main" },
+      })) as { getBindGroupLayout(idx: number): unknown };
 
-    const paramBuf = scope.uniform(paramsData);
-    const srcBuf = scope.storage(srcBytes, GPU_BUFFER_USAGE.COPY_DST, toArrayBufferCopy(srcRgba));
-    const entries: Array<{ binding: number; resource: { buffer: GpuBufferLike } }> = [
-      { binding: 0, resource: { buffer: paramBuf } },
-      { binding: 1, resource: { buffer: srcBuf } },
-    ];
-    let dstBinding = 2;
-    if (extraBytes) {
-      const aligned = Math.ceil(extraBytes.byteLength / 4) * 4;
-      const padded = new Uint8Array(aligned);
-      padded.set(extraBytes);
-      const extraBuf = scope.storage(aligned, GPU_BUFFER_USAGE.COPY_DST, padded.buffer);
-      entries.push({ binding: 2, resource: { buffer: extraBuf } });
-      dstBinding = 3;
-    }
-    const dstBuf = scope.storage(dstBytes, GPU_BUFFER_USAGE.COPY_SRC);
-    const readBuf = scope.readback(dstBytes);
-    entries.push({ binding: dstBinding, resource: { buffer: dstBuf } });
+      const paramBuf = scope.uniform(paramsData);
+      const srcBuf = scope.storage(srcBytes, GPU_BUFFER_USAGE.COPY_DST, toArrayBufferCopy(srcRgba));
+      const entries: Array<{ binding: number; resource: { buffer: GpuBufferLike } }> = [
+        { binding: 0, resource: { buffer: paramBuf } },
+        { binding: 1, resource: { buffer: srcBuf } },
+      ];
+      let dstBinding = 2;
+      if (extraBytes) {
+        const aligned = Math.ceil(extraBytes.byteLength / 4) * 4;
+        const padded = new Uint8Array(aligned);
+        padded.set(extraBytes);
+        const extraBuf = scope.storage(aligned, GPU_BUFFER_USAGE.COPY_DST, padded.buffer);
+        entries.push({ binding: 2, resource: { buffer: extraBuf } });
+        dstBinding = 3;
+      }
+      const dstBuf = scope.storage(dstBytes, GPU_BUFFER_USAGE.COPY_SRC);
+      const readBuf = scope.readback(dstBytes);
+      entries.push({ binding: dstBinding, resource: { buffer: dstBuf } });
 
-    const bindGroup = device.createBindGroup({
-      layout: pipeline.getBindGroupLayout(0),
-      entries,
+      const bindGroup = device.createBindGroup({
+        layout: pipeline.getBindGroupLayout(0),
+        entries,
+      });
+      const enc = device.createCommandEncoder();
+      const pass = enc.beginComputePass();
+      pass.setPipeline(pipeline);
+      pass.setBindGroup(0, bindGroup);
+      pass.dispatchWorkgroups(Math.ceil(outWidth / 8), Math.ceil(outHeight / 8), 1);
+      pass.end();
+      return await submitAndReadUint8(device, enc, dstBuf, readBuf, dstBytes);
     });
-    const enc = device.createCommandEncoder();
-    const pass = enc.beginComputePass();
-    pass.setPipeline(pipeline);
-    pass.setBindGroup(0, bindGroup);
-    pass.dispatchWorkgroups(Math.ceil(outWidth / 8), Math.ceil(outHeight / 8), 1);
-    pass.end();
-    return await submitAndReadUint8(device, enc, dstBuf, readBuf, dstBytes);
+    return hasError ? null : result;
   } catch {
     return null;
   } finally {
@@ -715,55 +764,63 @@ export async function resampleRgbaViaWebGpu(
   const device = await acquireWebGpuDevice({
     allowFallbackAdapter: allowFallbackForCurrentMode(),
   });
-  if (!device || !checkStorageBounds(device, Math.max(srcBytes, interBytes, dstBytes))) {
+  if (
+    !device ||
+    !checkStorageBounds(device, Math.max(srcBytes, interBytes, dstBytes)) ||
+    !checkWorkgroupBounds(device, dstW, srcH) ||
+    !checkWorkgroupBounds(device, dstW, dstH)
+  ) {
     return null;
   }
 
   const scope = createGpuBufferScope(device);
   try {
-    const hMod = device.createShaderModule({ code: RESAMPLE_H_WGSL });
-    const vMod = device.createShaderModule({ code: RESAMPLE_V_WGSL });
-    const [hPipe, vPipe] = (await Promise.all([
-      device.createComputePipelineAsync({ layout: "auto", compute: { module: hMod, entryPoint: "main" } }),
-      device.createComputePipelineAsync({ layout: "auto", compute: { module: vMod, entryPoint: "main" } }),
-    ])) as Array<{ getBindGroupLayout(idx: number): unknown }>;
+    const { result, hasError } = await withDeviceValidationScope(device, async () => {
+      const hMod = device.createShaderModule({ code: RESAMPLE_H_WGSL });
+      const vMod = device.createShaderModule({ code: RESAMPLE_V_WGSL });
+      const [hPipe, vPipe] = (await Promise.all([
+        device.createComputePipelineAsync({ layout: "auto", compute: { module: hMod, entryPoint: "main" } }),
+        device.createComputePipelineAsync({ layout: "auto", compute: { module: vMod, entryPoint: "main" } }),
+      ])) as Array<{ getBindGroupLayout(idx: number): unknown }>;
 
-    const paramBuf = scope.uniform(paramsData);
-    const srcBuf = scope.storage(srcBytes, GPU_BUFFER_USAGE.COPY_DST, toArrayBufferCopy(rgba));
-    const interBuf = scope.storage(interBytes, 0);
-    const dstBuf = scope.storage(dstBytes, GPU_BUFFER_USAGE.COPY_SRC);
-    const readBuf = scope.readback(dstBytes);
+      const paramBuf = scope.uniform(paramsData);
+      const srcBuf = scope.storage(srcBytes, GPU_BUFFER_USAGE.COPY_DST, toArrayBufferCopy(rgba));
+      const interBuf = scope.storage(interBytes, 0);
+      const dstBuf = scope.storage(dstBytes, GPU_BUFFER_USAGE.COPY_SRC);
+      const readBuf = scope.readback(dstBytes);
 
-    const hBg = device.createBindGroup({
-      layout: hPipe.getBindGroupLayout(0),
-      entries: [
-        { binding: 0, resource: { buffer: paramBuf } },
-        { binding: 1, resource: { buffer: srcBuf } },
-        { binding: 2, resource: { buffer: interBuf } },
-      ],
+      const hBg = device.createBindGroup({
+        layout: hPipe.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: paramBuf } },
+          { binding: 1, resource: { buffer: srcBuf } },
+          { binding: 2, resource: { buffer: interBuf } },
+        ],
+      });
+      const vBg = device.createBindGroup({
+        layout: vPipe.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: paramBuf } },
+          { binding: 1, resource: { buffer: interBuf } },
+          { binding: 2, resource: { buffer: dstBuf } },
+        ],
+      });
+
+      const enc = device.createCommandEncoder();
+      const hPass = enc.beginComputePass();
+      hPass.setPipeline(hPipe);
+      hPass.setBindGroup(0, hBg);
+      hPass.dispatchWorkgroups(Math.ceil(dstW / 8), Math.ceil(srcH / 8), 1);
+      hPass.end();
+
+      const vPass = enc.beginComputePass();
+      vPass.setPipeline(vPipe);
+      vPass.setBindGroup(0, vBg);
+      vPass.dispatchWorkgroups(Math.ceil(dstW / 8), Math.ceil(dstH / 8), 1);
+      vPass.end();
+      return await submitAndReadUint8(device, enc, dstBuf, readBuf, dstBytes);
     });
-    const vBg = device.createBindGroup({
-      layout: vPipe.getBindGroupLayout(0),
-      entries: [
-        { binding: 0, resource: { buffer: paramBuf } },
-        { binding: 1, resource: { buffer: interBuf } },
-        { binding: 2, resource: { buffer: dstBuf } },
-      ],
-    });
-
-    const enc = device.createCommandEncoder();
-    const hPass = enc.beginComputePass();
-    hPass.setPipeline(hPipe);
-    hPass.setBindGroup(0, hBg);
-    hPass.dispatchWorkgroups(Math.ceil(dstW / 8), Math.ceil(srcH / 8), 1);
-    hPass.end();
-
-    const vPass = enc.beginComputePass();
-    vPass.setPipeline(vPipe);
-    vPass.setBindGroup(0, vBg);
-    vPass.dispatchWorkgroups(Math.ceil(dstW / 8), Math.ceil(dstH / 8), 1);
-    vPass.end();
-    return await submitAndReadUint8(device, enc, dstBuf, readBuf, dstBytes);
+    return hasError ? null : result;
   } catch {
     return null;
   } finally {

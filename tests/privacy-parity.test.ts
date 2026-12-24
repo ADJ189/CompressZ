@@ -107,6 +107,7 @@ Deno.test("privacy parity: every CDN host used by src is documented in PRIVACY.m
   const allowlist = new Set([
     "github.com",
     "compressz.pages.dev",
+    "compressly26.pages.dev",
     "localhost",
     "127.0.0.1",
     "www.w3.org",

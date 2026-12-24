@@ -3,7 +3,7 @@
   import Navigation from "./Navigation.svelte";
   import MacIcon from "../components/MacIcon.svelte";
   import ToolLoadingView from "../components/ToolLoadingView.svelte";
-  import { currentRoute } from "../store";
+  import { currentRoute, currentRouteUrl } from "../store";
   import { navigate } from "../router";
   import { onMount } from "svelte";
   import { getSettings, onSettingsChange, resolveExecutionProfile, updateSettings, type NavLayout, type NavSide } from "../lib/settings";
@@ -12,6 +12,8 @@
   import { toast } from "../toast";
   import { getRouteLoader, prefetchRoute, preloadModule, scheduleIdlePrefetch } from "../lib/routePrefetch";
   import Home from "../routes/Home.svelte";
+  import NotFound from "../routes/NotFound.svelte";
+  import { getRouteLoadingMeta } from "../lib/toolRegistry";
 
   const loadToolsDialog = () => import("./ToolsDialog.svelte");
   const loadSettingsDialog = () => import("./SettingsDialog.svelte");
@@ -84,7 +86,7 @@
   }
 
   function openTools(opener?: HTMLElement | null) {
-    settingsOpen = false;
+    closeSettings();
     shortcutsOpen = false;
     toolsReturnFocusEl =
       opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
@@ -93,7 +95,7 @@
 
   function openShortcuts(opener?: HTMLElement | null) {
     toolsOpen = false;
-    settingsOpen = false;
+    closeSettings();
     shortcutsReturnFocusEl =
       opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     shortcutsOpen = true;
@@ -292,7 +294,7 @@
     let cancelled = false;
     p.then(() => {
       if (!cancelled && bootReplayOpen && closeSettingsOnBoot) {
-        settingsOpen = false;
+        closeSettings();
         closeSettingsOnBoot = false;
       }
     }).catch(() => {
@@ -309,7 +311,7 @@
     let cancelled = false;
     p.then(() => {
       if (!cancelled && winverOpen && closeSettingsOnWinver) {
-        settingsOpen = false;
+        closeSettings();
         closeSettingsOnWinver = false;
       }
     }).catch(() => {
@@ -399,6 +401,42 @@
         ? document.activeElement
         : null;
     bootReplayOpen = true;
+  }
+
+  function syncRouteMetadata(route: string, routeUrl?: string) {
+    const origin = "https://compressly26.pages.dev";
+    let title: string;
+    let canonicalPath: string;
+    if (route === "" || route === "home") {
+      title = "CompressZ — Private Browser-Native Compression, OCR & Document Extraction";
+      canonicalPath = "/";
+    } else if (getRouteLoader(route)) {
+      const meta = getRouteLoadingMeta(routeUrl || route);
+      title = `${meta.name} — CompressZ`;
+      canonicalPath = `/${(routeUrl || route).replace(/^\/+/, "")}`;
+    } else {
+      title = "Page Not Found — CompressZ";
+      const encodedPath = route
+        .replace(/^\/+/, "")
+        .split("/")
+        .map((seg) => encodeURIComponent(seg))
+        .join("/");
+      canonicalPath = `/${encodedPath}`;
+    }
+    document.title = title;
+    const canonicalUrl = `${origin}${canonicalPath}`;
+    const canonicalEl = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+    if (canonicalEl) canonicalEl.href = canonicalUrl;
+    const ogUrlEl = document.querySelector<HTMLMetaElement>('meta[property="og:url"]');
+    if (ogUrlEl) ogUrlEl.content = canonicalUrl;
+  }
+
+  function closeSettings() {
+    const wasOpen = settingsOpen;
+    settingsOpen = false;
+    if (wasOpen) {
+      syncRouteMetadata(activeRoute, currentRouteUrl.get());
+    }
   }
 
   function openSettings(opener?: HTMLElement | null) {
@@ -499,16 +537,24 @@
         openSettings();
         history.replaceState({}, "", import.meta.env.BASE_URL || "/");
         activeRoute = "";
+        document.title = "Settings — CompressZ";
         return;
       }
       activeRoute = r;
+      syncRouteMetadata(r, currentRouteUrl.get());
       scrollCompact = false;
       window.scrollTo(0, 0);
+    });
+    const unsubUrl = currentRouteUrl.subscribe((url) => {
+      if (activeRoute && activeRoute !== "settings" && url) {
+        syncRouteMetadata(activeRoute, url);
+      }
     });
     return () => {
       document.removeEventListener(COLOR_SCHEME_EVENT, syncColorScheme);
       unsubSettings();
       unsub();
+      unsubUrl();
     };
   });
 </script>
@@ -650,7 +696,7 @@
         </div>
       {/await}
     {:else}
-      <Home />
+      <NotFound />
     {/if}
   </main>
 
@@ -864,7 +910,7 @@
   {#if settingsPromise}
     {#await settingsPromise}
       {@render lazyModalLoading("Opening settings…", () => {
-        settingsOpen = false;
+        closeSettings();
         settingsReturnFocusEl?.focus?.();
       })}
     {:then SettingsMod}
@@ -872,7 +918,7 @@
         open={settingsOpen}
         suspended={settingsChildModalOpen}
         returnFocusTo={settingsReturnFocusEl}
-        onClose={() => (settingsOpen = false)}
+        onClose={closeSettings}
         onReplayIntro={handleReplayIntro}
         onOpenWinver={handleOpenWinver}
       />
@@ -882,7 +928,7 @@
         err,
         () => (settingsLoadNonce += 1),
         () => {
-          settingsOpen = false;
+          closeSettings();
           settingsReturnFocusEl?.focus?.();
         },
       )}
@@ -1187,6 +1233,9 @@
     color: var(--text);
     text-decoration: none;
     transition: color var(--t);
+    display: inline-flex;
+    align-items: center;
+    min-height: 28px;
   }
   @media (hover: hover) and (pointer: fine) {
     .cz-footer-brand:hover {
@@ -1250,6 +1299,10 @@
   .cz-footer-links a {
     color: var(--text-2);
     transition: color var(--t);
+    display: inline-flex;
+    align-items: center;
+    min-height: 28px;
+    padding: 0 0.2rem;
   }
   @media (hover: hover) and (pointer: fine) {
     .cz-footer-links a:hover {

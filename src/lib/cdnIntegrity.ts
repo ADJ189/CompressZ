@@ -128,7 +128,9 @@ export function bytesToBase64(bytes: Uint8Array): string {
 }
 
 export function cdnAssetPin(url: string): CdnAssetPin | undefined {
-  return CDN_ASSET_PINS[url];
+  return Object.prototype.hasOwnProperty.call(CDN_ASSET_PINS, url)
+    ? CDN_ASSET_PINS[url]
+    : undefined;
 }
 
 /** `sha256-…` token for a `<script integrity>` attribute, or `null` if unpinned. */

@@ -63,8 +63,14 @@ export function getRouteLoader(route: string): RouteModuleLoader | null {
 
 function shouldRespectSaveData(): boolean {
   if (typeof navigator === "undefined") return false;
-  const conn = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
-  return Boolean(conn?.saveData);
+  const conn = (navigator as Navigator & {
+    connection?: { saveData?: boolean; effectiveType?: string };
+  }).connection;
+  if (conn?.saveData) return true;
+  if (conn?.effectiveType === "slow-2g" || conn?.effectiveType === "2g" || conn?.effectiveType === "3g") {
+    return true;
+  }
+  return false;
 }
 
 /** Prefetch a route chunk once on hover/focus intent. */
@@ -75,9 +81,11 @@ export function prefetchRoute(route: string): void {
   const loader = lookupRouteLoader(key);
   if (!loader) return;
   prefetchedKeys.add(key);
-  void loader().catch(() => {
-    prefetchedKeys.delete(key);
-  });
+  void Promise.resolve()
+    .then(loader)
+    .catch(() => {
+      prefetchedKeys.delete(key);
+    });
 }
 
 /** Preload any lazy component/dialog without risking an unhandled rejection. */

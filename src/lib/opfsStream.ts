@@ -177,41 +177,65 @@ async function openOpfsTempFile(
   let closed = false;
   let cleaned = false;
 
+  let closePromise: Promise<void> | null = null;
+  let cleanupPromise: Promise<void> | null = null;
+
+  const ensureClosed = async () => {
+    if (closed) return;
+    if (!closePromise) {
+      closePromise = writable.close().then(() => {
+        closed = true;
+      });
+    }
+    await closePromise;
+  };
+
   return {
     name: fileName,
     async write(chunk: Uint8Array) {
+      if (cleaned || closed || closePromise) {
+        throw new Error("Cannot write to a closed or cleaned OPFS temp file.");
+      }
       if (chunk.byteLength === 0) return;
       await writable.write(chunk as unknown as BufferSource);
     },
     async close() {
-      if (closed) return;
-      closed = true;
-      await writable.close();
+      await ensureClosed();
     },
     async readBlob() {
-      if (!closed) {
-        closed = true;
-        await writable.close();
-      }
+      await ensureClosed();
       const f = await fileHandle.getFile();
       return mimeType && f.type !== mimeType ? f.slice(0, f.size, mimeType) : f;
     },
     async cleanup() {
-      if (cleaned) return;
-      cleaned = true;
-      try {
-        if (!closed) {
-          closed = true;
-          if (typeof writable.abort === "function") {
-            await writable.abort().catch(() => {});
-          } else {
-            await writable.close().catch(() => {});
-          }
-        }
-        await dir.removeEntry(fileName).catch(() => {});
-      } finally {
-        releaseLock();
+      if (cleaned && cleanupPromise) {
+        await cleanupPromise;
+        return;
       }
+      if (cleanupPromise) {
+        await cleanupPromise;
+        return;
+      }
+      cleanupPromise = (async () => {
+        try {
+          if (closePromise) {
+            await closePromise.catch(() => {});
+          }
+          if (!closed) {
+            closed = true;
+            if (typeof writable.abort === "function") {
+              await writable.abort().catch(() => {});
+            } else {
+              await writable.close().catch(() => {});
+            }
+          }
+          await dir.removeEntry(fileName).catch(() => {});
+        } finally {
+          cleaned = true;
+          releaseLock();
+        }
+      })();
+      await cleanupPromise;
     },
   };
 }

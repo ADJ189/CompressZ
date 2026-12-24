@@ -100,9 +100,10 @@ test("splash overlay is removed from the click path", async ({ page }) => {
   await expect(page.locator("#splash")).toHaveClass(/done/, { timeout: 5_000 });
 });
 
-test("unknown route falls back to home", async ({ page }) => {
+test("unknown route renders not found view", async ({ page }) => {
   await page.goto("/definitely/not/a/route");
-  await expect(page.locator("#page-view .cz-workbench").first()).toBeAttached();
+  await expect(page.locator("#page-view .cz-not-found").first()).toBeVisible();
+  await expect(page).toHaveTitle(/Page Not Found/);
 });
 
 test("quick actions navigate client-side and tab state follows", async ({

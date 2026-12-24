@@ -447,6 +447,9 @@ async function runConvertVideo(
     throwIfAborted(signal);
     const data = await ff.readFile(outN);
     throwIfAborted(signal);
+    if (!data || data.byteLength === 0) {
+      throw new Error("Video conversion produced empty output (0 bytes).");
+    }
     const blob = new Blob([data], { type: VIDEO_MIME[target] });
     onProgress?.(100);
     return {
@@ -480,6 +483,7 @@ export interface ExtractAudioOptions {
   trimStartSec?: number;
   trimEndSec?: number;
   stripMetadata?: boolean;
+  signal?: AbortSignal;
 }
 
 const AUDIO_EXTRACT_SPEC: Record<
@@ -529,8 +533,13 @@ export async function extractAudioFromVideo(
         if (options?.stripMetadata) args.push("-map_metadata", "-1");
         const kbps = Math.max(64, Math.min(320, Math.round(options?.bitrateKbps ?? 192)));
         args.push(...spec.codecArgs(kbps), "-y", outN);
-        await ffExec(ff, args, `extract ${targetFormat.toUpperCase()} audio from video`);
+        await ffExec(ff, args, `extract ${targetFormat.toUpperCase()} audio from video`, options?.signal);
+        throwIfAborted(options?.signal);
         const data = await ff.readFile(outN);
+        throwIfAborted(options?.signal);
+        if (!data || data.byteLength === 0) {
+          throw new Error("Audio extraction produced empty output (0 bytes).");
+        }
         const blob = new Blob([data], { type: spec.mime });
         onProgress?.(100);
         return {

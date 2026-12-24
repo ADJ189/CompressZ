@@ -89,14 +89,30 @@ async function nativeToBlob(
   mime: string,
   quality?: number,
 ): Promise<Blob> {
+  const verifyMime = (b: Blob): Blob => {
+    if (b.type && mime && b.type.toLowerCase() !== mime.toLowerCase()) {
+      throw new Error(`Canvas encoder returned ${b.type} instead of requested ${mime}`);
+    }
+    return b;
+  };
   if (typeof OffscreenCanvas !== "undefined" && c instanceof OffscreenCanvas) {
     const b = await c.convertToBlob({ type: mime, quality });
-    if (b && b.size > 0) return b;
+    if (b && b.size > 0) return verifyMime(b);
     throw new Error("convertToBlob returned empty");
   }
   return new Promise<Blob>((res, rej) =>
     (c as HTMLCanvasElement).toBlob(
-      (b) => (b && b.size > 0 ? res(b) : rej(new Error("toBlob null"))),
+      (b) => {
+        if (!b || b.size === 0) {
+          rej(new Error("toBlob null"));
+          return;
+        }
+        try {
+          res(verifyMime(b));
+        } catch (err) {
+          rej(err);
+        }
+      },
       mime,
       quality,
     ),
@@ -120,7 +136,21 @@ async function tryHtmlCanvasToBlob(
     if (!ctx) return null;
     ctx.drawImage(source, 0, 0);
     return await new Promise<Blob | null>((res) =>
-      htmlCanvas.toBlob((b) => res(b && b.size > 0 ? b : null), mime, quality),
+      htmlCanvas.toBlob(
+        (b) => {
+          if (!b || b.size === 0) {
+            res(null);
+            return;
+          }
+          if (b.type && mime && b.type.toLowerCase() !== mime.toLowerCase()) {
+            res(null);
+            return;
+          }
+          res(b);
+        },
+        mime,
+        quality,
+      ),
     );
   } catch {
     return null;

@@ -84,7 +84,24 @@ export function isAbortError(err: unknown): boolean {
 
 export function throwIfAborted(signal?: AbortSignal): void {
   if (signal?.aborted) {
+    const reason = (signal as AbortSignal & { reason?: unknown }).reason;
+    if (reason !== undefined) throw reason;
     throw new DOMException("Operation cancelled", "AbortError");
+  }
+}
+
+export function assertNonEmptyOutput(
+  data: Blob | ArrayBuffer | ArrayBufferView | null | undefined,
+  label = "Output",
+): void {
+  let size = 0;
+  if (data instanceof Blob) {
+    size = data.size;
+  } else if (data) {
+    size = data.byteLength;
+  }
+  if (!Number.isFinite(size) || size <= 0) {
+    throw new Error(`${label} produced empty output (0 bytes).`);
   }
 }
 
@@ -160,10 +177,10 @@ export function uid(): string {
 }
 
 export function formatBytes(bytes: number, decimals = 2): string {
-  if (bytes === 0) return "0 B";
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
   const k = 1024;
-  const sizes = ["B", "KB", "MB", "GB"];
-  const i = Math.floor(Math.log(bytes) / Math.log(k));
+  const sizes = ["B", "KB", "MB", "GB", "TB", "PB"];
+  const i = Math.min(sizes.length - 1, Math.max(0, Math.floor(Math.log(bytes) / Math.log(k))));
   return `${parseFloat((bytes / Math.pow(k, i)).toFixed(Math.max(0, decimals)))} ${sizes[i]}`;
 }
 

@@ -194,8 +194,13 @@ function getOrSpawnWorker(): Worker {
     }
   };
   worker.onerror = (ev) => {
+    if (_worker !== worker) return;
     const errMsg = ev?.message || "AI Web Worker crashed unexpectedly.";
     failActiveJobAndRotateWorker(errMsg);
+  };
+  worker.onmessageerror = () => {
+    if (_worker !== worker) return;
+    failActiveJobAndRotateWorker("AI Web Worker returned an undeserializable message.");
   };
   _worker = worker;
   return worker;

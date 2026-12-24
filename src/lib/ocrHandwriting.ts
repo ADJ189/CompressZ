@@ -199,19 +199,20 @@ export async function runHandwritingOcr(
     lineCanvas.height = band.h;
     try {
       const lineCtx = lineCanvas.getContext("2d", { willReadFrequently: true });
-      if (lineCtx) {
-        lineCtx.drawImage(
-          canvas,
-          0,
-          band.y,
-          canvas.width,
-          band.h,
-          0,
-          0,
-          canvas.width,
-          band.h,
-        );
+      if (!lineCtx) {
+        throw new Error("Could not initialize 2D canvas context for handwriting line crop.");
       }
+      lineCtx.drawImage(
+        canvas,
+        0,
+        band.y,
+        canvas.width,
+        band.h,
+        0,
+        0,
+        canvas.width,
+        band.h,
+      );
 
       const { rgba, width, height } = await extractBoundedRgba(lineCanvas, 1024);
       throwIfAborted(options.signal);

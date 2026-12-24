@@ -15,6 +15,7 @@ import { toErrorMessage } from "./engineError";
 import { get2D, makeCanvas, resizeViaWebGL } from "./gpu";
 import { resolveExecutionProfile } from "./settings";
 import { clampCanvasDimensions } from "./browserProfile";
+import { stripPdfPrivateMetadata } from "./pdfTools/metadataPdf";
 
 interface Preset {
   targetDpi: number;
@@ -1023,7 +1024,7 @@ async function structuralCompress(
     onProgress?.(6 + Math.floor(((p + 1) / total) * 82));
   }
 
-  if (stripMeta) stripMetadata(pdfDoc);
+  if (stripMeta) stripMetadata(pdfDoc, PDFName);
 
   onProgress?.(92);
   const bytes = await pdfDoc.save({
@@ -1355,14 +1356,9 @@ function base64ToBytes(b64: string): Uint8Array {
   return arr;
 }
 
-function stripMetadata(doc: any) {
+function stripMetadata(doc: Record<string, unknown>, PDFName?: { of: (name: string) => unknown }) {
   try {
-    doc.setTitle("");
-    doc.setAuthor("");
-    doc.setSubject("");
-    doc.setKeywords([]);
-    doc.setProducer("");
-    doc.setCreator("");
+    stripPdfPrivateMetadata(doc, PDFName);
   } catch {
     /**/
   }

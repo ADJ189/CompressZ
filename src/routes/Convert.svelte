@@ -984,7 +984,7 @@
           const kbps = Number(videoSettingsSnapshot.audioBitrate.replace(/k$/i, ""));
           const res = await runScheduled(
             { kind: "audio", label: `Extract audio: ${file.name}`, bytes: file.size },
-            () =>
+            (runSignal) =>
               extractAudioFromVideo(
                 file,
                 target as AudioFormat,
@@ -993,6 +993,7 @@
                   stripMetadata: videoSettingsSnapshot.stripMetadata,
                   trimStartSec: videoSettingsSnapshot.trimStartSec,
                   trimEndSec: videoSettingsSnapshot.trimEndSec,
+                  signal: runSignal,
                 },
                 (p) => patchRowState(fileId, { progress: p }),
               ),

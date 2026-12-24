@@ -40,7 +40,12 @@ import {
   isOfficeWasmLoaded,
   resetOfficeWasmForTesting,
 } from "../src/lib/conversions/officeWasm.ts";
-import { stripInvalidXml, escapeXml } from "../src/lib/conversions/common.ts";
+import {
+  stripInvalidXml,
+  escapeXml,
+  normalizeOoxmlPartPath,
+  selectWorkbookWorksheetTargets,
+} from "../src/lib/conversions/common.ts";
 
 Deno.test("conversions: pdfToWord generates valid WordprocessingML tags and packages .docx", async () => {
   const heading = buildHeadingXml("Test Title", 1);
@@ -513,4 +518,54 @@ Deno.test("conversions: pdfToExcel sheet name sanitization replaces edge apostro
   assertEquals(wbXml.includes('name="_"'), true);
   assertEquals(wbXml.includes('name="A&apos;B_"'), true);
   assertEquals(wbXml.includes('name="_A_"'), true);
+});
+
+Deno.test("conversions: normalizeOoxmlPartPath trims slashes linearly and percent-decodes segments", () => {
+  assertEquals(normalizeOoxmlPartPath("worksheets/sheet%31.xml", "//xl//"), "xl/worksheets/sheet1.xml");
+  assertEquals(normalizeOoxmlPartPath("/worksheets/my%20sheet.xml", "xl"), "worksheets/my sheet.xml");
+  assertEquals(normalizeOoxmlPartPath("worksheets/sheet%31.xml", ""), "worksheets/sheet1.xml");
+  assertEquals(normalizeOoxmlPartPath("worksheets/100%.xml", "xl"), "xl/worksheets/100%.xml");
+  assertEquals(normalizeOoxmlPartPath("../%78l/worksheets/sheet1.xml", "xl"), "xl/worksheets/sheet1.xml");
+  assertEquals(normalizeOoxmlPartPath("worksheets/%2e%2e/other/sheet1.xml", "xl"), "xl/other/sheet1.xml");
+});
+
+Deno.test("conversions: selectWorkbookWorksheetTargets prefers normalized escaped key before decoded fallback", () => {
+  const dummy = new TextEncoder().encode("<worksheet/>");
+  // When both escaped and decoded archive entries exist, prefer the normalized escaped key.
+  const bothEntries = new Map<string, Uint8Array>([
+    ["xl/worksheets/my%20sheet.xml", dummy],
+    ["xl/worksheets/my sheet.xml", dummy],
+  ]);
+  const bothResult = selectWorkbookWorksheetTargets(bothEntries, [
+    { name: "Encoded", state: "visible", target: "./worksheets/my%20sheet.xml" },
+  ]);
+  assertEquals(bothResult, [{ key: "xl/worksheets/my%20sheet.xml", name: "Encoded" }]);
+
+  // When only the decoded entry exists, fall back cleanly to the decoded path.
+  const decodedOnly = new Map<string, Uint8Array>([
+    ["xl/worksheets/my sheet.xml", dummy],
+  ]);
+  const fallbackResult = selectWorkbookWorksheetTargets(decodedOnly, [
+    { name: "Decoded", state: "visible", target: "worksheets/my%20sheet.xml" },
+  ]);
+  assertEquals(fallbackResult, [{ key: "xl/worksheets/my sheet.xml", name: "Decoded" }]);
+
+  // Encoded dot segments resolve to the decoded canonical target instead of a literal decoy.
+  const dotEntries = new Map<string, Uint8Array>([
+    ["xl/worksheets/%2e%2e/other/sheet1.xml", dummy],
+    ["xl/other/sheet1.xml", dummy],
+  ]);
+  const dotResult = selectWorkbookWorksheetTargets(dotEntries, [
+    { name: "Canonical", state: "visible", target: "worksheets/%2e%2e/other/sheet1.xml" },
+  ]);
+  assertEquals(dotResult, [{ key: "xl/other/sheet1.xml", name: "Canonical" }]);
+
+  // Encoded dot segments do not fall back to a literal decoy when canonical target is absent.
+  const decoyOnly = new Map<string, Uint8Array>([
+    ["xl/worksheets/%2e%2e/other/sheet1.xml", dummy],
+  ]);
+  const decoyResult = selectWorkbookWorksheetTargets(decoyOnly, [
+    { name: "Decoy", state: "visible", target: "worksheets/%2e%2e/other/sheet1.xml" },
+  ]);
+  assertEquals(decoyResult, []);
 });

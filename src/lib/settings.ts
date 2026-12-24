@@ -936,4 +936,12 @@ export function onSettingsChange(fn: () => void): () => void {
   listeners.add(fn);
   return () => listeners.delete(fn);
 }
-function notify() { listeners.forEach(fn => fn()); }
+function notify() {
+  for (const fn of listeners) {
+    try {
+      fn();
+    } catch {
+      /* keep notifying remaining listeners */
+    }
+  }
+}

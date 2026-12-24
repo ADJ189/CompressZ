@@ -94,7 +94,7 @@
     </h1>
 
     <p class="home-sub">
-      Compress images, PDFs, video, audio, and GIFs — and extract structured documents to Markdown — entirely in your browser. Nothing leaves your device, ever.
+      Compress images, PDFs, video, audio, and GIFs — and extract structured documents to Markdown — locally in your browser. Your files never leave your device. Anonymous crash diagnostics are on by default and can be turned off in Settings.
     </p>
 
     <div class="home-actions">
@@ -137,7 +137,7 @@
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <polyline points="20 6 9 17 4 12"/>
         </svg>
-        No tracking
+        No ads or behavioral tracking
       </div>
       <div class="trust-chip">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

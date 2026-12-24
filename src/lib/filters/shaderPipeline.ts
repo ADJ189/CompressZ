@@ -417,7 +417,13 @@ export class ShaderPipeline {
     const allGpuFilters = activeFilters.every((f) => FRAG_FILTER_SUPPORTED.has(f.kind));
 
     const gl = this.ensureContext();
-    if (!gl || (!hasCustom && !hasGrade && (!allGpuFilters || activeFilters.length === 0))) {
+    const maxTex = gl ? ((gl.getParameter(gl.MAX_TEXTURE_SIZE) as number) || 4096) : 0;
+    if (
+      !gl ||
+      width > maxTex ||
+      height > maxTex ||
+      (!hasCustom && !hasGrade && (!allGpuFilters || activeFilters.length === 0))
+    ) {
       const cpu = applyFilterChainRgba(src, width, height, options);
       return { rgba: cpu, usedWebGL2: false };
     }
@@ -641,18 +647,29 @@ void main() {
 
   dispose(): void {
     const gl = this.gl;
-    if (!gl) return;
-    for (const prog of this.programCache.values()) gl.deleteProgram(prog);
-    this.programCache.clear();
-    if (this.vs) gl.deleteShader(this.vs);
-    if (this.quadBuf) gl.deleteBuffer(this.quadBuf);
-    if (this.srcTex) gl.deleteTexture(this.srcTex);
-    if (this.curveTex) gl.deleteTexture(this.curveTex);
-    if (this.lutTex) gl.deleteTexture(this.lutTex);
-    for (let i = 0; i < 2; i++) {
-      if (this.fboTex[i]) gl.deleteTexture(this.fboTex[i]);
-      if (this.fbos[i]) gl.deleteFramebuffer(this.fbos[i]);
+    if (gl) {
+      for (const prog of this.programCache.values()) gl.deleteProgram(prog);
+      if (this.vs) gl.deleteShader(this.vs);
+      if (this.quadBuf) gl.deleteBuffer(this.quadBuf);
+      if (this.srcTex) gl.deleteTexture(this.srcTex);
+      if (this.curveTex) gl.deleteTexture(this.curveTex);
+      if (this.lutTex) gl.deleteTexture(this.lutTex);
+      for (let i = 0; i < 2; i++) {
+        if (this.fboTex[i]) gl.deleteTexture(this.fboTex[i]);
+        if (this.fbos[i]) gl.deleteFramebuffer(this.fbos[i]);
+      }
     }
+    this.programCache.clear();
+    this.vs = null;
+    this.quadBuf = null;
+    this.srcTex = null;
+    this.curveTex = null;
+    this.lutTex = null;
+    this.fboTex = [null, null];
+    this.fbos = [null, null];
+    this.texW = 0;
+    this.texH = 0;
+    this.lastLutRef = null;
     this.gl = null;
     this.canvas = null;
   }

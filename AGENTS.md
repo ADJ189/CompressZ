@@ -18,7 +18,7 @@ diagnostics (Sentry, enabled by default, opt-out in Settings) and static
 engine/model assets from CDNs — never file bytes. See `PRIVACY.md` §7.
 
 It is a fork of [CompressF](https://github.com/ADJ189/CompressF). The deployed
-site is <https://compressz.pages.dev>; the repo lives at
+site is <https://compressly26.pages.dev>; the repo lives at
 <https://github.com/ADJ189/compressz>.
 
 ## Quick start (npm is canonical)

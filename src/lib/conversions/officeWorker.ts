@@ -46,7 +46,7 @@ export async function initOfficeWasmFromBytes(
       : new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const wasmBytes =
     gzipped || (raw[0] === 0x1f && raw[1] === 0x8b)
-      ? await gunzipBytes(raw)
+      ? await gunzipBytes(raw, MAX_OFFICE_WASM_UNCOMPRESSED_BYTES)
       : raw;
 
   const exp = await instantiateVerifiedWasm<CompresszOfficeExports>(

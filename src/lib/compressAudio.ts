@@ -62,7 +62,7 @@ async function runCompressAudio(
     const memfsThreshold = isConstrained ? 12 * 1024 * 1024 : undefined;
 
     if (options.audioPassthrough) {
-      return await passthroughAudio(file, ff, options.stripMetadata, onProgress, memfsThreshold);
+      return await passthroughAudio(file, ff, options.stripMetadata, onProgress, memfsThreshold, options.signal);
     }
 
     const fmt = (options.audioFormat ?? "mp3") as AudioFormat;
@@ -114,12 +114,15 @@ async function runCompressAudio(
 
       let data: Uint8Array;
       try {
-        await ffExec(ff, args, "compress the audio");
+        await ffExec(ff, args, "compress the audio", options.signal);
         data = await ff.readFile(outN);
       } finally {
         await ff.deleteFile(outN).catch(() => {});
       }
 
+      if (!data || data.byteLength === 0) {
+        throw new Error("Audio compression produced empty output (0 bytes).");
+      }
       const blob = new Blob([data as BlobPart], { type: MIME_TYPE[fmt] });
       onProgress?.(100);
 
@@ -145,6 +148,7 @@ async function passthroughAudio(
   stripMetadata: boolean | undefined,
   onProgress?: (pct: number) => void,
   memfsThreshold?: number,
+  signal?: AbortSignal,
 ): Promise<CompressResult> {
   const ext = file.name.match(/\.[^.]+$/)?.[0] ?? ".audio";
   const containerSafe = /\.(mkv|mka|m4a|mp4|mov|wav|flac|ogg|opus)$/i.test(ext);
@@ -159,10 +163,13 @@ async function passthroughAudio(
 
     let data: Uint8Array;
     try {
-      await ffExec(ff, args, "repackage the audio stream");
+      await ffExec(ff, args, "repackage the audio stream", signal);
       data = await ff.readFile(outN);
     } finally {
       await ff.deleteFile(outN).catch(() => {});
+    }
+    if (!data || data.byteLength === 0) {
+      throw new Error("Audio stream copy produced empty output (0 bytes).");
     }
 
     const PASSTHROUGH_MIME: Record<string, string> = {
