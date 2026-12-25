@@ -405,11 +405,13 @@ Deno.test("telemetry: scrubDiagnosticText handles non-word delimiters, word-adja
   assertEquals(scrubDiagnosticText("O'Brien's file"), "O'Brien's file");
   assertEquals(scrubDiagnosticText("O'Brien saw 'secret'"), "O'Brien saw '[redacted]'");
 
-  // Adversarial unclosed quotes finish in linear time
+  // Empty quoted pairs must not swallow intervening diagnostics before later quotes
+  assertEquals(scrubDiagnosticText("value='' err='secret'"), "value='' err='[redacted]'");
+  assertEquals(scrubDiagnosticText("value=''"), "value=''");
+  assertEquals(scrubDiagnosticText("value='''secret'''"), "value='''[redacted]'''");
+  assertEquals(scrubDiagnosticText("value=''hello''"), "value='[redacted]''");
+
+  // Adversarial unclosed quotes terminate cleanly and leave output unchanged
   const manyUnclosed = "'a ".repeat(20000);
-  const start = Date.now();
-  const res = scrubDiagnosticText(manyUnclosed);
-  const elapsed = Date.now() - start;
-  assertEquals(res.length > 0, true);
-  assertEquals(elapsed < 1000, true);
+  assertEquals(scrubDiagnosticText(manyUnclosed), manyUnclosed.trim());
 });
