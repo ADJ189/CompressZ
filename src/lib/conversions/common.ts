@@ -94,6 +94,19 @@ export interface WorkbookSheetDeclaration {
   target?: string;
 }
 
+function hasEncodedDotSegment(rawTarget: string): boolean {
+  for (const seg of rawTarget.replace(/\\/g, "/").split("/")) {
+    if (!seg.includes("%")) continue;
+    try {
+      const decoded = decodeURIComponent(seg);
+      if (decoded === "." || decoded === "..") return true;
+    } catch {
+      // Ignore malformed percent-encoding.
+    }
+  }
+  return false;
+}
+
 /**
  * Shared Excel worksheet target selection across CSV/ODF and PDF exporters.
  * Normalizes relationship targets, omits hidden/veryHidden sheets, and refuses
@@ -123,8 +136,14 @@ export function selectWorkbookWorksheetTargets(
       if (decodedTargetPath) explicitlyHiddenPaths.add(decodedTargetPath);
       continue;
     }
-    const matchedKey =
-      rawTargetPath && entries.has(rawTargetPath)
+    const preferDecoded = sheet.target ? hasEncodedDotSegment(sheet.target) : false;
+    const matchedKey = preferDecoded
+      ? decodedTargetPath && entries.has(decodedTargetPath)
+        ? decodedTargetPath
+        : rawTargetPath && entries.has(rawTargetPath)
+          ? rawTargetPath
+          : undefined
+      : rawTargetPath && entries.has(rawTargetPath)
         ? rawTargetPath
         : decodedTargetPath && entries.has(decodedTargetPath)
           ? decodedTargetPath

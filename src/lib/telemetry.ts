@@ -295,34 +295,105 @@ function redactIpv6Linear(text: string): string {
   return out;
 }
 
-function redactSingleQuotedLinear(text: string): string {
-  const isOpenBoundary = (ch: string | undefined): boolean =>
-    !ch || /[\s([{:;,=]/.test(ch);
-  const isCloseBoundary = (ch: string | undefined): boolean =>
-    !ch || /[\s)\]}.,;:!?]/.test(ch);
+function isWordChar(ch: string | undefined): boolean {
+  return ch !== undefined && /[\p{L}\p{N}_]/u.test(ch);
+}
+
+function isLikelyContraction(text: string, quoteIdx: number): boolean {
+  const rest = text.slice(quoteIdx + 1, quoteIdx + 5);
+  return /^(?:s|t|d|m|re|ve|ll)(?:$|[^\p{L}\p{N}_'])/iu.test(rest);
+}
+
+function redactSingleQuotedLineLinear(line: string): string {
+  if (!line.includes("'")) return line;
+
+  const quotes: number[] = [];
+  for (let i = 0; i < line.length; i++) {
+    if (line[i] === "'") quotes.push(i);
+  }
+  const qLen = quotes.length;
+  if (qLen < 2) return line;
+
+  const canStrongOpen = new Uint8Array(qLen);
+  const canClose = new Uint8Array(qLen);
+  const isWordAdj = new Uint8Array(qLen);
+  for (let k = 0; k < qLen; k++) {
+    const idx = quotes[k];
+    const prevWord = idx > 0 && isWordChar(line[idx - 1]);
+    const nextWord = idx + 1 < line.length && isWordChar(line[idx + 1]);
+    if (!prevWord) canStrongOpen[k] = 1;
+    if (!nextWord) canClose[k] = 1;
+    if (prevWord && nextWord) isWordAdj[k] = 1;
+  }
+
+  const nextClose = new Int32Array(qLen);
+  let lastClose = -1;
+  for (let k = qLen - 1; k >= 0; k--) {
+    if (canClose[k]) lastClose = k;
+    nextClose[k] = lastClose;
+  }
+
+  const nextStrongOpen = new Int32Array(qLen);
+  let lastStrong = -1;
+  for (let k = qLen - 1; k >= 0; k--) {
+    if (canStrongOpen[k]) lastStrong = k;
+    nextStrongOpen[k] = lastStrong;
+  }
 
   let out = "";
-  let i = 0;
-  const len = text.length;
-  while (i < len) {
-    if (text[i] === "'" && isOpenBoundary(text[i - 1])) {
-      let j = i + 1;
-      let closeIdx = -1;
-      while (j < len && text[j] !== "\r" && text[j] !== "\n") {
-        if (text[j] === "'" && j > i + 1 && isCloseBoundary(text[j + 1])) {
-          closeIdx = j;
-          break;
-        }
-        j++;
+  let emitPos = 0;
+  let k = 0;
+  while (k < qLen) {
+    const idx = quotes[k];
+
+    if (canStrongOpen[k]) {
+      let closeK = k + 1 < qLen ? nextClose[k + 1] : -1;
+      if (closeK !== -1 && quotes[closeK] === idx + 1) {
+        closeK = closeK + 1 < qLen ? nextClose[closeK + 1] : -1;
       }
-      if (closeIdx !== -1) {
-        out += "'[redacted]'";
-        i = closeIdx + 1;
+      if (closeK === -1) break;
+      out += line.slice(emitPos, idx) + "'[redacted]'";
+      emitPos = quotes[closeK] + 1;
+      k = closeK + 1;
+      continue;
+    }
+
+    if (isWordAdj[k]) {
+      if (isLikelyContraction(line, idx)) {
+        k++;
         continue;
       }
+      const closeK = k + 1 < qLen ? nextClose[k + 1] : -1;
+      if (closeK === -1) break;
+      const strongK = k + 1 < qLen ? nextStrongOpen[k + 1] : -1;
+      if (strongK !== -1 && strongK < closeK) {
+        k = strongK;
+        continue;
+      }
+      out += line.slice(emitPos, idx) + "'[redacted]'";
+      emitPos = quotes[closeK] + 1;
+      k = closeK + 1;
+      continue;
     }
-    out += text[i];
-    i++;
+
+    k++;
+  }
+
+  return emitPos === 0 ? line : out + line.slice(emitPos);
+}
+
+function redactSingleQuotedLinear(text: string): string {
+  if (!text.includes("'")) return text;
+  let out = "";
+  let lineStart = 0;
+  for (let i = 0; i <= text.length; i++) {
+    if (i === text.length || text[i] === "\n" || text[i] === "\r") {
+      if (i > lineStart) {
+        out += redactSingleQuotedLineLinear(text.slice(lineStart, i));
+      }
+      if (i < text.length) out += text[i];
+      lineStart = i + 1;
+    }
   }
   return out;
 }
