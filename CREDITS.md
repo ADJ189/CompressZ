@@ -19,7 +19,7 @@ for your data).
 | **tesseract.js-core** | WASM core powering Tesseract.js | Apache 2.0 | https://github.com/naptha/tesseract.js-core |
 | **Tesseract OCR** | The underlying OCR engine Tesseract.js wraps, originally developed at HP and now maintained by Google | Apache 2.0 | https://github.com/tesseract-ocr/tesseract |
 | **tessdata (fast)** | Trained language data, hosted by the Tesseract.js project via `tessdata.projectnaptha.com` | Apache 2.0 | https://github.com/tesseract-ocr/tessdata_fast |
-| **PaddleOCR / PP-OCRv5** | Self-hosted Rust/WASM ONNX PP-OCRv5 detection + recognition models via `compressz_ai_ocr.wasm` | Apache 2.0 | https://huggingface.co/PaddlePaddle |
+| **PaddleOCR / PP-OCRv5** | Self-hosted Rust/WASM ONNX PP-OCRv5 detection + recognition models (`PaddlePaddle/PP-OCRv5_mobile_det_onnx`, `PaddlePaddle/en_PP-OCRv5_mobile_rec_onnx`, `PaddlePaddle/PP-OCRv5_mobile_rec_onnx`) and dictionaries (`monkt/paddleocr-onnx`) via `compressz_ai_ocr.wasm` | Apache 2.0 | https://huggingface.co/PaddlePaddle |
 
 ## PDF
 
@@ -105,7 +105,7 @@ FFmpeg's own are triggered by using it as a dynamically-loaded library.
 - **Cloudflare Pages** — static hosting and same-origin `/cf-cdn/<host>/<path>` edge delivery (`functions/cf-cdn/[[path]].ts`).
 - **jsDelivr** — CDN used to serve PDF.js, pdf-lib, Tesseract.js, QPDF WASM, 7z-wasm, zxing-wasm, mammoth.js, html2canvas, and FFmpeg.wasm core assets at runtime.
 - **esm.sh** — CDN used to serve FFmpeg.wasm's package wrappers, Mediabunny for the WebCodecs video path, plus heic2any and `@jsquash/*` fallback image codecs.
-- **Hugging Face** — hosts the commit-pinned, SHA-256-verified Safetensors and ONNX model weights (`onnx-community/mobilenet_v2_1.0_224`, `google/vit-base-patch16-224`, `Xenova/trocr-small-handwritten`, `deepghs/paddleocr`, `monkt/paddleocr-onnx`, `briaai/RMBG-1.4`, `depth-anything/Depth-Anything-V2-Small-hf`, `Xenova/swin2SR-classical-sr-x2-64`, `lmz/candle-sam`, `Xenova/detr-resnet-50`) downloaded on first use by the local AI/OCR Rust/WASM workers.
+- **Hugging Face** — hosts the commit-pinned, SHA-256-verified Safetensors and ONNX model weights (`onnx-community/mobilenet_v2_1.0_224`, `google/vit-base-patch16-224`, `Xenova/trocr-small-handwritten`, `PaddlePaddle/PP-OCRv5_mobile_det_onnx`, `PaddlePaddle/en_PP-OCRv5_mobile_rec_onnx`, `PaddlePaddle/PP-OCRv5_mobile_rec_onnx`, `monkt/paddleocr-onnx` dictionaries, `briaai/RMBG-1.4`, `depth-anything/Depth-Anything-V2-Small-hf`, `Xenova/swin2SR-classical-sr-x2-64`, `lmz/candle-sam`, `Xenova/detr-resnet-50`) downloaded on first use by the local AI/OCR Rust/WASM workers.
 
 ---
 

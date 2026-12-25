@@ -127,7 +127,7 @@ src/
     filters/*, imageEdit/*, layout/*, color/*, vector/*, ai/*, wasm/*
 crates/              # 10 self-hosted Rust/WASM crates -> public/wasm/
 functions/           # Cloudflare Pages Functions (cf-cdn/[[path]].ts same-origin proxy)
-tests/               # Node / Bun / legacy Deno offline test suite (73 suites, 518 tests)
+tests/               # Node / Bun / legacy Deno offline test suite (83 suites, 581 tests)
   assert.ts, hallmark.test.ts, ocr.test.ts, pdfToMarkdown.test.ts,
   qualityGuard.test.ts, recommendations.test.ts, resourceManager.test.ts,
   settings.test.ts, zip.test.ts, cfCdn.test.ts, …
