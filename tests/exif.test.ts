@@ -239,3 +239,19 @@ Deno.test("exif: updateJpegExifTags rejects metadata exceeding 65,535-byte APP1 
   assert(threw, "Oversized EXIF APP1 payload must throw instead of truncating 16-bit length");
   assert(/APP1|65,535/i.test(message), `Unexpected error message: ${message}`);
 });
+
+Deno.test("exif: updateJpegExifTags and inspectImageMetadata round-trip tags longer than 4096 bytes", () => {
+  const { jpeg } = buildSyntheticJpeg(buildMinimalExifApp1({ artist: "Alice" }));
+  const longArtist = "A".repeat(5000);
+  const longCopyright = "C".repeat(5000);
+  const longSoftware = "S".repeat(2500);
+  const updated = updateJpegExifTags(jpeg, {
+    artist: longArtist,
+    copyright: longCopyright,
+    software: longSoftware,
+  });
+  const report = inspectImageMetadata(updated, "image/jpeg");
+  assertEquals(report.tags.Artist, longArtist);
+  assertEquals(report.tags.Copyright, longCopyright);
+  assertEquals(report.tags.Software, longSoftware);
+});

@@ -388,6 +388,40 @@ Deno.test("telemetry: scrubDiagnosticText redacts single-quoted values containin
   assertEquals(possessive, "It's broken on '[redacted]'");
 });
 
+Deno.test("telemetry: scrubDiagnosticText and sanitizeSentryEvent redact single-quoted values starting with emails as a unit", () => {
+  const msg = "Failed on 'alice@example.com private notes' and o'brien@example.com";
+  const scrubbed = scrubDiagnosticText(msg);
+  assertEquals(scrubbed.includes("alice@example.com"), false);
+  assertEquals(scrubbed.includes("private notes"), false);
+  assertEquals(scrubbed.includes("o'brien@example.com"), false);
+  assertEquals(scrubbed, "Failed on '[redacted]' and [email]");
+
+  const apostropheEmail = "Failed on 'o'brien@example.com private notes'";
+  assertEquals(scrubDiagnosticText(apostropheEmail), "Failed on '[redacted]'");
+
+  withMockStorage(() => {
+    const clean = sanitizeSentryEvent({
+      message: msg,
+      exception: {
+        values: [{ value: apostropheEmail }],
+      },
+    });
+    assertEquals(clean !== null, true);
+    assertEquals(clean?.message, "Failed on '[redacted]' and [email]");
+    assertEquals(clean?.exception?.values?.[0]?.value, "Failed on '[redacted]'");
+  });
+});
+
+Deno.test("telemetry: scrubDiagnosticText redacts quoted values immediately followed by a word character", () => {
+  assertEquals(scrubDiagnosticText("tag='secret'suffix"), "tag='[redacted]'suffix");
+  assertEquals(
+    scrubDiagnosticText("'secret'suffix and 'another'"),
+    "'[redacted]'suffix and '[redacted]'",
+  );
+  assertEquals(scrubDiagnosticText("O'Brien saw 'secret'suffix"), "O'Brien saw '[redacted]'suffix");
+  assertEquals(scrubDiagnosticText("O'Brien and D'Angelo"), "O'Brien and D'Angelo");
+});
+
 Deno.test("telemetry: scrubDiagnosticText handles non-word delimiters, word-adjacent quotes, apostrophes, and unclosed runs", () => {
   // Non-word delimiter boundaries (-, >, /)
   assertEquals(scrubDiagnosticText("flag-'my secret'-end"), "flag-'[redacted]'-end");

@@ -593,6 +593,22 @@ Deno.test("conversions: selectWorkbookWorksheetTargets prefers exact percent-enc
     ]),
     [{ key: "xl/my%20sheet.xml", name: "DotDotFallback" }],
   );
+
+  // Visible encoded dot-segment fallback must NOT select a part declared hidden.
+  assertEquals(
+    selectWorkbookWorksheetTargets(dotRawOnly, [
+      { name: "VisibleAlias", target: "worksheets/%2e%2e/my%20sheet.xml" },
+      { name: "Secret", state: "hidden", target: "my%20sheet.xml" },
+    ]),
+    [],
+  );
+  assertEquals(
+    selectWorkbookWorksheetTargets(encodedOnly, [
+      { name: "Secret", state: "hidden", target: "worksheets/my%20sheet.xml" },
+      { name: "VisibleDotAlias", target: "worksheets/%2E/my%20sheet.xml" },
+    ]),
+    [],
+  );
 });
 
 Deno.test("barcodes: parseBarcodePayload splits iCal SUMMARY at first colon outside quoted params", () => {

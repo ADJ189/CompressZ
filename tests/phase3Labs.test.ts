@@ -17,7 +17,7 @@ import {
   computeImageScopes,
   renderProceduralRgba,
 } from "../src/lib/color/colorStudio.ts";
-import { traceRgbaToSvg } from "../src/lib/vector/tracer.ts";
+import { traceRgbaToSvg, traceRgbaToSvgAsync } from "../src/lib/vector/tracer.ts";
 import {
   computeDHash64,
   hammingDistance64,
@@ -130,4 +130,22 @@ Deno.test("phase3/vector+duplicates: raster -> SVG trace & dHash64 perceptual du
   ], 8);
   assertEquals(clusters.length, 1);
   assertEquals(clusters[0].keepId, "hd");
+});
+
+Deno.test("phase3/vector: traceRgbaToSvgAsync does not double-escape background on TS fallback", async () => {
+  const w = 4, h = 4;
+  const rgba = new Uint8ClampedArray(w * h * 4);
+  for (let i = 0; i < w * h; i++) {
+    rgba[i * 4] = 20;
+    rgba[i * 4 + 1] = 140;
+    rgba[i * 4 + 2] = 255;
+    rgba[i * 4 + 3] = 255;
+  }
+  const res = await traceRgbaToSvgAsync(rgba, w, h, {
+    colors: 2,
+    background: 'white" & <test>',
+  });
+  assert(res.svg.includes('fill="white&quot; &amp; &lt;test&gt;"'), `Unexpected background escaping: ${res.svg}`);
+  assertEquals(res.svg.includes("&amp;amp;"), false);
+  assertEquals(res.svg.includes("&amp;quot;"), false);
 });

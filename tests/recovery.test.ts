@@ -585,6 +585,94 @@ Deno.test("recoveryWorker: aborting a cancellable createPar2Async job does not t
     const verifyRes = await verifyPromise;
     assertEquals(verifyRes.canRepair, true);
   } finally {
+    created[0]?.onerror?.({ message: "teardown" });
+    if (origWorker === undefined) {
+      delete (globalThis as { Worker?: unknown }).Worker;
+    } else {
+      (globalThis as { Worker?: unknown }).Worker = origWorker;
+    }
+  }
+});
+
+Deno.test("recoveryWorker: cleans up isolated worker and shared pending state when postMessage throws", async () => {
+  const origWorker = (globalThis as { Worker?: unknown }).Worker;
+  let shouldThrow = true;
+  const created: Array<{
+    terminated: boolean;
+    onmessage: ((ev: { data: unknown }) => void) | null;
+    onerror: ((ev: { message?: string }) => void) | null;
+    postMessage: (msg: { id: number; op: string }) => void;
+    terminate: () => void;
+  }> = [];
+
+  class ThrowingMockWorker {
+    terminated = false;
+    onmessage: ((ev: { data: unknown }) => void) | null = null;
+    onerror: ((ev: { message?: string }) => void) | null = null;
+    constructor() {
+      created.push(this);
+    }
+    postMessage(msg: { id: number; op: string }) {
+      if (shouldThrow) {
+        throw new Error("DataCloneError: synthetic submission failure");
+      }
+      if (msg.op === "verify") {
+        setTimeout(() => {
+          this.onmessage?.({
+            data: {
+              id: msg.id,
+              ok: true,
+              kind: "verify",
+              report: { canRepair: false, files: [], intactCount: 0, damagedCount: 0, missingCount: 0 },
+            },
+          });
+        }, 5);
+      }
+    }
+    terminate() {
+      this.terminated = true;
+    }
+  }
+
+  (globalThis as { Worker?: unknown }).Worker = ThrowingMockWorker;
+  try {
+    // 1. Isolated cancellable createPar2Async: must terminate worker and remove abort listener.
+    const ac = new AbortController();
+    let removedAbortListener = false;
+    const origRemove = ac.signal.removeEventListener.bind(ac.signal);
+    ac.signal.removeEventListener = ((type: string, listener: EventListenerOrEventListenerObject, opts?: boolean | EventListenerOptions) => {
+      if (type === "abort") removedAbortListener = true;
+      return origRemove(type, listener, opts);
+    }) as typeof ac.signal.removeEventListener;
+
+    let isolatedErr = "";
+    try {
+      await createPar2Async([{ name: "a.bin", data: new Uint8Array([1, 2, 3]) }], {
+        signal: ac.signal,
+      });
+    } catch (err) {
+      isolatedErr = err instanceof Error ? err.message : String(err);
+    }
+    assertEquals(/DataCloneError/.test(isolatedErr), true);
+    assertEquals(created[0].terminated, true, "isolated worker must be terminated on postMessage throw");
+    assertEquals(removedAbortListener, true, "abort listener must be removed on postMessage throw");
+
+    // 2. Shared worker verifyPar2Async: must reject cleanly and allow subsequent jobs.
+    let sharedErr = "";
+    try {
+      await verifyPar2Async([], []);
+    } catch (err) {
+      sharedErr = err instanceof Error ? err.message : String(err);
+    }
+    assertEquals(/DataCloneError/.test(sharedErr), true);
+
+    shouldThrow = false;
+    const retryRes = await verifyPar2Async([], []);
+    assertEquals(retryRes.canRepair, false);
+  } finally {
+    for (const w of created) {
+      if (!w.terminated) w.onerror?.({ message: "teardown" });
+    }
     if (origWorker === undefined) {
       delete (globalThis as { Worker?: unknown }).Worker;
     } else {

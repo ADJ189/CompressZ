@@ -2,6 +2,7 @@ import { assertEquals, assert } from "./assert.ts";
 import {
   applyDecodeSample,
   calculateImageDrawnSizes,
+  scanImageDrawnSizes,
   calculateEffectiveDpi,
   calculateDpiScale,
   calculateTargetQuality,
@@ -690,6 +691,47 @@ Deno.test("comparePdf: computeSharedPdfCompareScale applies one shared scale whe
     250_000,
   );
   assertEquals(areaClamped, 0.5);
+});
+
+Deno.test("compressPdf: scanImageDrawnSizes preserves Q before a subsequent binary inline image and marks uncertain boundaries incomplete", () => {
+  const stream =
+    `q 100 0 0 100 0 0 cm\n` +
+    `q 20 0 0 20 0 0 cm\n` +
+    `BI /W 4 /H 4 /CS /G /BPC 8 /F /Fl ID \x01\x02 EI Q\n` +
+    `BI /W 4 /H 4 /CS /G /BPC 8 /F /Fl ID \x89\x90\xfe\xff EI\n` +
+    `/Im1 Do Q`;
+  const scan = scanImageDrawnSizes(stream);
+  assertEquals(scan.incomplete, true);
+  const im1 = scan.sizes.get("Im1") ?? [];
+  assertEquals(im1.length, 1);
+  assertEquals(Math.round(im1[0].widthPt), 100);
+  assertEquals(Math.round(im1[0].heightPt), 100);
+
+  // Unfiltered exact-length inline image should NOT mark the placement scan incomplete.
+  const exactStream =
+    `q 100 0 0 100 0 0 cm\n` +
+    `BI /W 2 /H 1 /CS /RGB /BPC 8 ID 123456 EI\n` +
+    `/Im1 Do Q`;
+  const exactScan = scanImageDrawnSizes(exactStream);
+  assertEquals(exactScan.incomplete, false);
+  assertEquals(Math.round(exactScan.sizes.get("Im1")![0].widthPt), 100);
+});
+
+Deno.test("comparePdf: computeSharedPdfCompareScale accounts for rounded canvas dimensions on area limits", () => {
+  // Raw area = 999.6 * 999.6 = 999_200.16 <= 999_999,
+  // but rounded canvas dimensions = 1000 * 1000 = 1_000_000 > 999_999.
+  const shared = computeSharedPdfCompareScale(
+    [
+      { width: 600, height: 800 },
+      { width: 999.6, height: 999.6 },
+    ],
+    1.0,
+    2000,
+    2000,
+    999_999,
+  );
+  assert(shared < 1.0, `Expected shared scale < 1.0 when rounded area exceeds maxArea, got ${shared}`);
+  assertEquals(Math.round(999.6 * shared), 999);
 });
 
 

@@ -575,6 +575,21 @@ Deno.test("repairPdf: inspectAndRepairMp4Moov patches stco/co64 offsets and hand
   assertEquals(ambRes.ok, false);
   assertEquals(ambRes.ok === false && /ambiguous/i.test(ambRes.reason), true);
 
+  // Case 3b: Both-fit offsets where minOffset happens to equal mdat.payloadStart + 24
+  // must still refuse as ambiguous (insufficient evidence to prove a stripped ftyp).
+  const stcoAmbStrippedStart = mp4Stco([0, 0]);
+  const ambStrippedMdatPayload = mp4Box("moov", mp4Box("stbl", stcoAmbStrippedStart)).length + 8;
+  const ambStrippedStart = mp4Join(
+    mp4Box("moov", mp4Box("stbl", mp4Stco([ambStrippedMdatPayload + 24, ambStrippedMdatPayload + 100]))),
+    mp4Box("mdat", new Uint8Array(400)),
+  );
+  const ambStrippedStartRes = inspectAndRepairMp4Moov(ambStrippedStart);
+  assertEquals(ambStrippedStartRes.ok, false);
+  assertEquals(
+    ambStrippedStartRes.ok === false && /ambiguous/i.test(ambStrippedStartRes.reason),
+    true,
+  );
+
   // Case 4: Out-of-bounds chunk offsets must refuse.
   const badOffsets = mp4Join(
     mp4Box("moov", mp4Box("stbl", mp4Stco([99999]))),

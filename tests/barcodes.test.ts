@@ -90,19 +90,19 @@ Deno.test("barcodes: parseBarcodePayload stops after the first VEVENT in a multi
   assertEquals(parsed.fields.end, undefined);
 });
 
-Deno.test("barcodes: parseBarcodePayload handles even and odd backslash runs before iCal quotes", () => {
-  const evenBackslashes = [
+Deno.test("barcodes: parseBarcodePayload treats trailing backslash inside quoted iCal parameter literally", () => {
+  const trailingBackslash = [
     "BEGIN:VCALENDAR",
     "VERSION:2.0",
     "BEGIN:VEVENT",
-    'SUMMARY;ALTREP="https://example.com/a\\\\":Quarterly Review',
-    'LOCATION;ALTREP="https://example.com/a\\\\\\":still-quoted":Room 7',
+    'SUMMARY;ALTREP="https://example.com/path\\":Quarterly Review',
+    'LOCATION;ALTREP="C:\\Rooms\\":Room 7: West',
     "END:VEVENT",
     "END:VCALENDAR",
   ].join("\r\n");
 
-  const parsed = parseBarcodePayload(evenBackslashes);
+  const parsed = parseBarcodePayload(trailingBackslash);
   assertEquals(parsed.kind, "ical");
   assertEquals(parsed.fields.summary, "Quarterly Review");
-  assertEquals(parsed.fields.location, "Room 7");
+  assertEquals(parsed.fields.location, "Room 7: West");
 });
