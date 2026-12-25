@@ -176,33 +176,16 @@ function multiplyMatrix(m: Matrix2D, c: Matrix2D): Matrix2D {
   };
 }
 
+function decodePdfNameEscapes(raw: string): string {
+  return raw.replace(/#([0-9a-fA-F]{2})/g, (_m, hex: string) =>
+    String.fromCharCode(parseInt(hex, 16)),
+  );
+}
+
 /**
  * Parses CTM concat (cm) and XObject paint (Do) operators from a PDF content stream,
  * tracking graphics state pushes (q) and pops (Q) to compute displayed dimensions in points.
  */
-function collectPdfNameTokens(streamText: string, startPos: number): Set<string> {
-  const names = new Set<string>();
-  const len = streamText.length;
-  let i = startPos;
-  while (i < len) {
-    if (streamText[i] !== "/") {
-      i++;
-      continue;
-    }
-    i++;
-    const nameStart = i;
-    while (i < len && !isPdfDelimiterOrSpace(streamText[i])) i++;
-    if (i > nameStart) {
-      const raw = streamText.slice(nameStart, i);
-      names.add(raw);
-      if (raw.includes("#")) {
-        names.add(raw.replace(/#([0-9a-fA-F]{2})/g, (_m, hex: string) => String.fromCharCode(parseInt(hex, 16))));
-      }
-    }
-  }
-  return names;
-}
-
 export function scanImageDrawnSizes(
   streamText: string,
 ): { sizes: Map<string, DrawnDimension[]>; incomplete: boolean; uncertainNames: Set<string> } {
@@ -210,7 +193,7 @@ export function scanImageDrawnSizes(
   const uncertainNames = new Set<string>();
   if (!streamText) return { sizes: result, incomplete: false, uncertainNames };
   let incomplete = false;
-  let firstUncertainPos = -1;
+  let sawUncertainInlineImage = false;
 
   let currentMatrix: Matrix2D = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
   const stack: Matrix2D[] = [];
@@ -287,14 +270,7 @@ export function scanImageDrawnSizes(
     if (ch === "/") {
       const start = i + 1;
       i++;
-      while (
-        i < len &&
-        streamText[i] > " " &&
-        streamText[i] !== "/" &&
-        streamText[i] !== "(" &&
-        streamText[i] !== "[" &&
-        streamText[i] !== "<"
-      ) {
+      while (i < len && !isPdfDelimiterOrSpace(streamText[i])) {
         i++;
       }
       operands.push(streamText.slice(start, i));
@@ -328,12 +304,11 @@ export function scanImageDrawnSizes(
     if (token === "BI") {
       // Skip inline image object (BI <dict> ID <binary> EI) so binary payload
       // bytes are never interpreted as q/Q/cm/Do operators.
-      const biStart = i;
       const skipped = skipInlineImage(streamText, i);
       i = skipped.nextPos;
       if (skipped.uncertain) {
         incomplete = true;
-        if (firstUncertainPos === -1) firstUncertainPos = biStart;
+        sawUncertainInlineImage = true;
       }
       operands.length = 0;
     } else if (!Number.isNaN(num)) {
@@ -353,10 +328,14 @@ export function scanImageDrawnSizes(
       }
       operands.length = 0;
     } else if (token === "Do") {
-      if (operands.length >= 1) {
-        const name = String(operands[operands.length - 1]).replace(/^\//, "");
-        if (firstUncertainPos !== -1) {
+      const lastOp = operands[operands.length - 1];
+      if (typeof lastOp === "string" && lastOp.length > 0) {
+        const name = lastOp.replace(/^\//, "");
+        if (sawUncertainInlineImage) {
           uncertainNames.add(name);
+          if (name.includes("#")) {
+            uncertainNames.add(decodePdfNameEscapes(name));
+          }
         }
         const widthPt = Math.hypot(currentMatrix.a, currentMatrix.b);
         const heightPt = Math.hypot(currentMatrix.c, currentMatrix.d);
@@ -369,15 +348,6 @@ export function scanImageDrawnSizes(
       operands.length = 0;
     } else {
       operands.length = 0;
-    }
-  }
-
-  if (firstUncertainPos !== -1) {
-    // Any XObject name referenced at or after the first uncertain inline image
-    // could have a missed placement or corrupted CTM; unrelated XObjects drawn
-    // strictly earlier remain safe for structural compression.
-    for (const tok of collectPdfNameTokens(streamText, firstUncertainPos)) {
-      uncertainNames.add(tok);
     }
   }
 

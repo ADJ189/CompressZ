@@ -41,9 +41,16 @@ export interface ExifTagPatch {
 }
 
 export const MAX_EXIF_BYTES = 200 * 1024 * 1024;
+/** Maximum ASCII characters decoded from any single metadata tag/comment to prevent OOM and DOM freezes. */
+export const MAX_EXIF_TEXT_CHARS = 128 * 1024;
 
-function readAscii(bytes: Uint8Array, start: number, len: number): string {
-  const end = Math.min(bytes.length, start + len);
+function readAscii(
+  bytes: Uint8Array,
+  start: number,
+  len: number,
+  maxChars = MAX_EXIF_TEXT_CHARS,
+): string {
+  const end = Math.min(bytes.length, start + len, start + maxChars);
   let out = "";
   for (let i = start; i < end; i++) {
     const ch = bytes[i];

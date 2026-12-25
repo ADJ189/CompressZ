@@ -361,7 +361,41 @@ function redactSingleQuotedLineLinear(line: string): string {
         k += 2;
         continue;
       }
-      let closeK = k + 1 < qLen ? nextClose[k + 1] : -1;
+      let closeK = -1;
+      if (k + 1 < qLen && nextClose[k + 1] !== -1) {
+        let depth = 1;
+        let lastClose = -1;
+        for (let j = k + 1; j < qLen; j++) {
+          // Skip immediately adjacent opener (e.g. value=''hello'') so it does not double-open.
+          if (j === k + 1 && quotes[j] === idx + 1 && !canClose[j]) {
+            continue;
+          }
+          // Treat a space-prefixed ''word sequence as an inner opener rather than closing the outer span.
+          if (
+            canStrongOpen[j] &&
+            canClose[j] &&
+            j + 1 < qLen &&
+            quotes[j + 1] === quotes[j] + 1 &&
+            canStrongOpen[j + 1] &&
+            !canClose[j + 1]
+          ) {
+            depth++;
+            j++;
+            continue;
+          }
+          if (canStrongOpen[j] && !canClose[j]) {
+            depth++;
+          } else if (canClose[j]) {
+            lastClose = j;
+            depth--;
+            if (depth === 0) {
+              closeK = j;
+              break;
+            }
+          }
+        }
+        if (closeK === -1) closeK = lastClose;
+      }
       if (closeK === -1) {
         const fallbackK = prevWordClose[qLen - 1];
         if (fallbackK > k) closeK = fallbackK;
