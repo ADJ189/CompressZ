@@ -724,6 +724,21 @@ Deno.test("compressPdf: scanImageDrawnSizes preserves Q before a subsequent bina
   assertEquals(Math.round(exactScan.sizes.get("Im1")![0].widthPt), 100);
 });
 
+Deno.test("compressPdf: scanImageDrawnSizes ignores non-Do slash tokens after uncertain inline image", () => {
+  const stream =
+    `q 150 0 0 150 0 0 cm /ImClean Do Q\n` +
+    `BI /W 4 /H 4 /CS /G /BPC 8 /F /Fl ID \x01\x02 EI\n` +
+    `% /ImClean Do\n` +
+    `(/ImClean Do) Tj\n` +
+    `<</Name /ImClean>>\n` +
+    `q 200 0 0 200 0 0 cm /Im#20After Do Q`;
+  const scan = scanImageDrawnSizes(stream);
+  assertEquals(scan.incomplete, true);
+  assertEquals(scan.uncertainNames.has("ImClean"), false);
+  assertEquals(scan.uncertainNames.has("Im#20After"), true);
+  assertEquals(scan.uncertainNames.has("Im After"), true);
+});
+
 Deno.test("comparePdf: computeSharedPdfCompareScale accounts for rounded canvas dimensions on area limits", () => {
   // Raw area = 999.6 * 999.6 = 999_200.16 <= 999_999,
   // but rounded canvas dimensions = 1000 * 1000 = 1_000_000 > 999_999.

@@ -2,6 +2,7 @@ import { assert, assertEquals } from "./assert.ts";
 import {
   estimateJpegExifApp1Bytes,
   inspectImageMetadata,
+  MAX_EXIF_TEXT_CHARS,
   MAX_JPEG_EXIF_APP1_BYTES,
   stripImageMetadataLossless,
   updateJpegExifTags,
@@ -300,4 +301,39 @@ Deno.test("exif: PNG eXIf reader preserves ASCII tags longer than 65,535 bytes",
   assertEquals(report.format, "png");
   assertEquals(report.hasExif, true);
   assertEquals(report.tags.ImageDescription?.length, 70_000);
+});
+
+Deno.test("exif: readAscii caps oversized PNG eXIf ASCII tags at MAX_EXIF_TEXT_CHARS", () => {
+  const hugeDesc = "X".repeat(MAX_EXIF_TEXT_CHARS + 5_000);
+  const strBytes = new TextEncoder().encode(`${hugeDesc}\0`);
+  const ifdOffset = 8;
+  const dataOffset = ifdOffset + 2 + 12 + 4;
+  const tiff = new Uint8Array(dataOffset + strBytes.length);
+  const tv = new DataView(tiff.buffer);
+  tiff[0] = 0x49;
+  tiff[1] = 0x49;
+  tv.setUint16(2, 42, true);
+  tv.setUint32(4, ifdOffset, true);
+  tv.setUint16(ifdOffset, 1, true);
+  tv.setUint16(ifdOffset + 2, 0x010e, true);
+  tv.setUint16(ifdOffset + 4, 2, true);
+  tv.setUint32(ifdOffset + 6, strBytes.length, true);
+  tv.setUint32(ifdOffset + 10, dataOffset, true);
+  tiff.set(strBytes, dataOffset);
+
+  const sig = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const ihdr = makePngChunk("IHDR", new Uint8Array(13));
+  const exif = makePngChunk("eXIf", tiff);
+  const iend = makePngChunk("IEND", new Uint8Array(0));
+  const png = new Uint8Array(sig.length + ihdr.length + exif.length + iend.length);
+  let o = 0;
+  for (const part of [sig, ihdr, exif, iend]) {
+    png.set(part, o);
+    o += part.length;
+  }
+
+  const report = inspectImageMetadata(png, "image/png");
+  assertEquals(report.format, "png");
+  assertEquals(report.hasExif, true);
+  assertEquals(report.tags.ImageDescription?.length, MAX_EXIF_TEXT_CHARS);
 });

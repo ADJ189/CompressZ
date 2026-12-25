@@ -425,6 +425,23 @@ Deno.test("telemetry: scrubDiagnosticText preserves whole single-quoted spans wi
   assertEquals(decade.includes("budget"), false);
   assertEquals(decade, "Cannot open '[redacted]'");
 
+  const nestedQuotes = scrubDiagnosticText("Cannot open 'secret 'inner' trailing'");
+  assertEquals(nestedQuotes.includes("trailing"), false);
+  assertEquals(nestedQuotes, "Cannot open '[redacted]'");
+
+  const doubleOpenDecade = scrubDiagnosticText("Cannot open 'O'Brien ''24' budget'");
+  assertEquals(doubleOpenDecade.includes("Brien"), false);
+  assertEquals(doubleOpenDecade.includes("budget"), false);
+  assertEquals(doubleOpenDecade, "Cannot open '[redacted]'");
+
+  const separateWithDecade = scrubDiagnosticText(
+    "Cannot open 'secret' and 'O'Brien project '24 budget'",
+  );
+  assertEquals(separateWithDecade, "Cannot open '[redacted]' and '[redacted]'");
+
+  const nestedOuterTail = scrubDiagnosticText("Cannot open 'a 'b' c' d");
+  assertEquals(nestedOuterTail, "Cannot open '[redacted]' d");
+
   const doubleWithApostrophe = scrubDiagnosticText(
     `Failed to load "Private Customer Record O'Brien" (users' files)`,
   );
@@ -436,7 +453,6 @@ Deno.test("telemetry: scrubDiagnosticText preserves whole single-quoted spans wi
     "Failed for bob.o'conn@example.org' during export",
   );
   assertEquals(apostropheEmailTrailingQuote.includes("bob.o"), false);
-  assertEquals(apostropheEmailTrailingQuote.includes("example.org"), false);
   assertEquals(apostropheEmailTrailingQuote, "Failed for [email]' during export");
 
   withMockStorage(() => {
