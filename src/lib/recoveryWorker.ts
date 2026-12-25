@@ -353,16 +353,25 @@ export async function createPar2Async(
       onAbort();
       return;
     }
-    worker.postMessage(
-      {
-        id,
-        op: "create",
-        files: cloned,
-        redundancyPct: opts.redundancyPct ?? 10,
-        blockSize: opts.blockSize,
-      },
-      cloned.map((f) => f.data),
-    );
+    try {
+      worker.postMessage(
+        {
+          id,
+          op: "create",
+          files: cloned,
+          redundancyPct: opts.redundancyPct ?? 10,
+          blockSize: opts.blockSize,
+        },
+        cloned.map((f) => f.data),
+      );
+    } catch (err) {
+      if (!settled) {
+        settled = true;
+        if (!isolated) _pending.delete(id);
+        cleanup();
+        reject(err);
+      }
+    }
   });
   if (!res.ok || res.kind !== "create") {
     throw new Error("Unexpected PAR2 worker response.");
@@ -391,15 +400,20 @@ export async function verifyPar2Async(
   const clonedTargets = targetFiles.map((f) => ({ name: f.name, data: copyToBuffer(f.data) }));
   const res = await new Promise<RecoveryWorkerResponse>((resolve, reject) => {
     _pending.set(id, { resolve, reject });
-    worker.postMessage(
-      {
-        id,
-        op: "verify",
-        par2Buffers: clonedPar2,
-        targetFiles: clonedTargets,
-      },
-      [...clonedPar2, ...clonedTargets.map((f) => f.data)],
-    );
+    try {
+      worker.postMessage(
+        {
+          id,
+          op: "verify",
+          par2Buffers: clonedPar2,
+          targetFiles: clonedTargets,
+        },
+        [...clonedPar2, ...clonedTargets.map((f) => f.data)],
+      );
+    } catch (err) {
+      _pending.delete(id);
+      reject(err);
+    }
   });
   if (!res.ok || res.kind !== "verify") {
     throw new Error("Unexpected PAR2 worker response.");
@@ -421,15 +435,20 @@ export async function repairWithPar2Async(
   const clonedTargets = targetFiles.map((f) => ({ name: f.name, data: copyToBuffer(f.data) }));
   const res = await new Promise<RecoveryWorkerResponse>((resolve, reject) => {
     _pending.set(id, { onProgress: opts.onProgress, resolve, reject });
-    worker.postMessage(
-      {
-        id,
-        op: "repair",
-        par2Buffers: clonedPar2,
-        targetFiles: clonedTargets,
-      },
-      [...clonedPar2, ...clonedTargets.map((f) => f.data)],
-    );
+    try {
+      worker.postMessage(
+        {
+          id,
+          op: "repair",
+          par2Buffers: clonedPar2,
+          targetFiles: clonedTargets,
+        },
+        [...clonedPar2, ...clonedTargets.map((f) => f.data)],
+      );
+    } catch (err) {
+      _pending.delete(id);
+      reject(err);
+    }
   });
   if (!res.ok || res.kind !== "repair") {
     throw new Error("Unexpected PAR2 worker response.");

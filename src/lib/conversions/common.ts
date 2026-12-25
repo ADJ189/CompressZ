@@ -124,18 +124,27 @@ export function selectWorkbookWorksheetTargets(
 
   for (const sheet of declaredSheets) {
     const state = (sheet.state || "visible").toLowerCase();
+    if (state !== "hidden" && state !== "veryhidden") continue;
+    hasHiddenSheet = true;
     const rawTargetPath = sheet.target
       ? normalizeOoxmlPartPath(sheet.target, baseDir, false)
       : undefined;
     const decodedTargetPath = sheet.target
       ? normalizeOoxmlPartPath(sheet.target, baseDir, true)
       : undefined;
-    if (state === "hidden" || state === "veryhidden") {
-      hasHiddenSheet = true;
-      if (rawTargetPath) explicitlyHiddenPaths.add(rawTargetPath);
-      if (decodedTargetPath) explicitlyHiddenPaths.add(decodedTargetPath);
-      continue;
-    }
+    if (rawTargetPath) explicitlyHiddenPaths.add(rawTargetPath);
+    if (decodedTargetPath) explicitlyHiddenPaths.add(decodedTargetPath);
+  }
+
+  for (const sheet of declaredSheets) {
+    const state = (sheet.state || "visible").toLowerCase();
+    if (state === "hidden" || state === "veryhidden") continue;
+    const rawTargetPath = sheet.target
+      ? normalizeOoxmlPartPath(sheet.target, baseDir, false)
+      : undefined;
+    const decodedTargetPath = sheet.target
+      ? normalizeOoxmlPartPath(sheet.target, baseDir, true)
+      : undefined;
     const preferDecoded = sheet.target ? hasEncodedDotSegment(sheet.target) : false;
     const matchedKey = preferDecoded
       ? decodedTargetPath && entries.has(decodedTargetPath)
@@ -148,7 +157,7 @@ export function selectWorkbookWorksheetTargets(
         : decodedTargetPath && entries.has(decodedTargetPath)
           ? decodedTargetPath
           : undefined;
-    if (matchedKey) {
+    if (matchedKey && !explicitlyHiddenPaths.has(matchedKey)) {
       ordered.push({ key: matchedKey, name: sheet.name });
     }
   }

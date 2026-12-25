@@ -153,15 +153,26 @@ export function computeSharedPdfCompareScale(
   maxArea: number,
 ): number {
   let shared = targetScale;
+  const clampProfile = {
+    canvas: {
+      maxCanvasDim: Math.max(maxWidth, maxHeight),
+      maxCanvasPixels: maxArea,
+    },
+  };
   for (const dim of dims) {
     if (dim.width <= 0 || dim.height <= 0) continue;
     const rawW = dim.width * targetScale;
     const rawH = dim.height * targetScale;
-    const byW = rawW > maxWidth ? maxWidth / rawW : 1;
-    const byH = rawH > maxHeight ? maxHeight / rawH : 1;
-    const area = rawW * rawH;
-    const byArea = area > maxArea ? Math.sqrt(maxArea / area) : 1;
-    const factor = Math.min(1, byW, byH, byArea);
+    const w0 = Math.max(1, Math.round(rawW));
+    const h0 = Math.max(1, Math.round(rawH));
+    const byW = maxWidth > 0 && w0 > maxWidth ? maxWidth / rawW : 1;
+    const byH = maxHeight > 0 && h0 > maxHeight ? maxHeight / rawH : 1;
+    const safeDims = clampCanvasDimensions(rawW, rawH, clampProfile);
+    const bySafe =
+      safeDims.clamped && rawW > 0 && rawH > 0
+        ? Math.min(safeDims.width / rawW, safeDims.height / rawH)
+        : 1;
+    const factor = Math.min(1, byW, byH, bySafe);
     if (factor < 1) {
       shared = Math.min(shared, targetScale * factor);
     }

@@ -340,6 +340,13 @@ function redactSingleQuotedLineLinear(line: string): string {
     nextStrongOpen[k] = lastStrong;
   }
 
+  const prevWordClose = new Int32Array(qLen);
+  let lastWordAdj = -1;
+  for (let k = 0; k < qLen; k++) {
+    if (isWordAdj[k]) lastWordAdj = k;
+    prevWordClose[k] = lastWordAdj;
+  }
+
   let out = "";
   let emitPos = 0;
   let k = 0;
@@ -351,7 +358,14 @@ function redactSingleQuotedLineLinear(line: string): string {
         k += 2;
         continue;
       }
-      const closeK = k + 1 < qLen ? nextClose[k + 1] : -1;
+      const nextCloseK = k + 1 < qLen ? nextClose[k + 1] : -1;
+      const strongK = k + 1 < qLen ? nextStrongOpen[k + 1] : -1;
+      let closeK = nextCloseK;
+      if (closeK === -1 || (strongK !== -1 && quotes[strongK] > idx + 1 && strongK < closeK)) {
+        const limit = strongK !== -1 && quotes[strongK] > idx + 1 ? strongK : qLen;
+        const fallbackK = prevWordClose[limit - 1];
+        if (fallbackK > k) closeK = fallbackK;
+      }
       if (closeK === -1) break;
       out += line.slice(emitPos, idx) + "'[redacted]'";
       emitPos = quotes[closeK] + 1;
@@ -365,12 +379,12 @@ function redactSingleQuotedLineLinear(line: string): string {
         continue;
       }
       const closeK = k + 1 < qLen ? nextClose[k + 1] : -1;
-      if (closeK === -1) break;
       const strongK = k + 1 < qLen ? nextStrongOpen[k + 1] : -1;
-      if (strongK !== -1 && strongK < closeK) {
+      if (strongK !== -1 && (closeK === -1 || strongK < closeK)) {
         k = strongK;
         continue;
       }
+      if (closeK === -1) break;
       out += line.slice(emitPos, idx) + "'[redacted]'";
       emitPos = quotes[closeK] + 1;
       k = closeK + 1;
@@ -413,16 +427,16 @@ export function scrubDiagnosticText(text: string): string {
     false,
   );
 
-  const preScrubbed = redactIpv6Linear(redactEmailsLinear(withoutUrls));
-  return redactSingleQuotedLinear(
-    preScrubbed
-      // 1. Strip complete Windows filesystem paths with spaces (e.g. C:\Users\Jane Doe\Docs\My Tax 2024.pdf)
-      .replace(/[a-zA-Z]:\\(?:[^"'\n\r\t<>:*?/|:\\]+\\)*[^"'\n\r\t<>:*?/|\\:]+/g, "[path]")
-      // 2. Strip complete Unix filesystem paths with spaces (e.g. /Users/jane doe/docs/My Tax 2024.pdf)
-      .replace(/(^|[\s(,:])((?:~|\.{1,2})?\/(?:[^"'\n\r\t<>:*?|/:]+\/)+[^"'\n\r\t<>:*?|/:]+)/g, "$1[path]")
-      // 3. Strip double quoted strings (single quoted handled linearly above to preserve apostrophes like O'Brien)
-      .replace(/"[^"\r\n]+"/g, '"[redacted]"'),
-  )
+  const preScrubbed = redactIpv6Linear(
+    redactEmailsLinear(redactSingleQuotedLinear(withoutUrls)),
+  );
+  return preScrubbed
+    // 1. Strip complete Windows filesystem paths with spaces (e.g. C:\Users\Jane Doe\Docs\My Tax 2024.pdf)
+    .replace(/[a-zA-Z]:\\(?:[^"'\n\r\t<>:*?/|:\\]+\\)*[^"'\n\r\t<>:*?/|\\:]+/g, "[path]")
+    // 2. Strip complete Unix filesystem paths with spaces (e.g. /Users/jane doe/docs/My Tax 2024.pdf)
+    .replace(/(^|[\s(,:])((?:~|\.{1,2})?\/(?:[^"'\n\r\t<>:*?|/:]+\/)+[^"'\n\r\t<>:*?|/:]+)/g, "$1[path]")
+    // 3. Strip double quoted strings (single quoted handled linearly above to preserve apostrophes like O'Brien)
+    .replace(/"[^"\r\n]+"/g, '"[redacted]"')
     // 3b. Strip IPv4 literals (Unicode email & IPv6 scrubbed in linear passes above, no lookbehind for Safari 14/15)
     .replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, "[ip]")
     // 4. Strip filenames containing spaces following context verbs, nouns or delimiters (using non-backtracking groups)

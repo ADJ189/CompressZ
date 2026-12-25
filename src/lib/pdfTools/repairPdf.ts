@@ -428,10 +428,27 @@ function resolveFtypPrependDelta(
   }
 
   const bigDelta = BigInt(ftypSize);
-  const inAnyMdat = (val: bigint, shift: bigint): boolean =>
-    mdatRanges.some(
-      (r) => val >= BigInt(r.payloadStart) + shift && val < BigInt(r.end) + shift,
-    );
+  const ranges = mdatRanges.map((r) => ({
+    start: BigInt(r.payloadStart),
+    end: BigInt(r.end),
+  }));
+  const inAnyMdat = (val: bigint, shift: bigint): boolean => {
+    const target = val - shift;
+    let lo = 0;
+    let hi = ranges.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const r = ranges[mid];
+      if (target < r.start) {
+        hi = mid - 1;
+      } else if (target >= r.end) {
+        lo = mid + 1;
+      } else {
+        return true;
+      }
+    }
+    return false;
+  };
 
   // `fitsShifted`: offsets currently point into `bytes`'s mdat payload, so adding `ftypSize`
   // keeps them aligned after prepending `ftyp`.
@@ -447,22 +464,6 @@ function resolveFtypPrependDelta(
     return { ok: true, appliedDelta: 0 };
   }
   if (fitsShifted && fitsUnshifted) {
-    let minOffset = entries[0].value;
-    for (let i = 1; i < entries.length; i++) {
-      if (entries[i].value < minOffset) minOffset = entries[i].value;
-    }
-    const matchesOmittedStart = mdatRanges.some(
-      (r) => minOffset === BigInt(r.payloadStart),
-    );
-    const matchesStrippedStart = mdatRanges.some(
-      (r) => minOffset === BigInt(r.payloadStart) + bigDelta,
-    );
-    if (matchesOmittedStart && !matchesStrippedStart) {
-      return { ok: true, appliedDelta: ftypSize };
-    }
-    if (matchesStrippedStart && !matchesOmittedStart) {
-      return { ok: true, appliedDelta: 0 };
-    }
     return {
       ok: false,
       reason:

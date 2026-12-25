@@ -133,7 +133,7 @@ function parseIfdEntries(
     const name = tagMap[tag];
     if (!name) continue;
 
-    if (type === 2 && valueCount > 0 && valueCount <= 4096) {
+    if (type === 2 && valueCount > 0 && valueCount <= 0xffff) {
       const strStart = valueCount <= 4 ? entryOff + 8 : valueOrOffset;
       if (strStart >= 0 && strStart + valueCount <= tiff.length) {
         const val = readAscii(tiff, strStart, valueCount);

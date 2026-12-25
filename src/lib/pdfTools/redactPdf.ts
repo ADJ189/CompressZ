@@ -226,10 +226,10 @@ export async function applyTrueRedaction(
   for (const [pageIdx, pageRegions] of Array.from(redactionsMap.entries())) {
     const page = srcDoc.getPage(pageIdx);
     const box = typeof page.getCropBox === "function" ? page.getCropBox() : page.getMediaBox();
-    const boxMinX = box.x;
-    const boxMinY = box.y;
-    const boxMaxX = box.x + box.width;
-    const boxMaxY = box.y + box.height;
+    const boxMinX = Math.min(box.x, box.x + box.width);
+    const boxMinY = Math.min(box.y, box.y + box.height);
+    const boxMaxX = Math.max(box.x, box.x + box.width);
+    const boxMaxY = Math.max(box.y, box.y + box.height);
     const clipped: RedactionRegion[] = [];
     for (const r of pageRegions) {
       const ix0 = Math.max(boxMinX, r.x);

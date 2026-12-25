@@ -180,11 +180,12 @@ function multiplyMatrix(m: Matrix2D, c: Matrix2D): Matrix2D {
  * Parses CTM concat (cm) and XObject paint (Do) operators from a PDF content stream,
  * tracking graphics state pushes (q) and pops (Q) to compute displayed dimensions in points.
  */
-export function calculateImageDrawnSizes(
+export function scanImageDrawnSizes(
   streamText: string,
-): Map<string, DrawnDimension[]> {
+): { sizes: Map<string, DrawnDimension[]>; incomplete: boolean } {
   const result = new Map<string, DrawnDimension[]>();
-  if (!streamText) return result;
+  if (!streamText) return { sizes: result, incomplete: false };
+  let incomplete = false;
 
   let currentMatrix: Matrix2D = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
   const stack: Matrix2D[] = [];
@@ -302,7 +303,9 @@ export function calculateImageDrawnSizes(
     if (token === "BI") {
       // Skip inline image object (BI <dict> ID <binary> EI) so binary payload
       // bytes are never interpreted as q/Q/cm/Do operators.
-      i = skipInlineImage(streamText, i);
+      const skipped = skipInlineImage(streamText, i);
+      i = skipped.nextPos;
+      if (skipped.uncertain) incomplete = true;
       operands.length = 0;
     } else if (!Number.isNaN(num)) {
       operands.push(num);
@@ -337,7 +340,13 @@ export function calculateImageDrawnSizes(
     }
   }
 
-  return result;
+  return { sizes: result, incomplete };
+}
+
+export function calculateImageDrawnSizes(
+  streamText: string,
+): Map<string, DrawnDimension[]> {
+  return scanImageDrawnSizes(streamText).sizes;
 }
 
 function isPdfDelimiterOrSpace(ch: string): boolean {
@@ -378,6 +387,16 @@ function looksLikePostInlineImageSyntax(streamText: string, pos: number): boolea
     }
     if (code < 0x20 || code > 0x7e) {
       return false;
+    }
+    // Stop before a subsequent inline-image object (`BI ... ID <binary>`) so its
+    // payload bytes are never inspected as part of the current EI validation.
+    if (
+      streamText[j] === "B" &&
+      streamText[j + 1] === "I" &&
+      (j === i || isPdfDelimiterOrSpace(streamText[j - 1])) &&
+      (j + 2 >= len || isPdfDelimiterOrSpace(streamText[j + 2]))
+    ) {
+      return true;
     }
     printableCount++;
     // A comment or string start after whitespace is strong evidence of content syntax.
@@ -445,9 +464,13 @@ function isBoundedEiAt(streamText: string, eiPos: number): boolean {
  * EOD markers for ASCIIHex/ASCII85, or syntax-validated `EI` scanning for
  * compressed binary filters.
  */
-function skipInlineImage(streamText: string, pos: number): number {
+function skipInlineImage(
+  streamText: string,
+  pos: number,
+): { nextPos: number; uncertain: boolean } {
   const len = streamText.length;
   let i = pos;
+  let sawId = false;
 
   let lastKey: string | null = null;
   const info: {
@@ -529,6 +552,7 @@ function skipInlineImage(streamText: string, pos: number): number {
     }
     const tok = streamText.slice(start, i);
     if (tok === "ID") {
+      sawId = true;
       // ISO 32000-1 §8.9.7: single whitespace byte separates ID from image data
       if (i < len && (streamText[i] <= " " || streamText[i] === "\0")) {
         i++;
@@ -544,6 +568,10 @@ function skipInlineImage(streamText: string, pos: number): number {
     }
   }
 
+  if (!sawId) {
+    return { nextPos: len, uncertain: true };
+  }
+
   // 1. Exact byte length for known unfiltered inline images
   const exactLen = !info.multiFilter ? getInlineImageByteLength(info) : null;
   if (exactLen !== null) {
@@ -551,7 +579,7 @@ function skipInlineImage(streamText: string, pos: number): number {
     if (j <= len) {
       while (j < len && (streamText[j] <= " " || streamText[j] === "\0")) j++;
       if (j + 1 < len && streamText[j] === "E" && streamText[j + 1] === "I" && (j + 2 >= len || isPdfDelimiterOrSpace(streamText[j + 2]))) {
-        return j + 2;
+        return { nextPos: j + 2, uncertain: false };
       }
     }
   }
@@ -563,7 +591,7 @@ function skipInlineImage(streamText: string, pos: number): number {
       let j = eod + 1;
       while (j < len && (streamText[j] <= " " || streamText[j] === "\0")) j++;
       if (j + 1 < len && streamText[j] === "E" && streamText[j + 1] === "I" && (j + 2 >= len || isPdfDelimiterOrSpace(streamText[j + 2]))) {
-        return j + 2;
+        return { nextPos: j + 2, uncertain: false };
       }
       i = eod + 1;
     }
@@ -573,7 +601,7 @@ function skipInlineImage(streamText: string, pos: number): number {
       let j = eod + 2;
       while (j < len && (streamText[j] <= " " || streamText[j] === "\0")) j++;
       if (j + 1 < len && streamText[j] === "E" && streamText[j + 1] === "I" && (j + 2 >= len || isPdfDelimiterOrSpace(streamText[j + 2]))) {
-        return j + 2;
+        return { nextPos: j + 2, uncertain: false };
       }
       i = eod + 2;
     }
@@ -581,13 +609,14 @@ function skipInlineImage(streamText: string, pos: number): number {
 
   // 3. Fallback for compressed/binary inline images: require a whitespace-bounded
   //    `EI` whose following bytes look like valid PDF content-stream syntax.
+  //    Because payload length is uncertain, mark the placement scan incomplete.
   while (i + 1 < len) {
     if (isBoundedEiAt(streamText, i) && looksLikePostInlineImageSyntax(streamText, i + 2)) {
-      return i + 2;
+      return { nextPos: i + 2, uncertain: true };
     }
     i++;
   }
-  return len;
+  return { nextPos: len, uncertain: true };
 }
 
 export function calculateEffectiveDpi(
@@ -1076,14 +1105,15 @@ async function structuralCompress(
       streamLimit,
     );
     totalScannedBytes += bytesRead;
-    if (truncated || incomplete || bytesRead >= streamLimit) {
+    const pageScan = streamText ? scanImageDrawnSizes(streamText) : null;
+    if (truncated || incomplete || pageScan?.incomplete || bytesRead >= streamLimit) {
       scanComplete = false;
     } else {
       fullyScannedPages.add(p);
     }
-    if (!streamText) continue;
+    if (!pageScan) continue;
 
-    const pageDrawn = calculateImageDrawnSizes(streamText);
+    const pageDrawn = pageScan.sizes;
     const resources = page.node.Resources();
     const xObjects = resources?.lookup(PDFName.of("XObject"));
     const keys: any[] = xObjects?.keys?.() ?? [];
