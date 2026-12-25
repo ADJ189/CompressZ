@@ -68,7 +68,7 @@ specification, see [STANDARDS.md](STANDARDS.md).
 
 ### Verification checklist (run all before calling work done)
 
-1. `npm test` (and optionally `bun test --parallel` / `bun test --aot` / `bun test --check`, or legacy `deno test --allow-read --allow-env` locally) — runs all suites offline (83 test files, 581 tests including automated `bun.lock` parity — run `npm test` to see the exact current count).
+1. `npm test` (and optionally `bun test --parallel` / `bun test --aot` / `bun test --check`, or legacy `deno test --allow-read --allow-env` locally) — runs all suites offline (83 test files, 586 tests including automated `bun.lock` parity — run `npm test` to see the exact current count).
 2. `npm run typecheck` — must be clean. This runs `tsc --noEmit` **and**
    `svelte-check`; `tsc` alone never inspects `.svelte` files, so a clean
    `tsc` is not evidence that the UI type-checks.
@@ -492,8 +492,11 @@ match. Several were previously wrong; don't regress them.
   `MAX_DECOMPRESSED_BYTES` (256 MB). Do not remove those guards to "simplify".
 - PDF repair (`pdfTools/repairPdf.ts`) rebuilds the xref around the recovered
   `/Type /Catalog` object and shifts offsets for any prepended header. MP4 repair
-  only restores a missing `ftyp`; a recording with no MOOV index is reported as
-  unrecoverable, never handed back as "repaired".
+  restores a missing `ftyp`, validates `stco`/`co64` chunk offsets iteratively
+  (shifting by `+24` when `ftyp` was omitted or preserving offsets when a 24-byte
+  `ftyp` was stripped), enforces a nesting depth limit, and refuses fragmented
+  (`moof`), ambiguous, or out-of-bounds files; a recording with no MOOV index is
+  reported as unrecoverable, never handed back as "repaired".
 - qpdf-wasm 0.3.0 binds `console.*` when its factory runs and ignores
   `print`/`printErr`, so `qpdfWasm.ts` bridges console across `initQpdf()` and
   captures output during `callMain()`. Keep that bridge or diagnostics vanish.
