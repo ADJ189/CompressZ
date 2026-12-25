@@ -2,7 +2,9 @@ import { assert, assertEquals } from "./assert.ts";
 import {
   estimateJpegExifApp1Bytes,
   inspectImageMetadata,
+  MAX_EXIF_TAG_COUNT,
   MAX_EXIF_TEXT_CHARS,
+  MAX_EXIF_TOTAL_TEXT_CHARS,
   MAX_JPEG_EXIF_APP1_BYTES,
   stripImageMetadataLossless,
   updateJpegExifTags,
@@ -173,18 +175,44 @@ Deno.test("exif: updateJpegExifTags injects/updates Artist & Copyright without a
   }
 });
 
-Deno.test("exif: PNG strips eXIf/tEXt chunks while keeping IHDR/IDAT/IEND intact", () => {
-  const sig = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const PNG_SIG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+function buildPngWithChunks(extraChunks: Uint8Array[]): Uint8Array {
   const ihdr = makePngChunk("IHDR", new Uint8Array(13));
+  const iend = makePngChunk("IEND", new Uint8Array(0));
+  const parts = [PNG_SIG, ihdr, ...extraChunks, iend];
+  const out = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
+  let offset = 0;
+  for (const part of parts) {
+    out.set(part, offset);
+    offset += part.length;
+  }
+  return out;
+}
+
+function buildPngWithExifDescription(description: string): Uint8Array {
+  const strBytes = new TextEncoder().encode(`${description}\0`);
+  const ifdOffset = 8;
+  const dataOffset = ifdOffset + 2 + 12 + 4;
+  const tiff = new Uint8Array(dataOffset + strBytes.length);
+  const tv = new DataView(tiff.buffer);
+  tiff[0] = 0x49;
+  tiff[1] = 0x49;
+  tv.setUint16(2, 42, true);
+  tv.setUint32(4, ifdOffset, true);
+  tv.setUint16(ifdOffset, 1, true);
+  tv.setUint16(ifdOffset + 2, 0x010e, true); // ImageDescription
+  tv.setUint16(ifdOffset + 4, 2, true); // ASCII
+  tv.setUint32(ifdOffset + 6, strBytes.length, true);
+  tv.setUint32(ifdOffset + 10, dataOffset, true);
+  tiff.set(strBytes, dataOffset);
+  return buildPngWithChunks([makePngChunk("eXIf", tiff)]);
+}
+
+Deno.test("exif: PNG strips eXIf/tEXt chunks while keeping IHDR/IDAT/IEND intact", () => {
   const text = makePngChunk("tEXt", new TextEncoder().encode("Author\0Secret"));
   const idat = makePngChunk("IDAT", new Uint8Array([1, 2, 3, 4]));
-  const iend = makePngChunk("IEND", new Uint8Array(0));
-  const png = new Uint8Array(sig.length + ihdr.length + text.length + idat.length + iend.length);
-  let o = 0;
-  for (const part of [sig, ihdr, text, idat, iend]) {
-    png.set(part, o);
-    o += part.length;
-  }
+  const png = buildPngWithChunks([text, idat]);
 
   const report = inspectImageMetadata(png, "image/png");
   assertEquals(report.format, "png");
@@ -269,34 +297,7 @@ Deno.test("exif: updateJpegExifTags and inspectImageMetadata round-trip tags lon
 });
 
 Deno.test("exif: PNG eXIf reader preserves ASCII tags longer than 65,535 bytes", () => {
-  const longDesc = "D".repeat(70_000);
-  const strBytes = new TextEncoder().encode(`${longDesc}\0`);
-  const ifdOffset = 8;
-  const dataOffset = ifdOffset + 2 + 12 + 4;
-  const tiff = new Uint8Array(dataOffset + strBytes.length);
-  const tv = new DataView(tiff.buffer);
-  tiff[0] = 0x49;
-  tiff[1] = 0x49;
-  tv.setUint16(2, 42, true);
-  tv.setUint32(4, ifdOffset, true);
-  tv.setUint16(ifdOffset, 1, true);
-  tv.setUint16(ifdOffset + 2, 0x010e, true); // ImageDescription
-  tv.setUint16(ifdOffset + 4, 2, true); // ASCII
-  tv.setUint32(ifdOffset + 6, strBytes.length, true);
-  tv.setUint32(ifdOffset + 10, dataOffset, true);
-  tiff.set(strBytes, dataOffset);
-
-  const sig = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-  const ihdr = makePngChunk("IHDR", new Uint8Array(13));
-  const exif = makePngChunk("eXIf", tiff);
-  const iend = makePngChunk("IEND", new Uint8Array(0));
-  const png = new Uint8Array(sig.length + ihdr.length + exif.length + iend.length);
-  let o = 0;
-  for (const part of [sig, ihdr, exif, iend]) {
-    png.set(part, o);
-    o += part.length;
-  }
-
+  const png = buildPngWithExifDescription("D".repeat(70_000));
   const report = inspectImageMetadata(png, "image/png");
   assertEquals(report.format, "png");
   assertEquals(report.hasExif, true);
@@ -304,36 +305,41 @@ Deno.test("exif: PNG eXIf reader preserves ASCII tags longer than 65,535 bytes",
 });
 
 Deno.test("exif: readAscii caps oversized PNG eXIf ASCII tags at MAX_EXIF_TEXT_CHARS", () => {
-  const hugeDesc = "X".repeat(MAX_EXIF_TEXT_CHARS + 5_000);
-  const strBytes = new TextEncoder().encode(`${hugeDesc}\0`);
-  const ifdOffset = 8;
-  const dataOffset = ifdOffset + 2 + 12 + 4;
-  const tiff = new Uint8Array(dataOffset + strBytes.length);
-  const tv = new DataView(tiff.buffer);
-  tiff[0] = 0x49;
-  tiff[1] = 0x49;
-  tv.setUint16(2, 42, true);
-  tv.setUint32(4, ifdOffset, true);
-  tv.setUint16(ifdOffset, 1, true);
-  tv.setUint16(ifdOffset + 2, 0x010e, true);
-  tv.setUint16(ifdOffset + 4, 2, true);
-  tv.setUint32(ifdOffset + 6, strBytes.length, true);
-  tv.setUint32(ifdOffset + 10, dataOffset, true);
-  tiff.set(strBytes, dataOffset);
-
-  const sig = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-  const ihdr = makePngChunk("IHDR", new Uint8Array(13));
-  const exif = makePngChunk("eXIf", tiff);
-  const iend = makePngChunk("IEND", new Uint8Array(0));
-  const png = new Uint8Array(sig.length + ihdr.length + exif.length + iend.length);
-  let o = 0;
-  for (const part of [sig, ihdr, exif, iend]) {
-    png.set(part, o);
-    o += part.length;
-  }
-
+  const png = buildPngWithExifDescription("X".repeat(MAX_EXIF_TEXT_CHARS + 5_000));
   const report = inspectImageMetadata(png, "image/png");
   assertEquals(report.format, "png");
   assertEquals(report.hasExif, true);
   assertEquals(report.tags.ImageDescription?.length, MAX_EXIF_TEXT_CHARS);
+});
+
+Deno.test("exif: PNG inspection enforces aggregate tag count and total character budgets", () => {
+  const enc = new TextEncoder();
+
+  // 1. Many large tEXt chunks hit MAX_EXIF_TOTAL_TEXT_CHARS before allocating megabytes
+  const bigVal = "V".repeat(MAX_EXIF_TEXT_CHARS);
+  const largePng = buildPngWithChunks(
+    Array.from({ length: 10 }, (_, idx) =>
+      makePngChunk("tEXt", enc.encode(`Key${idx}\0${bigVal}`)),
+    ),
+  );
+  const largeReport = inspectImageMetadata(largePng, "image/png");
+  const totalChars = Object.entries(largeReport.tags).reduce(
+    (sum, [k, v]) => sum + k.length + v.length,
+    0,
+  );
+  assert(
+    totalChars <= MAX_EXIF_TOTAL_TEXT_CHARS,
+    `Expected total chars <= ${MAX_EXIF_TOTAL_TEXT_CHARS}, got ${totalChars}`,
+  );
+  assert(Object.keys(largeReport.tags).length < 10, "Expected excess tEXt chunks to be skipped");
+
+  // 2. Many tiny tEXt chunks hit MAX_EXIF_TAG_COUNT
+  const manyPng = buildPngWithChunks(
+    Array.from({ length: MAX_EXIF_TAG_COUNT + 40 }, (_, idx) =>
+      makePngChunk("tEXt", enc.encode(`K${idx}\0v`)),
+    ),
+  );
+  const manyReport = inspectImageMetadata(manyPng, "image/png");
+  assertEquals(Object.keys(manyReport.tags).length, MAX_EXIF_TAG_COUNT);
+  assertEquals(manyReport.segments.length, MAX_EXIF_TAG_COUNT);
 });
