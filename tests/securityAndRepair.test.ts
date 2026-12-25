@@ -2,7 +2,7 @@
  * securityAndRepair.test.ts — Unit tests for PDF encryption and recovery engines.
  */
 
-import { assertEquals } from "./assert.ts";
+import { assert, assertEquals } from "./assert.ts";
 import {
   isQpdfLoaded,
   getQpdf,
@@ -422,7 +422,7 @@ Deno.test("repairPdf: js salvage refuses to build a file with no catalog", async
   assertEquals(/catalog/i.test(message), true);
 });
 
-function mp4Box(type: string, payload = new Uint8Array(0)): Uint8Array {
+function mp4Box(type: string, payload: Uint8Array = new Uint8Array(0)): Uint8Array<ArrayBuffer> {
   const out = new Uint8Array(8 + payload.length);
   new DataView(out.buffer).setUint32(0, out.length, false);
   out.set(new TextEncoder().encode(type), 4);
@@ -430,7 +430,7 @@ function mp4Box(type: string, payload = new Uint8Array(0)): Uint8Array {
   return out;
 }
 
-function mp4Join(...parts: Uint8Array[]): Uint8Array {
+function mp4Join(...parts: Uint8Array[]): Uint8Array<ArrayBuffer> {
   const out = new Uint8Array(parts.reduce((sum, p) => sum + p.length, 0));
   let offset = 0;
   for (const part of parts) {
@@ -468,6 +468,74 @@ Deno.test("repairPdf: inspectAndRepairMp4Moov refuses to fake-repair a moov-less
   const already = inspectAndRepairMp4Moov(valid);
   assertEquals(already.ok, false);
   assertEquals(already.ok === false && already.alreadyValid, true);
+});
+
+function mp4ExtendedBox(type: string, payload = new Uint8Array(0)): Uint8Array {
+  const total = 16 + payload.length;
+  const out = new Uint8Array(total);
+  const dv = new DataView(out.buffer);
+  dv.setUint32(0, 1, false); // largesize marker
+  out.set(new TextEncoder().encode(type), 4);
+  dv.setBigUint64(8, BigInt(total), false);
+  out.set(payload, 16);
+  return out;
+}
+
+function mp4Stco(offsets: number[]): Uint8Array {
+  const payload = new Uint8Array(8 + offsets.length * 4);
+  const dv = new DataView(payload.buffer);
+  dv.setUint32(4, offsets.length, false);
+  for (let i = 0; i < offsets.length; i++) {
+    dv.setUint32(8 + i * 4, offsets[i], false);
+  }
+  return mp4Box("stco", payload);
+}
+
+function mp4Co64(offsets: bigint[]): Uint8Array {
+  const payload = new Uint8Array(8 + offsets.length * 8);
+  const dv = new DataView(payload.buffer);
+  dv.setUint32(4, offsets.length, false);
+  for (let i = 0; i < offsets.length; i++) {
+    dv.setBigUint64(8 + i * 8, offsets[i], false);
+  }
+  return mp4Box("co64", payload);
+}
+
+Deno.test("repairPdf: inspectAndRepairMp4Moov patches stco/co64 offsets and handles extended-size boxes", () => {
+  const stcoBox = mp4Stco([100, 200]);
+  const co64Box = mp4Co64([300n, 400n]);
+  const moov = mp4Box("moov", mp4Box("trak", mp4Box("mdia", mp4Box("minf", mp4Box("stbl", mp4Join(stcoBox, co64Box))))));
+  const noFtyp = mp4Join(moov, mp4Box("mdat", new Uint8Array(16)));
+
+  const fixed = inspectAndRepairMp4Moov(noFtyp);
+  assertEquals(fixed.ok, true);
+  if (fixed.ok) {
+    assertEquals(fixed.repairedBytes.length, noFtyp.length + 24);
+    assertEquals(String.fromCharCode(...fixed.repairedBytes.subarray(4, 8)), "ftyp");
+    const dv = new DataView(fixed.repairedBytes.buffer, fixed.repairedBytes.byteOffset, fixed.repairedBytes.byteLength);
+    // ftyp(24) + moov(8)+trak(8)+mdia(8)+minf(8)+stbl(8) = 64 -> stco starts at 64
+    const stcoStart = 24 + 5 * 8;
+    assertEquals(String.fromCharCode(...fixed.repairedBytes.subarray(stcoStart + 4, stcoStart + 8)), "stco");
+    assertEquals(dv.getUint32(stcoStart + 16, false), 124);
+    assertEquals(dv.getUint32(stcoStart + 20, false), 224);
+    // co64 follows stco(24 bytes)
+    const co64Start = stcoStart + stcoBox.length;
+    assertEquals(String.fromCharCode(...fixed.repairedBytes.subarray(co64Start + 4, co64Start + 8)), "co64");
+    assert(dv.getBigUint64(co64Start + 16, false) === 324n, "co64 entry 0 should shift by +24");
+    assert(dv.getBigUint64(co64Start + 24, false) === 424n, "co64 entry 1 should shift by +24");
+  }
+
+  // Extended-size (size === 1) ftyp must be walked properly and reported alreadyValid.
+  const extValid = mp4Join(mp4ExtendedBox("ftyp", new Uint8Array(8)), mp4Box("moov"), mp4Box("mdat"));
+  const extRes = inspectAndRepairMp4Moov(extValid);
+  assertEquals(extRes.ok, false);
+  assertEquals(extRes.ok === false && extRes.alreadyValid, true);
+
+  // Fragmented MP4 (moof) without ftyp must refuse rather than corrupt fragment offsets.
+  const fragNoFtyp = mp4Join(mp4Box("moov"), mp4Box("moof"), mp4Box("mdat"));
+  const fragRes = inspectAndRepairMp4Moov(fragNoFtyp);
+  assertEquals(fragRes.ok, false);
+  assertEquals(fragRes.ok === false && fragRes.alreadyValid, false);
 });
 
 Deno.test("qpdfWasm: loads module via custom/mock loader and runs command in virtual FS", async () => {

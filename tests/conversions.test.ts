@@ -199,6 +199,9 @@ Deno.test("conversions: officeWasm loads self-hosted compressz_office.wasm.gz an
     assertEquals(initial.loading, false);
 
     const gzBytes = await readFile(join(process.cwd(), "public", "wasm", "compressz_office.wasm.gz"));
+    // Unlisted/tampered digest must be rejected by default (no allowUnlistedDigest bypass)
+    const rejected = await initOfficeWasmFromBytes(gzBytes, true, "0".repeat(64));
+    assertEquals(rejected, null);
     const exp = await initOfficeWasmFromBytes(gzBytes, true);
     if (!exp) {
       throw new Error("Expected compressz_office.wasm.gz to instantiate");

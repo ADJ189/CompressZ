@@ -5,6 +5,7 @@ import {
   calculateDpiScale,
   calculateTargetQuality,
   decodeAsciiHex,
+  decodeXObjectToBlob,
   decompressFlate,
   decompressFlateNode,
   getPageContentText,
@@ -432,6 +433,125 @@ Deno.test("compressPdf: decodeAsciiHex distinguishes output cap from terminator 
   const unterminated = new TextEncoder().encode("48656c6c6f");
   const malformed = decodeAsciiHex(unterminated, 10);
   assertEquals(malformed, null);
+});
+
+Deno.test("compressPdf: calculateImageDrawnSizes skips inline images (BI...ID...EI)", () => {
+  const stream = `
+    q 100 0 0 100 0 0 cm /Im1 Do Q
+    BI /W 1 /H 1 /CS /G /BPC 8 ID Q q 5000 0 0 5000 0 0 cm /Im1 Do EI
+    q 10 0 0 10 0 0 cm /Im1 Do Q
+  `;
+  const drawn = calculateImageDrawnSizes(stream);
+  const im1 = drawn.get("Im1") ?? [];
+  assertEquals(im1.length, 2);
+  assertEquals(Math.round(im1[0].widthPt), 100);
+  assertEquals(Math.round(im1[0].heightPt), 100);
+  assertEquals(Math.round(im1[1].widthPt), 10);
+  assertEquals(Math.round(im1[1].heightPt), 10);
+});
+
+Deno.test("compressPdf: decodeXObjectToBlob rejects unsupported filters, predictors, CMYK, and bad DCTDecode", async () => {
+  const pdfName = { of: (s: string) => s };
+  const makeXObj = (contents: Uint8Array, entries: Record<string, unknown>) => ({
+    contents,
+    dict: {
+      lookup: (k: unknown) => entries[String(k)] ?? null,
+    },
+  });
+
+  const assertRejects = async (label: string, fn: () => Promise<unknown>) => {
+    let threw = false;
+    try {
+      await fn();
+    } catch {
+      threw = true;
+    }
+    assert(threw, `${label} should reject`);
+  };
+
+  // Unsupported filter (LZWDecode)
+  await assertRejects("LZWDecode", () =>
+    decodeXObjectToBlob(
+      makeXObj(new Uint8Array(64), {
+        Filter: { encodedName: "/LZWDecode" },
+        ColorSpace: { encodedName: "/DeviceRGB" },
+      }),
+      2,
+      2,
+      pdfName,
+    ),
+  );
+
+  // DCTDecode missing JPEG SOI marker
+  await assertRejects("DCTDecode bad magic", () =>
+    decodeXObjectToBlob(
+      makeXObj(new Uint8Array([0x00, 0x01, 0x02, 0x03]), {
+        Filter: { encodedName: "/DCTDecode" },
+        ColorSpace: { encodedName: "/DeviceRGB" },
+      }),
+      2,
+      2,
+      pdfName,
+    ),
+  );
+
+  // DCTDecode valid JPEG SOI marker succeeds
+  const jpegBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+  const jpegBlob = await decodeXObjectToBlob(
+    makeXObj(jpegBytes, {
+      Filter: { encodedName: "/DCTDecode" },
+      ColorSpace: { encodedName: "/DeviceRGB" },
+    }),
+    2,
+    2,
+    pdfName,
+  );
+  assertEquals(jpegBlob.type, "image/jpeg");
+  assertEquals(jpegBlob.size, jpegBytes.length);
+
+  // FlateDecode with PNG predictor > 1 must reject so stream is left untouched
+  const rawPixels = new Uint8Array(2 * 2 * 3).fill(128);
+  const deflated = (await compressWithDeflate(rawPixels)) ?? rawPixels;
+  await assertRejects("FlateDecode predictor > 1", () =>
+    decodeXObjectToBlob(
+      makeXObj(deflated, {
+        Filter: { encodedName: "/FlateDecode" },
+        ColorSpace: { encodedName: "/DeviceRGB" },
+        DecodeParms: { lookup: (k: string) => (k === "Predictor" ? { numberValue: 12 } : null) },
+      }),
+      2,
+      2,
+      pdfName,
+    ),
+  );
+
+  // FlateDecode with CMYK / unsupported ColorSpace must reject
+  await assertRejects("FlateDecode CMYK", () =>
+    decodeXObjectToBlob(
+      makeXObj(deflated, {
+        Filter: { encodedName: "/FlateDecode" },
+        ColorSpace: { encodedName: "/DeviceCMYK" },
+      }),
+      2,
+      2,
+      pdfName,
+    ),
+  );
+
+  // Multi-filter chain must reject
+  await assertRejects("multi-filter chain", () =>
+    decodeXObjectToBlob(
+      makeXObj(deflated, {
+        Filter: {
+          asArray: () => [{ encodedName: "/ASCII85Decode" }, { encodedName: "/FlateDecode" }],
+        },
+        ColorSpace: { encodedName: "/DeviceRGB" },
+      }),
+      2,
+      2,
+      pdfName,
+    ),
+  );
 });
 
 

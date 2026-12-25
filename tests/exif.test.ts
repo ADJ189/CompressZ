@@ -225,3 +225,17 @@ Deno.test("exif: rejects malformed JPEG segment length without crashing", () => 
   }
   assert(threw, "Truncated/invalid JPEG segment length (<2) must throw");
 });
+
+Deno.test("exif: updateJpegExifTags rejects metadata exceeding 65,535-byte APP1 limit", () => {
+  const { jpeg } = buildSyntheticJpeg(buildMinimalExifApp1({ artist: "Alice" }));
+  let threw = false;
+  let message = "";
+  try {
+    updateJpegExifTags(jpeg, { description: "A".repeat(70_000) });
+  } catch (err) {
+    threw = true;
+    message = err instanceof Error ? err.message : String(err);
+  }
+  assert(threw, "Oversized EXIF APP1 payload must throw instead of truncating 16-bit length");
+  assert(/APP1|65,535/i.test(message), `Unexpected error message: ${message}`);
+});
