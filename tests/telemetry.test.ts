@@ -414,12 +414,44 @@ Deno.test("telemetry: scrubDiagnosticText and sanitizeSentryEvent redact single-
 
 Deno.test("telemetry: scrubDiagnosticText redacts quoted values immediately followed by a word character", () => {
   assertEquals(scrubDiagnosticText("tag='secret'suffix"), "tag='[redacted]'suffix");
-  assertEquals(
-    scrubDiagnosticText("'secret'suffix and 'another'"),
-    "'[redacted]'suffix and '[redacted]'",
-  );
+  assertEquals(scrubDiagnosticText("'secret'suffix and 'another'"), "'[redacted]'");
   assertEquals(scrubDiagnosticText("O'Brien saw 'secret'suffix"), "O'Brien saw '[redacted]'suffix");
   assertEquals(scrubDiagnosticText("O'Brien and D'Angelo"), "O'Brien and D'Angelo");
+});
+
+Deno.test("telemetry: scrubDiagnosticText preserves whole single-quoted spans with interior apostrophes and decade abbreviations", () => {
+  const decade = scrubDiagnosticText("Cannot open 'O'Brien project '24 budget'");
+  assertEquals(decade.includes("Brien"), false);
+  assertEquals(decade.includes("budget"), false);
+  assertEquals(decade, "Cannot open '[redacted]'");
+
+  const doubleWithApostrophe = scrubDiagnosticText(
+    `Failed to load "Private Customer Record O'Brien" (users' files)`,
+  );
+  assertEquals(doubleWithApostrophe.includes("Private Customer Record"), false);
+  assertEquals(doubleWithApostrophe.includes("O'Brien"), false);
+  assertEquals(doubleWithApostrophe, `Failed to load "[redacted]" (users' files)`);
+
+  const apostropheEmailTrailingQuote = scrubDiagnosticText(
+    "Failed for bob.o'conn@example.org' during export",
+  );
+  assertEquals(apostropheEmailTrailingQuote.includes("bob.o"), false);
+  assertEquals(apostropheEmailTrailingQuote.includes("example.org"), false);
+  assertEquals(apostropheEmailTrailingQuote, "Failed for [email]' during export");
+
+  withMockStorage(() => {
+    const clean = sanitizeSentryEvent({
+      message: `Failed to load "Private Customer Record O'Brien" (users' files)`,
+      exception: {
+        values: [{ value: "Failed for bob.o'conn@example.org' during export" }],
+      },
+    });
+    assertEquals(clean?.message, `Failed to load "[redacted]" (users' files)`);
+    assertEquals(
+      clean?.exception?.values?.[0]?.value,
+      "Failed for [email]' during export",
+    );
+  });
 });
 
 Deno.test("telemetry: scrubDiagnosticText handles non-word delimiters, word-adjacent quotes, apostrophes, and unclosed runs", () => {

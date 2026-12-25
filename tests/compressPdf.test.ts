@@ -693,8 +693,9 @@ Deno.test("comparePdf: computeSharedPdfCompareScale applies one shared scale whe
   assertEquals(areaClamped, 0.5);
 });
 
-Deno.test("compressPdf: scanImageDrawnSizes preserves Q before a subsequent binary inline image and marks uncertain boundaries incomplete", () => {
+Deno.test("compressPdf: scanImageDrawnSizes preserves Q before a subsequent binary inline image and scopes uncertainty to affected names", () => {
   const stream =
+    `q 150 0 0 150 0 0 cm /ImClean Do Q\n` +
     `q 100 0 0 100 0 0 cm\n` +
     `q 20 0 0 20 0 0 cm\n` +
     `BI /W 4 /H 4 /CS /G /BPC 8 /F /Fl ID \x01\x02 EI Q\n` +
@@ -702,6 +703,11 @@ Deno.test("compressPdf: scanImageDrawnSizes preserves Q before a subsequent bina
     `/Im1 Do Q`;
   const scan = scanImageDrawnSizes(stream);
   assertEquals(scan.incomplete, true);
+  assertEquals(scan.uncertainNames.has("Im1"), true);
+  assertEquals(scan.uncertainNames.has("ImClean"), false);
+  const imClean = scan.sizes.get("ImClean") ?? [];
+  assertEquals(imClean.length, 1);
+  assertEquals(Math.round(imClean[0].widthPt), 150);
   const im1 = scan.sizes.get("Im1") ?? [];
   assertEquals(im1.length, 1);
   assertEquals(Math.round(im1[0].widthPt), 100);
@@ -714,6 +720,7 @@ Deno.test("compressPdf: scanImageDrawnSizes preserves Q before a subsequent bina
     `/Im1 Do Q`;
   const exactScan = scanImageDrawnSizes(exactStream);
   assertEquals(exactScan.incomplete, false);
+  assertEquals(exactScan.uncertainNames.size, 0);
   assertEquals(Math.round(exactScan.sizes.get("Im1")![0].widthPt), 100);
 });
 

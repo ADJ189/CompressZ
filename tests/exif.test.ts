@@ -1,6 +1,8 @@
 import { assert, assertEquals } from "./assert.ts";
 import {
+  estimateJpegExifApp1Bytes,
   inspectImageMetadata,
+  MAX_JPEG_EXIF_APP1_BYTES,
   stripImageMetadataLossless,
   updateJpegExifTags,
 } from "../src/lib/exif.ts";
@@ -254,4 +256,48 @@ Deno.test("exif: updateJpegExifTags and inspectImageMetadata round-trip tags lon
   assertEquals(report.tags.Artist, longArtist);
   assertEquals(report.tags.Copyright, longCopyright);
   assertEquals(report.tags.Software, longSoftware);
+
+  const estimated = estimateJpegExifApp1Bytes(report.tags, {
+    artist: "A".repeat(40_000),
+    copyright: "C".repeat(30_000),
+  });
+  assert(
+    estimated > MAX_JPEG_EXIF_APP1_BYTES,
+    `Expected combined estimate > ${MAX_JPEG_EXIF_APP1_BYTES}, got ${estimated}`,
+  );
+});
+
+Deno.test("exif: PNG eXIf reader preserves ASCII tags longer than 65,535 bytes", () => {
+  const longDesc = "D".repeat(70_000);
+  const strBytes = new TextEncoder().encode(`${longDesc}\0`);
+  const ifdOffset = 8;
+  const dataOffset = ifdOffset + 2 + 12 + 4;
+  const tiff = new Uint8Array(dataOffset + strBytes.length);
+  const tv = new DataView(tiff.buffer);
+  tiff[0] = 0x49;
+  tiff[1] = 0x49;
+  tv.setUint16(2, 42, true);
+  tv.setUint32(4, ifdOffset, true);
+  tv.setUint16(ifdOffset, 1, true);
+  tv.setUint16(ifdOffset + 2, 0x010e, true); // ImageDescription
+  tv.setUint16(ifdOffset + 4, 2, true); // ASCII
+  tv.setUint32(ifdOffset + 6, strBytes.length, true);
+  tv.setUint32(ifdOffset + 10, dataOffset, true);
+  tiff.set(strBytes, dataOffset);
+
+  const sig = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const ihdr = makePngChunk("IHDR", new Uint8Array(13));
+  const exif = makePngChunk("eXIf", tiff);
+  const iend = makePngChunk("IEND", new Uint8Array(0));
+  const png = new Uint8Array(sig.length + ihdr.length + exif.length + iend.length);
+  let o = 0;
+  for (const part of [sig, ihdr, exif, iend]) {
+    png.set(part, o);
+    o += part.length;
+  }
+
+  const report = inspectImageMetadata(png, "image/png");
+  assertEquals(report.format, "png");
+  assertEquals(report.hasExif, true);
+  assertEquals(report.tags.ImageDescription?.length, 70_000);
 });
