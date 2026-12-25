@@ -86,7 +86,7 @@
   }
 
   function openTools(opener?: HTMLElement | null) {
-    closeSettings();
+    settingsOpen = false;
     shortcutsOpen = false;
     toolsReturnFocusEl =
       opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
@@ -95,7 +95,7 @@
 
   function openShortcuts(opener?: HTMLElement | null) {
     toolsOpen = false;
-    closeSettings();
+    settingsOpen = false;
     shortcutsReturnFocusEl =
       opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     shortcutsOpen = true;
@@ -294,7 +294,7 @@
     let cancelled = false;
     p.then(() => {
       if (!cancelled && bootReplayOpen && closeSettingsOnBoot) {
-        closeSettings();
+        settingsOpen = false;
         closeSettingsOnBoot = false;
       }
     }).catch(() => {
@@ -311,7 +311,7 @@
     let cancelled = false;
     p.then(() => {
       if (!cancelled && winverOpen && closeSettingsOnWinver) {
-        closeSettings();
+        settingsOpen = false;
         closeSettingsOnWinver = false;
       }
     }).catch(() => {
@@ -416,12 +416,7 @@
       canonicalPath = `/${(routeUrl || route).replace(/^\/+/, "")}`;
     } else {
       title = "Page Not Found — CompressZ";
-      const encodedPath = route
-        .replace(/^\/+/, "")
-        .split("/")
-        .map((seg) => encodeURIComponent(seg))
-        .join("/");
-      canonicalPath = `/${encodedPath}`;
+      canonicalPath = `/${route.replace(/^\/+/, "")}`;
     }
     document.title = title;
     const canonicalUrl = `${origin}${canonicalPath}`;
@@ -432,11 +427,8 @@
   }
 
   function closeSettings() {
-    const wasOpen = settingsOpen;
     settingsOpen = false;
-    if (wasOpen) {
-      syncRouteMetadata(activeRoute, currentRouteUrl.get());
-    }
+    syncRouteMetadata(activeRoute, currentRouteUrl.get());
   }
 
   function openSettings(opener?: HTMLElement | null) {
@@ -910,7 +902,7 @@
   {#if settingsPromise}
     {#await settingsPromise}
       {@render lazyModalLoading("Opening settings…", () => {
-        closeSettings();
+        settingsOpen = false;
         settingsReturnFocusEl?.focus?.();
       })}
     {:then SettingsMod}
@@ -928,7 +920,7 @@
         err,
         () => (settingsLoadNonce += 1),
         () => {
-          closeSettings();
+          settingsOpen = false;
           settingsReturnFocusEl?.focus?.();
         },
       )}
