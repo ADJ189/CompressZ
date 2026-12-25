@@ -133,7 +133,7 @@ function parseIfdEntries(
     const name = tagMap[tag];
     if (!name) continue;
 
-    if (type === 2 && valueCount > 0 && valueCount <= 0xffff) {
+    if (type === 2 && valueCount > 0) {
       const strStart = valueCount <= 4 ? entryOff + 8 : valueOrOffset;
       if (strStart >= 0 && strStart + valueCount <= tiff.length) {
         const val = readAscii(tiff, strStart, valueCount);
@@ -539,6 +539,56 @@ export function stripImageMetadataLossless(
   throw new Error("Lossless metadata stripping is supported for JPEG, PNG, and WebP files.");
 }
 
+export const MAX_JPEG_EXIF_APP1_BYTES = 0xffff;
+/** Largest UTF-16 length a single ASCII/UTF-8 IFD0 tag can have before exceeding APP1 alone. */
+export const MAX_JPEG_EXIF_FIELD_CHARS = 65_500;
+
+function mergeJpegExifEntries(
+  existingTags: Record<string, string>,
+  patch: ExifTagPatch,
+): Array<{ tag: number; type: 2 | 3; val: string | number }> {
+  const merged: Record<number, { type: 2 | 3; val: string | number }> = {};
+  const setStr = (tag: number, value?: string) => {
+    const clean = value?.trim();
+    if (clean) merged[tag] = { type: 2, val: clean };
+  };
+
+  setStr(0x010e, patch.description ?? existingTags.ImageDescription);
+  setStr(0x010f, patch.make ?? existingTags.Make);
+  setStr(0x0110, patch.model ?? existingTags.Model);
+  const orient =
+    patch.orientation ??
+    (existingTags.Orientation ? Number(existingTags.Orientation) : undefined);
+  if (orient && Number.isInteger(orient) && orient >= 1 && orient <= 8) {
+    merged[0x0112] = { type: 3, val: orient };
+  }
+  setStr(0x0131, patch.software ?? existingTags.Software);
+  setStr(0x0132, patch.dateTime ?? existingTags.DateTime);
+  setStr(0x013b, patch.artist ?? existingTags.Artist);
+  setStr(0x8298, patch.copyright ?? existingTags.Copyright);
+
+  return Object.entries(merged)
+    .map(([k, v]) => ({ tag: Number(k), ...v }))
+    .sort((a, b) => a.tag - b.tag);
+}
+
+/** Exact byte length of the resulting JPEG APP1 EXIF payload (including the 2-byte length field). */
+export function estimateJpegExifApp1Bytes(
+  existingTags: Record<string, string>,
+  patch: ExifTagPatch,
+): number {
+  const entries = mergeJpegExifEntries(existingTags, patch);
+  const enc = new TextEncoder();
+  let tiffLen = 8 + 2 + entries.length * 12 + 4;
+  for (const e of entries) {
+    if (e.type === 2) {
+      const len = enc.encode(`${String(e.val)}\0`).length;
+      if (len > 4) tiffLen += len;
+    }
+  }
+  return 2 + 6 + tiffLen;
+}
+
 /**
  * Losslessly write or update standard IFD0 EXIF tags on a JPEG file without
  * re-encoding pixel data. Replaces existing APP1 EXIF segment (dropping GPS
@@ -553,29 +603,7 @@ export function updateJpegExifTags(
     throw new Error("Tag editing is currently supported for JPEG files.");
   }
 
-  const merged: Record<number, { type: 2 | 3; val: string | number }> = {};
-  const setStr = (tag: number, value?: string) => {
-    const clean = value?.trim();
-    if (clean) merged[tag] = { type: 2, val: clean };
-  };
-
-  setStr(0x010e, patch.description ?? existing.tags.ImageDescription);
-  setStr(0x010f, patch.make ?? existing.tags.Make);
-  setStr(0x0110, patch.model ?? existing.tags.Model);
-  const orient =
-    patch.orientation ??
-    (existing.tags.Orientation ? Number(existing.tags.Orientation) : undefined);
-  if (orient && Number.isInteger(orient) && orient >= 1 && orient <= 8) {
-    merged[0x0112] = { type: 3, val: orient };
-  }
-  setStr(0x0131, patch.software ?? existing.tags.Software);
-  setStr(0x0132, patch.dateTime ?? existing.tags.DateTime);
-  setStr(0x013b, patch.artist ?? existing.tags.Artist);
-  setStr(0x8298, patch.copyright ?? existing.tags.Copyright);
-
-  const entries = Object.entries(merged)
-    .map(([k, v]) => ({ tag: Number(k), ...v }))
-    .sort((a, b) => a.tag - b.tag);
+  const entries = mergeJpegExifEntries(existing.tags, patch);
 
   const enc = new TextEncoder();
   const encodedVals = entries.map((e) =>
@@ -594,6 +622,13 @@ export function updateJpegExifTags(
     } else {
       offsets.push(0);
     }
+  }
+
+  const payloadLen = 2 + 6 + dataCursor;
+  if (payloadLen > MAX_JPEG_EXIF_APP1_BYTES) {
+    throw new Error(
+      `EXIF metadata exceeds the maximum JPEG APP1 segment size (65,535 bytes; got ${payloadLen} bytes). Shorten text fields and try again.`,
+    );
   }
 
   const tiff = new Uint8Array(dataCursor);
@@ -624,12 +659,6 @@ export function updateJpegExifTags(
     }
   }
 
-  const payloadLen = 2 + 6 + tiff.length;
-  if (payloadLen > 0xffff) {
-    throw new Error(
-      `EXIF metadata exceeds the maximum JPEG APP1 segment size (65,535 bytes; got ${payloadLen} bytes). Shorten text fields and try again.`,
-    );
-  }
   const app1 = new Uint8Array(2 + payloadLen);
   app1[0] = 0xff;
   app1[1] = 0xe1;

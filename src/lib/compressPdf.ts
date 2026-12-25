@@ -180,12 +180,37 @@ function multiplyMatrix(m: Matrix2D, c: Matrix2D): Matrix2D {
  * Parses CTM concat (cm) and XObject paint (Do) operators from a PDF content stream,
  * tracking graphics state pushes (q) and pops (Q) to compute displayed dimensions in points.
  */
+function collectPdfNameTokens(streamText: string, startPos: number): Set<string> {
+  const names = new Set<string>();
+  const len = streamText.length;
+  let i = startPos;
+  while (i < len) {
+    if (streamText[i] !== "/") {
+      i++;
+      continue;
+    }
+    i++;
+    const nameStart = i;
+    while (i < len && !isPdfDelimiterOrSpace(streamText[i])) i++;
+    if (i > nameStart) {
+      const raw = streamText.slice(nameStart, i);
+      names.add(raw);
+      if (raw.includes("#")) {
+        names.add(raw.replace(/#([0-9a-fA-F]{2})/g, (_m, hex: string) => String.fromCharCode(parseInt(hex, 16))));
+      }
+    }
+  }
+  return names;
+}
+
 export function scanImageDrawnSizes(
   streamText: string,
-): { sizes: Map<string, DrawnDimension[]>; incomplete: boolean } {
+): { sizes: Map<string, DrawnDimension[]>; incomplete: boolean; uncertainNames: Set<string> } {
   const result = new Map<string, DrawnDimension[]>();
-  if (!streamText) return { sizes: result, incomplete: false };
+  const uncertainNames = new Set<string>();
+  if (!streamText) return { sizes: result, incomplete: false, uncertainNames };
   let incomplete = false;
+  let firstUncertainPos = -1;
 
   let currentMatrix: Matrix2D = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
   const stack: Matrix2D[] = [];
@@ -303,9 +328,13 @@ export function scanImageDrawnSizes(
     if (token === "BI") {
       // Skip inline image object (BI <dict> ID <binary> EI) so binary payload
       // bytes are never interpreted as q/Q/cm/Do operators.
+      const biStart = i;
       const skipped = skipInlineImage(streamText, i);
       i = skipped.nextPos;
-      if (skipped.uncertain) incomplete = true;
+      if (skipped.uncertain) {
+        incomplete = true;
+        if (firstUncertainPos === -1) firstUncertainPos = biStart;
+      }
       operands.length = 0;
     } else if (!Number.isNaN(num)) {
       operands.push(num);
@@ -326,6 +355,9 @@ export function scanImageDrawnSizes(
     } else if (token === "Do") {
       if (operands.length >= 1) {
         const name = String(operands[operands.length - 1]).replace(/^\//, "");
+        if (firstUncertainPos !== -1) {
+          uncertainNames.add(name);
+        }
         const widthPt = Math.hypot(currentMatrix.a, currentMatrix.b);
         const heightPt = Math.hypot(currentMatrix.c, currentMatrix.d);
         if (widthPt > 0 && heightPt > 0) {
@@ -340,7 +372,16 @@ export function scanImageDrawnSizes(
     }
   }
 
-  return { sizes: result, incomplete };
+  if (firstUncertainPos !== -1) {
+    // Any XObject name referenced at or after the first uncertain inline image
+    // could have a missed placement or corrupted CTM; unrelated XObjects drawn
+    // strictly earlier remain safe for structural compression.
+    for (const tok of collectPdfNameTokens(streamText, firstUncertainPos)) {
+      uncertainNames.add(tok);
+    }
+  }
+
+  return { sizes: result, incomplete, uncertainNames };
 }
 
 export function calculateImageDrawnSizes(
@@ -1084,6 +1125,8 @@ async function structuralCompress(
   // Pre-scan content streams to find drawn dimensions across all pages
   const drawnSizesByRef = new Map<string, DrawnDimension[]>();
   const drawnSizesByName = new Map<string, DrawnDimension[]>();
+  const uncertainRefKeys = new Set<string>();
+  const uncertainDirectByPage = new Map<number, Set<string>>();
   const fullyScannedPages = new Set<number>();
   let scanComplete = true;
 
@@ -1106,7 +1149,7 @@ async function structuralCompress(
     );
     totalScannedBytes += bytesRead;
     const pageScan = streamText ? scanImageDrawnSizes(streamText) : null;
-    if (truncated || incomplete || pageScan?.incomplete || bytesRead >= streamLimit) {
+    if (truncated || incomplete || bytesRead >= streamLimit) {
       scanComplete = false;
     } else {
       fullyScannedPages.add(p);
@@ -1120,6 +1163,26 @@ async function structuralCompress(
 
     for (const key of keys) {
       const name = key.name ?? key.encodedName?.replace(/^\//, "");
+      const rawRef = xObjects.dict ? xObjects.dict.get(key) : (xObjects.get?.(key) ?? null);
+      const refObj = rawRef?.objectNumber !== undefined ? rawRef : xObjects.lookup(key)?.ref;
+      const refStr =
+        refObj?.objectNumber !== undefined
+          ? `${refObj.objectNumber}_${refObj.generationNumber ?? 0}`
+          : null;
+
+      if (pageScan.uncertainNames.has(name)) {
+        if (refStr) {
+          uncertainRefKeys.add(refStr);
+        } else if (name) {
+          let set = uncertainDirectByPage.get(p);
+          if (!set) {
+            set = new Set<string>();
+            uncertainDirectByPage.set(p, set);
+          }
+          set.add(name);
+        }
+      }
+
       const drawnList = pageDrawn.get(name);
       if (!drawnList || drawnList.length === 0) continue;
 
@@ -1127,10 +1190,7 @@ async function structuralCompress(
       existingByName.push(...drawnList);
       drawnSizesByName.set(name, existingByName);
 
-      const rawRef = xObjects.dict ? xObjects.dict.get(key) : (xObjects.get?.(key) ?? null);
-      const refObj = rawRef?.objectNumber !== undefined ? rawRef : xObjects.lookup(key)?.ref;
-      if (refObj?.objectNumber !== undefined) {
-        const refStr = `${refObj.objectNumber}_${refObj.generationNumber ?? 0}`;
+      if (refStr) {
         const existingByRef = drawnSizesByRef.get(refStr) ?? [];
         existingByRef.push(...drawnList);
         drawnSizesByRef.set(refStr, existingByRef);
@@ -1210,7 +1270,11 @@ async function structuralCompress(
       const hasUnscannedPage = pageSet
         ? pageSet.size === 0 || Array.from(pageSet).some((idx) => !fullyScannedPages.has(idx))
         : true;
-      if (hasUnscannedPage || (!scanComplete && isShared)) {
+      if (
+        hasUnscannedPage ||
+        (!scanComplete && isShared) ||
+        (refKey ? uncertainRefKeys.has(refKey) : Boolean(name && uncertainDirectByPage.get(p)?.has(name)))
+      ) {
         continue;
       }
 

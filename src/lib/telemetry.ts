@@ -235,6 +235,9 @@ function redactEmailsLinear(text: string): string {
     if (at === -1) break;
     let start = at;
     while (start > pos && isEmailLocalChar(text[start - 1])) start--;
+    // Never consume a leading single-quote delimiter before the email address
+    // (interior apostrophes such as o'brien@example.com or bob.o'conn@example.org remain intact).
+    while (start < at && text[start] === "'") start++;
     let end = at + 1;
     while (end < text.length && isEmailDomainChar(text[end])) end++;
     // Exclude trailing sentence punctuation (e.g. "alice@example.technology.")
@@ -358,12 +361,9 @@ function redactSingleQuotedLineLinear(line: string): string {
         k += 2;
         continue;
       }
-      const nextCloseK = k + 1 < qLen ? nextClose[k + 1] : -1;
-      const strongK = k + 1 < qLen ? nextStrongOpen[k + 1] : -1;
-      let closeK = nextCloseK;
-      if (closeK === -1 || (strongK !== -1 && quotes[strongK] > idx + 1 && strongK < closeK)) {
-        const limit = strongK !== -1 && quotes[strongK] > idx + 1 ? strongK : qLen;
-        const fallbackK = prevWordClose[limit - 1];
+      let closeK = k + 1 < qLen ? nextClose[k + 1] : -1;
+      if (closeK === -1) {
+        const fallbackK = prevWordClose[qLen - 1];
         if (fallbackK > k) closeK = fallbackK;
       }
       if (closeK === -1) break;
@@ -427,16 +427,21 @@ export function scrubDiagnosticText(text: string): string {
     false,
   );
 
+  // Run double-quote, path, email (preserving leading quote delimiters), and IPv6 passes
+  // before single-quote pairing so apostrophes inside double quotes (e.g. "Record O'Brien")
+  // or emails (e.g. bob.o'conn@example.org') never break surrounding delimiters.
   const preScrubbed = redactIpv6Linear(
-    redactEmailsLinear(redactSingleQuotedLinear(withoutUrls)),
+    redactEmailsLinear(
+      withoutUrls
+        // 1. Strip double quoted strings first so interior apostrophes cannot pair externally
+        .replace(/"[^"\r\n]+"/g, '"[redacted]"')
+        // 2. Strip complete Windows filesystem paths with spaces (e.g. C:\Users\Jane Doe\Docs\My Tax 2024.pdf)
+        .replace(/[a-zA-Z]:\\(?:[^"'\n\r\t<>:*?/|:\\]+\\)*[^"'\n\r\t<>:*?/|\\:]+/g, "[path]")
+        // 3. Strip complete Unix filesystem paths with spaces (e.g. /Users/jane doe/docs/My Tax 2024.pdf)
+        .replace(/(^|[\s(,:])((?:~|\.{1,2})?\/(?:[^"'\n\r\t<>:*?|/:]+\/)+[^"'\n\r\t<>:*?|/:]+)/g, "$1[path]"),
+    ),
   );
-  return preScrubbed
-    // 1. Strip complete Windows filesystem paths with spaces (e.g. C:\Users\Jane Doe\Docs\My Tax 2024.pdf)
-    .replace(/[a-zA-Z]:\\(?:[^"'\n\r\t<>:*?/|:\\]+\\)*[^"'\n\r\t<>:*?/|\\:]+/g, "[path]")
-    // 2. Strip complete Unix filesystem paths with spaces (e.g. /Users/jane doe/docs/My Tax 2024.pdf)
-    .replace(/(^|[\s(,:])((?:~|\.{1,2})?\/(?:[^"'\n\r\t<>:*?|/:]+\/)+[^"'\n\r\t<>:*?|/:]+)/g, "$1[path]")
-    // 3. Strip double quoted strings (single quoted handled linearly above to preserve apostrophes like O'Brien)
-    .replace(/"[^"\r\n]+"/g, '"[redacted]"')
+  return redactSingleQuotedLinear(preScrubbed)
     // 3b. Strip IPv4 literals (Unicode email & IPv6 scrubbed in linear passes above, no lookbehind for Safari 14/15)
     .replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, "[ip]")
     // 4. Strip filenames containing spaces following context verbs, nouns or delimiters (using non-backtracking groups)
