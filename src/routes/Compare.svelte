@@ -280,10 +280,15 @@
       let bmpA: ImageBitmap | null = null;
       let bmpB: ImageBitmap | null = null;
       try {
-        [bmpA, bmpB] = await Promise.all([
+        const [rA, rB] = await Promise.allSettled([
           decodeImageBitmap(snapA, (w) => toast(w.message, "warn")),
           decodeImageBitmap(snapB, (w) => toast(w.message, "warn")),
         ]);
+        if (rA.status === "fulfilled") bmpA = rA.value;
+        if (rB.status === "fulfilled") bmpB = rB.value;
+        if (rA.status === "rejected") throw rA.reason;
+        if (rB.status === "rejected") throw rB.reason;
+        if (!bmpA || !bmpB) return;
         if (myGen !== compareGen) return;
         const maxSide = 768;
         const scale = Math.min(1, maxSide / Math.max(bmpA.width, bmpA.height, 1));

@@ -347,19 +347,19 @@
                 <div class="cz-exif-form">
                   <label>
                     <span>Artist</span>
-                    <input type="text" class="cz-input" bind:value={patchArtist} placeholder="Author / Photographer" />
+                    <input type="text" class="cz-input" maxlength="4000" bind:value={patchArtist} placeholder="Author / Photographer" />
                   </label>
                   <label>
                     <span>Copyright</span>
-                    <input type="text" class="cz-input" bind:value={patchCopyright} placeholder="© 2026" />
+                    <input type="text" class="cz-input" maxlength="4000" bind:value={patchCopyright} placeholder="© 2026" />
                   </label>
                   <label>
                     <span>Description</span>
-                    <input type="text" class="cz-input" bind:value={patchDescription} placeholder="Caption" />
+                    <input type="text" class="cz-input" maxlength="8000" bind:value={patchDescription} placeholder="Caption" />
                   </label>
                   <label>
                     <span>Software</span>
-                    <input type="text" class="cz-input" bind:value={patchSoftware} placeholder="Editor" />
+                    <input type="text" class="cz-input" maxlength="1000" bind:value={patchSoftware} placeholder="Editor" />
                   </label>
                 </div>
                 <button

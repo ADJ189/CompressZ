@@ -40,6 +40,7 @@
   import { openPdfDocument, getPdfLib } from "../lib/pdfLibs";
   import { runScheduled } from "../lib/resourceManager";
   import { getSettings, resolveExecutionProfile } from "../lib/settings";
+  import { clampCanvasDimensions } from "../lib/browserProfile";
   import { consumeStagedUniversalFile, currentRoute, stagedUniversalFile } from "../store";
   import { formatBytes, type EngineWarning } from "../lib/types";
   import { entryError } from "../lib/engineError";
@@ -645,10 +646,21 @@
     let p: PdfJsPageHandle | null = null;
     let canvas: HTMLCanvasElement | null = null;
     try {
-      const thumbScale = resolveExecutionProfile().browserProfile.ui.thumbnailScale;
+      const execProfile = resolveExecutionProfile();
+      const thumbScale = execProfile.browserProfile.ui.thumbnailScale;
       p = await doc.getPage(pageIndex0 + 1);
       if (mySeq !== loadSeq) return;
-      const vp = p.getViewport({ scale: thumbScale });
+      const rawVp = p.getViewport({ scale: thumbScale });
+      const safeDims = clampCanvasDimensions(
+        rawVp.width,
+        rawVp.height,
+        execProfile.browserProfile,
+      );
+      const scale =
+        safeDims.clamped && rawVp.width > 0 && rawVp.height > 0
+          ? thumbScale * Math.min(safeDims.width / rawVp.width, safeDims.height / rawVp.height)
+          : thumbScale;
+      const vp = safeDims.clamped ? p.getViewport({ scale }) : rawVp;
       canvas = document.createElement("canvas");
       canvas.width = Math.max(1, Math.round(vp.width));
       canvas.height = Math.max(1, Math.round(vp.height));
