@@ -277,29 +277,115 @@ export type Mp4RepairResult =
  * data alone is not enough to rebuild it, so this reports an honest failure
  * instead of handing the untouched input back as "repaired".
  */
+const MP4_OFFSET_CONTAINERS = new Set(["moov", "trak", "mdia", "minf", "stbl"]);
+
+function readMp4BoxHeader(
+  dv: DataView,
+  bytes: Uint8Array,
+  offset: number,
+  end: number,
+): { type: string; boxSize: number; headerSize: number } | null {
+  if (offset + 8 > end) return null;
+  const rawSize = dv.getUint32(offset, false);
+  const type = String.fromCharCode(
+    bytes[offset + 4],
+    bytes[offset + 5],
+    bytes[offset + 6],
+    bytes[offset + 7],
+  );
+  if (rawSize === 0) {
+    return { type, boxSize: end - offset, headerSize: 8 };
+  }
+  if (rawSize === 1) {
+    if (offset + 16 > end) return null;
+    const largeSize = dv.getBigUint64(offset + 8, false);
+    if (largeSize < 16n || largeSize > BigInt(end - offset)) return null;
+    return { type, boxSize: Number(largeSize), headerSize: 16 };
+  }
+  if (rawSize < 8 || offset + rawSize > end) return null;
+  return { type, boxSize: rawSize, headerSize: 8 };
+}
+
+function patchMoovChunkOffsets(
+  dv: DataView,
+  bytes: Uint8Array,
+  start: number,
+  end: number,
+  delta: number,
+): { ok: boolean; patchedTables: number } {
+  let offset = start;
+  let patchedTables = 0;
+
+  while (offset < end) {
+    const hdr = readMp4BoxHeader(dv, bytes, offset, end);
+    if (!hdr) return { ok: false, patchedTables };
+    const boxEnd = offset + hdr.boxSize;
+    const payloadStart = offset + hdr.headerSize;
+
+    if (MP4_OFFSET_CONTAINERS.has(hdr.type)) {
+      const child = patchMoovChunkOffsets(dv, bytes, payloadStart, boxEnd, delta);
+      if (!child.ok) return { ok: false, patchedTables };
+      patchedTables += child.patchedTables;
+    } else if (hdr.type === "stco") {
+      if (payloadStart + 8 > boxEnd) return { ok: false, patchedTables };
+      const count = dv.getUint32(payloadStart + 4, false);
+      const entriesStart = payloadStart + 8;
+      if (entriesStart + count * 4 > boxEnd) return { ok: false, patchedTables };
+      for (let i = 0; i < count; i++) {
+        const pos = entriesStart + i * 4;
+        const oldOffset = dv.getUint32(pos, false);
+        const newOffset = oldOffset + delta;
+        if (newOffset < 0 || newOffset > 0xffffffff) return { ok: false, patchedTables };
+        dv.setUint32(pos, newOffset, false);
+      }
+      patchedTables++;
+    } else if (hdr.type === "co64") {
+      if (payloadStart + 8 > boxEnd) return { ok: false, patchedTables };
+      const count = dv.getUint32(payloadStart + 4, false);
+      const entriesStart = payloadStart + 8;
+      if (entriesStart + count * 8 > boxEnd) return { ok: false, patchedTables };
+      const bigDelta = BigInt(delta);
+      for (let i = 0; i < count; i++) {
+        const pos = entriesStart + i * 8;
+        const oldOffset = dv.getBigUint64(pos, false);
+        const newOffset = oldOffset + bigDelta;
+        if (newOffset < 0n || newOffset > 0xffffffffffffffffn) return { ok: false, patchedTables };
+        dv.setBigUint64(pos, newOffset, false);
+      }
+      patchedTables++;
+    }
+
+    offset = boxEnd;
+  }
+
+  return { ok: true, patchedTables };
+}
+
 export function inspectAndRepairMp4Moov(bytes: Uint8Array): Mp4RepairResult {
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let hasFtyp = false;
   let hasMdat = false;
   let hasMoov = false;
+  let hasMoof = false;
+  const moovRanges: Array<{ start: number; end: number }> = [];
   let offset = 0;
 
   while (offset + 8 <= bytes.length) {
-    const size = dv.getUint32(offset, false);
-    const type = String.fromCharCode(
-      bytes[offset + 4],
-      bytes[offset + 5],
-      bytes[offset + 6],
-      bytes[offset + 7],
-    );
+    const hdr = readMp4BoxHeader(dv, bytes, offset, bytes.length);
+    if (!hdr) break;
 
-    if (type === "ftyp") hasFtyp = true;
-    if (type === "mdat") hasMdat = true;
-    if (type === "moov") hasMoov = true;
+    if (hdr.type === "ftyp") hasFtyp = true;
+    if (hdr.type === "mdat") hasMdat = true;
+    if (hdr.type === "moof") hasMoof = true;
+    if (hdr.type === "moov") {
+      hasMoov = true;
+      moovRanges.push({
+        start: offset + hdr.headerSize,
+        end: offset + hdr.boxSize,
+      });
+    }
 
-    if (size === 0 || size === 1) break; // Extended or unbounded
-    if (size < 8) break; // Not a valid box; stop rather than crawl byte by byte
-    offset += size;
+    offset += hdr.boxSize;
   }
 
   if (!hasMoov) {
@@ -320,8 +406,17 @@ export function inspectAndRepairMp4Moov(bytes: Uint8Array): Mp4RepairResult {
     };
   }
 
-  // A finalized container that only lost its `ftyp` box is genuinely fixable.
+  // A finalized container that only lost its `ftyp` box is fixable when all
+  // chunk offsets (stco/co64) can be shifted forward by the inserted header size.
   if (!hasFtyp) {
+    if (hasMoof) {
+      return {
+        ok: false,
+        alreadyValid: false,
+        reason:
+          "This fragmented MP4 (moof) is missing its ftyp header; prepending ftyp safely requires rewriting fragment base offsets.",
+      };
+    }
     const ftypBox = new Uint8Array([
       0x00, 0x00, 0x00, 0x18, // size 24
       0x66, 0x74, 0x79, 0x70, // ftyp
@@ -331,13 +426,39 @@ export function inspectAndRepairMp4Moov(bytes: Uint8Array): Mp4RepairResult {
       0x6d, 0x70, 0x34, 0x32, // mp42
     ]);
 
-    const out = new Uint8Array(ftypBox.length + bytes.length);
+    const delta = ftypBox.length;
+    const out = new Uint8Array(delta + bytes.length);
     out.set(ftypBox, 0);
-    out.set(bytes, ftypBox.length);
+    out.set(bytes, delta);
+    const outDv = new DataView(out.buffer, out.byteOffset, out.byteLength);
+
+    let patchedTables = 0;
+    for (const range of moovRanges) {
+      const patched = patchMoovChunkOffsets(
+        outDv,
+        out,
+        range.start + delta,
+        range.end + delta,
+        delta,
+      );
+      if (!patched.ok) {
+        return {
+          ok: false,
+          alreadyValid: false,
+          reason:
+            "Missing ftyp header could not be safely prepended because MOOV chunk offsets (stco/co64) could not be updated.",
+        };
+      }
+      patchedTables += patched.patchedTables;
+    }
+
     return {
       ok: true,
       repairedBytes: out,
-      message: "Prepended the missing MP4 header box (ftyp).",
+      message:
+        patchedTables > 0
+          ? `Prepended the missing MP4 header box (ftyp) and updated ${patchedTables} chunk offset table(s).`
+          : "Prepended the missing MP4 header box (ftyp).",
     };
   }
 

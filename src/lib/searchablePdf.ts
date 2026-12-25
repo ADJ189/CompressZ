@@ -176,7 +176,7 @@ export async function createSearchablePdfBuilder(
       for (const word of words) {
         const text = word.text.replace(/\s+/g, " ").trim();
         if (!text) continue;
-        if (word.confidence < minConfidence) continue;
+        if (typeof word.confidence === "number" && word.confidence < minConfidence) continue;
         if (!(word.w > 0 && word.h > 0)) continue;
 
         const codePoints = codePointsOf(text);

@@ -1,12 +1,11 @@
 /**
- * libreOfficeWasm.ts — Self-hosted LibreOffice WebAssembly interface.
+ * libreOfficeWasm.ts — Optional external hook for a user/host-supplied LibreOffice WASM instance.
  *
- * Implements self-hosted converter logic for complex Office documents.
- * In accordance with privacy and security requirements, arbitrary remote
- * executable JavaScript from third-party CDNs is prohibited from handling
- * private document bytes.
- *
- * All conversion logic runs strictly client-side.
+ * CompressZ does NOT bundle a LibreOffice WASM binary. Built-in Office → PDF
+ * conversions run via the self-hosted Rust/WASM `compressz_office.wasm.gz` engine
+ * (`officeWasm.ts`). This module only integrates an externally provided
+ * `window.libreOfficeWasm` instance (or `customLoader` in tests) so private
+ * document bytes are never handed to arbitrary remote CDN JavaScript.
  */
 
 export interface LibreOfficeStatus {
@@ -53,7 +52,8 @@ export function setLibreOfficeInstance(instance: any): void {
 }
 
 /**
- * Load self-hosted audited LibreOffice WASM container.
+ * Connect to an externally supplied LibreOffice WASM instance (`window.libreOfficeWasm`)
+ * or test `customLoader`. No bundled LibreOffice WASM asset ships with CompressZ.
  */
 export async function loadLibreOfficeWasm(
   onProgress?: (pct: number, stage: string) => void,
@@ -119,7 +119,7 @@ export function isLibreOfficeAvailable(): boolean {
 }
 
 /**
- * Convert an office document using Desktop-Grade LibreOffice WASM.
+ * Convert an office document using an externally supplied LibreOffice WASM instance.
  */
 export async function convertWithLibreOfficeWasm(
   fileBytes: Uint8Array,

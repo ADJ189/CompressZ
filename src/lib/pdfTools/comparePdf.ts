@@ -7,6 +7,9 @@
  */
 
 import { openPdfDocument } from "../pdfLibs";
+import { clampCanvasDimensions } from "../browserProfile";
+import { get2D, makeCanvas } from "../gpu";
+import { resolveExecutionProfile } from "../settings";
 import {
   computeComparisonMetricsAsync,
   renderPixelDiffRgbaAsync,
@@ -149,38 +152,65 @@ async function renderPdfPageForCompare(
 ): Promise<{ rgba: Uint8ClampedArray; width: number; height: number; text: string } | null> {
   if (pageNumber < 1 || pageNumber > doc.numPages) return null;
   const page = await doc.getPage(pageNumber);
-  const viewport = page.getViewport({ scale: targetScale });
-  const width = Math.max(1, Math.round(viewport.width));
-  const height = Math.max(1, Math.round(viewport.height));
+  let canvas: HTMLCanvasElement | OffscreenCanvas | null = null;
+  try {
+    const rawViewport = page.getViewport({ scale: targetScale });
+    const safeDims = clampCanvasDimensions(
+      rawViewport.width,
+      rawViewport.height,
+      resolveExecutionProfile().browserProfile,
+    );
+    const scale =
+      safeDims.clamped && rawViewport.width > 0 && rawViewport.height > 0
+        ? targetScale *
+          Math.min(
+            safeDims.width / rawViewport.width,
+            safeDims.height / rawViewport.height,
+          )
+        : targetScale;
+    const viewport = safeDims.clamped ? page.getViewport({ scale }) : rawViewport;
+    const width = Math.max(1, Math.round(viewport.width));
+    const height = Math.max(1, Math.round(viewport.height));
 
-  const canvas = document.createElement("canvas");
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext("2d", { willReadFrequently: true });
-  if (!ctx) throw new Error("Canvas 2D unavailable for PDF page rendering.");
-  ctx.fillStyle = "#ffffff";
-  ctx.fillRect(0, 0, width, height);
-  await page.render({ canvasContext: ctx, viewport, intent: "print" } as never).promise;
-  const imgData = ctx.getImageData(0, 0, width, height);
+    canvas = makeCanvas(width, height);
+    const ctx = get2D(canvas, "pdf") as
+      | CanvasRenderingContext2D
+      | OffscreenCanvasRenderingContext2D;
+    if (!ctx) throw new Error("Canvas 2D unavailable for PDF page rendering.");
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, width, height);
+    await page.render({ canvasContext: ctx, viewport, intent: "print" } as never).promise;
+    const imgData = ctx.getImageData(0, 0, width, height);
 
-  const textContent = await page.getTextContent();
-  const lines: string[] = [];
-  let currentLine = "";
-  let lastY: number | null = null;
-  for (const item of textContent.items) {
-    if (!("str" in item)) continue;
-    const tr = item.transform as number[] | undefined;
-    const y = tr ? Math.round(tr[5]) : null;
-    if (lastY !== null && y !== null && Math.abs(y - lastY) > 3 && currentLine.trim()) {
-      lines.push(currentLine.trim());
-      currentLine = "";
+    const textContent = await page.getTextContent();
+    const lines: string[] = [];
+    let currentLine = "";
+    let lastY: number | null = null;
+    for (const item of textContent.items) {
+      if (!("str" in item)) continue;
+      const tr = item.transform as number[] | undefined;
+      const y = tr ? Math.round(tr[5]) : null;
+      if (lastY !== null && y !== null && Math.abs(y - lastY) > 3 && currentLine.trim()) {
+        lines.push(currentLine.trim());
+        currentLine = "";
+      }
+      currentLine += (currentLine && !currentLine.endsWith(" ") && !item.str.startsWith(" ") ? " " : "") + item.str;
+      if (y !== null) lastY = y;
     }
-    currentLine += (currentLine && !currentLine.endsWith(" ") && !item.str.startsWith(" ") ? " " : "") + item.str;
-    if (y !== null) lastY = y;
-  }
-  if (currentLine.trim()) lines.push(currentLine.trim());
+    if (currentLine.trim()) lines.push(currentLine.trim());
 
-  return { rgba: imgData.data, width, height, text: lines.join("\n") };
+    return { rgba: imgData.data, width, height, text: lines.join("\n") };
+  } finally {
+    if (canvas) {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
+    try {
+      page.cleanup?.();
+    } catch {
+      // Ignored
+    }
+  }
 }
 
 function padRgbaCanvas(
@@ -222,10 +252,8 @@ export async function comparePdfPagePair(
     if (!docA || !docB) throw new Error("Failed to open PDF documents for comparison.");
     const pageCountA = docA.numPages;
     const pageCountB = docB.numPages;
-    const [a, b] = await Promise.all([
-      renderPdfPageForCompare(docA, pageNumber),
-      renderPdfPageForCompare(docB, pageNumber),
-    ]);
+    const a = await renderPdfPageForCompare(docA, pageNumber);
+    const b = await renderPdfPageForCompare(docB, pageNumber);
 
     const textDiff = await diffPdfTextStrings(a?.text ?? "", b?.text ?? "");
     const addedLines = textDiff.filter((l) => l.kind === "add").length;
