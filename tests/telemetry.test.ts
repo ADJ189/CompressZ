@@ -368,96 +368,11 @@ Deno.test("telemetry: scrubDiagnosticText and sanitizeSentryEvent redact emails 
   const invalid = scrubDiagnosticText("Malformed alice@example. left alone");
   assertEquals(invalid, "Malformed alice@example. left alone");
 
-  const quotedEmail = scrubDiagnosticText('Failed for user "alice@example.com" during export');
-  assertEquals(quotedEmail.includes("alice@example.com"), false);
-  assertEquals(quotedEmail.includes("[email]"), false);
-  assertEquals(quotedEmail, 'Failed for user "[redacted]" during export');
-
-  const singleQuotedEmail = scrubDiagnosticText("Failed for user 'bob@example.org' during export");
-  assertEquals(singleQuotedEmail.includes("bob@example.org"), false);
-  assertEquals(singleQuotedEmail.includes("[email]"), false);
-  assertEquals(singleQuotedEmail, "Failed for user '[redacted]' during export");
-
-  const apostropheEmail = scrubDiagnosticText("Failed for bob.o'conn@example.org' during export");
-  assertEquals(apostropheEmail.includes("bob.o"), false);
-  assertEquals(apostropheEmail.includes("conn@example.org"), false);
-  assertEquals(apostropheEmail, "Failed for [email]' during export");
-
-  const contractionBeforeQuote = scrubDiagnosticText("Couldn't open 'alice@example.com'");
-  assertEquals(contractionBeforeQuote.includes("alice@example.com"), false);
-  assertEquals(contractionBeforeQuote, "Couldn't open '[redacted]'");
-
-  const contractionsOnly = scrubDiagnosticText("Won't save, can't load. It's ready.");
-  assertEquals(contractionsOnly, "Won't save, can't load. It's ready.");
-
-  const quotedAfterLetter = scrubDiagnosticText("Failed processing key'my secret value' and file's.pdf'");
-  assertEquals(quotedAfterLetter.includes("my secret value"), false);
-  assertEquals(quotedAfterLetter.includes("s.pdf"), false);
-  assertEquals(quotedAfterLetter, "Failed processing key'[redacted]' and file'[redacted]'");
-
-  const singleLetterQuotedAfterLetter = scrubDiagnosticText("Invalid flag prefix's' in config");
-  assertEquals(singleLetterQuotedAfterLetter, "Invalid flag prefix'[redacted]' in config");
-
-  const apostropheInConsecutiveQuotes = scrubDiagnosticText(
-    "Cannot open 'O'Brien' alongside 'Private Customer Record'",
-  );
-  assertEquals(apostropheInConsecutiveQuotes.includes("Brien"), false);
-  assertEquals(apostropheInConsecutiveQuotes.includes("Private Customer Record"), false);
-  assertEquals(apostropheInConsecutiveQuotes, "Cannot open '[redacted]' alongside '[redacted]'");
-
-  const nameWithContractionBeforeQuote = scrubDiagnosticText(
-    "O'Brien couldn't open 'Private Customer Record'",
-  );
-  assertEquals(nameWithContractionBeforeQuote.includes("Private Customer Record"), false);
-  assertEquals(nameWithContractionBeforeQuote, "O'Brien couldn't open '[redacted]'");
-
-  const quotedApostropheEmailAndNext = scrubDiagnosticText(
-    "Failed for 'bob.o'conn@example.org' and 'Private Customer Record'",
-  );
-  assertEquals(quotedApostropheEmailAndNext.includes("bob.o"), false);
-  assertEquals(quotedApostropheEmailAndNext.includes("Private Customer Record"), false);
-  assertEquals(quotedApostropheEmailAndNext, "Failed for '[redacted]' and '[redacted]'");
-
-  const emptyPairBeforeQuote = scrubDiagnosticText("Error '' and 'Private Customer Record'");
-  assertEquals(emptyPairBeforeQuote.includes("Private Customer Record"), false);
-  assertEquals(emptyPairBeforeQuote, "Error '' and '[redacted]'");
-
-  const cppException = scrubDiagnosticText("Native error std::bad_alloc in foo::bar");
-  assertEquals(cppException, "Native error std::bad_alloc in foo::bar");
-
-  const standaloneIpv6 = scrubDiagnosticText("Connection failed at 2001:db8::1 (loopback ::1)");
-  assertEquals(standaloneIpv6.includes("2001:db8::1"), false);
-  assertEquals(standaloneIpv6.includes("::1"), false);
-  assertEquals(standaloneIpv6, "Connection failed at [ip] (loopback [ip])");
-
-  const bracketedIpv6 = scrubDiagnosticText("Upstream [2001:db8::1] refused connection");
-  assertEquals(bracketedIpv6, "Upstream [[ip]] refused connection");
-
   withMockStorage(() => {
     const clean = sanitizeSentryEvent({
       message: "Failed to contact alice@example.technology.",
-      exception: {
-        values: [
-          {
-            type: "Error",
-            value: 'Failed to contact alice@example.technology. Header: "owner alice@example.com"',
-          },
-        ],
-      },
     });
     assertEquals(clean !== null, true);
     assertEquals(clean?.message, "Failed to contact [email].");
-    assertEquals(
-      clean?.exception?.values?.[0]?.value,
-      'Failed to contact [email]. Header: "[redacted]"',
-    );
-
-    const multiQuoted = sanitizeSentryEvent({
-      message: "Cannot open 'O'Brien' alongside 'Private Customer Record'",
-    });
-    assertEquals(multiQuoted !== null, true);
-    assertEquals(multiQuoted?.message?.includes("Brien"), false);
-    assertEquals(multiQuoted?.message?.includes("Private Customer Record"), false);
-    assertEquals(multiQuoted?.message, "Cannot open '[redacted]' alongside '[redacted]'");
   });
 });

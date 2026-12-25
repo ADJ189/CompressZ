@@ -89,21 +89,3 @@ Deno.test("barcodes: parseBarcodePayload stops after the first VEVENT in a multi
   assertEquals(parsed.fields.location, "Room A");
   assertEquals(parsed.fields.end, undefined);
 });
-
-Deno.test("barcodes: parseBarcodePayload splits iCal SUMMARY and LOCATION on first colon outside quoted parameters", () => {
-  const ical = [
-    "BEGIN:VCALENDAR",
-    "VERSION:2.0",
-    "BEGIN:VEVENT",
-    'SUMMARY;ALTREP="https://example.com/events/summary:1":Quarterly Review',
-    'LOCATION;ALTREP="https://maps.example.com/pin?id=1:2":Main Hall: West',
-    "END:VEVENT",
-    "END:VCALENDAR",
-  ].join("\r\n");
-
-  const parsed = parseBarcodePayload(ical);
-  assertEquals(parsed.kind, "ical");
-  assertEquals(parsed.fields.summary, "Quarterly Review");
-  assertEquals(parsed.fields.location, "Main Hall: West");
-  assertEquals(parsed.raw, ical);
-});

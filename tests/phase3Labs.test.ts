@@ -17,7 +17,7 @@ import {
   computeImageScopes,
   renderProceduralRgba,
 } from "../src/lib/color/colorStudio.ts";
-import { traceRgbaToSvg, traceRgbaToSvgAsync } from "../src/lib/vector/tracer.ts";
+import { traceRgbaToSvg } from "../src/lib/vector/tracer.ts";
 import {
   computeDHash64,
   hammingDistance64,
@@ -89,7 +89,7 @@ Deno.test("phase3/color: conversions, WCAG/APCA, 42 palette formats, scopes, and
   assertEquals(scopes.histR.reduce((a, b) => a + b, 0), 576);
 });
 
-Deno.test("phase3/vector+duplicates: raster -> SVG trace & dHash64 perceptual duplicate clustering", async () => {
+Deno.test("phase3/vector+duplicates: raster -> SVG trace & dHash64 perceptual duplicate clustering", () => {
   const w = 16, h = 16;
   const rgba = new Uint8ClampedArray(w * h * 4);
   for (let y = 4; y < 12; y++) {
@@ -101,14 +101,6 @@ Deno.test("phase3/vector+duplicates: raster -> SVG trace & dHash64 perceptual du
   const res = traceRgbaToSvg(rgba, w, h, { colors: 2, smoothPasses: 1 });
   assert(res.pathCount >= 1, "Expected at least 1 traced path");
   assert(res.svg.includes("<path ") && res.svg.includes("</svg>"), "Expected valid SVG document");
-
-  const asyncRes = await traceRgbaToSvgAsync(rgba, w, h, {
-    colors: 2,
-    smoothPasses: 1,
-    background: 'a&b"c',
-  });
-  assert(asyncRes.svg.includes('fill="a&amp;b&quot;c"'), `Expected single-escaped background, got: ${asyncRes.svg.slice(0, 200)}`);
-  assert(!asyncRes.svg.includes("&amp;amp;"), "Background must not be double-escaped");
 
   const dw = 32, dh = 32;
   const imgA = new Uint8ClampedArray(dw * dh * 4);

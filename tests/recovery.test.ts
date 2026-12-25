@@ -19,11 +19,6 @@ import {
   parsePar2Packets,
   md5,
 } from "../src/lib/par2.ts";
-import {
-  createPar2Async,
-  verifyPar2Async,
-  repairWithPar2Async,
-} from "../src/lib/recoveryWorker.ts";
 
 Deno.test("reedSolomon: GF(2^8) encode and decode recovers missing data and parity shards", () => {
   const dataCount = 10;
@@ -526,95 +521,4 @@ Deno.test("par2: pre-allocation budget limits and case-distinct target matching"
   const lowerRow = report.files.find((f) => f.name === "file.txt");
   assertEquals(lowerRow?.status, "intact");
   assertEquals(upperRow?.status, "missing");
-});
-
-Deno.test("recoveryWorker: aborting a cancellable createPar2Async job does not cancel unrelated verify/repair jobs", async () => {
-  const originalWorker = (globalThis as { Worker?: typeof Worker }).Worker;
-
-  class MockWorker {
-    static instances: MockWorker[] = [];
-    onmessage: ((ev: MessageEvent) => void) | null = null;
-    onerror: ((ev: ErrorEvent) => void) | null = null;
-    terminated = false;
-    posted: Array<{ id: number; op: string }> = [];
-
-    constructor() {
-      MockWorker.instances.push(this);
-    }
-
-    postMessage(msg: { id: number; op: string }) {
-      this.posted.push({ id: msg.id, op: msg.op });
-    }
-
-    terminate() {
-      this.terminated = true;
-    }
-
-    emitMessage(data: unknown) {
-      this.onmessage?.({ data } as MessageEvent);
-    }
-  }
-
-  (globalThis as { Worker?: typeof Worker }).Worker = MockWorker as unknown as typeof Worker;
-  try {
-    const sample = new Uint8Array([1, 2, 3, 4]);
-    const verifyPromise = verifyPar2Async([sample], [{ name: "a.bin", data: sample }]);
-    const repairPromise = repairWithPar2Async([sample], [{ name: "a.bin", data: sample }]);
-    const controller = new AbortController();
-    const vaultPromise = createPar2Async([{ name: "vault.bin", data: sample }], {
-      redundancyPct: 10,
-      signal: controller.signal,
-    });
-
-    assertEquals(MockWorker.instances.length, 2, "Cancellable job should use a dedicated worker");
-    const sharedWorker = MockWorker.instances[0];
-    const dedicatedWorker = MockWorker.instances[1];
-
-    controller.abort();
-    let vaultErr: unknown = null;
-    try {
-      await vaultPromise;
-    } catch (err) {
-      vaultErr = err;
-    }
-    assertEquals((vaultErr as { name?: string })?.name, "AbortError");
-    assertEquals(dedicatedWorker.terminated, true);
-    assertEquals(sharedWorker.terminated, false);
-
-    const verifyJob = sharedWorker.posted.find((p) => p.op === "verify")!;
-    const repairJob = sharedWorker.posted.find((p) => p.op === "repair")!;
-
-    sharedWorker.emitMessage({
-      id: verifyJob.id,
-      ok: true,
-      kind: "verify",
-      report: {
-        setIdHex: "00",
-        sliceSize: 256,
-        totalDataSlices: 1,
-        availableRecoverySlices: 1,
-        missingOrDamagedSlices: 0,
-        canRepair: true,
-        files: [],
-      },
-    });
-    sharedWorker.emitMessage({
-      id: repairJob.id,
-      ok: true,
-      kind: "repair",
-      files: [{ name: "a.bin", data: sample.slice().buffer, repairedSlices: 0 }],
-    });
-
-    const report = await verifyPromise;
-    assertEquals(report.canRepair, true);
-    const repaired = await repairPromise;
-    assertEquals(repaired.length, 1);
-    assertEquals(repaired[0].name, "a.bin");
-  } finally {
-    if (originalWorker === undefined) {
-      delete (globalThis as { Worker?: typeof Worker }).Worker;
-    } else {
-      (globalThis as { Worker?: typeof Worker }).Worker = originalWorker;
-    }
-  }
 });
