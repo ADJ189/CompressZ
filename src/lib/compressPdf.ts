@@ -299,7 +299,12 @@ export function calculateImageDrawnSizes(
     const token = streamText.slice(start, i);
     const num = Number(token);
 
-    if (!Number.isNaN(num)) {
+    if (token === "BI") {
+      // Skip inline image object (BI <dict> ID <binary> EI) so binary payload
+      // bytes are never interpreted as q/Q/cm/Do operators.
+      i = skipInlineImage(streamText, i);
+      operands.length = 0;
+    } else if (!Number.isNaN(num)) {
       operands.push(num);
     } else if (token === "cm") {
       if (operands.length >= 6) {
@@ -333,6 +338,111 @@ export function calculateImageDrawnSizes(
   }
 
   return result;
+}
+
+function isPdfDelimiterOrSpace(ch: string): boolean {
+  return (
+    ch <= " " ||
+    ch === "\0" ||
+    ch === "/" ||
+    ch === "(" ||
+    ch === ")" ||
+    ch === "[" ||
+    ch === "]" ||
+    ch === "<" ||
+    ch === ">" ||
+    ch === "{" ||
+    ch === "}" ||
+    ch === "%"
+  );
+}
+
+/**
+ * Skips a PDF inline image beginning immediately after the `BI` operator.
+ * Reads the key/value dictionary until `ID`, consumes the single mandatory
+ * whitespace byte after `ID`, and scans forward to a whitespace-bounded `EI`.
+ */
+function skipInlineImage(streamText: string, pos: number): number {
+  const len = streamText.length;
+  let i = pos;
+
+  // Scan inline image dictionary until `ID` keyword
+  while (i < len) {
+    const ch = streamText[i];
+    if (ch <= " " || ch === "\0") {
+      i++;
+      continue;
+    }
+    if (ch === "%") {
+      while (i < len && streamText[i] !== "\r" && streamText[i] !== "\n") i++;
+      continue;
+    }
+    if (ch === "(") {
+      let depth = 1;
+      i++;
+      while (i < len && depth > 0) {
+        if (streamText[i] === "\\" && i + 1 < len) i += 2;
+        else if (streamText[i] === "(") {
+          depth++;
+          i++;
+        } else if (streamText[i] === ")") {
+          depth--;
+          i++;
+        } else {
+          i++;
+        }
+      }
+      continue;
+    }
+    if (ch === "<") {
+      if (streamText[i + 1] === "<") {
+        i += 2;
+      } else {
+        i++;
+        while (i < len && streamText[i] !== ">") i++;
+        if (i < len) i++;
+      }
+      continue;
+    }
+    if (ch === "/") {
+      i++;
+      while (i < len && !isPdfDelimiterOrSpace(streamText[i])) i++;
+      continue;
+    }
+    if (ch === "[" || ch === "]" || ch === ">") {
+      i++;
+      continue;
+    }
+    const start = i;
+    while (i < len && !isPdfDelimiterOrSpace(streamText[i])) i++;
+    if (start === i) {
+      i++;
+      continue;
+    }
+    const tok = streamText.slice(start, i);
+    if (tok === "ID") {
+      // ISO 32000-1 §8.9.7: single whitespace byte separates ID from image data
+      if (i < len && (streamText[i] <= " " || streamText[i] === "\0")) {
+        i++;
+      }
+      break;
+    }
+  }
+
+  // Scan binary payload until whitespace-bounded `EI`
+  while (i + 1 < len) {
+    if (
+      streamText[i] === "E" &&
+      streamText[i + 1] === "I" &&
+      i > 0 &&
+      (streamText[i - 1] <= " " || streamText[i - 1] === "\0") &&
+      (i + 2 >= len || isPdfDelimiterOrSpace(streamText[i + 2]))
+    ) {
+      return i + 2;
+    }
+    i++;
+  }
+  return len;
 }
 
 export function calculateEffectiveDpi(
@@ -965,9 +1075,14 @@ async function structuralCompress(
       const newW = Math.max(1, Math.round(origW * dpiScale));
       const newH = Math.max(1, Math.round(origH * dpiScale));
 
+      const origRawBytes: Uint8Array =
+        xObj.contents ?? xObj.getContents?.() ?? new Uint8Array(0);
+      const originalStreamLen = origRawBytes.byteLength;
+      if (originalStreamLen <= 0) continue;
+
       let imgBlob: Blob;
       try {
-        imgBlob = await decodeXObjectToBlob(xObj, origW, origH, PDFName);
+        imgBlob = await decodeXObjectToBlob(xObj, origW, origH, PDFName, pdfDoc.context);
       } catch {
         continue;
       }
@@ -985,8 +1100,9 @@ async function structuralCompress(
         continue;
       }
 
-      // Only replace when the new stream is actually smaller
-      if (reencoded.bytes.byteLength >= imgBlob.size) continue;
+      if (reencoded.width <= 0 || reencoded.height <= 0) continue;
+      // Only replace when the new PDF stream is actually smaller than the original stream
+      if (reencoded.bytes.byteLength >= originalStreamLen) continue;
 
       xObj.dict.set(PDFName.of("Filter"), PDFName.of("DCTDecode"));
       xObj.dict.set(PDFName.of("Width"), pdfDoc.context.obj(reencoded.width));
@@ -1044,48 +1160,173 @@ async function structuralCompress(
 }
 
 // ── Decode image XObject to a Blob the canvas can read ────────
-async function decodeXObjectToBlob(
-  xObj: any,
+const MAX_XOBJECT_DECODED_BYTES = 64 * 1024 * 1024;
+
+function toOwnedBytes(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
+  // Ensure concrete ArrayBuffer — pdf-lib can return views backed by SharedArrayBuffer
+  // which Blob() rejects in strict TS lib. Slice copies into a plain ArrayBuffer.
+  if (bytes.buffer instanceof ArrayBuffer) {
+    return new Uint8Array(
+      bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+    );
+  }
+  const copy = new Uint8Array(new ArrayBuffer(bytes.byteLength));
+  copy.set(bytes);
+  return copy;
+}
+
+interface PdfNameFactory {
+  of: (name: string) => unknown;
+}
+
+interface PdfObjectLike {
+  encodedName?: string;
+  numberValue?: number;
+  objectNumber?: number;
+  array?: unknown[];
+  asArray?: () => unknown[];
+  lookup?: (key: unknown) => unknown;
+  constructor?: { name?: string };
+}
+
+interface PdfContextLike {
+  lookup: (obj: unknown) => unknown;
+}
+
+interface PdfXObjectLike {
+  contents?: Uint8Array;
+  getContents?: () => Uint8Array;
+  dict: {
+    lookup?: (key: unknown) => unknown;
+  };
+}
+
+function resolvePdfRef(obj: unknown, context?: PdfContextLike): PdfObjectLike | null {
+  if (!obj || typeof obj !== "object") return null;
+  let cur = obj as PdfObjectLike;
+  if (context && (cur.constructor?.name === "PDFRef" || cur.objectNumber !== undefined)) {
+    try {
+      const next = context.lookup(cur);
+      if (!next || typeof next !== "object") return null;
+      cur = next as PdfObjectLike;
+    } catch {
+      return null;
+    }
+  }
+  return cur;
+}
+
+function getRawPixelChannels(
+  xObj: PdfXObjectLike,
+  PDFName: PdfNameFactory,
+  context?: PdfContextLike,
+): 1 | 3 | null {
+  const bpcObj = resolvePdfRef(xObj.dict.lookup?.(PDFName.of("BitsPerComponent")), context);
+  const bpc = bpcObj?.numberValue;
+  if (bpc !== undefined && bpc !== 8) return null;
+
+  const csObj = resolvePdfRef(xObj.dict.lookup?.(PDFName.of("ColorSpace")), context);
+  if (!csObj) return null;
+  const csName = csObj.encodedName;
+  if (csName === "/DeviceGray") return 1;
+  if (csName === "/DeviceRGB") return 3;
+  return null;
+}
+
+function hasUnsupportedDecodePredictor(
+  xObj: PdfXObjectLike,
+  PDFName: PdfNameFactory,
+  context?: PdfContextLike,
+): boolean {
+  const rawParms = xObj.dict.lookup?.(PDFName.of("DecodeParms"));
+  if (!rawParms) return false;
+  const parms = resolvePdfRef(rawParms, context);
+  if (!parms) return true;
+
+  // If DecodeParms is an array, inspect entries defensively
+  const entries: unknown[] =
+    typeof parms.asArray === "function"
+      ? parms.asArray()
+      : Array.isArray(parms.array)
+        ? parms.array
+        : [parms];
+  for (const rawEntry of entries) {
+    if (!rawEntry) continue;
+    const entry = resolvePdfRef(rawEntry, context);
+    if (!entry) return true;
+    const predObj = resolvePdfRef(entry.lookup?.(PDFName.of("Predictor")), context);
+    const predictor = predObj?.numberValue;
+    if (predictor !== undefined && predictor !== 1) return true;
+  }
+  return false;
+}
+
+export async function decodeXObjectToBlob(
+  xObj: PdfXObjectLike,
   w: number,
   h: number,
-  PDFName: any,
+  PDFName: PdfNameFactory,
+  context?: PdfContextLike,
 ): Promise<Blob> {
   const rawBytes: Uint8Array =
     xObj.contents ?? xObj.getContents?.() ?? new Uint8Array(0);
   if (!rawBytes.length) throw new Error("empty stream");
-  // Ensure concrete ArrayBuffer — pdf-lib can return views backed by SharedArrayBuffer
-  // which Blob() rejects in strict TS lib. Slice copies into a plain ArrayBuffer.
-  const safeBytes = new Uint8Array(
-    rawBytes.buffer instanceof ArrayBuffer
-      ? rawBytes.buffer.slice(
-          rawBytes.byteOffset,
-          rawBytes.byteOffset + rawBytes.byteLength,
-        )
-      : new Uint8Array(rawBytes).buffer,
+
+  const filterObj = xObj.dict.lookup?.(PDFName.of("Filter"));
+  const filterNames = extractPdfFilterNames(filterObj, context).map((n) =>
+    n.replace(/^\//, ""),
   );
 
-  // JPEG: magic bytes FF D8
-  if (rawBytes[0] === 0xff && rawBytes[1] === 0xd8) {
-    return new Blob([safeBytes], { type: "image/jpeg" });
+  // DCTDecode: JPEG stream
+  if (filterNames.length === 1 && filterNames[0] === "DCTDecode") {
+    if (rawBytes.length < 2 || rawBytes[0] !== 0xff || rawBytes[1] !== 0xd8) {
+      throw new Error("DCTDecode stream missing JPEG SOI marker");
+    }
+    return new Blob([toOwnedBytes(rawBytes)], { type: "image/jpeg" });
   }
 
-  // Try wrapping as a generic blob and decoding (handles PNG, etc.)
-  try {
-    const b = new Blob([safeBytes]);
-    const bmp = await createImageBitmap(b);
-    bmp.close(); // just testing decodability; close immediately
-    return b;
-  } catch {
-    /**/
+  let pixelBytes: Uint8Array;
+  if (filterNames.length === 0) {
+    // Unfiltered stream: check JPEG magic, then generic decodable image, then raw pixels
+    if (rawBytes.length >= 2 && rawBytes[0] === 0xff && rawBytes[1] === 0xd8) {
+      return new Blob([toOwnedBytes(rawBytes)], { type: "image/jpeg" });
+    }
+    if (typeof createImageBitmap === "function") {
+      try {
+        const b = new Blob([toOwnedBytes(rawBytes)]);
+        const bmp = await createImageBitmap(b);
+        bmp.close(); // just testing decodability; close immediately
+        return b;
+      } catch {
+        /**/
+      }
+    }
+    pixelBytes = rawBytes;
+  } else if (filterNames.length === 1 && filterNames[0] === "FlateDecode") {
+    const channels = getRawPixelChannels(xObj, PDFName, context);
+    if (!channels) throw new Error("unsupported XObject color space or bit depth");
+    if (hasUnsupportedDecodePredictor(xObj, PDFName, context)) {
+      throw new Error("unsupported FlateDecode predictor");
+    }
+    const expectedLen = w * h * channels;
+    if (!Number.isFinite(expectedLen) || expectedLen <= 0 || expectedLen > MAX_XOBJECT_DECODED_BYTES) {
+      throw new Error("XObject dimensions exceed decode limit");
+    }
+    const decoded = await decompressFlate(rawBytes, expectedLen + 1);
+    if (!decoded || decoded.length < expectedLen) {
+      throw new Error("failed to decode FlateDecode XObject stream");
+    }
+    pixelBytes = decoded;
+  } else {
+    throw new Error(`unsupported XObject filter: ${filterNames.join(",")}`);
   }
 
   // Raw RGB/Gray pixel data — reconstruct via ImageData
-  const cs =
-    xObj.dict.lookup?.(PDFName.of("ColorSpace"))?.encodedName ??
-    "/DeviceRGB";
-  const channels = cs.includes("Gray") ? 1 : 3;
-  if (rawBytes.length < w * h * channels)
+  const channels = getRawPixelChannels(xObj, PDFName, context);
+  if (!channels) throw new Error("unsupported XObject color space or bit depth");
+  if (pixelBytes.length < w * h * channels) {
     throw new Error("stream too short for stated dimensions");
+  }
 
   const osc = makeCanvas(w, h);
   try {
@@ -1097,15 +1338,15 @@ async function decodeXObjectToBlob(
 
     for (let i = 0; i < w * h; i++) {
       if (channels === 1) {
-        const v = rawBytes[i];
+        const v = pixelBytes[i];
         d[i * 4] = v;
         d[i * 4 + 1] = v;
         d[i * 4 + 2] = v;
         d[i * 4 + 3] = 255;
       } else {
-        d[i * 4] = rawBytes[i * 3];
-        d[i * 4 + 1] = rawBytes[i * 3 + 1];
-        d[i * 4 + 2] = rawBytes[i * 3 + 2];
+        d[i * 4] = pixelBytes[i * 3];
+        d[i * 4 + 1] = pixelBytes[i * 3 + 1];
+        d[i * 4 + 2] = pixelBytes[i * 3 + 2];
         d[i * 4 + 3] = 255;
       }
     }

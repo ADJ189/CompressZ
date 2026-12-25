@@ -625,6 +625,11 @@ export function updateJpegExifTags(
   }
 
   const payloadLen = 2 + 6 + tiff.length;
+  if (payloadLen > 0xffff) {
+    throw new Error(
+      `EXIF metadata exceeds the maximum JPEG APP1 segment size (65,535 bytes; got ${payloadLen} bytes). Shorten text fields and try again.`,
+    );
+  }
   const app1 = new Uint8Array(2 + payloadLen);
   app1[0] = 0xff;
   app1[1] = 0xe1;
