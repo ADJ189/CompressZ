@@ -233,11 +233,15 @@ const _pending = new Map<
   }
 >();
 
-function getWorker(): Worker {
-  if (_worker) return _worker;
-  const worker = new Worker(new URL("./recoveryWorker.ts", import.meta.url), {
+function createRecoveryWorker(): Worker {
+  return new Worker(new URL("./recoveryWorker.ts", import.meta.url), {
     type: "module",
   });
+}
+
+function getWorker(): Worker {
+  if (_worker) return _worker;
+  const worker = createRecoveryWorker();
   worker.onmessage = (ev: MessageEvent<RecoveryWorkerResponse>) => {
     const msg = ev.data;
     const job = _pending.get(msg.id);
@@ -281,69 +285,80 @@ export async function createPar2Async(
     }
     return out;
   }
-  const worker = getWorker();
   const id = _jobId++;
   const cloned = files.map((f) => ({ name: f.name, data: copyToBuffer(f.data) }));
-  const res = await new Promise<RecoveryWorkerResponse>((resolve, reject) => {
-    const signal = opts.signal;
-    let settled = false;
-    const cleanupAbort = () => {
-      if (signal) signal.removeEventListener("abort", onAbort);
-    };
-    const onAbort = () => {
-      if (settled) return;
-      settled = true;
-      _pending.delete(id);
-      cleanupAbort();
-      const abortErr = new DOMException("PAR2 operation aborted", "AbortError");
-      if (_worker === worker) {
-        const remaining = Array.from(_pending.entries());
-        _pending.clear();
-        _worker = null;
+  const payload = {
+    id,
+    op: "create" as const,
+    files: cloned,
+    redundancyPct: opts.redundancyPct ?? 10,
+    blockSize: opts.blockSize,
+  };
+  const transfer = cloned.map((f) => f.data);
+  const res = opts.signal
+    ? await new Promise<RecoveryWorkerResponse>((resolve, reject) => {
+        // Isolate cancellable requests on a dedicated worker so aborting one job
+        // never terminates or rejects unrelated work on the shared worker.
+        const signal = opts.signal!;
+        const dedicatedWorker = createRecoveryWorker();
+        let settled = false;
+        const cleanup = () => {
+          signal.removeEventListener("abort", onAbort);
+          try {
+            dedicatedWorker.terminate();
+          } catch {
+            /* ignore */
+          }
+        };
+        const onAbort = () => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          reject(new DOMException("PAR2 operation aborted", "AbortError"));
+        };
+        dedicatedWorker.onmessage = (ev: MessageEvent<RecoveryWorkerResponse>) => {
+          const msg = ev.data;
+          if (!msg || msg.id !== id) return;
+          if (msg.ok && msg.kind === "progress") {
+            opts.onProgress?.(msg.ratio, msg.message);
+            return;
+          }
+          if (settled) return;
+          settled = true;
+          cleanup();
+          if (msg.ok) resolve(msg);
+          else reject(new Error(msg.error || "PAR2 worker error"));
+        };
+        dedicatedWorker.onerror = (ev) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          reject(new Error(ev.message || "PAR2 worker crashed"));
+        };
+        signal.addEventListener("abort", onAbort, { once: true });
+        if (signal.aborted) {
+          onAbort();
+          return;
+        }
         try {
-          worker.terminate();
-        } catch {
-          /* ignore */
+          dedicatedWorker.postMessage(payload, transfer);
+        } catch (err) {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          reject(err instanceof Error ? err : new Error(String(err)));
         }
-        for (const [, pending] of remaining) {
-          pending.reject(new DOMException("PAR2 worker terminated due to cancellation", "AbortError"));
+      })
+    : await new Promise<RecoveryWorkerResponse>((resolve, reject) => {
+        const worker = getWorker();
+        _pending.set(id, { onProgress: opts.onProgress, resolve, reject });
+        try {
+          worker.postMessage(payload, transfer);
+        } catch (err) {
+          _pending.delete(id);
+          reject(err instanceof Error ? err : new Error(String(err)));
         }
-      }
-      reject(abortErr);
-    };
-    if (signal) {
-      signal.addEventListener("abort", onAbort, { once: true });
-    }
-    _pending.set(id, {
-      onProgress: opts.onProgress,
-      resolve: (value) => {
-        if (settled) return;
-        settled = true;
-        cleanupAbort();
-        resolve(value);
-      },
-      reject: (err) => {
-        if (settled) return;
-        settled = true;
-        cleanupAbort();
-        reject(err);
-      },
-    });
-    if (signal?.aborted) {
-      onAbort();
-      return;
-    }
-    worker.postMessage(
-      {
-        id,
-        op: "create",
-        files: cloned,
-        redundancyPct: opts.redundancyPct ?? 10,
-        blockSize: opts.blockSize,
-      },
-      cloned.map((f) => f.data),
-    );
-  });
+      });
   if (!res.ok || res.kind !== "create") {
     throw new Error("Unexpected PAR2 worker response.");
   }

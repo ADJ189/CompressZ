@@ -50,7 +50,11 @@ export function escapeHtml(str: string | null | undefined): string {
  * Normalize an OOXML relationship target path (e.g. `./worksheets/sheet1.xml`,
  * `/xl/worksheets/sheet1.xml`, `../xl/worksheets/sheet1.xml`) relative to `baseDir`.
  */
-export function normalizeOoxmlPartPath(rawTarget: string, baseDir = "xl"): string {
+export function normalizeOoxmlPartPath(
+  rawTarget: string,
+  baseDir = "xl",
+  decodeSegments = true,
+): string {
   let baseStart = 0;
   while (baseStart < baseDir.length && baseDir[baseStart] === "/") baseStart++;
   let baseEnd = baseDir.length;
@@ -67,7 +71,7 @@ export function normalizeOoxmlPartPath(rawTarget: string, baseDir = "xl"): strin
   const parts: string[] = [];
   for (const seg of combined.split("/")) {
     let decoded = seg;
-    if (seg.includes("%")) {
+    if (decodeSegments && seg.includes("%")) {
       try {
         decoded = decodeURIComponent(seg);
       } catch {
@@ -90,6 +94,19 @@ export interface WorkbookSheetDeclaration {
   target?: string;
 }
 
+function hasEncodedDotSegment(rawTarget: string): boolean {
+  for (const seg of rawTarget.replace(/\\/g, "/").split("/")) {
+    if (!seg.includes("%")) continue;
+    try {
+      const decoded = decodeURIComponent(seg);
+      if (decoded === "." || decoded === "..") return true;
+    } catch {
+      // Malformed percent-encoding is preserved literally.
+    }
+  }
+  return false;
+}
+
 /**
  * Shared Excel worksheet target selection across CSV/ODF and PDF exporters.
  * Normalizes relationship targets, omits hidden/veryHidden sheets, and refuses
@@ -107,16 +124,30 @@ export function selectWorkbookWorksheetTargets(
 
   for (const sheet of declaredSheets) {
     const state = (sheet.state || "visible").toLowerCase();
-    const normalizedTarget = sheet.target
-      ? normalizeOoxmlPartPath(sheet.target, baseDir)
+    const escapedTarget = sheet.target
+      ? normalizeOoxmlPartPath(sheet.target, baseDir, false)
       : undefined;
+    const decodedTarget = sheet.target
+      ? normalizeOoxmlPartPath(sheet.target, baseDir, true)
+      : undefined;
+    const encodedDot = sheet.target ? hasEncodedDotSegment(sheet.target) : false;
     if (state === "hidden" || state === "veryhidden") {
       hasHiddenSheet = true;
-      if (normalizedTarget) explicitlyHiddenPaths.add(normalizedTarget);
+      if (escapedTarget) explicitlyHiddenPaths.add(escapedTarget);
+      if (decodedTarget) explicitlyHiddenPaths.add(decodedTarget);
       continue;
     }
-    if (normalizedTarget && entries.has(normalizedTarget)) {
-      ordered.push({ key: normalizedTarget, name: sheet.name });
+    const resolvedKey = encodedDot
+      ? decodedTarget && entries.has(decodedTarget)
+        ? decodedTarget
+        : undefined
+      : escapedTarget && entries.has(escapedTarget)
+        ? escapedTarget
+        : decodedTarget && entries.has(decodedTarget)
+          ? decodedTarget
+          : undefined;
+    if (resolvedKey) {
+      ordered.push({ key: resolvedKey, name: sheet.name });
     }
   }
 

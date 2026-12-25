@@ -768,6 +768,104 @@ Deno.test("pdfTools: all document manipulation engines reject encrypted PDFs cle
   }
 });
 
+Deno.test("pdfTools: applyTrueRedaction rejects when clipping removes all regions from a requested page", async () => {
+  const sampleBytes = new Uint8Array([0x25, 0x50, 0x44, 0x46]);
+  let copyPagesCalled = false;
+  setPdfLibForTesting({
+    PDFDocument: {
+      load: async () => ({
+        isEncrypted: false,
+        getPageCount: () => 2,
+        getPage: () => ({
+          getCropBox: () => ({ x: 0, y: 0, width: 100, height: 100 }),
+          getMediaBox: () => ({ x: 0, y: 0, width: 100, height: 100 }),
+        }),
+      }),
+      create: async () => ({
+        copyPages: async () => {
+          copyPagesCalled = true;
+          return [{}];
+        },
+        addPage: () => {},
+        save: async () => new Uint8Array(),
+      }),
+    },
+  });
+
+  try {
+    let rejectedMsg = "";
+    try {
+      await applyTrueRedaction(sampleBytes, {
+        regions: [
+          { pageIndex: 0, x: 10, y: 10, width: 20, height: 20 },
+          { pageIndex: 1, x: 200, y: 200, width: 20, height: 20 },
+        ],
+      });
+    } catch (err: unknown) {
+      rejectedMsg = err instanceof Error ? err.message : String(err);
+    }
+    assertEquals(/page 2/i.test(rejectedMsg), true, `Expected rejection mentioning page 2, got: ${rejectedMsg}`);
+    assertEquals(copyPagesCalled, false);
+  } finally {
+    resetPdfLibForTesting();
+  }
+});
+
+Deno.test("pdfTools: applyTrueRedaction normalizes reversed-coordinate CropBox bounds", async () => {
+  const sampleBytes = new Uint8Array([0x25, 0x50, 0x44, 0x46]);
+  setPdfLibForTesting({
+    PDFDocument: {
+      load: async () => ({
+        isEncrypted: false,
+        getPageCount: () => 2,
+        getPage: (idx: number) => ({
+          getCropBox: () =>
+            idx === 0
+              ? { x: 100, y: 200, width: -100, height: -200 }
+              : { x: 0, y: 0, width: 100, height: 100 },
+          getMediaBox: () => ({ x: 0, y: 0, width: 100, height: 200 }),
+        }),
+      }),
+      create: async () => ({
+        copyPages: async () => [{}],
+        addPage: () => {},
+        save: async () => new Uint8Array(),
+      }),
+    },
+  });
+
+  try {
+    // Interior region on reversed CropBox (page 1) must be accepted; page 2 miss proves loop passed page 0
+    let page2Msg = "";
+    try {
+      await applyTrueRedaction(sampleBytes, {
+        regions: [
+          { pageIndex: 0, x: 20, y: 40, width: 30, height: 50 },
+          { pageIndex: 1, x: 200, y: 200, width: 20, height: 20 },
+        ],
+      });
+    } catch (err: unknown) {
+      page2Msg = err instanceof Error ? err.message : String(err);
+    }
+    assertEquals(/page 2/i.test(page2Msg), true, `Expected reversed CropBox interior region on page 1 to pass, got: ${page2Msg}`);
+
+    // Region genuinely outside reversed CropBox [0..100] x [0..200] must still be rejected
+    let page1Msg = "";
+    try {
+      await applyTrueRedaction(sampleBytes, {
+        regions: [
+          { pageIndex: 0, x: 150, y: 40, width: 30, height: 50 },
+        ],
+      });
+    } catch (err: unknown) {
+      page1Msg = err instanceof Error ? err.message : String(err);
+    }
+    assertEquals(/page 1/i.test(page1Msg), true, `Expected outside region on reversed CropBox to reject page 1, got: ${page1Msg}`);
+  } finally {
+    resetPdfLibForTesting();
+  }
+});
+
 Deno.test("fileEncryption: legacy CZ25 header never emits salt[0]='S' and stream detector ignores salt[0]=0x53 collision", async () => {
   const sample = new TextEncoder().encode("collision-regression-test");
   for (let i = 0; i < 8; i++) {

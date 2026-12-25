@@ -101,6 +101,7 @@
   let isProcessing = $state<boolean>(false);
   let progressPct = $state<number>(0);
   let suiteWarnings = $state<EngineWarning[]>([]);
+  let securityWarnings = $state<EngineWarning[]>([]);
 
   // Split tool state
   let splitMode = $state<"ranges" | "chunk" | "burst">("ranges");
@@ -797,6 +798,7 @@
     if (mySeq !== loadSeq) return;
     selectedFile = file;
     suiteWarnings = [];
+    securityWarnings = [];
     isFileLoading = true;
     totalPages = 0;
     pdfBytes = null;
@@ -1096,6 +1098,7 @@
     isProcessing = true;
     progressPct = 10;
     suiteWarnings = [];
+    securityWarnings = [];
 
     try {
       const jobBytes = snapBytes?.byteLength ?? snapFile?.size ?? 0;
@@ -1283,19 +1286,41 @@
               protectedName,
             );
             if (snapSecurity.par2Redundancy === 5 || snapSecurity.par2Redundancy === 10 || snapSecurity.par2Redundancy === 20) {
-              const { createPar2Async } = await import("../lib/recoveryWorker");
-              const par2 = await createPar2Async(
-                [{ name: protectedName, data: out }],
-                {
-                  redundancyPct: snapSecurity.par2Redundancy,
-                  onProgress: (r) => (progressPct = 90 + Math.round(r * 10)),
-                },
-              );
-              downloadBlob(
-                bytesBlob(par2.combinedPar2, "application/octet-stream"),
-                `${protectedName}.par2`,
-              );
-              toast(`PDF encrypted with PDF 2.0 AES-256 + ${snapSecurity.par2Redundancy}% PAR2 recovery file`, "success");
+              try {
+                const { createPar2Async } = await import("../lib/recoveryWorker");
+                const par2 = await createPar2Async(
+                  [{ name: protectedName, data: out }],
+                  {
+                    redundancyPct: snapSecurity.par2Redundancy,
+                    onProgress: (r) => (progressPct = 90 + Math.round(r * 10)),
+                  },
+                );
+                downloadBlob(
+                  bytesBlob(par2.combinedPar2, "application/octet-stream"),
+                  `${protectedName}.par2`,
+                );
+                toast(`PDF encrypted with PDF 2.0 AES-256 + ${snapSecurity.par2Redundancy}% PAR2 recovery file`, "success");
+              } catch (par2Err) {
+                const isAbort = (par2Err as { name?: string })?.name === "AbortError";
+                const failure = entryError(par2Err, "PAR2 sidecar generation failed");
+                const detail = isAbort
+                  ? "The recovery sidecar job was stopped before finishing."
+                  : failure.error;
+                securityWarnings = [
+                  {
+                    code: isAbort ? "par2-aborted" : "par2-failed",
+                    engine: "par2",
+                    severity: "warn",
+                    message: `Protected PDF "${protectedName}" was downloaded and remains usable, but its .par2 recovery sidecar is missing. ${detail}`,
+                  },
+                ];
+                toast(
+                  securityWarnings[0].message,
+                  "warn",
+                  undefined,
+                  isAbort ? undefined : { log: failure.errorLog },
+                );
+              }
             } else {
               toast("PDF encrypted with PDF 2.0 AES-256 password", "success");
             }
@@ -1553,6 +1578,7 @@
                 isReviewingOutput = false;
                 selectedFile = null;
                 suiteWarnings = [];
+                securityWarnings = [];
                 lastOutput = null;
                 pageCropSpecs = {};
                 splitCutAfterPages = new Set();
@@ -2662,6 +2688,12 @@
                 <h3>Security & Password Control</h3>
                 <p>Enforce ISO 32000-2 PDF 2.0 AES-256 (R=6) encryption with dual user/owner passwords or unlock legacy protected documents.</p>
               </div>
+
+              <WarningBanner
+                warnings={securityWarnings}
+                title="Recovery sidecar notice"
+                onDismiss={() => (securityWarnings = [])}
+              />
 
               <div class="cz-segmented-track" style="margin-bottom: 1rem;">
                 <button

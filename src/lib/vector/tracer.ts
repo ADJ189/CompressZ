@@ -284,5 +284,5 @@ export async function traceRgbaToSvgAsync(
     safeBackground,
   );
   if (wasmRes) return wasmRes;
-  return traceRgbaToSvg(src, width, height, { ...options, background: safeBackground });
+  return traceRgbaToSvg(src, width, height, options);
 }

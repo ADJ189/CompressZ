@@ -271,6 +271,141 @@ function isValidIpv6Candidate(raw: string): boolean {
   return left.length === 8;
 }
 
+function findEmailEndAtApostrophe(text: string, quoteIdx: number): number {
+  if (quoteIdx === 0 || !isEmailLocalChar(text[quoteIdx - 1])) return -1;
+  let j = quoteIdx + 1;
+  while (j < text.length && isEmailLocalChar(text[j])) j++;
+  if (j >= text.length || text[j] !== "@") return -1;
+  let end = j + 1;
+  while (end < text.length && isEmailDomainChar(text[end])) end++;
+  while (end > j + 1 && (text[end - 1] === "." || text[end - 1] === "-")) end--;
+  const domain = text.slice(j + 1, end);
+  const dot = domain.lastIndexOf(".");
+  const tld = dot >= 0 ? domain.slice(dot + 1) : "";
+  if (dot > 0 && /^[\p{L}]{2,}$/u.test(tld)) {
+    return end;
+  }
+  return -1;
+}
+
+function isContractionApostrophe(text: string, quoteIdx: number): boolean {
+  if (quoteIdx === 0 || !/\p{L}/u.test(text[quoteIdx - 1])) return false;
+  const tail = text.slice(quoteIdx + 1, quoteIdx + 5);
+  const m = tail.match(/^(?:t|s|m|d|re|ve|ll)/i);
+  if (!m) return false;
+  const afterIdx = quoteIdx + 1 + m[0].length;
+  if (afterIdx >= text.length) return true;
+  const after = text[afterIdx];
+  if (after === ".") {
+    const next = text[afterIdx + 1];
+    return !next || !/[\p{L}\p{N}]/u.test(next);
+  }
+  return /[\s,;:!?)\]}"]/.test(after);
+}
+
+function isWordLikeChar(ch: string | undefined): boolean {
+  return Boolean(ch) && /[\p{L}\p{N}_]/u.test(ch!);
+}
+
+function redactSingleQuotedLinear(text: string): string {
+  if (!text.includes("'")) return text;
+  let out = "";
+  let i = 0;
+  let noEmailUntil = -1;
+  let lineWithoutClosingQuoteEnd = -1;
+  let noWordQuoteCloseBefore = -1;
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch !== "'") {
+      out += ch;
+      i++;
+      continue;
+    }
+    if (i >= noEmailUntil && i > 0 && isEmailLocalChar(text[i - 1])) {
+      const emailEnd = findEmailEndAtApostrophe(text, i);
+      if (emailEnd > i) {
+        out += text.slice(i, emailEnd);
+        i = emailEnd;
+        continue;
+      }
+      let scan = i + 1;
+      while (scan < text.length && isEmailLocalChar(text[scan])) scan++;
+      noEmailUntil = scan;
+    }
+    if (isContractionApostrophe(text, i)) {
+      out += ch;
+      i++;
+      continue;
+    }
+    if (i < lineWithoutClosingQuoteEnd) {
+      out += ch;
+      i++;
+      continue;
+    }
+    const precededByWord = i > 0 && isWordLikeChar(text[i - 1]);
+    if (precededByWord && i < noWordQuoteCloseBefore) {
+      out += ch;
+      i++;
+      continue;
+    }
+    // Skip empty '' pairs when not followed by a word so they cannot pair with the next quote
+    if (i + 1 < text.length && text[i + 1] === "'" && !isWordLikeChar(text[i + 2])) {
+      out += "''";
+      i += 2;
+      continue;
+    }
+    let close = -1;
+    let fallbackClose = -1;
+    let hitSpaceBeforeWord = false;
+    let lineEnd = text.length;
+    for (let k = i + 1; k < text.length; k++) {
+      const c = text[k];
+      if (c === "\r" || c === "\n") {
+        lineEnd = k;
+        break;
+      }
+      if (c !== "'") continue;
+      if (k === i + 1) continue;
+      const prevK = text[k - 1];
+      const nextK = text[k + 1];
+      // Treat word'word as an interior apostrophe (e.g. 'O'Brien', 'bob.o'conn@example.org')
+      if (isWordLikeChar(prevK) && isWordLikeChar(nextK)) {
+        if (fallbackClose === -1) fallbackClose = k;
+        continue;
+      }
+      // Treat whitespace'word as the opening quote of a following value rather than a close
+      if ((prevK === " " || prevK === "\t") && isWordLikeChar(nextK)) {
+        if (precededByWord) {
+          noWordQuoteCloseBefore = k;
+          hitSpaceBeforeWord = true;
+          break;
+        }
+        if (fallbackClose === -1) fallbackClose = k;
+        continue;
+      }
+      close = k;
+      break;
+    }
+    if (close > i + 1) {
+      out += "'[redacted]'";
+      i = close + 1;
+    } else if (!precededByWord && fallbackClose > i + 1) {
+      out += "'[redacted]'";
+      i = fallbackClose + 1;
+    } else if (precededByWord && hitSpaceBeforeWord) {
+      out += ch;
+      i++;
+    } else {
+      if (fallbackClose === -1) {
+        lineWithoutClosingQuoteEnd = lineEnd;
+      }
+      out += ch;
+      i++;
+    }
+  }
+  return out;
+}
+
 function redactIpv6Linear(text: string): string {
   if (!text.includes(":")) return text;
   let out = "";
@@ -281,7 +416,11 @@ function redactIpv6Linear(text: string): string {
       let j = i + 1;
       while (j < text.length && /[0-9a-fA-F:]/.test(text[j])) j++;
       const token = text.slice(i, j);
-      if (isValidIpv6Candidate(token)) {
+      const prev = i > 0 ? text[i - 1] : "";
+      const next = j < text.length ? text[j] : "";
+      const hasLeftBoundary = !prev || !/[\p{L}\p{N}_]/u.test(prev);
+      const hasRightBoundary = !next || !/[\p{L}\p{N}_]/u.test(next);
+      if (hasLeftBoundary && hasRightBoundary && isValidIpv6Candidate(token)) {
         out += "[ip]";
       } else {
         out += token;
@@ -309,15 +448,21 @@ export function scrubDiagnosticText(text: string): string {
     false,
   );
 
-  const preScrubbed = redactIpv6Linear(redactEmailsLinear(withoutUrls));
+  // 1. Strip double and single quoted strings before email redaction so email
+  //    local-part matching (which allows `'`) cannot consume the opening quote.
+  //    Preserve email local-part apostrophes (e.g. `bob.o'conn@example.org'`)
+  //    and contraction/possessive apostrophes (e.g. `Couldn't open '...'`)
+  //    while still redacting quoted user-derived text following a letter.
+  const withoutQuotes = redactSingleQuotedLinear(
+    withoutUrls.replace(/"[^"\r\n]+"/g, '"[redacted]"'),
+  );
+
+  const preScrubbed = redactIpv6Linear(redactEmailsLinear(withoutQuotes));
   return preScrubbed
-    // 1. Strip complete Windows filesystem paths with spaces (e.g. C:\Users\Jane Doe\Docs\My Tax 2024.pdf)
+    // 2. Strip complete Windows filesystem paths with spaces (e.g. C:\Users\Jane Doe\Docs\My Tax 2024.pdf)
     .replace(/[a-zA-Z]:\\(?:[^"'\n\r\t<>:*?/|:\\]+\\)*[^"'\n\r\t<>:*?/|\\:]+/g, "[path]")
-    // 2. Strip complete Unix filesystem paths with spaces (e.g. /Users/jane doe/docs/My Tax 2024.pdf)
+    // 3. Strip complete Unix filesystem paths with spaces (e.g. /Users/jane doe/docs/My Tax 2024.pdf)
     .replace(/(^|[\s(,:])((?:~|\.{1,2})?\/(?:[^"'\n\r\t<>:*?|/:]+\/)+[^"'\n\r\t<>:*?|/:]+)/g, "$1[path]")
-    // 3. Strip double and single quoted strings (frequent container of raw user filenames)
-    .replace(/"[^"\r\n]+"/g, '"[redacted]"')
-    .replace(/'[^'\r\n]+'/g, "'[redacted]'")
     // 3b. Strip IPv4 literals (Unicode email & IPv6 scrubbed in linear passes above, no lookbehind for Safari 14/15)
     .replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, "[ip]")
     // 4. Strip filenames containing spaces following context verbs, nouns or delimiters (using non-backtracking groups)
