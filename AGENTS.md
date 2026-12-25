@@ -68,7 +68,7 @@ specification, see [STANDARDS.md](STANDARDS.md).
 
 ### Verification checklist (run all before calling work done)
 
-1. `npm test` (and optionally `bun test --parallel` / `bun test --aot` / `bun test --check`, or legacy `deno test --allow-read --allow-env` locally) — runs all suites offline (73 test files, 518 tests including automated `bun.lock` parity — run `npm test` to see the exact current count).
+1. `npm test` (and optionally `bun test --parallel` / `bun test --aot` / `bun test --check`, or legacy `deno test --allow-read --allow-env` locally) — runs all suites offline (83 test files, 578 tests including automated `bun.lock` parity — run `npm test` to see the exact current count).
 2. `npm run typecheck` — must be clean. This runs `tsc --noEmit` **and**
    `svelte-check`; `tsc` alone never inspects `.svelte` files, so a clean
    `tsc` is not evidence that the UI type-checks.

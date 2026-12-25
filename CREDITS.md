@@ -19,7 +19,7 @@ for your data).
 | **tesseract.js-core** | WASM core powering Tesseract.js | Apache 2.0 | https://github.com/naptha/tesseract.js-core |
 | **Tesseract OCR** | The underlying OCR engine Tesseract.js wraps, originally developed at HP and now maintained by Google | Apache 2.0 | https://github.com/tesseract-ocr/tesseract |
 | **tessdata (fast)** | Trained language data, hosted by the Tesseract.js project via `tessdata.projectnaptha.com` | Apache 2.0 | https://github.com/tesseract-ocr/tessdata_fast |
-| **PaddleOCR / PP-OCRv4** | Self-hosted Rust/WASM ONNX PP-OCRv4 detection + recognition models via `compressz_ai_ocr.wasm` | Apache 2.0 | https://huggingface.co/deepghs/paddleocr |
+| **PaddleOCR / PP-OCRv5** | Self-hosted Rust/WASM ONNX PP-OCRv5 detection + recognition models via `compressz_ai_ocr.wasm` | Apache 2.0 | https://huggingface.co/PaddlePaddle |
 
 ## PDF
 
