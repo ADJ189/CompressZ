@@ -110,7 +110,7 @@
     background: var(--surface2);
     border: 1px solid var(--border);
     padding: 0.1rem 0.4rem;
-    border-radius: 6px;
+    border-radius: var(--r-xs);
     font-family: var(--mono);
     font-size: 0.88em;
   }

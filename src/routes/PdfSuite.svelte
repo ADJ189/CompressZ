@@ -1283,19 +1283,27 @@
               protectedName,
             );
             if (snapSecurity.par2Redundancy === 5 || snapSecurity.par2Redundancy === 10 || snapSecurity.par2Redundancy === 20) {
-              const { createPar2Async } = await import("../lib/recoveryWorker");
-              const par2 = await createPar2Async(
-                [{ name: protectedName, data: out }],
-                {
-                  redundancyPct: snapSecurity.par2Redundancy,
-                  onProgress: (r) => (progressPct = 90 + Math.round(r * 10)),
-                },
-              );
-              downloadBlob(
-                bytesBlob(par2.combinedPar2, "application/octet-stream"),
-                `${protectedName}.par2`,
-              );
-              toast(`PDF encrypted with PDF 2.0 AES-256 + ${snapSecurity.par2Redundancy}% PAR2 recovery file`, "success");
+              try {
+                const { createPar2Async } = await import("../lib/recoveryWorker");
+                const par2 = await createPar2Async(
+                  [{ name: protectedName, data: out }],
+                  {
+                    redundancyPct: snapSecurity.par2Redundancy,
+                    onProgress: (r) => (progressPct = 90 + Math.round(r * 10)),
+                  },
+                );
+                downloadBlob(
+                  bytesBlob(par2.combinedPar2, "application/octet-stream"),
+                  `${protectedName}.par2`,
+                );
+                toast(`PDF encrypted with PDF 2.0 AES-256 + ${snapSecurity.par2Redundancy}% PAR2 recovery file`, "success");
+              } catch (par2Err) {
+                const msg = par2Err instanceof Error ? par2Err.message : String(par2Err);
+                toast(
+                  `PDF encrypted and downloaded (${protectedName}), but the .par2 recovery file could not be created: ${msg}`,
+                  "warn",
+                );
+              }
             } else {
               toast("PDF encrypted with PDF 2.0 AES-256 password", "success");
             }
