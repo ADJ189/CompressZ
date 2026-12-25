@@ -178,7 +178,7 @@ function multiplyMatrix(m: Matrix2D, c: Matrix2D): Matrix2D {
 
 function decodePdfNameEscapes(raw: string): string {
   return raw.replace(/#([0-9a-fA-F]{2})/g, (_m, hex: string) =>
-    String.fromCharCode(parseInt(hex, 16)),
+    String.fromCharCode(Number.parseInt(hex, 16)),
   );
 }
 

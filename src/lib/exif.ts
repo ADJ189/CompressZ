@@ -43,6 +43,38 @@ export interface ExifTagPatch {
 export const MAX_EXIF_BYTES = 200 * 1024 * 1024;
 /** Maximum ASCII characters decoded from any single metadata tag/comment to prevent OOM and DOM freezes. */
 export const MAX_EXIF_TEXT_CHARS = 128 * 1024;
+/** Maximum number of metadata tags retained in `report.tags` during inspection. */
+export const MAX_EXIF_TAG_COUNT = 256;
+/** Maximum aggregate characters (keys + values) retained in `report.tags` during inspection. */
+export const MAX_EXIF_TOTAL_TEXT_CHARS = 512 * 1024;
+
+interface TagBudget {
+  count: number;
+  chars: number;
+}
+
+function recordTag(
+  tags: Record<string, string>,
+  budget: TagBudget,
+  key: string,
+  value: string,
+): void {
+  if (!key) return;
+  const hasExisting = Object.prototype.hasOwnProperty.call(tags, key);
+  const existingLen = hasExisting ? tags[key].length : 0;
+  if (!hasExisting && budget.count >= MAX_EXIF_TAG_COUNT) return;
+  const keyCost = hasExisting ? 0 : key.length;
+  const valueAllowance = MAX_EXIF_TOTAL_TEXT_CHARS - (budget.chars - existingLen) - keyCost;
+  if (valueAllowance < 0) return;
+  const capped = value.length > valueAllowance ? value.slice(0, valueAllowance) : value;
+  if (!hasExisting) {
+    budget.count++;
+    budget.chars += key.length + capped.length;
+  } else {
+    budget.chars += capped.length - existingLen;
+  }
+  tags[key] = capped;
+}
 
 function readAscii(
   bytes: Uint8Array,
@@ -113,6 +145,7 @@ function parseIfdEntries(
   le: boolean,
   tagMap: Record<number, string>,
   outTags: Record<string, string>,
+  budget: TagBudget,
 ): { exifOffset?: number; gpsOffset?: number } {
   if (ifdOffset < 8 || ifdOffset + 2 > tiff.length) return {};
   const count = view.getUint16(ifdOffset, le);
@@ -143,11 +176,20 @@ function parseIfdEntries(
     if (type === 2 && valueCount > 0) {
       const strStart = valueCount <= 4 ? entryOff + 8 : valueOrOffset;
       if (strStart >= 0 && strStart + valueCount <= tiff.length) {
-        const val = readAscii(tiff, strStart, valueCount);
-        if (val) outTags[name] = val;
+        const hasExisting = Object.prototype.hasOwnProperty.call(outTags, name);
+        if (!hasExisting && budget.count >= MAX_EXIF_TAG_COUNT) continue;
+        const existingLen = hasExisting ? outTags[name].length : 0;
+        const keyCost = hasExisting ? 0 : name.length;
+        const maxChars = Math.min(
+          MAX_EXIF_TEXT_CHARS,
+          MAX_EXIF_TOTAL_TEXT_CHARS - (budget.chars - existingLen) - keyCost,
+        );
+        if (maxChars <= 0) continue;
+        const val = readAscii(tiff, strStart, valueCount, maxChars);
+        if (val) recordTag(outTags, budget, name, val);
       }
     } else if (type === 3 && valueCount === 1) {
-      outTags[name] = String(view.getUint16(entryOff + 8, le));
+      recordTag(outTags, budget, name, String(view.getUint16(entryOff + 8, le)));
     }
   }
 
@@ -157,6 +199,7 @@ function parseIfdEntries(
 function parseTiffExifBlock(
   tiff: Uint8Array,
   tags: Record<string, string>,
+  budget: TagBudget = { count: 0, chars: 0 },
 ): { hasGps: boolean; gps?: { latitude: number; longitude: number } } {
   if (tiff.length < 8) return { hasGps: false };
   const le = tiff[0] === 0x49 && tiff[1] === 0x49;
@@ -174,10 +217,11 @@ function parseTiffExifBlock(
     le,
     IFD0_TAG_NAMES,
     tags,
+    budget,
   );
 
   if (exifOffset !== undefined) {
-    parseIfdEntries(tiff, view, exifOffset, le, EXIF_SUB_TAG_NAMES, tags);
+    parseIfdEntries(tiff, view, exifOffset, le, EXIF_SUB_TAG_NAMES, tags, budget);
   }
 
   if (gpsOffset === undefined || gpsOffset < 8 || gpsOffset + 2 > tiff.length) {
@@ -214,7 +258,7 @@ function parseTiffExifBlock(
   if (lat !== null && lon !== null) {
     const signedLat = latRef === "S" ? -lat : lat;
     const signedLon = lonRef === "W" ? -lon : lon;
-    tags.GPS = `${signedLat.toFixed(6)}, ${signedLon.toFixed(6)}`;
+    recordTag(tags, budget, "GPS", `${signedLat.toFixed(6)}, ${signedLon.toFixed(6)}`);
     return { hasGps: true, gps: { latitude: signedLat, longitude: signedLon } };
   }
 
@@ -370,29 +414,41 @@ export function inspectImageMetadata(
     segments: [],
     tags: {},
   };
+  const budget: TagBudget = { count: 0, chars: 0 };
+  const pushSegment = (label: string) => {
+    if (report.segments.length < MAX_EXIF_TAG_COUNT) report.segments.push(label);
+  };
 
   if (format === "jpeg") {
     const { segments } = parseJpegSegments(bytes);
     for (const seg of segments) {
       if (seg.marker === 0xe1 && isExifApp1(seg.payload)) {
         report.hasExif = true;
-        report.segments.push("APP1 (EXIF)");
-        const res = parseTiffExifBlock(seg.payload.subarray(6), report.tags);
+        pushSegment("APP1 (EXIF)");
+        const res = parseTiffExifBlock(seg.payload.subarray(6), report.tags, budget);
         if (res.hasGps) report.hasGps = true;
         if (res.gps) report.gps = res.gps;
       } else if (seg.marker === 0xe1 && isXmpApp1(seg.payload)) {
         report.hasXmp = true;
-        report.segments.push("APP1 (XMP)");
+        pushSegment("APP1 (XMP)");
       } else if (seg.marker === 0xed) {
         report.hasIptc = true;
-        report.segments.push("APP13 (IPTC)");
+        pushSegment("APP13 (IPTC)");
       } else if (seg.marker === 0xe2 && isIccApp2(seg.payload)) {
         report.hasIcc = true;
-        report.segments.push("APP2 (ICC)");
+        pushSegment("APP2 (ICC)");
       } else if (seg.marker === 0xfe) {
-        report.segments.push("COM (Comment)");
-        const comment = readAscii(seg.payload, 0, seg.payload.length);
-        if (comment) report.tags.Comment = comment;
+        pushSegment("COM (Comment)");
+        const remaining = MAX_EXIF_TOTAL_TEXT_CHARS - budget.chars - "Comment".length;
+        if (budget.count < MAX_EXIF_TAG_COUNT && remaining > 0) {
+          const comment = readAscii(
+            seg.payload,
+            0,
+            seg.payload.length,
+            Math.min(MAX_EXIF_TEXT_CHARS, remaining),
+          );
+          if (comment) recordTag(report.tags, budget, "Comment", comment);
+        }
       }
     }
   } else if (format === "png") {
@@ -400,27 +456,45 @@ export function inspectImageMetadata(
     for (const c of chunks) {
       if (c.type === "eXIf") {
         report.hasExif = true;
-        report.segments.push("eXIf");
-        const res = parseTiffExifBlock(c.data, report.tags);
+        pushSegment("eXIf");
+        const res = parseTiffExifBlock(c.data, report.tags, budget);
         if (res.hasGps) report.hasGps = true;
         if (res.gps) report.gps = res.gps;
       } else if (c.type === "tEXt") {
-        report.segments.push("tEXt");
-        const nul = c.data.indexOf(0);
-        if (nul > 0) {
-          const key = readAscii(c.data, 0, nul);
-          const val = readAscii(c.data, nul + 1, c.data.length - (nul + 1));
-          if (key) report.tags[`tEXt:${key}`] = val;
+        pushSegment("tEXt");
+        if (budget.count < MAX_EXIF_TAG_COUNT && budget.chars < MAX_EXIF_TOTAL_TEXT_CHARS) {
+          const nul = c.data.indexOf(0);
+          if (nul > 0) {
+            const keyBudget = Math.min(256, MAX_EXIF_TOTAL_TEXT_CHARS - budget.chars);
+            const key = readAscii(c.data, 0, nul, keyBudget);
+            if (key) {
+              const fullKey = `tEXt:${key}`;
+              const hasExisting = Object.prototype.hasOwnProperty.call(report.tags, fullKey);
+              const existingLen = hasExisting ? report.tags[fullKey].length : 0;
+              const keyCost = hasExisting ? 0 : fullKey.length;
+              const valBudget = Math.min(
+                MAX_EXIF_TEXT_CHARS,
+                MAX_EXIF_TOTAL_TEXT_CHARS - (budget.chars - existingLen) - keyCost,
+              );
+              if (valBudget >= 0) {
+                const val =
+                  valBudget > 0
+                    ? readAscii(c.data, nul + 1, c.data.length - (nul + 1), valBudget)
+                    : "";
+                recordTag(report.tags, budget, fullKey, val);
+              }
+            }
+          }
         }
       } else if (c.type === "iTXt" || c.type === "zTXt") {
-        report.segments.push(c.type);
+        pushSegment(c.type);
         if (c.type === "iTXt") {
           const rawStr = readAscii(c.data, 0, Math.min(256, c.data.length));
           if (rawStr.includes("XML:com.adobe.xmp")) report.hasXmp = true;
         }
       } else if (c.type === "iCCP") {
         report.hasIcc = true;
-        report.segments.push("iCCP");
+        pushSegment("iCCP");
       }
     }
   } else if (format === "webp") {
@@ -428,18 +502,18 @@ export function inspectImageMetadata(
     for (const c of chunks) {
       if (c.fourcc === "EXIF") {
         report.hasExif = true;
-        report.segments.push("EXIF");
+        pushSegment("EXIF");
         const tiff =
           c.data.length >= 6 && isExifApp1(c.data) ? c.data.subarray(6) : c.data;
-        const res = parseTiffExifBlock(tiff, report.tags);
+        const res = parseTiffExifBlock(tiff, report.tags, budget);
         if (res.hasGps) report.hasGps = true;
         if (res.gps) report.gps = res.gps;
       } else if (c.fourcc === "XMP ") {
         report.hasXmp = true;
-        report.segments.push("XMP ");
+        pushSegment("XMP ");
       } else if (c.fourcc === "ICCP") {
         report.hasIcc = true;
-        report.segments.push("ICCP");
+        pushSegment("ICCP");
       }
     }
   }
