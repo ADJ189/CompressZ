@@ -278,6 +278,7 @@ export type Mp4RepairResult =
  * instead of handing the untouched input back as "repaired".
  */
 const MP4_OFFSET_CONTAINERS = new Set(["moov", "trak", "mdia", "minf", "stbl"]);
+const MAX_MP4_BOX_DEPTH = 32;
 
 function readMp4BoxHeader(
   dv: DataView,
@@ -306,59 +307,174 @@ function readMp4BoxHeader(
   return { type, boxSize: rawSize, headerSize: 8 };
 }
 
-function patchMoovChunkOffsets(
+interface Mp4ChunkOffsetEntry {
+  kind: "stco" | "co64";
+  pos: number;
+  value: bigint;
+}
+
+interface Mp4MoovChunkScan {
+  ok: boolean;
+  reason?: string;
+  tableCount: number;
+  entries: Mp4ChunkOffsetEntry[];
+}
+
+function collectMoovChunkOffsets(
   dv: DataView,
   bytes: Uint8Array,
-  start: number,
-  end: number,
-  delta: number,
-): { ok: boolean; patchedTables: number } {
-  let offset = start;
-  let patchedTables = 0;
-
-  while (offset < end) {
-    const hdr = readMp4BoxHeader(dv, bytes, offset, end);
-    if (!hdr) return { ok: false, patchedTables };
-    const boxEnd = offset + hdr.boxSize;
-    const payloadStart = offset + hdr.headerSize;
-
-    if (MP4_OFFSET_CONTAINERS.has(hdr.type)) {
-      const child = patchMoovChunkOffsets(dv, bytes, payloadStart, boxEnd, delta);
-      if (!child.ok) return { ok: false, patchedTables };
-      patchedTables += child.patchedTables;
-    } else if (hdr.type === "stco") {
-      if (payloadStart + 8 > boxEnd) return { ok: false, patchedTables };
-      const count = dv.getUint32(payloadStart + 4, false);
-      const entriesStart = payloadStart + 8;
-      if (entriesStart + count * 4 > boxEnd) return { ok: false, patchedTables };
-      for (let i = 0; i < count; i++) {
-        const pos = entriesStart + i * 4;
-        const oldOffset = dv.getUint32(pos, false);
-        const newOffset = oldOffset + delta;
-        if (newOffset < 0 || newOffset > 0xffffffff) return { ok: false, patchedTables };
-        dv.setUint32(pos, newOffset, false);
-      }
-      patchedTables++;
-    } else if (hdr.type === "co64") {
-      if (payloadStart + 8 > boxEnd) return { ok: false, patchedTables };
-      const count = dv.getUint32(payloadStart + 4, false);
-      const entriesStart = payloadStart + 8;
-      if (entriesStart + count * 8 > boxEnd) return { ok: false, patchedTables };
-      const bigDelta = BigInt(delta);
-      for (let i = 0; i < count; i++) {
-        const pos = entriesStart + i * 8;
-        const oldOffset = dv.getBigUint64(pos, false);
-        const newOffset = oldOffset + bigDelta;
-        if (newOffset < 0n || newOffset > 0xffffffffffffffffn) return { ok: false, patchedTables };
-        dv.setBigUint64(pos, newOffset, false);
-      }
-      patchedTables++;
-    }
-
-    offset = boxEnd;
+  moovRanges: Array<{ start: number; end: number }>,
+): Mp4MoovChunkScan {
+  const stack: Array<{ start: number; end: number; depth: number }> = [];
+  for (let i = moovRanges.length - 1; i >= 0; i--) {
+    stack.push({ start: moovRanges[i].start, end: moovRanges[i].end, depth: 1 });
   }
 
-  return { ok: true, patchedTables };
+  let tableCount = 0;
+  const entries: Mp4ChunkOffsetEntry[] = [];
+
+  while (stack.length > 0) {
+    const frame = stack.pop()!;
+    if (frame.depth > MAX_MP4_BOX_DEPTH) {
+      return {
+        ok: false,
+        reason: "MP4 container nesting exceeds safe depth limit.",
+        tableCount,
+        entries,
+      };
+    }
+
+    let offset = frame.start;
+    while (offset < frame.end) {
+      const hdr = readMp4BoxHeader(dv, bytes, offset, frame.end);
+      if (!hdr) {
+        return {
+          ok: false,
+          reason: "Malformed box header inside MOOV.",
+          tableCount,
+          entries,
+        };
+      }
+      const boxEnd = offset + hdr.boxSize;
+      const payloadStart = offset + hdr.headerSize;
+
+      if (MP4_OFFSET_CONTAINERS.has(hdr.type)) {
+        if (frame.depth + 1 > MAX_MP4_BOX_DEPTH) {
+          return {
+            ok: false,
+            reason: "MP4 container nesting exceeds safe depth limit.",
+            tableCount,
+            entries,
+          };
+        }
+        stack.push({ start: payloadStart, end: boxEnd, depth: frame.depth + 1 });
+      } else if (hdr.type === "stco") {
+        if (payloadStart + 8 > boxEnd) {
+          return { ok: false, reason: "Truncated stco table.", tableCount, entries };
+        }
+        const count = dv.getUint32(payloadStart + 4, false);
+        const entriesStart = payloadStart + 8;
+        if (entriesStart + count * 4 > boxEnd) {
+          return { ok: false, reason: "Invalid stco entry count.", tableCount, entries };
+        }
+        for (let i = 0; i < count; i++) {
+          const pos = entriesStart + i * 4;
+          entries.push({
+            kind: "stco",
+            pos,
+            value: BigInt(dv.getUint32(pos, false)),
+          });
+        }
+        tableCount++;
+      } else if (hdr.type === "co64") {
+        if (payloadStart + 8 > boxEnd) {
+          return { ok: false, reason: "Truncated co64 table.", tableCount, entries };
+        }
+        const count = dv.getUint32(payloadStart + 4, false);
+        const entriesStart = payloadStart + 8;
+        if (entriesStart + count * 8 > boxEnd) {
+          return { ok: false, reason: "Invalid co64 entry count.", tableCount, entries };
+        }
+        for (let i = 0; i < count; i++) {
+          const pos = entriesStart + i * 8;
+          entries.push({
+            kind: "co64",
+            pos,
+            value: dv.getBigUint64(pos, false),
+          });
+        }
+        tableCount++;
+      }
+
+      offset = boxEnd;
+    }
+  }
+
+  return { ok: true, tableCount, entries };
+}
+
+function resolveFtypPrependDelta(
+  entries: Mp4ChunkOffsetEntry[],
+  mdatRanges: Array<{ payloadStart: number; end: number }>,
+  ftypSize: number,
+): { ok: true; appliedDelta: number } | { ok: false; reason: string } {
+  if (entries.length === 0) return { ok: true, appliedDelta: 0 };
+  if (mdatRanges.length === 0) {
+    return {
+      ok: false,
+      reason:
+        "Missing ftyp header could not be safely prepended because chunk offsets cannot be validated without an mdat box.",
+    };
+  }
+
+  const bigDelta = BigInt(ftypSize);
+  const inAnyMdat = (val: bigint, shift: bigint): boolean =>
+    mdatRanges.some(
+      (r) => val >= BigInt(r.payloadStart) + shift && val < BigInt(r.end) + shift,
+    );
+
+  // `fitsShifted`: offsets currently point into `bytes`'s mdat payload, so adding `ftypSize`
+  // keeps them aligned after prepending `ftyp`.
+  const fitsShifted = entries.every((e) => inAnyMdat(e.value, 0n));
+  // `fitsUnshifted`: offsets already point into the post-prepend mdat payload (a 24-byte `ftyp`
+  // was stripped without rewriting `moov`), so prepending `ftyp` restores them with zero shift.
+  const fitsUnshifted = entries.every((e) => inAnyMdat(e.value, bigDelta));
+
+  if (fitsShifted && !fitsUnshifted) {
+    return { ok: true, appliedDelta: ftypSize };
+  }
+  if (fitsUnshifted && !fitsShifted) {
+    return { ok: true, appliedDelta: 0 };
+  }
+  if (fitsShifted && fitsUnshifted) {
+    let minOffset = entries[0].value;
+    for (let i = 1; i < entries.length; i++) {
+      if (entries[i].value < minOffset) minOffset = entries[i].value;
+    }
+    const matchesOmittedStart = mdatRanges.some(
+      (r) => minOffset === BigInt(r.payloadStart),
+    );
+    const matchesStrippedStart = mdatRanges.some(
+      (r) => minOffset === BigInt(r.payloadStart) + bigDelta,
+    );
+    if (matchesOmittedStart && !matchesStrippedStart) {
+      return { ok: true, appliedDelta: ftypSize };
+    }
+    if (matchesStrippedStart && !matchesOmittedStart) {
+      return { ok: true, appliedDelta: 0 };
+    }
+    return {
+      ok: false,
+      reason:
+        "Missing ftyp header could not be safely prepended because MOOV chunk offsets are ambiguous between a stripped 24-byte ftyp and an omitted ftyp.",
+    };
+  }
+
+  return {
+    ok: false,
+    reason:
+      "Missing ftyp header could not be safely prepended because MOOV chunk offsets (stco/co64) do not match the mdat payload bounds.",
+  };
 }
 
 export function inspectAndRepairMp4Moov(bytes: Uint8Array): Mp4RepairResult {
@@ -368,6 +484,7 @@ export function inspectAndRepairMp4Moov(bytes: Uint8Array): Mp4RepairResult {
   let hasMoov = false;
   let hasMoof = false;
   const moovRanges: Array<{ start: number; end: number }> = [];
+  const mdatRanges: Array<{ payloadStart: number; end: number }> = [];
   let offset = 0;
 
   while (offset + 8 <= bytes.length) {
@@ -375,7 +492,13 @@ export function inspectAndRepairMp4Moov(bytes: Uint8Array): Mp4RepairResult {
     if (!hdr) break;
 
     if (hdr.type === "ftyp") hasFtyp = true;
-    if (hdr.type === "mdat") hasMdat = true;
+    if (hdr.type === "mdat") {
+      hasMdat = true;
+      mdatRanges.push({
+        payloadStart: offset + hdr.headerSize,
+        end: offset + hdr.boxSize,
+      });
+    }
     if (hdr.type === "moof") hasMoof = true;
     if (hdr.type === "moov") {
       hasMoov = true;
@@ -406,8 +529,9 @@ export function inspectAndRepairMp4Moov(bytes: Uint8Array): Mp4RepairResult {
     };
   }
 
-  // A finalized container that only lost its `ftyp` box is fixable when all
-  // chunk offsets (stco/co64) can be shifted forward by the inserted header size.
+  // A finalized container that only lost its `ftyp` box is fixable when we can
+  // determine unambiguously whether chunk offsets (stco/co64) need shifting by
+  // the inserted 24-byte header or already account for it.
   if (!hasFtyp) {
     if (hasMoof) {
       return {
@@ -427,38 +551,76 @@ export function inspectAndRepairMp4Moov(bytes: Uint8Array): Mp4RepairResult {
     ]);
 
     const delta = ftypBox.length;
+    const scan = collectMoovChunkOffsets(dv, bytes, moovRanges);
+    if (!scan.ok) {
+      return {
+        ok: false,
+        alreadyValid: false,
+        reason:
+          scan.reason ??
+          "Missing ftyp header could not be safely prepended because MOOV chunk offsets (stco/co64) could not be inspected.",
+      };
+    }
+
+    const decision = resolveFtypPrependDelta(scan.entries, mdatRanges, delta);
+    if (!decision.ok) {
+      return {
+        ok: false,
+        alreadyValid: false,
+        reason: decision.reason,
+      };
+    }
+
+    const appliedDelta = BigInt(decision.appliedDelta);
+    if (appliedDelta !== 0n) {
+      for (const entry of scan.entries) {
+        const nextVal = entry.value + appliedDelta;
+        if (entry.kind === "stco" && (nextVal < 0n || nextVal > 0xffffffffn)) {
+          return {
+            ok: false,
+            alreadyValid: false,
+            reason:
+              "Missing ftyp header could not be safely prepended because an stco chunk offset would overflow 32 bits.",
+          };
+        }
+        if (entry.kind === "co64" && (nextVal < 0n || nextVal > 0xffffffffffffffffn)) {
+          return {
+            ok: false,
+            alreadyValid: false,
+            reason:
+              "Missing ftyp header could not be safely prepended because a co64 chunk offset would overflow 64 bits.",
+          };
+        }
+      }
+    }
+
     const out = new Uint8Array(delta + bytes.length);
     out.set(ftypBox, 0);
     out.set(bytes, delta);
-    const outDv = new DataView(out.buffer, out.byteOffset, out.byteLength);
 
-    let patchedTables = 0;
-    for (const range of moovRanges) {
-      const patched = patchMoovChunkOffsets(
-        outDv,
-        out,
-        range.start + delta,
-        range.end + delta,
-        delta,
-      );
-      if (!patched.ok) {
-        return {
-          ok: false,
-          alreadyValid: false,
-          reason:
-            "Missing ftyp header could not be safely prepended because MOOV chunk offsets (stco/co64) could not be updated.",
-        };
+    if (appliedDelta !== 0n) {
+      const outDv = new DataView(out.buffer, out.byteOffset, out.byteLength);
+      for (const entry of scan.entries) {
+        const nextVal = entry.value + appliedDelta;
+        if (entry.kind === "stco") {
+          outDv.setUint32(entry.pos + delta, Number(nextVal), false);
+        } else {
+          outDv.setBigUint64(entry.pos + delta, nextVal, false);
+        }
       }
-      patchedTables += patched.patchedTables;
+    }
+
+    let message = "Prepended the missing MP4 header box (ftyp).";
+    if (scan.tableCount > 0 && appliedDelta !== 0n) {
+      message = `Prepended the missing MP4 header box (ftyp) and shifted ${scan.tableCount} chunk offset table(s) by +${delta} bytes.`;
+    } else if (scan.tableCount > 0) {
+      message = `Prepended the missing MP4 header box (ftyp) and preserved ${scan.tableCount} existing chunk offset table(s).`;
     }
 
     return {
       ok: true,
       repairedBytes: out,
-      message:
-        patchedTables > 0
-          ? `Prepended the missing MP4 header box (ftyp) and updated ${patchedTables} chunk offset table(s).`
-          : "Prepended the missing MP4 header box (ftyp).",
+      message,
     };
   }
 

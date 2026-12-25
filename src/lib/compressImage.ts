@@ -244,12 +244,8 @@ export async function compressImage(
     }
 
     guardNote = fallbackNote(avifFellBack && (format === "image/webp" || format === "image/jpeg"), webpFellBack);
-    const isLossyImagequantPng =
-      format === "image/png" &&
-      options.imageEncoder === "imagequant" &&
-      !extraWarnings.some((w) => w.code === "imagequant-fallback");
     const skipLossyGuard =
-      (format === "image/png" && !isLossyImagequantPng) ||
+      format === "image/png" ||
       format === "image/qoi" ||
       format === "image/bmp" ||
       format === "image/tiff" ||

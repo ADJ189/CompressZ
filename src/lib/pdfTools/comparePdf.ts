@@ -8,7 +8,7 @@
 
 import { openPdfDocument } from "../pdfLibs";
 import { clampCanvasDimensions } from "../browserProfile";
-import { get2D, makeCanvas } from "../gpu";
+import { get2D } from "../gpu";
 import { resolveExecutionProfile } from "../settings";
 import {
   computeComparisonMetricsAsync,
@@ -145,16 +145,44 @@ export async function diffPdfTextStrings(aText: string, bText: string): Promise<
   return diffLinesFallback(aLines, bLines);
 }
 
+export function computeSharedPdfCompareScale(
+  dims: Array<{ width: number; height: number }>,
+  targetScale: number,
+  maxWidth: number,
+  maxHeight: number,
+  maxArea: number,
+): number {
+  let shared = targetScale;
+  for (const dim of dims) {
+    if (dim.width <= 0 || dim.height <= 0) continue;
+    const rawW = dim.width * targetScale;
+    const rawH = dim.height * targetScale;
+    const byW = rawW > maxWidth ? maxWidth / rawW : 1;
+    const byH = rawH > maxHeight ? maxHeight / rawH : 1;
+    const area = rawW * rawH;
+    const byArea = area > maxArea ? Math.sqrt(maxArea / area) : 1;
+    const factor = Math.min(1, byW, byH, byArea);
+    if (factor < 1) {
+      shared = Math.min(shared, targetScale * factor);
+    }
+  }
+  return shared;
+}
+
+type PdfLoadedPage = Awaited<
+  ReturnType<Awaited<ReturnType<typeof openPdfDocument>>["getPage"]>
+>;
+
 async function renderPdfPageForCompare(
-  doc: Awaited<ReturnType<typeof openPdfDocument>>,
-  pageNumber: number,
-  targetScale = 1.25,
-): Promise<{ rgba: Uint8ClampedArray; width: number; height: number; text: string } | null> {
-  if (pageNumber < 1 || pageNumber > doc.numPages) return null;
-  const page = await doc.getPage(pageNumber);
-  let canvas: HTMLCanvasElement | OffscreenCanvas | null = null;
+  page: PdfLoadedPage,
+  renderScale: number,
+): Promise<{ rgba: Uint8ClampedArray; width: number; height: number; text: string }> {
+  if (typeof document === "undefined") {
+    throw new Error("HTMLCanvasElement unavailable for PDF page comparison.");
+  }
+  let canvas: HTMLCanvasElement | null = null;
   try {
-    const rawViewport = page.getViewport({ scale: targetScale });
+    const rawViewport = page.getViewport({ scale: renderScale });
     const safeDims = clampCanvasDimensions(
       rawViewport.width,
       rawViewport.height,
@@ -162,20 +190,21 @@ async function renderPdfPageForCompare(
     );
     const scale =
       safeDims.clamped && rawViewport.width > 0 && rawViewport.height > 0
-        ? targetScale *
+        ? renderScale *
           Math.min(
             safeDims.width / rawViewport.width,
             safeDims.height / rawViewport.height,
           )
-        : targetScale;
+        : renderScale;
     const viewport = safeDims.clamped ? page.getViewport({ scale }) : rawViewport;
     const width = Math.max(1, Math.round(viewport.width));
     const height = Math.max(1, Math.round(viewport.height));
 
-    canvas = makeCanvas(width, height);
-    const ctx = get2D(canvas, "pdf") as
-      | CanvasRenderingContext2D
-      | OffscreenCanvasRenderingContext2D;
+    // Keep PDF.js comparison renders on HTMLCanvasElement for reliable rendering across browsers.
+    canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = get2D(canvas, "pdf") as CanvasRenderingContext2D;
     if (!ctx) throw new Error("Canvas 2D unavailable for PDF page rendering.");
     ctx.fillStyle = "#ffffff";
     ctx.fillRect(0, 0, width, height);
@@ -204,11 +233,6 @@ async function renderPdfPageForCompare(
     if (canvas) {
       canvas.width = 0;
       canvas.height = 0;
-    }
-    try {
-      page.cleanup?.();
-    } catch {
-      // Ignored
     }
   }
 }
@@ -246,14 +270,42 @@ export async function comparePdfPagePair(
   const [resA, resB] = await Promise.allSettled([openPdfDocument(bytesA), openPdfDocument(bytesB)]);
   const docA = resA.status === "fulfilled" ? resA.value : null;
   const docB = resB.status === "fulfilled" ? resB.value : null;
+  let pageA: PdfLoadedPage | null = null;
+  let pageB: PdfLoadedPage | null = null;
   try {
     if (resA.status === "rejected") throw resA.reason;
     if (resB.status === "rejected") throw resB.reason;
     if (!docA || !docB) throw new Error("Failed to open PDF documents for comparison.");
     const pageCountA = docA.numPages;
     const pageCountB = docB.numPages;
-    const a = await renderPdfPageForCompare(docA, pageNumber);
-    const b = await renderPdfPageForCompare(docB, pageNumber);
+
+    if (pageNumber >= 1 && pageNumber <= pageCountA) {
+      pageA = await docA.getPage(pageNumber);
+    }
+    if (pageNumber >= 1 && pageNumber <= pageCountB) {
+      pageB = await docB.getPage(pageNumber);
+    }
+
+    const baseDims: Array<{ width: number; height: number }> = [];
+    if (pageA) {
+      const vp = pageA.getViewport({ scale: 1 });
+      baseDims.push({ width: vp.width, height: vp.height });
+    }
+    if (pageB) {
+      const vp = pageB.getViewport({ scale: 1 });
+      baseDims.push({ width: vp.width, height: vp.height });
+    }
+    const limits = resolveExecutionProfile().browserProfile.canvas;
+    const sharedScale = computeSharedPdfCompareScale(
+      baseDims,
+      1.25,
+      limits.maxCanvasDim,
+      limits.maxCanvasDim,
+      limits.maxCanvasPixels,
+    );
+
+    const a = pageA ? await renderPdfPageForCompare(pageA, sharedScale) : null;
+    const b = pageB ? await renderPdfPageForCompare(pageB, sharedScale) : null;
 
     const textDiff = await diffPdfTextStrings(a?.text ?? "", b?.text ?? "");
     const addedLines = textDiff.filter((l) => l.kind === "add").length;
@@ -312,6 +364,16 @@ export async function comparePdfPagePair(
       },
     };
   } finally {
+    try {
+      pageA?.cleanup?.();
+    } catch {
+      // Ignored
+    }
+    try {
+      pageB?.cleanup?.();
+    } catch {
+      // Ignored
+    }
     await Promise.allSettled([
       ...(docA ? [docA.destroy()] : []),
       ...(docB ? [docB.destroy()] : []),

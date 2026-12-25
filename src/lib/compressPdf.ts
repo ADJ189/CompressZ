@@ -358,13 +358,106 @@ function isPdfDelimiterOrSpace(ch: string): boolean {
 }
 
 /**
+ * Returns true if the stream slice immediately after a candidate `EI` looks
+ * like valid PDF content-stream syntax (EOF, whitespace, comment, delimiter,
+ * or printable ASCII token) rather than mid-stream binary image data.
+ */
+function looksLikePostInlineImageSyntax(streamText: string, pos: number): boolean {
+  const len = streamText.length;
+  let i = pos;
+  while (i < len && (streamText[i] <= " " || streamText[i] === "\0")) i++;
+  if (i >= len) return true;
+
+  const sampleEnd = Math.min(len, i + 32);
+  let printableCount = 0;
+  for (let j = i; j < sampleEnd; j++) {
+    const code = streamText.charCodeAt(j);
+    if (code === 0x09 || code === 0x0a || code === 0x0c || code === 0x0d || code === 0x20) {
+      printableCount++;
+      continue;
+    }
+    if (code < 0x20 || code > 0x7e) {
+      return false;
+    }
+    printableCount++;
+    // A comment or string start after whitespace is strong evidence of content syntax.
+    if (streamText[j] === "%" || streamText[j] === "(") return true;
+  }
+  return printableCount > 0;
+}
+
+function getInlineImageByteLength(
+  info: {
+    w?: number;
+    h?: number;
+    bpc?: number;
+    cs?: string;
+    filter?: string;
+  },
+): number | null {
+  if (info.filter) return null;
+  const w = info.w;
+  const h = info.h;
+  const bpc = info.bpc ?? 8;
+  if (
+    w === undefined ||
+    h === undefined ||
+    !Number.isInteger(w) ||
+    !Number.isInteger(h) ||
+    w <= 0 ||
+    h <= 0 ||
+    ![1, 2, 4, 8, 16].includes(bpc)
+  ) {
+    return null;
+  }
+  let components: number;
+  if (info.cs === "G" || info.cs === "DeviceGray" || info.cs === "I" || info.cs === "Indexed") {
+    components = 1;
+  } else if (info.cs === "RGB" || info.cs === "DeviceRGB") {
+    components = 3;
+  } else if (info.cs === "CMYK" || info.cs === "DeviceCMYK") {
+    components = 4;
+  } else {
+    return null;
+  }
+  const rowBits = w * components * bpc;
+  const rowBytes = Math.ceil(rowBits / 8);
+  const total = rowBytes * h;
+  return Number.isSafeInteger(total) && total >= 0 ? total : null;
+}
+
+function isBoundedEiAt(streamText: string, eiPos: number): boolean {
+  const len = streamText.length;
+  return (
+    eiPos > 0 &&
+    eiPos + 1 < len &&
+    streamText[eiPos] === "E" &&
+    streamText[eiPos + 1] === "I" &&
+    (streamText[eiPos - 1] <= " " || streamText[eiPos - 1] === "\0") &&
+    (eiPos + 2 >= len || isPdfDelimiterOrSpace(streamText[eiPos + 2]))
+  );
+}
+
+/**
  * Skips a PDF inline image beginning immediately after the `BI` operator.
  * Reads the key/value dictionary until `ID`, consumes the single mandatory
- * whitespace byte after `ID`, and scans forward to a whitespace-bounded `EI`.
+ * whitespace byte after `ID`, and uses exact byte length for unfiltered images,
+ * EOD markers for ASCIIHex/ASCII85, or syntax-validated `EI` scanning for
+ * compressed binary filters.
  */
 function skipInlineImage(streamText: string, pos: number): number {
   const len = streamText.length;
   let i = pos;
+
+  let lastKey: string | null = null;
+  const info: {
+    w?: number;
+    h?: number;
+    bpc?: number;
+    cs?: string;
+    filter?: string;
+    multiFilter?: boolean;
+  } = {};
 
   // Scan inline image dictionary until `ID` keyword
   while (i < len) {
@@ -392,6 +485,7 @@ function skipInlineImage(streamText: string, pos: number): number {
           i++;
         }
       }
+      lastKey = null;
       continue;
     }
     if (ch === "<") {
@@ -402,14 +496,28 @@ function skipInlineImage(streamText: string, pos: number): number {
         while (i < len && streamText[i] !== ">") i++;
         if (i < len) i++;
       }
+      lastKey = null;
       continue;
     }
     if (ch === "/") {
+      const nameStart = i + 1;
       i++;
       while (i < len && !isPdfDelimiterOrSpace(streamText[i])) i++;
+      const name = streamText.slice(nameStart, i);
+      if (lastKey === "CS" || lastKey === "ColorSpace") {
+        info.cs = name;
+        lastKey = null;
+      } else if (lastKey === "F" || lastKey === "Filter") {
+        if (info.filter) info.multiFilter = true;
+        else info.filter = name;
+        lastKey = null;
+      } else {
+        lastKey = name;
+      }
       continue;
     }
     if (ch === "[" || ch === "]" || ch === ">") {
+      if (ch === "]") lastKey = null;
       i++;
       continue;
     }
@@ -427,17 +535,54 @@ function skipInlineImage(streamText: string, pos: number): number {
       }
       break;
     }
+    const num = Number(tok);
+    if (!Number.isNaN(num) && lastKey) {
+      if (lastKey === "W" || lastKey === "Width") info.w = num;
+      else if (lastKey === "H" || lastKey === "Height") info.h = num;
+      else if (lastKey === "BPC" || lastKey === "BitsPerComponent") info.bpc = num;
+      lastKey = null;
+    }
   }
 
-  // Scan binary payload until whitespace-bounded `EI`
+  // 1. Exact byte length for known unfiltered inline images
+  const exactLen = !info.multiFilter ? getInlineImageByteLength(info) : null;
+  if (exactLen !== null) {
+    let j = i + exactLen;
+    if (j <= len) {
+      while (j < len && (streamText[j] <= " " || streamText[j] === "\0")) j++;
+      if (j + 1 < len && streamText[j] === "E" && streamText[j + 1] === "I" && (j + 2 >= len || isPdfDelimiterOrSpace(streamText[j + 2]))) {
+        return j + 2;
+      }
+    }
+  }
+
+  // 2. EOD marker for ASCIIHexDecode / ASCII85Decode
+  if (!info.multiFilter && (info.filter === "AHx" || info.filter === "ASCIIHexDecode")) {
+    const eod = streamText.indexOf(">", i);
+    if (eod !== -1) {
+      let j = eod + 1;
+      while (j < len && (streamText[j] <= " " || streamText[j] === "\0")) j++;
+      if (j + 1 < len && streamText[j] === "E" && streamText[j + 1] === "I" && (j + 2 >= len || isPdfDelimiterOrSpace(streamText[j + 2]))) {
+        return j + 2;
+      }
+      i = eod + 1;
+    }
+  } else if (!info.multiFilter && (info.filter === "A85" || info.filter === "ASCII85Decode")) {
+    const eod = streamText.indexOf("~>", i);
+    if (eod !== -1) {
+      let j = eod + 2;
+      while (j < len && (streamText[j] <= " " || streamText[j] === "\0")) j++;
+      if (j + 1 < len && streamText[j] === "E" && streamText[j + 1] === "I" && (j + 2 >= len || isPdfDelimiterOrSpace(streamText[j + 2]))) {
+        return j + 2;
+      }
+      i = eod + 2;
+    }
+  }
+
+  // 3. Fallback for compressed/binary inline images: require a whitespace-bounded
+  //    `EI` whose following bytes look like valid PDF content-stream syntax.
   while (i + 1 < len) {
-    if (
-      streamText[i] === "E" &&
-      streamText[i + 1] === "I" &&
-      i > 0 &&
-      (streamText[i - 1] <= " " || streamText[i - 1] === "\0") &&
-      (i + 2 >= len || isPdfDelimiterOrSpace(streamText[i + 2]))
-    ) {
+    if (isBoundedEiAt(streamText, i) && looksLikePostInlineImageSyntax(streamText, i + 2)) {
       return i + 2;
     }
     i++;
@@ -1110,6 +1255,7 @@ async function structuralCompress(
       xObj.dict.set(PDFName.of("ColorSpace"), PDFName.of("DeviceRGB"));
       xObj.dict.set(PDFName.of("BitsPerComponent"), pdfDoc.context.obj(8));
       xObj.dict.delete(PDFName.of("DecodeParms"));
+      xObj.dict.delete(PDFName.of("Decode"));
       xObj.dict.delete(PDFName.of("Mask"));
       xObj.dict.delete(PDFName.of("SMask"));
 
@@ -1261,6 +1407,50 @@ function hasUnsupportedDecodePredictor(
   return false;
 }
 
+function parseDecodeArray(
+  xObj: PdfXObjectLike,
+  channels: number,
+  PDFName: PdfNameFactory,
+  context?: PdfContextLike,
+): { pairs: Array<[number, number]>; isDefault: boolean } | null {
+  const rawDecode = xObj.dict.lookup?.(PDFName.of("Decode"));
+  if (!rawDecode) return { pairs: [], isDefault: true };
+  const decodeObj = resolvePdfRef(rawDecode, context);
+  if (!decodeObj) return null;
+  const items: unknown[] | null =
+    typeof decodeObj.asArray === "function"
+      ? decodeObj.asArray()
+      : Array.isArray(decodeObj.array)
+        ? decodeObj.array
+        : null;
+  if (!items || items.length !== channels * 2) return null;
+
+  const pairs: Array<[number, number]> = [];
+  let isDefault = true;
+  for (let c = 0; c < channels; c++) {
+    const minObj = resolvePdfRef(items[c * 2], context);
+    const maxObj = resolvePdfRef(items[c * 2 + 1], context);
+    const dMin = minObj?.numberValue;
+    const dMax = maxObj?.numberValue;
+    if (
+      typeof dMin !== "number" ||
+      typeof dMax !== "number" ||
+      !Number.isFinite(dMin) ||
+      !Number.isFinite(dMax)
+    ) {
+      return null;
+    }
+    if (dMin !== 0 || dMax !== 1) isDefault = false;
+    pairs.push([dMin, dMax]);
+  }
+  return { pairs, isDefault };
+}
+
+export function applyDecodeSample(raw: number, dMin: number, dMax: number): number {
+  const mapped = dMin + (raw / 255) * (dMax - dMin);
+  return Math.max(0, Math.min(255, Math.round(mapped * 255)));
+}
+
 export async function decodeXObjectToBlob(
   xObj: PdfXObjectLike,
   w: number,
@@ -1282,13 +1472,30 @@ export async function decodeXObjectToBlob(
     if (rawBytes.length < 2 || rawBytes[0] !== 0xff || rawBytes[1] !== 0xd8) {
       throw new Error("DCTDecode stream missing JPEG SOI marker");
     }
+    const rawDecode = xObj.dict.lookup?.(PDFName.of("Decode"));
+    if (rawDecode) {
+      const channels = getRawPixelChannels(xObj, PDFName, context);
+      const decode = channels ? parseDecodeArray(xObj, channels, PDFName, context) : null;
+      if (!decode || !decode.isDefault) {
+        throw new Error("unsupported DCTDecode Decode array");
+      }
+    }
     return new Blob([toOwnedBytes(rawBytes)], { type: "image/jpeg" });
   }
 
   let pixelBytes: Uint8Array;
+  let channels: 1 | 3 | null = null;
   if (filterNames.length === 0) {
     // Unfiltered stream: check JPEG magic, then generic decodable image, then raw pixels
     if (rawBytes.length >= 2 && rawBytes[0] === 0xff && rawBytes[1] === 0xd8) {
+      const rawDecode = xObj.dict.lookup?.(PDFName.of("Decode"));
+      if (rawDecode) {
+        const ch = getRawPixelChannels(xObj, PDFName, context);
+        const decode = ch ? parseDecodeArray(xObj, ch, PDFName, context) : null;
+        if (!decode || !decode.isDefault) {
+          throw new Error("unsupported unfiltered JPEG Decode array");
+        }
+      }
       return new Blob([toOwnedBytes(rawBytes)], { type: "image/jpeg" });
     }
     if (typeof createImageBitmap === "function") {
@@ -1303,13 +1510,20 @@ export async function decodeXObjectToBlob(
     }
     pixelBytes = rawBytes;
   } else if (filterNames.length === 1 && filterNames[0] === "FlateDecode") {
-    const channels = getRawPixelChannels(xObj, PDFName, context);
+    channels = getRawPixelChannels(xObj, PDFName, context);
     if (!channels) throw new Error("unsupported XObject color space or bit depth");
     if (hasUnsupportedDecodePredictor(xObj, PDFName, context)) {
       throw new Error("unsupported FlateDecode predictor");
     }
+    if (!Number.isSafeInteger(w) || !Number.isSafeInteger(h) || w <= 0 || h <= 0) {
+      throw new Error("invalid XObject dimensions");
+    }
     const expectedLen = w * h * channels;
-    if (!Number.isFinite(expectedLen) || expectedLen <= 0 || expectedLen > MAX_XOBJECT_DECODED_BYTES) {
+    if (
+      !Number.isSafeInteger(expectedLen) ||
+      expectedLen <= 0 ||
+      expectedLen > MAX_XOBJECT_DECODED_BYTES
+    ) {
       throw new Error("XObject dimensions exceed decode limit");
     }
     const decoded = await decompressFlate(rawBytes, expectedLen + 1);
@@ -1321,12 +1535,29 @@ export async function decodeXObjectToBlob(
     throw new Error(`unsupported XObject filter: ${filterNames.join(",")}`);
   }
 
-  // Raw RGB/Gray pixel data — reconstruct via ImageData
-  const channels = getRawPixelChannels(xObj, PDFName, context);
+  // Raw RGB/Gray pixel data — validate bounds and /Decode before allocating canvas
+  channels = channels ?? getRawPixelChannels(xObj, PDFName, context);
   if (!channels) throw new Error("unsupported XObject color space or bit depth");
-  if (pixelBytes.length < w * h * channels) {
+  if (!Number.isSafeInteger(w) || !Number.isSafeInteger(h) || w <= 0 || h <= 0) {
+    throw new Error("invalid XObject dimensions");
+  }
+  const expectedLen = w * h * channels;
+  if (
+    !Number.isSafeInteger(expectedLen) ||
+    expectedLen <= 0 ||
+    expectedLen > MAX_XOBJECT_DECODED_BYTES
+  ) {
+    throw new Error("XObject dimensions exceed decode limit");
+  }
+  if (pixelBytes.length < expectedLen) {
     throw new Error("stream too short for stated dimensions");
   }
+
+  const decodeInfo = parseDecodeArray(xObj, channels, PDFName, context);
+  if (!decodeInfo) {
+    throw new Error("unsupported XObject Decode array");
+  }
+  const hasCustomDecode = !decodeInfo.isDefault;
 
   const osc = makeCanvas(w, h);
   try {
@@ -1338,15 +1569,27 @@ export async function decodeXObjectToBlob(
 
     for (let i = 0; i < w * h; i++) {
       if (channels === 1) {
-        const v = pixelBytes[i];
+        const rawV = pixelBytes[i];
+        const v = hasCustomDecode
+          ? applyDecodeSample(rawV, decodeInfo.pairs[0][0], decodeInfo.pairs[0][1])
+          : rawV;
         d[i * 4] = v;
         d[i * 4 + 1] = v;
         d[i * 4 + 2] = v;
         d[i * 4 + 3] = 255;
       } else {
-        d[i * 4] = pixelBytes[i * 3];
-        d[i * 4 + 1] = pixelBytes[i * 3 + 1];
-        d[i * 4 + 2] = pixelBytes[i * 3 + 2];
+        const r = pixelBytes[i * 3];
+        const g = pixelBytes[i * 3 + 1];
+        const b = pixelBytes[i * 3 + 2];
+        d[i * 4] = hasCustomDecode
+          ? applyDecodeSample(r, decodeInfo.pairs[0][0], decodeInfo.pairs[0][1])
+          : r;
+        d[i * 4 + 1] = hasCustomDecode
+          ? applyDecodeSample(g, decodeInfo.pairs[1][0], decodeInfo.pairs[1][1])
+          : g;
+        d[i * 4 + 2] = hasCustomDecode
+          ? applyDecodeSample(b, decodeInfo.pairs[2][0], decodeInfo.pairs[2][1])
+          : b;
         d[i * 4 + 3] = 255;
       }
     }
