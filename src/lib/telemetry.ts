@@ -347,10 +347,11 @@ function redactSingleQuotedLineLinear(line: string): string {
     const idx = quotes[k];
 
     if (canStrongOpen[k]) {
-      let closeK = k + 1 < qLen ? nextClose[k + 1] : -1;
-      if (closeK !== -1 && quotes[closeK] === idx + 1) {
-        closeK = closeK + 1 < qLen ? nextClose[closeK + 1] : -1;
+      if (k + 1 < qLen && quotes[k + 1] === idx + 1 && canClose[k + 1]) {
+        k += 2;
+        continue;
       }
+      const closeK = k + 1 < qLen ? nextClose[k + 1] : -1;
       if (closeK === -1) break;
       out += line.slice(emitPos, idx) + "'[redacted]'";
       emitPos = quotes[closeK] + 1;
