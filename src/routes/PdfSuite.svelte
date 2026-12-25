@@ -944,6 +944,7 @@
     }
 
     // Snapshot tool, file, bytes, and all active options before scheduling
+    const snapLoadSeq = loadSeq;
     const snapTool = activeTool;
     const snapBytes = pdfBytes;
     const snapFile = selectedFile;
@@ -1303,14 +1304,16 @@
               } catch (par2Err) {
                 const msg = par2Err instanceof Error ? par2Err.message : String(par2Err);
                 const warningMessage = `PDF encrypted and downloaded (${protectedName}), but the .par2 recovery file could not be created: ${msg}`;
-                securityWarnings = [
-                  {
-                    code: "par2-failed",
-                    engine: "par2",
-                    severity: "warn",
-                    message: warningMessage,
-                  },
-                ];
+                if (snapLoadSeq === loadSeq) {
+                  securityWarnings = [
+                    {
+                      code: "par2-failed",
+                      engine: "par2",
+                      severity: "warn",
+                      message: warningMessage,
+                    },
+                  ];
+                }
                 toast(warningMessage, "warn");
               }
             } else {
