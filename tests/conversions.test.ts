@@ -568,6 +568,31 @@ Deno.test("conversions: selectWorkbookWorksheetTargets prefers exact percent-enc
     ]),
     [],
   );
+
+  // Encoded dot-segment targets must prefer decoded path when both raw and decoded exist.
+  const dotParentEntries = new Map<string, Uint8Array>([
+    ["xl/my%20sheet.xml", dummy],
+    ["xl/my sheet.xml", dummy],
+  ]);
+  assertEquals(
+    selectWorkbookWorksheetTargets(dotParentEntries, [
+      { name: "DotDot", target: "worksheets/%2e%2e/my%20sheet.xml" },
+    ]),
+    [{ key: "xl/my sheet.xml", name: "DotDot" }],
+  );
+  assertEquals(
+    selectWorkbookWorksheetTargets(bothEntries, [
+      { name: "SingleDot", target: "worksheets/%2E/my%20sheet.xml" },
+    ]),
+    [{ key: "xl/worksheets/my sheet.xml", name: "SingleDot" }],
+  );
+  const dotRawOnly = new Map<string, Uint8Array>([["xl/my%20sheet.xml", dummy]]);
+  assertEquals(
+    selectWorkbookWorksheetTargets(dotRawOnly, [
+      { name: "DotDotFallback", target: "worksheets/%2e%2e/my%20sheet.xml" },
+    ]),
+    [{ key: "xl/my%20sheet.xml", name: "DotDotFallback" }],
+  );
 });
 
 Deno.test("barcodes: parseBarcodePayload splits iCal SUMMARY at first colon outside quoted params", () => {

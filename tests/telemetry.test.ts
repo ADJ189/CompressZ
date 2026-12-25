@@ -387,3 +387,29 @@ Deno.test("telemetry: scrubDiagnosticText redacts single-quoted values containin
   assertEquals(possessive.includes("report.pdf"), false);
   assertEquals(possessive, "It's broken on '[redacted]'");
 });
+
+Deno.test("telemetry: scrubDiagnosticText handles non-word delimiters, word-adjacent quotes, apostrophes, and unclosed runs", () => {
+  // Non-word delimiter boundaries (-, >, /)
+  assertEquals(scrubDiagnosticText("flag-'my secret'-end"), "flag-'[redacted]'-end");
+  assertEquals(scrubDiagnosticText("<tag>'my secret'</tag>"), "<tag>'[redacted]'</tag>");
+  assertEquals(scrubDiagnosticText("dir/'private file'/next"), "dir/'[redacted]'/next");
+
+  // Word-adjacent quoted values
+  assertEquals(scrubDiagnosticText("key'my secret value'"), "key'[redacted]'");
+  assertEquals(scrubDiagnosticText("key'O'Brien'"), "key'[redacted]'");
+  assertEquals(scrubDiagnosticText("don't leak key'my secret value'"), "don't leak key'[redacted]'");
+  assertEquals(scrubDiagnosticText("key'my secret value' and 'another'"), "key'[redacted]' and '[redacted]'");
+
+  // Interior apostrophes remain intact
+  assertEquals(scrubDiagnosticText("O'Brien"), "O'Brien");
+  assertEquals(scrubDiagnosticText("O'Brien's file"), "O'Brien's file");
+  assertEquals(scrubDiagnosticText("O'Brien saw 'secret'"), "O'Brien saw '[redacted]'");
+
+  // Adversarial unclosed quotes finish in linear time
+  const manyUnclosed = "'a ".repeat(20000);
+  const start = Date.now();
+  const res = scrubDiagnosticText(manyUnclosed);
+  const elapsed = Date.now() - start;
+  assertEquals(res.length > 0, true);
+  assertEquals(elapsed < 1000, true);
+});
