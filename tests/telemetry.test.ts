@@ -376,3 +376,14 @@ Deno.test("telemetry: scrubDiagnosticText and sanitizeSentryEvent redact emails 
     assertEquals(clean?.message, "Failed to contact [email].");
   });
 });
+
+Deno.test("telemetry: scrubDiagnosticText redacts single-quoted values containing apostrophes", () => {
+  const msg = scrubDiagnosticText("Cannot open 'O'Brien' alongside 'Private Customer Record'");
+  assertEquals(msg.includes("Brien"), false);
+  assertEquals(msg.includes("Private Customer Record"), false);
+  assertEquals(msg, "Cannot open '[redacted]' alongside '[redacted]'");
+
+  const possessive = scrubDiagnosticText("It's broken on 'user's report.pdf'");
+  assertEquals(possessive.includes("report.pdf"), false);
+  assertEquals(possessive, "It's broken on '[redacted]'");
+});

@@ -837,6 +837,54 @@ Deno.test("pdfTools: all document manipulation engines reject encrypted PDFs cle
   }
 });
 
+Deno.test("redactPdf: applyTrueRedaction fails closed when clipping eliminates all regions on one page", async () => {
+  const pageBox = { x: 0, y: 0, width: 100, height: 100 };
+  setPdfLibForTesting({
+    PDFDocument: {
+      load: async () => ({
+        isEncrypted: false,
+        getPageCount: () => 2,
+        getPage: () => ({ getCropBox: () => pageBox, getMediaBox: () => pageBox }),
+      }),
+      create: async () => {
+        throw new Error("should not reach PDF creation when a page loses all redaction regions");
+      },
+    },
+    PDFName: { of: (s: string) => s },
+    PDFString: { of: (s: string) => s },
+    PDFHexString: { of: (s: string) => s },
+    PDFArray: class {},
+    PDFDict: class {},
+    PDFNumber: class {},
+    PDFTextField: class {},
+    PDFCheckBox: class {},
+    PDFDropdown: class {},
+    PDFOptionList: class {},
+    PDFRadioGroup: class {},
+    StandardFonts: { Helvetica: "Helvetica", TimesRoman: "TimesRoman", Courier: "Courier" },
+    rgb: () => ({}),
+    degrees: () => ({}),
+  });
+  try {
+    let errMsg = "";
+    try {
+      await applyTrueRedaction(new Uint8Array([0x25, 0x50, 0x44, 0x46]), {
+        regions: [
+          // Page 1: entirely outside visible box [0,0,100,100]
+          { pageIndex: 0, x: 500, y: 500, width: 20, height: 20 },
+          // Page 2: valid intersection
+          { pageIndex: 1, x: 10, y: 10, width: 30, height: 30 },
+        ],
+      });
+    } catch (err) {
+      errMsg = err instanceof Error ? err.message : String(err);
+    }
+    assert(/page 1/i.test(errMsg) && /outside|partially unredacted/i.test(errMsg), `unexpected error: ${errMsg}`);
+  } finally {
+    resetPdfLibForTesting();
+  }
+});
+
 Deno.test("fileEncryption: legacy CZ25 header never emits salt[0]='S' and stream detector ignores salt[0]=0x53 collision", async () => {
   const sample = new TextEncoder().encode("collision-regression-test");
   for (let i = 0; i < 8; i++) {

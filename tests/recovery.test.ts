@@ -19,6 +19,7 @@ import {
   parsePar2Packets,
   md5,
 } from "../src/lib/par2.ts";
+import { createPar2Async, verifyPar2Async } from "../src/lib/recoveryWorker.ts";
 
 Deno.test("reedSolomon: GF(2^8) encode and decode recovers missing data and parity shards", () => {
   const dataCount = 10;
@@ -521,4 +522,73 @@ Deno.test("par2: pre-allocation budget limits and case-distinct target matching"
   const lowerRow = report.files.find((f) => f.name === "file.txt");
   assertEquals(lowerRow?.status, "intact");
   assertEquals(upperRow?.status, "missing");
+});
+
+Deno.test("recoveryWorker: aborting a cancellable createPar2Async job does not terminate shared worker jobs", async () => {
+  const origWorker = (globalThis as { Worker?: unknown }).Worker;
+  const created: Array<{
+    terminated: boolean;
+    onmessage: ((ev: { data: unknown }) => void) | null;
+    onerror: ((ev: { message?: string }) => void) | null;
+    postMessage: (msg: { id: number; op: string }) => void;
+    terminate: () => void;
+  }> = [];
+
+  class MockWorker {
+    terminated = false;
+    onmessage: ((ev: { data: unknown }) => void) | null = null;
+    onerror: ((ev: { message?: string }) => void) | null = null;
+    constructor() {
+      created.push(this);
+    }
+    postMessage(msg: { id: number; op: string }) {
+      if (msg.op === "verify") {
+        setTimeout(() => {
+          if (!this.terminated) {
+            this.onmessage?.({
+              data: {
+                id: msg.id,
+                ok: true,
+                kind: "verify",
+                report: { canRepair: true, files: [], intactCount: 0, damagedCount: 0, missingCount: 0 },
+              },
+            });
+          }
+        }, 25);
+      }
+    }
+    terminate() {
+      this.terminated = true;
+    }
+  }
+
+  (globalThis as { Worker?: unknown }).Worker = MockWorker;
+  try {
+    const verifyPromise = verifyPar2Async([], []);
+    const ac = new AbortController();
+    const createPromise = createPar2Async([{ name: "a.bin", data: new Uint8Array([1, 2, 3]) }], {
+      signal: ac.signal,
+    });
+    assertEquals(created.length, 2, "cancellable createPar2Async must use an isolated worker");
+
+    ac.abort();
+    let aborted = false;
+    try {
+      await createPromise;
+    } catch (err) {
+      aborted = err instanceof Error && err.name === "AbortError";
+    }
+    assertEquals(aborted, true);
+    assertEquals(created[0].terminated, false, "shared worker must NOT be terminated");
+    assertEquals(created[1].terminated, true, "isolated worker must be terminated on abort");
+
+    const verifyRes = await verifyPromise;
+    assertEquals(verifyRes.canRepair, true);
+  } finally {
+    if (origWorker === undefined) {
+      delete (globalThis as { Worker?: unknown }).Worker;
+    } else {
+      (globalThis as { Worker?: unknown }).Worker = origWorker;
+    }
+  }
 });

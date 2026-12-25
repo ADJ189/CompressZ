@@ -40,7 +40,13 @@ import {
   isOfficeWasmLoaded,
   resetOfficeWasmForTesting,
 } from "../src/lib/conversions/officeWasm.ts";
-import { stripInvalidXml, escapeXml, normalizeOoxmlPartPath } from "../src/lib/conversions/common.ts";
+import {
+  stripInvalidXml,
+  escapeXml,
+  normalizeOoxmlPartPath,
+  selectWorkbookWorksheetTargets,
+} from "../src/lib/conversions/common.ts";
+import { parseBarcodePayload } from "../src/lib/barcodes.ts";
 
 Deno.test("conversions: pdfToWord generates valid WordprocessingML tags and packages .docx", async () => {
   const heading = buildHeadingXml("Test Title", 1);
@@ -525,4 +531,57 @@ Deno.test("conversions: normalizeOoxmlPartPath trims slashes linearly and percen
   assertEquals(normalizeOoxmlPartPath("worksheets/100%.xml", "xl"), "xl/worksheets/100%.xml");
   assertEquals(normalizeOoxmlPartPath("../%78l/worksheets/sheet1.xml", "xl"), "xl/worksheets/sheet1.xml");
   assertEquals(normalizeOoxmlPartPath("worksheets/%2e%2e/other/sheet1.xml", "xl"), "xl/other/sheet1.xml");
+  assertEquals(normalizeOoxmlPartPath("worksheets/my%20sheet.xml", "xl", false), "xl/worksheets/my%20sheet.xml");
+  assertEquals(normalizeOoxmlPartPath("worksheets/%2e%2e/other/sheet1.xml", "xl", false), "xl/other/sheet1.xml");
+});
+
+Deno.test("conversions: selectWorkbookWorksheetTargets prefers exact percent-encoded entry and falls back to decoded", () => {
+  const dummy = new Uint8Array([1]);
+  const bothEntries = new Map<string, Uint8Array>([
+    ["xl/worksheets/my%20sheet.xml", dummy],
+    ["xl/worksheets/my sheet.xml", dummy],
+  ]);
+  const bothPicked = selectWorkbookWorksheetTargets(bothEntries, [
+    { name: "Encoded", target: "worksheets/my%20sheet.xml" },
+  ]);
+  assertEquals(bothPicked, [{ key: "xl/worksheets/my%20sheet.xml", name: "Encoded" }]);
+
+  const decodedOnly = new Map<string, Uint8Array>([["xl/worksheets/my sheet.xml", dummy]]);
+  const decodedPicked = selectWorkbookWorksheetTargets(decodedOnly, [
+    { name: "Decoded", target: "worksheets/my%20sheet.xml" },
+  ]);
+  assertEquals(decodedPicked, [{ key: "xl/worksheets/my sheet.xml", name: "Decoded" }]);
+
+  const encodedOnly = new Map<string, Uint8Array>([["xl/worksheets/my%20sheet.xml", dummy]]);
+  const encodedPicked = selectWorkbookWorksheetTargets(encodedOnly, [
+    { name: "EncodedOnly", target: "worksheets/my%20sheet.xml" },
+  ]);
+  assertEquals(encodedPicked, [{ key: "xl/worksheets/my%20sheet.xml", name: "EncodedOnly" }]);
+
+  const hiddenEntries = new Map<string, Uint8Array>([
+    ["xl/worksheets/my%20sheet.xml", dummy],
+    ["xl/worksheets/my sheet.xml", dummy],
+  ]);
+  assertEquals(
+    selectWorkbookWorksheetTargets(hiddenEntries, [
+      { name: "Secret", state: "hidden", target: "worksheets/my%20sheet.xml" },
+    ]),
+    [],
+  );
+});
+
+Deno.test("barcodes: parseBarcodePayload splits iCal SUMMARY at first colon outside quoted params", () => {
+  const ical = [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "BEGIN:VEVENT",
+    'SUMMARY;ALTREP="https://example.com/event":Quarterly Review',
+    'LOCATION;ALTREP="https://maps.example.com/a:b":Room 42: East',
+    "END:VEVENT",
+    "END:VCALENDAR",
+  ].join("\r\n");
+  const parsed = parseBarcodePayload(ical);
+  assertEquals(parsed.kind, "ical");
+  assertEquals(parsed.fields.summary, "Quarterly Review");
+  assertEquals(parsed.fields.location, "Room 42: East");
 });
