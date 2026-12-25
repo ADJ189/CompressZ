@@ -211,6 +211,12 @@
     await downloadBatch(ready, "compressz-clean-exif.zip");
   }
 
+  const MAX_EXIF_DISPLAY_CHARS = 4_096;
+  const formatTagDisplay = (value: string): string =>
+    value.length > MAX_EXIF_DISPLAY_CHARS
+      ? `${value.slice(0, MAX_EXIF_DISPLAY_CHARS)}… (${value.length.toLocaleString()} chars)`
+      : value;
+
   function downloadSingle(item: ExifQueueItem) {
     if (!item.cleanedBlob) return;
     void downloadBatch([{ name: item.name, blob: item.cleanedBlob }], item.name);
@@ -353,7 +359,7 @@
                   {#each Object.entries(selectedItem.report.tags) as [k, v]}
                     <tr>
                       <td class="cz-mono">{k}</td>
-                      <td>{v}</td>
+                      <td>{formatTagDisplay(v)}</td>
                     </tr>
                   {/each}
                 </tbody>
