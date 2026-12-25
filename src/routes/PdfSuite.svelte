@@ -101,6 +101,7 @@
   let isProcessing = $state<boolean>(false);
   let progressPct = $state<number>(0);
   let suiteWarnings = $state<EngineWarning[]>([]);
+  let securityWarnings = $state<EngineWarning[]>([]);
 
   // Split tool state
   let splitMode = $state<"ranges" | "chunk" | "burst">("ranges");
@@ -797,6 +798,7 @@
     if (mySeq !== loadSeq) return;
     selectedFile = file;
     suiteWarnings = [];
+    securityWarnings = [];
     isFileLoading = true;
     totalPages = 0;
     pdfBytes = null;
@@ -1095,7 +1097,8 @@
 
     isProcessing = true;
     progressPct = 10;
-    suiteWarnings = [];
+    if (snapTool === "repair") suiteWarnings = [];
+    if (snapTool === "security") securityWarnings = [];
 
     try {
       const jobBytes = snapBytes?.byteLength ?? snapFile?.size ?? 0;
@@ -1299,10 +1302,16 @@
                 toast(`PDF encrypted with PDF 2.0 AES-256 + ${snapSecurity.par2Redundancy}% PAR2 recovery file`, "success");
               } catch (par2Err) {
                 const msg = par2Err instanceof Error ? par2Err.message : String(par2Err);
-                toast(
-                  `PDF encrypted and downloaded (${protectedName}), but the .par2 recovery file could not be created: ${msg}`,
-                  "warn",
-                );
+                const warningMessage = `PDF encrypted and downloaded (${protectedName}), but the .par2 recovery file could not be created: ${msg}`;
+                securityWarnings = [
+                  {
+                    code: "par2-failed",
+                    engine: "par2",
+                    severity: "warn",
+                    message: warningMessage,
+                  },
+                ];
+                toast(warningMessage, "warn");
               }
             } else {
               toast("PDF encrypted with PDF 2.0 AES-256 password", "success");
@@ -1561,6 +1570,7 @@
                 isReviewingOutput = false;
                 selectedFile = null;
                 suiteWarnings = [];
+                securityWarnings = [];
                 lastOutput = null;
                 pageCropSpecs = {};
                 splitCutAfterPages = new Set();
@@ -2670,6 +2680,12 @@
                 <h3>Security & Password Control</h3>
                 <p>Enforce ISO 32000-2 PDF 2.0 AES-256 (R=6) encryption with dual user/owner passwords or unlock legacy protected documents.</p>
               </div>
+
+              <WarningBanner
+                warnings={securityWarnings}
+                title="Security & recovery sidecar notices"
+                onDismiss={() => (securityWarnings = [])}
+              />
 
               <div class="cz-segmented-track" style="margin-bottom: 1rem;">
                 <button
