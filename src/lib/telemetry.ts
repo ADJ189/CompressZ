@@ -295,6 +295,38 @@ function redactIpv6Linear(text: string): string {
   return out;
 }
 
+function redactSingleQuotedLinear(text: string): string {
+  const isOpenBoundary = (ch: string | undefined): boolean =>
+    !ch || /[\s([{:;,=]/.test(ch);
+  const isCloseBoundary = (ch: string | undefined): boolean =>
+    !ch || /[\s)\]}.,;:!?]/.test(ch);
+
+  let out = "";
+  let i = 0;
+  const len = text.length;
+  while (i < len) {
+    if (text[i] === "'" && isOpenBoundary(text[i - 1])) {
+      let j = i + 1;
+      let closeIdx = -1;
+      while (j < len && text[j] !== "\r" && text[j] !== "\n") {
+        if (text[j] === "'" && j > i + 1 && isCloseBoundary(text[j + 1])) {
+          closeIdx = j;
+          break;
+        }
+        j++;
+      }
+      if (closeIdx !== -1) {
+        out += "'[redacted]'";
+        i = closeIdx + 1;
+        continue;
+      }
+    }
+    out += text[i];
+    i++;
+  }
+  return out;
+}
+
 /**
  * Thoroughly scrub filenames, system paths, and user-controlled strings from error text.
  * Handles Unicode, spaces, Windows/Unix paths, and unfamiliar extensions (e.g. HEIC, MOV, FLAC).
@@ -310,14 +342,15 @@ export function scrubDiagnosticText(text: string): string {
   );
 
   const preScrubbed = redactIpv6Linear(redactEmailsLinear(withoutUrls));
-  return preScrubbed
-    // 1. Strip complete Windows filesystem paths with spaces (e.g. C:\Users\Jane Doe\Docs\My Tax 2024.pdf)
-    .replace(/[a-zA-Z]:\\(?:[^"'\n\r\t<>:*?/|:\\]+\\)*[^"'\n\r\t<>:*?/|\\:]+/g, "[path]")
-    // 2. Strip complete Unix filesystem paths with spaces (e.g. /Users/jane doe/docs/My Tax 2024.pdf)
-    .replace(/(^|[\s(,:])((?:~|\.{1,2})?\/(?:[^"'\n\r\t<>:*?|/:]+\/)+[^"'\n\r\t<>:*?|/:]+)/g, "$1[path]")
-    // 3. Strip double and single quoted strings (frequent container of raw user filenames)
-    .replace(/"[^"\r\n]+"/g, '"[redacted]"')
-    .replace(/'[^'\r\n]+'/g, "'[redacted]'")
+  return redactSingleQuotedLinear(
+    preScrubbed
+      // 1. Strip complete Windows filesystem paths with spaces (e.g. C:\Users\Jane Doe\Docs\My Tax 2024.pdf)
+      .replace(/[a-zA-Z]:\\(?:[^"'\n\r\t<>:*?/|:\\]+\\)*[^"'\n\r\t<>:*?/|\\:]+/g, "[path]")
+      // 2. Strip complete Unix filesystem paths with spaces (e.g. /Users/jane doe/docs/My Tax 2024.pdf)
+      .replace(/(^|[\s(,:])((?:~|\.{1,2})?\/(?:[^"'\n\r\t<>:*?|/:]+\/)+[^"'\n\r\t<>:*?|/:]+)/g, "$1[path]")
+      // 3. Strip double quoted strings (single quoted handled linearly above to preserve apostrophes like O'Brien)
+      .replace(/"[^"\r\n]+"/g, '"[redacted]"'),
+  )
     // 3b. Strip IPv4 literals (Unicode email & IPv6 scrubbed in linear passes above, no lookbehind for Safari 14/15)
     .replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, "[ip]")
     // 4. Strip filenames containing spaces following context verbs, nouns or delimiters (using non-backtracking groups)

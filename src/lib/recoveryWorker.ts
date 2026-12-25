@@ -281,54 +281,74 @@ export async function createPar2Async(
     }
     return out;
   }
-  const worker = getWorker();
+  const signal = opts.signal;
+  // Cancellable jobs run on an isolated one-shot Worker so aborting one caller
+  // never terminates the shared worker or cancels unrelated pending jobs.
+  const isolated = Boolean(signal);
+  const worker = isolated
+    ? new Worker(new URL("./recoveryWorker.ts", import.meta.url), { type: "module" })
+    : getWorker();
   const id = _jobId++;
   const cloned = files.map((f) => ({ name: f.name, data: copyToBuffer(f.data) }));
   const res = await new Promise<RecoveryWorkerResponse>((resolve, reject) => {
-    const signal = opts.signal;
     let settled = false;
-    const cleanupAbort = () => {
+    const cleanup = () => {
       if (signal) signal.removeEventListener("abort", onAbort);
-    };
-    const onAbort = () => {
-      if (settled) return;
-      settled = true;
-      _pending.delete(id);
-      cleanupAbort();
-      const abortErr = new DOMException("PAR2 operation aborted", "AbortError");
-      if (_worker === worker) {
-        const remaining = Array.from(_pending.entries());
-        _pending.clear();
-        _worker = null;
+      if (isolated) {
         try {
           worker.terminate();
         } catch {
           /* ignore */
         }
-        for (const [, pending] of remaining) {
-          pending.reject(new DOMException("PAR2 worker terminated due to cancellation", "AbortError"));
-        }
       }
-      reject(abortErr);
+    };
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      if (!isolated) _pending.delete(id);
+      cleanup();
+      reject(new DOMException("PAR2 operation aborted", "AbortError"));
     };
     if (signal) {
       signal.addEventListener("abort", onAbort, { once: true });
     }
-    _pending.set(id, {
-      onProgress: opts.onProgress,
-      resolve: (value) => {
+    if (isolated) {
+      worker.onmessage = (ev: MessageEvent<RecoveryWorkerResponse>) => {
+        const msg = ev.data;
+        if (msg.id !== id) return;
+        if (msg.ok && msg.kind === "progress") {
+          opts.onProgress?.(msg.ratio, msg.message);
+          return;
+        }
         if (settled) return;
         settled = true;
-        cleanupAbort();
-        resolve(value);
-      },
-      reject: (err) => {
+        cleanup();
+        if (msg.ok) resolve(msg);
+        else reject(new Error(msg.error || "PAR2 worker error"));
+      };
+      worker.onerror = (ev) => {
         if (settled) return;
         settled = true;
-        cleanupAbort();
-        reject(err);
-      },
-    });
+        cleanup();
+        reject(new Error(ev.message || "PAR2 worker crashed"));
+      };
+    } else {
+      _pending.set(id, {
+        onProgress: opts.onProgress,
+        resolve: (value) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          resolve(value);
+        },
+        reject: (err) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          reject(err);
+        },
+      });
+    }
     if (signal?.aborted) {
       onAbort();
       return;

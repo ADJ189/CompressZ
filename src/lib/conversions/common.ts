@@ -50,7 +50,11 @@ export function escapeHtml(str: string | null | undefined): string {
  * Normalize an OOXML relationship target path (e.g. `./worksheets/sheet1.xml`,
  * `/xl/worksheets/sheet1.xml`, `../xl/worksheets/sheet1.xml`) relative to `baseDir`.
  */
-export function normalizeOoxmlPartPath(rawTarget: string, baseDir = "xl"): string {
+export function normalizeOoxmlPartPath(
+  rawTarget: string,
+  baseDir = "xl",
+  decodeSegments = true,
+): string {
   let baseStart = 0;
   while (baseStart < baseDir.length && baseDir[baseStart] === "/") baseStart++;
   let baseEnd = baseDir.length;
@@ -79,7 +83,7 @@ export function normalizeOoxmlPartPath(rawTarget: string, baseDir = "xl"): strin
       parts.pop();
       continue;
     }
-    parts.push(decoded);
+    parts.push(decodeSegments ? decoded : seg);
   }
   return parts.join("/");
 }
@@ -107,16 +111,26 @@ export function selectWorkbookWorksheetTargets(
 
   for (const sheet of declaredSheets) {
     const state = (sheet.state || "visible").toLowerCase();
-    const normalizedTarget = sheet.target
-      ? normalizeOoxmlPartPath(sheet.target, baseDir)
+    const rawTargetPath = sheet.target
+      ? normalizeOoxmlPartPath(sheet.target, baseDir, false)
+      : undefined;
+    const decodedTargetPath = sheet.target
+      ? normalizeOoxmlPartPath(sheet.target, baseDir, true)
       : undefined;
     if (state === "hidden" || state === "veryhidden") {
       hasHiddenSheet = true;
-      if (normalizedTarget) explicitlyHiddenPaths.add(normalizedTarget);
+      if (rawTargetPath) explicitlyHiddenPaths.add(rawTargetPath);
+      if (decodedTargetPath) explicitlyHiddenPaths.add(decodedTargetPath);
       continue;
     }
-    if (normalizedTarget && entries.has(normalizedTarget)) {
-      ordered.push({ key: normalizedTarget, name: sheet.name });
+    const matchedKey =
+      rawTargetPath && entries.has(rawTargetPath)
+        ? rawTargetPath
+        : decodedTargetPath && entries.has(decodedTargetPath)
+          ? decodedTargetPath
+          : undefined;
+    if (matchedKey) {
+      ordered.push({ key: matchedKey, name: sheet.name });
     }
   }
 
