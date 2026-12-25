@@ -5,7 +5,10 @@
   import MacIcon from "../components/MacIcon.svelte";
   import { STUDIO_LABS_HUB_TOOLS } from "../lib/studioHub";
   import {
+    estimateJpegExifApp1Bytes,
     inspectImageMetadata,
+    MAX_JPEG_EXIF_APP1_BYTES,
+    MAX_JPEG_EXIF_FIELD_CHARS,
     stripImageMetadataLossless,
     updateJpegExifTags,
     type ImageMetadataReport,
@@ -40,6 +43,17 @@
   let patchSoftware = $state("");
 
   const selectedItem = $derived(items.find((i) => i.id === selectedId) ?? items[0] ?? null);
+  const estimatedApp1Bytes = $derived(
+    selectedItem?.report?.format === "jpeg"
+      ? estimateJpegExifApp1Bytes(selectedItem.report.tags, {
+          artist: patchArtist,
+          copyright: patchCopyright,
+          description: patchDescription,
+          software: patchSoftware,
+        })
+      : 0,
+  );
+  const exifOverLimit = $derived(estimatedApp1Bytes > MAX_JPEG_EXIF_APP1_BYTES);
 
   async function addFiles(files: File[]) {
     if (!files.length) return;
@@ -158,6 +172,13 @@
   async function saveEditedTags() {
     const target = selectedItem;
     if (!target || target.report?.format !== "jpeg" || isBusy) return;
+    if (exifOverLimit) {
+      toast(
+        `EXIF metadata exceeds the maximum JPEG APP1 segment size (65,535 bytes; got ${estimatedApp1Bytes.toLocaleString()} bytes). Shorten text fields and try again.`,
+        "error",
+      );
+      return;
+    }
     isBusy = true;
     try {
       const raw = new Uint8Array(await target.file.arrayBuffer());
@@ -347,25 +368,30 @@
                 <div class="cz-exif-form">
                   <label>
                     <span>Artist</span>
-                    <input type="text" class="cz-input" bind:value={patchArtist} placeholder="Author / Photographer" />
+                    <input type="text" class="cz-input" maxlength={MAX_JPEG_EXIF_FIELD_CHARS} bind:value={patchArtist} placeholder="Author / Photographer" />
                   </label>
                   <label>
                     <span>Copyright</span>
-                    <input type="text" class="cz-input" bind:value={patchCopyright} placeholder="© 2026" />
+                    <input type="text" class="cz-input" maxlength={MAX_JPEG_EXIF_FIELD_CHARS} bind:value={patchCopyright} placeholder="© 2026" />
                   </label>
                   <label>
                     <span>Description</span>
-                    <input type="text" class="cz-input" maxlength="8000" bind:value={patchDescription} placeholder="Caption" />
+                    <input type="text" class="cz-input" maxlength={MAX_JPEG_EXIF_FIELD_CHARS} bind:value={patchDescription} placeholder="Caption" />
                   </label>
                   <label>
                     <span>Software</span>
-                    <input type="text" class="cz-input" bind:value={patchSoftware} placeholder="Editor" />
+                    <input type="text" class="cz-input" maxlength={MAX_JPEG_EXIF_FIELD_CHARS} bind:value={patchSoftware} placeholder="Editor" />
                   </label>
                 </div>
+                {#if exifOverLimit}
+                  <p class="cz-muted-note" role="alert">
+                    Combined EXIF metadata is {estimatedApp1Bytes.toLocaleString()} bytes (JPEG APP1 limit is {MAX_JPEG_EXIF_APP1_BYTES.toLocaleString()} bytes). Shorten text fields before applying.
+                  </p>
+                {/if}
                 <button
                   type="button"
                   class="cz-btn cz-btn-primary cz-btn-sm cz-btn-pill"
-                  disabled={isBusy}
+                  disabled={isBusy || exifOverLimit}
                   onclick={saveEditedTags}
                 >
                   Apply JPEG Tags
