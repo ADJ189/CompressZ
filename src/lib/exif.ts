@@ -199,7 +199,7 @@ function parseIfdEntries(
 function parseTiffExifBlock(
   tiff: Uint8Array,
   tags: Record<string, string>,
-  budget: TagBudget = { count: 0, chars: 0 },
+  budget: TagBudget,
 ): { hasGps: boolean; gps?: { latitude: number; longitude: number } } {
   if (tiff.length < 8) return { hasGps: false };
   const le = tiff[0] === 0x49 && tiff[1] === 0x49;
@@ -464,9 +464,8 @@ export function inspectImageMetadata(
         pushSegment("tEXt");
         if (budget.count < MAX_EXIF_TAG_COUNT && budget.chars < MAX_EXIF_TOTAL_TEXT_CHARS) {
           const nul = c.data.indexOf(0);
-          if (nul > 0) {
-            const keyBudget = Math.min(256, MAX_EXIF_TOTAL_TEXT_CHARS - budget.chars);
-            const key = readAscii(c.data, 0, nul, keyBudget);
+          if (nul > 0 && nul <= 256) {
+            const key = readAscii(c.data, 0, nul, 256);
             if (key) {
               const fullKey = `tEXt:${key}`;
               const hasExisting = Object.prototype.hasOwnProperty.call(report.tags, fullKey);
