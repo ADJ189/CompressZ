@@ -501,7 +501,10 @@ Deno.test("telemetry: scrubDiagnosticText handles non-word delimiters, word-adja
 Deno.test("telemetry: scrubDiagnosticText preserves C++ scope names while redacting IPv6 literals", () => {
   assertEquals(scrubDiagnosticText("Native error: std::bad_alloc"), "Native error: std::bad_alloc");
   assertEquals(scrubDiagnosticText("Symbol lookup failed in foo::bar"), "Symbol lookup failed in foo::bar");
+  assertEquals(scrubDiagnosticText("Crash in dead::beef()"), "Crash in dead::beef()");
+  assertEquals(scrubDiagnosticText("Frame cafe::babe(int)"), "Frame cafe::babe(int)");
   assertEquals(scrubDiagnosticText("Peer ::1,::2 disconnected"), "Peer [ip],[ip] disconnected");
+  assertEquals(scrubDiagnosticText("Endpoint 2001:db8::1() and fe80::1()"), "Endpoint [ip]() and [ip]()");
   assertEquals(
     scrubDiagnosticText("Failed in std::bad_alloc connecting to [2001:db8::1] and fe80::1"),
     "Failed in std::bad_alloc connecting to [[ip]] and [ip]",
