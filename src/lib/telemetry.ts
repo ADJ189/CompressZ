@@ -143,7 +143,8 @@ export function clearStoragePreservingTelemetry(storage?: Storage | null): void 
   const target = storage ?? getStorage();
   if (!target) return;
   try {
-    const wasOptedOut = isTelemetryOptedOut();
+    const wasOptedOut =
+      isTelemetryOptedOut() || target.getItem(TELEMETRY_STORAGE_KEY) === "true";
     target.clear();
     if (wasOptedOut) {
       target.setItem(TELEMETRY_STORAGE_KEY, "true");
@@ -157,7 +158,7 @@ const CONTEXT_PREFIX_WORDS =
   "process(?:ing)?|read(?:ing)?|load(?:ing)?|pars(?:e|ing|er)|open(?:ing)?|convert(?:ing)?|compress(?:ing)?|decod(?:e|ing|er)|handl(?:e|ing)|fetch(?:ing)?|in|on|at|for|from|into|with|file|document|image|photo|picture|audio|video|clip|archive|target|source|name|error|exception|failed|failure";
 
 const KNOWN_FILE_EXTENSIONS =
-  "heic|heif|mov|m4v|mp4|webm|mkv|avi|wav|mp3|flac|aac|ogg|pdf|docx|xlsx|pptx|odt|ods|odp|png|jpe?g|webp|gif|svg|tiff?|bmp|zip|tar|gz|7z|[a-zA-Z0-9]{2,6}";
+  "tar\\.gz|tar\\.bz2|tar\\.xz|tar\\.zst|heic|heif|mov|m4v|mp4|webm|mkv|avi|wav|mp3|flac|aac|ogg|pdf|docx|xlsx|pptx|odt|ods|odp|png|jpe?g|webp|gif|svg|tiff?|bmp|zip|tar|gz|7z|[a-zA-Z0-9]{2,6}";
 
 function replaceUrlsBalanced(
   text: string,
@@ -235,6 +236,9 @@ function redactEmailsLinear(text: string): string {
     if (at === -1) break;
     let start = at;
     while (start > pos && isEmailLocalChar(text[start - 1])) start--;
+    // Never consume a leading single-quote delimiter before the email address
+    // (interior apostrophes such as o'brien@example.com or bob.o'conn@example.org remain intact).
+    while (start < at && text[start] === "'") start++;
     let end = at + 1;
     while (end < text.length && isEmailDomainChar(text[end])) end++;
     // Exclude trailing sentence punctuation (e.g. "alice@example.technology.")
@@ -271,142 +275,7 @@ function isValidIpv6Candidate(raw: string): boolean {
   return left.length === 8;
 }
 
-function findEmailEndAtApostrophe(text: string, quoteIdx: number): number {
-  if (quoteIdx === 0 || !isEmailLocalChar(text[quoteIdx - 1])) return -1;
-  let j = quoteIdx + 1;
-  while (j < text.length && isEmailLocalChar(text[j])) j++;
-  if (j >= text.length || text[j] !== "@") return -1;
-  let end = j + 1;
-  while (end < text.length && isEmailDomainChar(text[end])) end++;
-  while (end > j + 1 && (text[end - 1] === "." || text[end - 1] === "-")) end--;
-  const domain = text.slice(j + 1, end);
-  const dot = domain.lastIndexOf(".");
-  const tld = dot >= 0 ? domain.slice(dot + 1) : "";
-  if (dot > 0 && /^[\p{L}]{2,}$/u.test(tld)) {
-    return end;
-  }
-  return -1;
-}
-
-function isContractionApostrophe(text: string, quoteIdx: number): boolean {
-  if (quoteIdx === 0 || !/\p{L}/u.test(text[quoteIdx - 1])) return false;
-  const tail = text.slice(quoteIdx + 1, quoteIdx + 5);
-  const m = tail.match(/^(?:t|s|m|d|re|ve|ll)/i);
-  if (!m) return false;
-  const afterIdx = quoteIdx + 1 + m[0].length;
-  if (afterIdx >= text.length) return true;
-  const after = text[afterIdx];
-  if (after === ".") {
-    const next = text[afterIdx + 1];
-    return !next || !/[\p{L}\p{N}]/u.test(next);
-  }
-  return /[\s,;:!?)\]}"]/.test(after);
-}
-
-function isWordLikeChar(ch: string | undefined): boolean {
-  return Boolean(ch) && /[\p{L}\p{N}_]/u.test(ch!);
-}
-
-function redactSingleQuotedLinear(text: string): string {
-  if (!text.includes("'")) return text;
-  let out = "";
-  let i = 0;
-  let noEmailUntil = -1;
-  let lineWithoutClosingQuoteEnd = -1;
-  let noWordQuoteCloseBefore = -1;
-  while (i < text.length) {
-    const ch = text[i];
-    if (ch !== "'") {
-      out += ch;
-      i++;
-      continue;
-    }
-    if (i >= noEmailUntil && i > 0 && isEmailLocalChar(text[i - 1])) {
-      const emailEnd = findEmailEndAtApostrophe(text, i);
-      if (emailEnd > i) {
-        out += text.slice(i, emailEnd);
-        i = emailEnd;
-        continue;
-      }
-      let scan = i + 1;
-      while (scan < text.length && isEmailLocalChar(text[scan])) scan++;
-      noEmailUntil = scan;
-    }
-    if (isContractionApostrophe(text, i)) {
-      out += ch;
-      i++;
-      continue;
-    }
-    if (i < lineWithoutClosingQuoteEnd) {
-      out += ch;
-      i++;
-      continue;
-    }
-    const precededByWord = i > 0 && isWordLikeChar(text[i - 1]);
-    if (precededByWord && i < noWordQuoteCloseBefore) {
-      out += ch;
-      i++;
-      continue;
-    }
-    // Skip empty '' pairs when not followed by a word so they cannot pair with the next quote
-    if (i + 1 < text.length && text[i + 1] === "'" && !isWordLikeChar(text[i + 2])) {
-      out += "''";
-      i += 2;
-      continue;
-    }
-    let close = -1;
-    let fallbackClose = -1;
-    let hitSpaceBeforeWord = false;
-    let lineEnd = text.length;
-    for (let k = i + 1; k < text.length; k++) {
-      const c = text[k];
-      if (c === "\r" || c === "\n") {
-        lineEnd = k;
-        break;
-      }
-      if (c !== "'") continue;
-      if (k === i + 1) continue;
-      const prevK = text[k - 1];
-      const nextK = text[k + 1];
-      // Treat word'word as an interior apostrophe (e.g. 'O'Brien', 'bob.o'conn@example.org')
-      if (isWordLikeChar(prevK) && isWordLikeChar(nextK)) {
-        if (fallbackClose === -1) fallbackClose = k;
-        continue;
-      }
-      // Treat whitespace'word as the opening quote of a following value rather than a close
-      if ((prevK === " " || prevK === "\t") && isWordLikeChar(nextK)) {
-        if (precededByWord) {
-          noWordQuoteCloseBefore = k;
-          hitSpaceBeforeWord = true;
-          break;
-        }
-        if (fallbackClose === -1) fallbackClose = k;
-        continue;
-      }
-      close = k;
-      break;
-    }
-    if (close > i + 1) {
-      out += "'[redacted]'";
-      i = close + 1;
-    } else if (!precededByWord && fallbackClose > i + 1) {
-      out += "'[redacted]'";
-      i = fallbackClose + 1;
-    } else if (precededByWord && hitSpaceBeforeWord) {
-      out += ch;
-      i++;
-    } else {
-      if (fallbackClose === -1) {
-        lineWithoutClosingQuoteEnd = lineEnd;
-      }
-      out += ch;
-      i++;
-    }
-  }
-  return out;
-}
-
-function redactIpv6Linear(text: string): string {
+function redactIpv6Linear(text: string, preserveHexScopeCalls = true): string {
   if (!text.includes(":")) return text;
   let out = "";
   let i = 0;
@@ -416,12 +285,47 @@ function redactIpv6Linear(text: string): string {
       let j = i + 1;
       while (j < text.length && /[0-9a-fA-F:]/.test(text[j])) j++;
       const token = text.slice(i, j);
-      const prev = i > 0 ? text[i - 1] : "";
-      const next = j < text.length ? text[j] : "";
-      const hasLeftBoundary = !prev || !/[\p{L}\p{N}_]/u.test(prev);
-      const hasRightBoundary = !next || !/[\p{L}\p{N}_]/u.test(next);
-      if (hasLeftBoundary && hasRightBoundary && isValidIpv6Candidate(token)) {
+      // Trim a single leading/trailing colon delimiter (e.g. Error:fe80::abcd or fe80::1: failed)
+      // without trimming valid IPv6 double-colon markers (::1, 2001:db8::, ::).
+      const leadingTrim = token.length >= 2 && token[0] === ":" && token[1] !== ":" ? 1 : 0;
+      const trailingTrim =
+        token.length - leadingTrim >= 2 &&
+        token[token.length - 1] === ":" &&
+        token[token.length - 2] !== ":"
+          ? 1
+          : 0;
+      const s = i + leadingTrim;
+      const e = j - trailingTrim;
+      const candidate = token.slice(leadingTrim, token.length - trailingTrim);
+      // Avoid redacting IPv6-like substrings inside C++ scope-qualified names (e.g. std::bad_alloc, foo::bar)
+      // or purely alphabetic, non-reserved scope-qualified function calls (e.g. dead::beef()).
+      const prevWord = s > 0 && isWordChar(text[s - 1]);
+      if (!prevWord && trailingTrim === 0 && text[j] === ".") {
+        const lastColon = token.lastIndexOf(":");
+        if (lastColon >= leadingTrim) {
+          const prefix = token.slice(leadingTrim, lastColon + 1);
+          const groupStart = i + lastColon + 1;
+          const tailMatch = /^((?:\d{1,3}\.){3}\d{1,3})(?![\p{L}\p{N}_]|\.\d)/u.exec(
+            text.slice(groupStart),
+          );
+          if (tailMatch && isValidIpv6Candidate(prefix + "0:0")) {
+            if (leadingTrim) out += ":";
+            out += "[ip]";
+            i = groupStart + tailMatch[1].length;
+            continue;
+          }
+        }
+      }
+      const nextWord = e < text.length && isWordChar(text[e]);
+      const isHexScopeCall =
+        preserveHexScopeCalls &&
+        text[e] === "(" &&
+        /^[a-fA-F]{1,4}::[a-fA-F]{1,4}$/.test(candidate) &&
+        !/^f(?:[cdf][0-9a-f]|e[89a-f])[0-9a-f]::/i.test(candidate);
+      if (!prevWord && !nextWord && !isHexScopeCall && isValidIpv6Candidate(candidate)) {
+        if (leadingTrim) out += ":";
         out += "[ip]";
+        if (trailingTrim) out += ":";
       } else {
         out += token;
       }
@@ -434,35 +338,192 @@ function redactIpv6Linear(text: string): string {
   return out;
 }
 
-/**
- * Thoroughly scrub filenames, system paths, and user-controlled strings from error text.
- * Handles Unicode, spaces, Windows/Unix paths, and unfamiliar extensions (e.g. HEIC, MOV, FLAC).
- */
-export function scrubDiagnosticText(text: string): string {
+function isWordChar(ch: string | undefined): boolean {
+  return ch !== undefined && /[\p{L}\p{N}_]/u.test(ch);
+}
+
+function isLikelyContraction(text: string, quoteIdx: number): boolean {
+  const rest = text.slice(quoteIdx + 1, quoteIdx + 5);
+  return /^(?:s|t|d|m|re|ve|ll)(?:$|[^\p{L}\p{N}_'])/iu.test(rest);
+}
+
+function redactSingleQuotedLineLinear(line: string): string {
+  if (!line.includes("'")) return line;
+
+  const quotes: number[] = [];
+  for (let i = 0; i < line.length; i++) {
+    if (line[i] === "'") quotes.push(i);
+  }
+  const qLen = quotes.length;
+  if (qLen < 2) return line;
+
+  const canStrongOpen = new Uint8Array(qLen);
+  const canClose = new Uint8Array(qLen);
+  const isWordAdj = new Uint8Array(qLen);
+  for (let k = 0; k < qLen; k++) {
+    const idx = quotes[k];
+    // Treat the [email] placeholder as word-like so doubled opening apostrophes
+    // (e.g. ''alice@example.com secret'') are not mistaken for an empty quoted pair.
+    const prevWord =
+      idx > 0 &&
+      (isWordChar(line[idx - 1]) || (idx >= 7 && line.startsWith("[email]", idx - 7)));
+    const nextWord =
+      idx + 1 < line.length &&
+      (isWordChar(line[idx + 1]) || line.startsWith("[email]", idx + 1));
+    if (!prevWord) canStrongOpen[k] = 1;
+    if (!nextWord) canClose[k] = 1;
+    if (prevWord && nextWord) isWordAdj[k] = 1;
+  }
+
+  const nextClose = new Int32Array(qLen);
+  let lastClose = -1;
+  for (let k = qLen - 1; k >= 0; k--) {
+    if (canClose[k]) lastClose = k;
+    nextClose[k] = lastClose;
+  }
+
+  const nextStrongOpen = new Int32Array(qLen);
+  let lastStrong = -1;
+  for (let k = qLen - 1; k >= 0; k--) {
+    if (canStrongOpen[k]) lastStrong = k;
+    nextStrongOpen[k] = lastStrong;
+  }
+
+  const prevWordClose = new Int32Array(qLen);
+  let lastWordAdj = -1;
+  for (let k = 0; k < qLen; k++) {
+    if (isWordAdj[k]) lastWordAdj = k;
+    prevWordClose[k] = lastWordAdj;
+  }
+
+  let out = "";
+  let emitPos = 0;
+  let k = 0;
+  while (k < qLen) {
+    const idx = quotes[k];
+
+    if (canStrongOpen[k]) {
+      if (k + 1 < qLen && quotes[k + 1] === idx + 1 && canClose[k + 1]) {
+        k += 2;
+        continue;
+      }
+      let closeK = -1;
+      if (k + 1 < qLen && nextClose[k + 1] !== -1) {
+        let depth = 1;
+        let lastClose = -1;
+        for (let j = k + 1; j < qLen; j++) {
+          // Skip immediately adjacent opener (e.g. value=''hello'') so it does not double-open.
+          if (j === k + 1 && quotes[j] === idx + 1 && !canClose[j]) {
+            continue;
+          }
+          // Treat a space-prefixed ''word sequence as an inner opener rather than closing the outer span.
+          if (
+            canStrongOpen[j] &&
+            canClose[j] &&
+            j + 1 < qLen &&
+            quotes[j + 1] === quotes[j] + 1 &&
+            canStrongOpen[j + 1] &&
+            !canClose[j + 1]
+          ) {
+            depth++;
+            j++;
+            continue;
+          }
+          if (canStrongOpen[j] && !canClose[j]) {
+            depth++;
+          } else if (canClose[j]) {
+            lastClose = j;
+            depth--;
+            if (depth === 0) {
+              closeK = j;
+              break;
+            }
+          }
+        }
+        if (closeK === -1) closeK = lastClose;
+      }
+      if (closeK === -1) {
+        const fallbackK = prevWordClose[qLen - 1];
+        if (fallbackK > k) closeK = fallbackK;
+      }
+      if (closeK === -1) break;
+      out += line.slice(emitPos, idx) + "'[redacted]'";
+      emitPos = quotes[closeK] + 1;
+      k = closeK + 1;
+      continue;
+    }
+
+    if (isWordAdj[k]) {
+      if (isLikelyContraction(line, idx)) {
+        k++;
+        continue;
+      }
+      const closeK = k + 1 < qLen ? nextClose[k + 1] : -1;
+      const strongK = k + 1 < qLen ? nextStrongOpen[k + 1] : -1;
+      if (strongK !== -1 && (closeK === -1 || strongK < closeK)) {
+        k = strongK;
+        continue;
+      }
+      if (closeK === -1) break;
+      out += line.slice(emitPos, idx) + "'[redacted]'";
+      emitPos = quotes[closeK] + 1;
+      k = closeK + 1;
+      continue;
+    }
+
+    k++;
+  }
+
+  return emitPos === 0 ? line : out + line.slice(emitPos);
+}
+
+function redactSingleQuotedLinear(text: string): string {
+  if (!text.includes("'")) return text;
+  let out = "";
+  let lineStart = 0;
+  for (let i = 0; i <= text.length; i++) {
+    if (i === text.length || text[i] === "\n" || text[i] === "\r") {
+      if (i > lineStart) {
+        out += redactSingleQuotedLineLinear(text.slice(lineStart, i));
+      }
+      if (i < text.length) out += text[i];
+      lineStart = i + 1;
+    }
+  }
+  return out;
+}
+
+function scrubDiagnosticTextInternal(text: string, preserveHexScopeCalls: boolean): string {
   if (!text) return "";
 
-  // 0. Strip URLs (http/https/file/blob/data) including balanced-paren paths, query strings, and fragments
+  // 0. Strip URLs (http/https/ws/wss/ftp/file/blob/data) including balanced-paren paths, query strings, and fragments
   const withoutUrls = replaceUrlsBalanced(
-    replaceUrlsBalanced(text, /\b(?:https?|file|blob):\/\//gi, true),
+    replaceUrlsBalanced(text, /\b(?:https?|file|blob|wss?|ftp):\/\//gi, true),
     /\bdata:[a-z0-9.+-]+\/[a-z0-9.+-]+/gi,
     false,
   );
 
-  // 1. Strip double and single quoted strings before email redaction so email
-  //    local-part matching (which allows `'`) cannot consume the opening quote.
-  //    Preserve email local-part apostrophes (e.g. `bob.o'conn@example.org'`)
-  //    and contraction/possessive apostrophes (e.g. `Couldn't open '...'`)
-  //    while still redacting quoted user-derived text following a letter.
-  const withoutQuotes = redactSingleQuotedLinear(
-    withoutUrls.replace(/"[^"\r\n]+"/g, '"[redacted]"'),
+  // Run double-quote, path, and email (preserving leading quote delimiters) passes
+  // before single-quote pairing so apostrophes inside double quotes (e.g. "Record O'Brien")
+  // or emails (e.g. bob.o'conn@example.org') never break surrounding delimiters.
+  // Run IPv6 masking after single-quote pairing so interior quotes before word-starting
+  // IPv6 literals are not turned into closing delimiters by the [ip] placeholder.
+  const preScrubbed = redactEmailsLinear(
+    withoutUrls
+      // 1. Strip double quoted strings first so interior apostrophes cannot pair externally;
+      //    keep empty "" intact so it cannot mispair with a subsequent quoted value.
+      .replace(/"[^"\r\n]*"/g, (m) => (m === '""' ? m : '"[redacted]"'))
+      // 2. Strip complete Windows filesystem paths with spaces (e.g. C:\Users\Jane Doe\Docs\My Tax 2024.pdf)
+      .replace(/[a-zA-Z]:\\(?:[^"'\n\r\t<>:*?/|:\\]+\\)*[^"'\n\r\t<>:*?/|\\:]+/g, "[path]")
+      // 2b. Strip Windows UNC paths (e.g. \\server\share\Jane Doe\My Tax 2024.pdf)
+      .replace(
+        /(^|[\s(,:])(\\\\[^"'\s<>:*?/|\\]+\\[^"'\n\r\t<>:*?/|\\]+(?:\\[^"'\n\r\t<>:*?/|\\]+)*)/g,
+        "$1[path]",
+      )
+      // 3. Strip complete Unix filesystem paths with spaces (e.g. /Users/jane doe/docs/My Tax 2024.pdf)
+      .replace(/(^|[\s(,:])((?:~|\.{1,2})?\/(?:[^"'\n\r\t<>:*?|/:]+\/)+[^"'\n\r\t<>:*?|/:]+)/g, "$1[path]"),
   );
-
-  const preScrubbed = redactIpv6Linear(redactEmailsLinear(withoutQuotes));
-  return preScrubbed
-    // 2. Strip complete Windows filesystem paths with spaces (e.g. C:\Users\Jane Doe\Docs\My Tax 2024.pdf)
-    .replace(/[a-zA-Z]:\\(?:[^"'\n\r\t<>:*?/|:\\]+\\)*[^"'\n\r\t<>:*?/|\\:]+/g, "[path]")
-    // 3. Strip complete Unix filesystem paths with spaces (e.g. /Users/jane doe/docs/My Tax 2024.pdf)
-    .replace(/(^|[\s(,:])((?:~|\.{1,2})?\/(?:[^"'\n\r\t<>:*?|/:]+\/)+[^"'\n\r\t<>:*?|/:]+)/g, "$1[path]")
+  return redactIpv6Linear(redactSingleQuotedLinear(preScrubbed), preserveHexScopeCalls)
     // 3b. Strip IPv4 literals (Unicode email & IPv6 scrubbed in linear passes above, no lookbehind for Safari 14/15)
     .replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, "[ip]")
     // 4. Strip filenames containing spaces following context verbs, nouns or delimiters (using non-backtracking groups)
@@ -475,16 +536,33 @@ export function scrubDiagnosticText(text: string): string {
       new RegExp(`(^|[\\r\\n]|[:\\-–—=\\t(]\\s*)([^\\r\\n/\\\\:?*"<>|\\s][^\\r\\n/\\\\:?*"<>|]*?\\.(?:${KNOWN_FILE_EXTENSIONS}))\\b`, "giu"),
       "$1[filename]",
     )
-    // 6. Strip standalone filenames with extensions
+    // 6. Strip standalone filenames with extensions (avoid corrupting [placeholder].ext tokens)
     .replace(
       new RegExp(`\\b[^\\s/\\\\:?*"<>|]{1,80}\\.(?:${KNOWN_FILE_EXTENSIONS})\\b`, "giu"),
-      "[filename]",
+      (match, offset: number, source: string) => {
+        if (
+          offset > 0 &&
+          source[offset - 1] === "[" &&
+          /^(?:filename|path|url|email|ip|redacted)\]\./i.test(match)
+        ) {
+          return match;
+        }
+        return "[filename]";
+      },
     )
     // 7. Collapse any redundant placeholders
     .replace(/(\[filename\]\s*)+/g, "[filename] ")
     .replace(/(\[path\]\s*)+/g, "[path] ")
     .replace(/\[url\](?:\s*\[url\])+/g, "[url]")
     .trim();
+}
+
+/**
+ * Thoroughly scrub filenames, system paths, and user-controlled strings from error text.
+ * Handles Unicode, spaces, Windows/Unix paths, and unfamiliar extensions (e.g. HEIC, MOV, FLAC).
+ */
+export function scrubDiagnosticText(text: string): string {
+  return scrubDiagnosticTextInternal(text, true);
 }
 
 function sanitizeStackFrames(frames: unknown): Sentry.StackFrame[] | undefined {
@@ -552,9 +630,9 @@ export function sanitizeSentryEvent(event: Sentry.Event): Sentry.Event | null {
     sanitized.request = { url: safeUrl };
   }
 
-  // 4. Scrub error message
+  // 4. Scrub error message (do not exempt hex-only scope calls in free-form message text)
   if (typeof event.message === "string" && event.message) {
-    sanitized.message = scrubDiagnosticText(event.message);
+    sanitized.message = scrubDiagnosticTextInternal(event.message, false);
   }
 
   // 5. Scrub exception values and stack frames (dropping paths, vars, context_line, module, package)
@@ -563,10 +641,10 @@ export function sanitizeSentryEvent(event: Sentry.Event): Sentry.Event | null {
       values: event.exception.values.map((val) => {
         const cleanVal: Sentry.Exception = {};
         if (typeof val.type === "string" && val.type) {
-          cleanVal.type = scrubDiagnosticText(val.type);
+          cleanVal.type = scrubDiagnosticTextInternal(val.type, false);
         }
         if (typeof val.value === "string" && val.value) {
-          cleanVal.value = scrubDiagnosticText(val.value);
+          cleanVal.value = scrubDiagnosticTextInternal(val.value, false);
         }
         if (val.mechanism && typeof val.mechanism === "object") {
           const mech: { type?: string; handled?: boolean } = {};

@@ -1,16 +1,20 @@
 import { assertEquals, assert } from "./assert.ts";
 import {
+  applyDecodeSample,
   calculateImageDrawnSizes,
+  scanImageDrawnSizes,
   calculateEffectiveDpi,
   calculateDpiScale,
   calculateTargetQuality,
   decodeAsciiHex,
+  decodeXObjectToBlob,
   decompressFlate,
   decompressFlateNode,
   getPageContentText,
   MAX_PAGE_SCAN_STREAM_BYTES,
   MAX_PAGE_SCAN_TOTAL_BYTES,
 } from "../src/lib/compressPdf.ts";
+import { computeSharedPdfCompareScale } from "../src/lib/pdfTools/comparePdf.ts";
 
 async function compressWithDeflate(data: Uint8Array): Promise<Uint8Array | null> {
   if (typeof CompressionStream === "undefined") return null;
@@ -432,6 +436,324 @@ Deno.test("compressPdf: decodeAsciiHex distinguishes output cap from terminator 
   const unterminated = new TextEncoder().encode("48656c6c6f");
   const malformed = decodeAsciiHex(unterminated, 10);
   assertEquals(malformed, null);
+});
+
+Deno.test("compressPdf: calculateImageDrawnSizes skips inline images (BI...ID...EI)", () => {
+  const stream = `
+    q 100 0 0 100 0 0 cm /Im1 Do Q
+    BI /W 1 /H 1 /CS /G /BPC 8 ID Q q 5000 0 0 5000 0 0 cm /Im1 Do EI
+    q 10 0 0 10 0 0 cm /Im1 Do Q
+  `;
+  const drawn = calculateImageDrawnSizes(stream);
+  const im1 = drawn.get("Im1") ?? [];
+  assertEquals(im1.length, 2);
+  assertEquals(Math.round(im1[0].widthPt), 100);
+  assertEquals(Math.round(im1[0].heightPt), 100);
+  assertEquals(Math.round(im1[1].widthPt), 10);
+  assertEquals(Math.round(im1[1].heightPt), 10);
+});
+
+Deno.test("compressPdf: decodeXObjectToBlob rejects unsupported filters, predictors, CMYK, and bad DCTDecode", async () => {
+  const pdfName = { of: (s: string) => s };
+  const makeXObj = (contents: Uint8Array, entries: Record<string, unknown>) => ({
+    contents,
+    dict: {
+      lookup: (k: unknown) => entries[String(k)] ?? null,
+    },
+  });
+
+  const assertRejects = async (label: string, fn: () => Promise<unknown>) => {
+    let threw = false;
+    try {
+      await fn();
+    } catch {
+      threw = true;
+    }
+    assert(threw, `${label} should reject`);
+  };
+
+  // Unsupported filter (LZWDecode)
+  await assertRejects("LZWDecode", () =>
+    decodeXObjectToBlob(
+      makeXObj(new Uint8Array(64), {
+        Filter: { encodedName: "/LZWDecode" },
+        ColorSpace: { encodedName: "/DeviceRGB" },
+      }),
+      2,
+      2,
+      pdfName,
+    ),
+  );
+
+  // DCTDecode missing JPEG SOI marker
+  await assertRejects("DCTDecode bad magic", () =>
+    decodeXObjectToBlob(
+      makeXObj(new Uint8Array([0x00, 0x01, 0x02, 0x03]), {
+        Filter: { encodedName: "/DCTDecode" },
+        ColorSpace: { encodedName: "/DeviceRGB" },
+      }),
+      2,
+      2,
+      pdfName,
+    ),
+  );
+
+  // DCTDecode valid JPEG SOI marker succeeds
+  const jpegBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+  const jpegBlob = await decodeXObjectToBlob(
+    makeXObj(jpegBytes, {
+      Filter: { encodedName: "/DCTDecode" },
+      ColorSpace: { encodedName: "/DeviceRGB" },
+    }),
+    2,
+    2,
+    pdfName,
+  );
+  assertEquals(jpegBlob.type, "image/jpeg");
+  assertEquals(jpegBlob.size, jpegBytes.length);
+
+  // FlateDecode with PNG predictor > 1 must reject so stream is left untouched
+  const rawPixels = new Uint8Array(2 * 2 * 3).fill(128);
+  const deflated = (await compressWithDeflate(rawPixels)) ?? rawPixels;
+  await assertRejects("FlateDecode predictor > 1", () =>
+    decodeXObjectToBlob(
+      makeXObj(deflated, {
+        Filter: { encodedName: "/FlateDecode" },
+        ColorSpace: { encodedName: "/DeviceRGB" },
+        DecodeParms: { lookup: (k: string) => (k === "Predictor" ? { numberValue: 12 } : null) },
+      }),
+      2,
+      2,
+      pdfName,
+    ),
+  );
+
+  // FlateDecode with CMYK / unsupported ColorSpace must reject
+  await assertRejects("FlateDecode CMYK", () =>
+    decodeXObjectToBlob(
+      makeXObj(deflated, {
+        Filter: { encodedName: "/FlateDecode" },
+        ColorSpace: { encodedName: "/DeviceCMYK" },
+      }),
+      2,
+      2,
+      pdfName,
+    ),
+  );
+
+  // Multi-filter chain must reject
+  await assertRejects("multi-filter chain", () =>
+    decodeXObjectToBlob(
+      makeXObj(deflated, {
+        Filter: {
+          asArray: () => [{ encodedName: "/ASCII85Decode" }, { encodedName: "/FlateDecode" }],
+        },
+        ColorSpace: { encodedName: "/DeviceRGB" },
+      }),
+      2,
+      2,
+      pdfName,
+    ),
+  );
+
+  // Unfiltered raw XObject exceeding MAX_XOBJECT_DECODED_BYTES must reject BEFORE canvas allocation
+  await assertRejects("unfiltered oversized raw XObject", () =>
+    decodeXObjectToBlob(
+      makeXObj(new Uint8Array([1, 2, 3, 4]), {
+        ColorSpace: { encodedName: "/DeviceRGB" },
+      }),
+      10000,
+      10000,
+      pdfName,
+    ),
+  );
+
+  // DCTDecode with non-default /Decode [1 0] must reject rather than lose inversion
+  await assertRejects("DCTDecode non-default Decode", () =>
+    decodeXObjectToBlob(
+      makeXObj(jpegBytes, {
+        Filter: { encodedName: "/DCTDecode" },
+        ColorSpace: { encodedName: "/DeviceGray" },
+        Decode: {
+          asArray: () => [{ numberValue: 1 }, { numberValue: 0 }],
+        },
+      }),
+      2,
+      2,
+      pdfName,
+    ),
+  );
+
+  // FlateDecode with malformed /Decode array length must reject
+  await assertRejects("FlateDecode malformed Decode", () =>
+    decodeXObjectToBlob(
+      makeXObj(deflated, {
+        Filter: { encodedName: "/FlateDecode" },
+        ColorSpace: { encodedName: "/DeviceRGB" },
+        Decode: {
+          asArray: () => [{ numberValue: 1 }, { numberValue: 0 }],
+        },
+      }),
+      2,
+      2,
+      pdfName,
+    ),
+  );
+});
+
+Deno.test("compressPdf: calculateImageDrawnSizes skips inline images with embedded EI bytes", () => {
+  // 1. Unfiltered 2x2 RGB inline image (12 bytes) containing " EI " inside its payload
+  const payloadWithEi = "a EI b\x00\x01\x02\x03\x04\x05"; // 12 bytes
+  const streamUnfiltered =
+    `q 100 0 0 100 0 0 cm /Im1 Do Q\n` +
+    `BI /W 2 /H 2 /CS /RGB /BPC 8 ID ${payloadWithEi} EI\n` +
+    `q 20 0 0 20 0 0 cm /Im1 Do Q`;
+  const drawn1 = calculateImageDrawnSizes(streamUnfiltered);
+  const im1 = drawn1.get("Im1") ?? [];
+  assertEquals(im1.length, 2);
+  assertEquals(Math.round(im1[0].widthPt), 100);
+  assertEquals(Math.round(im1[1].widthPt), 20);
+
+  // 2. Binary Flate inline image containing " EI " followed by binary bytes (must not terminate early)
+  const streamFlate =
+    `q 80 0 0 80 0 0 cm /Im2 Do Q\n` +
+    `BI /W 4 /H 4 /CS /G /BPC 8 /F /Fl ID \x89\x90 EI \xfe\xffq 5000 0 0 5000 0 0 cm /Im2 Do EI\n` +
+    `q 30 0 0 30 0 0 cm /Im2 Do Q`;
+  const drawn2 = calculateImageDrawnSizes(streamFlate);
+  const im2 = drawn2.get("Im2") ?? [];
+  assertEquals(im2.length, 2);
+  assertEquals(Math.round(im2[0].widthPt), 80);
+  assertEquals(Math.round(im2[1].widthPt), 30);
+
+  // 3. ASCIIHex inline image ignores fake tokens until `>` EOD + EI
+  const streamAhx =
+    `q 60 0 0 60 0 0 cm /Im3 Do Q\n` +
+    `BI /W 1 /H 1 /CS /G /BPC 8 /F /AHx ID FF> EI\n` +
+    `q 15 0 0 15 0 0 cm /Im3 Do Q`;
+  const drawn3 = calculateImageDrawnSizes(streamAhx);
+  const im3 = drawn3.get("Im3") ?? [];
+  assertEquals(im3.length, 2);
+  assertEquals(Math.round(im3[0].widthPt), 60);
+  assertEquals(Math.round(im3[1].widthPt), 15);
+});
+
+Deno.test("compressPdf: applyDecodeSample honors DeviceGray [1 0] inversion and clamps bounds", () => {
+  // Inverted grayscale (/Decode [1 0]): 0 -> 255 (white), 255 -> 0 (black), 128 -> 127
+  assertEquals(applyDecodeSample(0, 1, 0), 255);
+  assertEquals(applyDecodeSample(255, 1, 0), 0);
+  assertEquals(applyDecodeSample(128, 1, 0), 127);
+  // Identity (/Decode [0 1])
+  assertEquals(applyDecodeSample(0, 0, 1), 0);
+  assertEquals(applyDecodeSample(200, 0, 1), 200);
+  assertEquals(applyDecodeSample(255, 0, 1), 255);
+  // Out-of-range values clamp to [0, 255]
+  assertEquals(applyDecodeSample(255, 0, 2), 255);
+  assertEquals(applyDecodeSample(0, -1, 1), 0);
+});
+
+Deno.test("comparePdf: computeSharedPdfCompareScale applies one shared scale when either page clamps", () => {
+  // Page A fits easily at 1.25; Page B has huge blank space exceeding maxDim=1000.
+  const shared = computeSharedPdfCompareScale(
+    [
+      { width: 600, height: 800 },
+      { width: 600, height: 1600 },
+    ],
+    1.25,
+    1000,
+    1000,
+    10_000_000,
+  );
+  // 1600 * 1.25 = 2000 -> clamped to 1000 -> scale 0.625 for BOTH pages.
+  assertEquals(shared, 0.625);
+
+  // Neither page exceeds limits -> keeps targetScale.
+  const unclamped = computeSharedPdfCompareScale(
+    [
+      { width: 400, height: 500 },
+      { width: 500, height: 600 },
+    ],
+    1.25,
+    2000,
+    2000,
+    10_000_000,
+  );
+  assertEquals(unclamped, 1.25);
+
+  // Area limit triggers shared downscale.
+  const areaClamped = computeSharedPdfCompareScale(
+    [
+      { width: 600, height: 800 },
+      { width: 1000, height: 1000 },
+    ],
+    1.0,
+    4096,
+    4096,
+    250_000,
+  );
+  assertEquals(areaClamped, 0.5);
+});
+
+Deno.test("compressPdf: scanImageDrawnSizes preserves Q before a subsequent binary inline image and scopes uncertainty to affected names", () => {
+  const stream =
+    `q 150 0 0 150 0 0 cm /ImClean Do Q\n` +
+    `q 100 0 0 100 0 0 cm\n` +
+    `q 20 0 0 20 0 0 cm\n` +
+    `BI /W 4 /H 4 /CS /G /BPC 8 /F /Fl ID \x01\x02 EI Q\n` +
+    `BI /W 4 /H 4 /CS /G /BPC 8 /F /Fl ID \x89\x90\xfe\xff EI\n` +
+    `/Im1 Do Q`;
+  const scan = scanImageDrawnSizes(stream);
+  assertEquals(scan.incomplete, true);
+  assertEquals(scan.uncertainNames.has("Im1"), true);
+  assertEquals(scan.uncertainNames.has("ImClean"), false);
+  const imClean = scan.sizes.get("ImClean") ?? [];
+  assertEquals(imClean.length, 1);
+  assertEquals(Math.round(imClean[0].widthPt), 150);
+  const im1 = scan.sizes.get("Im1") ?? [];
+  assertEquals(im1.length, 1);
+  assertEquals(Math.round(im1[0].widthPt), 100);
+  assertEquals(Math.round(im1[0].heightPt), 100);
+
+  // Unfiltered exact-length inline image should NOT mark the placement scan incomplete.
+  const exactStream =
+    `q 100 0 0 100 0 0 cm\n` +
+    `BI /W 2 /H 1 /CS /RGB /BPC 8 ID 123456 EI\n` +
+    `/Im1 Do Q`;
+  const exactScan = scanImageDrawnSizes(exactStream);
+  assertEquals(exactScan.incomplete, false);
+  assertEquals(exactScan.uncertainNames.size, 0);
+  assertEquals(Math.round(exactScan.sizes.get("Im1")![0].widthPt), 100);
+});
+
+Deno.test("compressPdf: scanImageDrawnSizes ignores non-Do slash tokens after uncertain inline image", () => {
+  const stream =
+    `q 150 0 0 150 0 0 cm /ImClean Do Q\n` +
+    `BI /W 4 /H 4 /CS /G /BPC 8 /F /Fl ID \x01\x02 EI\n` +
+    `% /ImClean Do\n` +
+    `(/ImClean Do) Tj\n` +
+    `<</Name /ImClean>>\n` +
+    `q 200 0 0 200 0 0 cm /Im#20After Do Q`;
+  const scan = scanImageDrawnSizes(stream);
+  assertEquals(scan.incomplete, true);
+  assertEquals(scan.uncertainNames.has("ImClean"), false);
+  assertEquals(scan.uncertainNames.has("Im#20After"), true);
+  assertEquals(scan.uncertainNames.has("Im After"), true);
+});
+
+Deno.test("comparePdf: computeSharedPdfCompareScale accounts for rounded canvas dimensions on area limits", () => {
+  // Raw area = 999.6 * 999.6 = 999_200.16 <= 999_999,
+  // but rounded canvas dimensions = 1000 * 1000 = 1_000_000 > 999_999.
+  const shared = computeSharedPdfCompareScale(
+    [
+      { width: 600, height: 800 },
+      { width: 999.6, height: 999.6 },
+    ],
+    1.0,
+    2000,
+    2000,
+    999_999,
+  );
+  assert(shared < 1.0, `Expected shared scale < 1.0 when rounded area exceeds maxArea, got ${shared}`);
+  assertEquals(Math.round(999.6 * shared), 999);
 });
 
 

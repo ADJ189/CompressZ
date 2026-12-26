@@ -127,7 +127,7 @@ src/
     filters/*, imageEdit/*, layout/*, color/*, vector/*, ai/*, wasm/*
 crates/              # 10 self-hosted Rust/WASM crates -> public/wasm/
 functions/           # Cloudflare Pages Functions (cf-cdn/[[path]].ts same-origin proxy)
-tests/               # Node / Bun / legacy Deno offline test suite (73 suites, 518 tests)
+tests/               # Node / Bun / legacy Deno offline test suite (83 suites, 605 tests)
   assert.ts, hallmark.test.ts, ocr.test.ts, pdfToMarkdown.test.ts,
   qualityGuard.test.ts, recommendations.test.ts, resourceManager.test.ts,
   settings.test.ts, zip.test.ts, cfCdn.test.ts, …
@@ -199,7 +199,7 @@ completely removed.
   visit, or an AI-dependent rule without gating it on
   `settings.recommendations.allowAi`.
 - **Report the backend you actually got.** Neural inference runs in isolated Rust/WASM (`compressz_ai_*.wasm.gz`) and reports `"wasm"`. In AI Vision Lab, bounded WebGPU WGSL shaders (`webgpuKernels.ts`) accelerate post-processing only after probing `navigator.gpu.requestAdapter()` *and* `requestDevice()`, falling back to CPU Rust/WASM (`compressz_imaging.wasm`). Never label a WASM run as GPU-accelerated.
-- **Engine names are promises.** The optional OCR engine is **PaddleOCR PP-OCRv4** (via `compressz_ai_ocr.wasm` + `RTen` ONNX), not PaddleOCR-VL (the app never loads those weights).
+- **Engine names are promises.** The optional OCR engine is **PaddleOCR PP-OCRv5** (via `compressz_ai_ocr.wasm` + `RTen` ONNX), not PaddleOCR-VL (the app never loads those weights).
   Smart Analyze produces ImageNet-style labels and sorts by *predicted
   label* — it does not compute embeddings or visual-similarity groups.
   Keep UI copy, README, and Settings diagnostics consistent with that.
@@ -213,7 +213,7 @@ completely removed.
 
 1. `npm run typecheck` passes (0 errors).
 2. `npm run lint` passes (0 errors; warnings tolerated).
-3. `npm test` passes all unit and floor compliance tests (68 suites, 463 tests).
+3. `npm test` passes all unit and floor compliance tests (83 suites, 605 tests).
 4. `npm run build` succeeds with no errors, and `dist/assets` + `dist/wasm` contain zero files `>= 24 MiB`.
 5. `npm run test:e2e` passes for all five projects (`chromium-desktop`,
    `chromium-mobile`, `webkit-desktop`, `webkit-mobile`, `firefox-desktop`).

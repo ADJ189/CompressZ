@@ -416,12 +416,11 @@
       canonicalPath = `/${(routeUrl || route).replace(/^\/+/, "")}`;
     } else {
       title = "Page Not Found — CompressZ";
-      const encodedPath = route
+      canonicalPath = `/${route
         .replace(/^\/+/, "")
         .split("/")
         .map((seg) => encodeURIComponent(seg))
-        .join("/");
-      canonicalPath = `/${encodedPath}`;
+        .join("/")}`;
     }
     document.title = title;
     const canonicalUrl = `${origin}${canonicalPath}`;
@@ -432,11 +431,8 @@
   }
 
   function closeSettings() {
-    const wasOpen = settingsOpen;
     settingsOpen = false;
-    if (wasOpen) {
-      syncRouteMetadata(activeRoute, currentRouteUrl.get());
-    }
+    syncRouteMetadata(activeRoute, currentRouteUrl.get());
   }
 
   function openSettings(opener?: HTMLElement | null) {

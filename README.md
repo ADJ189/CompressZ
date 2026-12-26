@@ -238,7 +238,7 @@ compressz/
 ├── functions/
 │   └── cf-cdn/[[path]].ts # Cloudflare Pages same-origin CDN/WASM proxy (`/cf-cdn/<host>/<path>`)
 ├── e2e/                  # 16 Playwright + pure Node specs (smoke, rules, engines, pdf-suite, studios, bench, webcodecs, …)
-├── tests/                # Offline unit, security, chaos & compliance suite (73 suites, 513 tests)
+├── tests/                # Offline unit, security, chaos & compliance suite (83 suites, 605 tests)
 ├── public/
 │   ├── _headers          # CSP + Trusted Types + COOP/COEP + WASM cache headers
 │   ├── _redirects

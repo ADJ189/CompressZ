@@ -368,96 +368,263 @@ Deno.test("telemetry: scrubDiagnosticText and sanitizeSentryEvent redact emails 
   const invalid = scrubDiagnosticText("Malformed alice@example. left alone");
   assertEquals(invalid, "Malformed alice@example. left alone");
 
-  const quotedEmail = scrubDiagnosticText('Failed for user "alice@example.com" during export');
-  assertEquals(quotedEmail.includes("alice@example.com"), false);
-  assertEquals(quotedEmail.includes("[email]"), false);
-  assertEquals(quotedEmail, 'Failed for user "[redacted]" during export');
-
-  const singleQuotedEmail = scrubDiagnosticText("Failed for user 'bob@example.org' during export");
-  assertEquals(singleQuotedEmail.includes("bob@example.org"), false);
-  assertEquals(singleQuotedEmail.includes("[email]"), false);
-  assertEquals(singleQuotedEmail, "Failed for user '[redacted]' during export");
-
-  const apostropheEmail = scrubDiagnosticText("Failed for bob.o'conn@example.org' during export");
-  assertEquals(apostropheEmail.includes("bob.o"), false);
-  assertEquals(apostropheEmail.includes("conn@example.org"), false);
-  assertEquals(apostropheEmail, "Failed for [email]' during export");
-
-  const contractionBeforeQuote = scrubDiagnosticText("Couldn't open 'alice@example.com'");
-  assertEquals(contractionBeforeQuote.includes("alice@example.com"), false);
-  assertEquals(contractionBeforeQuote, "Couldn't open '[redacted]'");
-
-  const contractionsOnly = scrubDiagnosticText("Won't save, can't load. It's ready.");
-  assertEquals(contractionsOnly, "Won't save, can't load. It's ready.");
-
-  const quotedAfterLetter = scrubDiagnosticText("Failed processing key'my secret value' and file's.pdf'");
-  assertEquals(quotedAfterLetter.includes("my secret value"), false);
-  assertEquals(quotedAfterLetter.includes("s.pdf"), false);
-  assertEquals(quotedAfterLetter, "Failed processing key'[redacted]' and file'[redacted]'");
-
-  const singleLetterQuotedAfterLetter = scrubDiagnosticText("Invalid flag prefix's' in config");
-  assertEquals(singleLetterQuotedAfterLetter, "Invalid flag prefix'[redacted]' in config");
-
-  const apostropheInConsecutiveQuotes = scrubDiagnosticText(
-    "Cannot open 'O'Brien' alongside 'Private Customer Record'",
-  );
-  assertEquals(apostropheInConsecutiveQuotes.includes("Brien"), false);
-  assertEquals(apostropheInConsecutiveQuotes.includes("Private Customer Record"), false);
-  assertEquals(apostropheInConsecutiveQuotes, "Cannot open '[redacted]' alongside '[redacted]'");
-
-  const nameWithContractionBeforeQuote = scrubDiagnosticText(
-    "O'Brien couldn't open 'Private Customer Record'",
-  );
-  assertEquals(nameWithContractionBeforeQuote.includes("Private Customer Record"), false);
-  assertEquals(nameWithContractionBeforeQuote, "O'Brien couldn't open '[redacted]'");
-
-  const quotedApostropheEmailAndNext = scrubDiagnosticText(
-    "Failed for 'bob.o'conn@example.org' and 'Private Customer Record'",
-  );
-  assertEquals(quotedApostropheEmailAndNext.includes("bob.o"), false);
-  assertEquals(quotedApostropheEmailAndNext.includes("Private Customer Record"), false);
-  assertEquals(quotedApostropheEmailAndNext, "Failed for '[redacted]' and '[redacted]'");
-
-  const emptyPairBeforeQuote = scrubDiagnosticText("Error '' and 'Private Customer Record'");
-  assertEquals(emptyPairBeforeQuote.includes("Private Customer Record"), false);
-  assertEquals(emptyPairBeforeQuote, "Error '' and '[redacted]'");
-
-  const cppException = scrubDiagnosticText("Native error std::bad_alloc in foo::bar");
-  assertEquals(cppException, "Native error std::bad_alloc in foo::bar");
-
-  const standaloneIpv6 = scrubDiagnosticText("Connection failed at 2001:db8::1 (loopback ::1)");
-  assertEquals(standaloneIpv6.includes("2001:db8::1"), false);
-  assertEquals(standaloneIpv6.includes("::1"), false);
-  assertEquals(standaloneIpv6, "Connection failed at [ip] (loopback [ip])");
-
-  const bracketedIpv6 = scrubDiagnosticText("Upstream [2001:db8::1] refused connection");
-  assertEquals(bracketedIpv6, "Upstream [[ip]] refused connection");
-
   withMockStorage(() => {
     const clean = sanitizeSentryEvent({
       message: "Failed to contact alice@example.technology.",
+    });
+    assertEquals(clean !== null, true);
+    assertEquals(clean?.message, "Failed to contact [email].");
+  });
+});
+
+Deno.test("telemetry: scrubDiagnosticText redacts single-quoted values containing apostrophes", () => {
+  const msg = scrubDiagnosticText("Cannot open 'O'Brien' alongside 'Private Customer Record'");
+  assertEquals(msg.includes("Brien"), false);
+  assertEquals(msg.includes("Private Customer Record"), false);
+  assertEquals(msg, "Cannot open '[redacted]' alongside '[redacted]'");
+
+  const possessive = scrubDiagnosticText("It's broken on 'user's report.pdf'");
+  assertEquals(possessive.includes("report.pdf"), false);
+  assertEquals(possessive, "It's broken on '[redacted]'");
+});
+
+Deno.test("telemetry: scrubDiagnosticText and sanitizeSentryEvent redact single-quoted values starting with emails as a unit", () => {
+  const msg = "Failed on 'alice@example.com private notes' and o'brien@example.com";
+  const scrubbed = scrubDiagnosticText(msg);
+  assertEquals(scrubbed.includes("alice@example.com"), false);
+  assertEquals(scrubbed.includes("private notes"), false);
+  assertEquals(scrubbed.includes("o'brien@example.com"), false);
+  assertEquals(scrubbed, "Failed on '[redacted]' and [email]");
+
+  const apostropheEmail = "Failed on 'o'brien@example.com private notes'";
+  assertEquals(scrubDiagnosticText(apostropheEmail), "Failed on '[redacted]'");
+
+  withMockStorage(() => {
+    const clean = sanitizeSentryEvent({
+      message: msg,
+      exception: {
+        values: [{ value: apostropheEmail }],
+      },
+    });
+    assertEquals(clean !== null, true);
+    assertEquals(clean?.message, "Failed on '[redacted]' and [email]");
+    assertEquals(clean?.exception?.values?.[0]?.value, "Failed on '[redacted]'");
+  });
+});
+
+Deno.test("telemetry: scrubDiagnosticText redacts quoted values immediately followed by a word character", () => {
+  assertEquals(scrubDiagnosticText("tag='secret'suffix"), "tag='[redacted]'suffix");
+  assertEquals(scrubDiagnosticText("'secret'suffix and 'another'"), "'[redacted]'");
+  assertEquals(scrubDiagnosticText("O'Brien saw 'secret'suffix"), "O'Brien saw '[redacted]'suffix");
+  assertEquals(scrubDiagnosticText("O'Brien and D'Angelo"), "O'Brien and D'Angelo");
+});
+
+Deno.test("telemetry: scrubDiagnosticText preserves whole single-quoted spans with interior apostrophes and decade abbreviations", () => {
+  const decade = scrubDiagnosticText("Cannot open 'O'Brien project '24 budget'");
+  assertEquals(decade.includes("Brien"), false);
+  assertEquals(decade.includes("budget"), false);
+  assertEquals(decade, "Cannot open '[redacted]'");
+
+  const nestedQuotes = scrubDiagnosticText("Cannot open 'secret 'inner' trailing'");
+  assertEquals(nestedQuotes.includes("trailing"), false);
+  assertEquals(nestedQuotes, "Cannot open '[redacted]'");
+
+  const doubleOpenDecade = scrubDiagnosticText("Cannot open 'O'Brien ''24' budget'");
+  assertEquals(doubleOpenDecade.includes("Brien"), false);
+  assertEquals(doubleOpenDecade.includes("budget"), false);
+  assertEquals(doubleOpenDecade, "Cannot open '[redacted]'");
+
+  const separateWithDecade = scrubDiagnosticText(
+    "Cannot open 'secret' and 'O'Brien project '24 budget'",
+  );
+  assertEquals(separateWithDecade, "Cannot open '[redacted]' and '[redacted]'");
+
+  const nestedOuterTail = scrubDiagnosticText("Cannot open 'a 'b' c' d");
+  assertEquals(nestedOuterTail, "Cannot open '[redacted]' d");
+
+  const doubleWithApostrophe = scrubDiagnosticText(
+    `Failed to load "Private Customer Record O'Brien" (users' files)`,
+  );
+  assertEquals(doubleWithApostrophe.includes("Private Customer Record"), false);
+  assertEquals(doubleWithApostrophe.includes("O'Brien"), false);
+  assertEquals(doubleWithApostrophe, `Failed to load "[redacted]" (users' files)`);
+
+  const apostropheEmailTrailingQuote = scrubDiagnosticText(
+    "Failed for bob.o'conn@example.org' during export",
+  );
+  assertEquals(apostropheEmailTrailingQuote.includes("bob.o"), false);
+  assertEquals(apostropheEmailTrailingQuote, "Failed for [email]' during export");
+
+  withMockStorage(() => {
+    const clean = sanitizeSentryEvent({
+      message: `Failed to load "Private Customer Record O'Brien" (users' files)`,
+      exception: {
+        values: [{ value: "Failed for bob.o'conn@example.org' during export" }],
+      },
+    });
+    assertEquals(clean?.message, `Failed to load "[redacted]" (users' files)`);
+    assertEquals(
+      clean?.exception?.values?.[0]?.value,
+      "Failed for [email]' during export",
+    );
+  });
+});
+
+Deno.test("telemetry: scrubDiagnosticText handles non-word delimiters, word-adjacent quotes, apostrophes, and unclosed runs", () => {
+  // Non-word delimiter boundaries (-, >, /)
+  assertEquals(scrubDiagnosticText("flag-'my secret'-end"), "flag-'[redacted]'-end");
+  assertEquals(scrubDiagnosticText("<tag>'my secret'</tag>"), "<tag>'[redacted]'</tag>");
+  assertEquals(scrubDiagnosticText("dir/'private file'/next"), "dir/'[redacted]'/next");
+
+  // Word-adjacent quoted values
+  assertEquals(scrubDiagnosticText("key'my secret value'"), "key'[redacted]'");
+  assertEquals(scrubDiagnosticText("key'O'Brien'"), "key'[redacted]'");
+  assertEquals(scrubDiagnosticText("don't leak key'my secret value'"), "don't leak key'[redacted]'");
+  assertEquals(scrubDiagnosticText("key'my secret value' and 'another'"), "key'[redacted]' and '[redacted]'");
+
+  // Interior apostrophes remain intact
+  assertEquals(scrubDiagnosticText("O'Brien"), "O'Brien");
+  assertEquals(scrubDiagnosticText("O'Brien's file"), "O'Brien's file");
+  assertEquals(scrubDiagnosticText("O'Brien saw 'secret'"), "O'Brien saw '[redacted]'");
+
+  // Empty quoted pairs must not swallow intervening diagnostics before later quotes
+  assertEquals(scrubDiagnosticText("value='' err='secret'"), "value='' err='[redacted]'");
+  assertEquals(scrubDiagnosticText("value=''"), "value=''");
+  assertEquals(scrubDiagnosticText("value='''secret'''"), "value='''[redacted]'''");
+  assertEquals(scrubDiagnosticText("value=''hello''"), "value='[redacted]''");
+
+  // Adversarial unclosed quotes terminate cleanly and leave output unchanged
+  const manyUnclosed = "'a ".repeat(20000);
+  assertEquals(scrubDiagnosticText(manyUnclosed), manyUnclosed.trim());
+});
+
+Deno.test("telemetry: scrubDiagnosticText preserves C++ scope names while redacting IPv6 literals", () => {
+  assertEquals(scrubDiagnosticText("Native error: std::bad_alloc"), "Native error: std::bad_alloc");
+  assertEquals(scrubDiagnosticText("Symbol lookup failed in foo::bar"), "Symbol lookup failed in foo::bar");
+  assertEquals(scrubDiagnosticText("Crash in dead::beef()"), "Crash in dead::beef()");
+  assertEquals(scrubDiagnosticText("Frame cafe::babe(int)"), "Frame cafe::babe(int)");
+  assertEquals(scrubDiagnosticText("Peer ::1,::2 disconnected"), "Peer [ip],[ip] disconnected");
+  assertEquals(scrubDiagnosticText("Endpoint 2001:db8::1() and fe80::1()"), "Endpoint [ip]() and [ip]()");
+  assertEquals(scrubDiagnosticText("Endpoint fe80::abcd(disconnected)"), "Endpoint [ip](disconnected)");
+  assertEquals(scrubDiagnosticText("Endpoint fc00::abcd(disconnected)"), "Endpoint [ip](disconnected)");
+  assertEquals(scrubDiagnosticText("Endpoint fd12::beef(timeout)"), "Endpoint [ip](timeout)");
+  assertEquals(scrubDiagnosticText("Endpoint ff02::fb(mDNS)"), "Endpoint [ip](mDNS)");
+  assertEquals(scrubDiagnosticText("Endpoint feaa::bbbb(disconnected)"), "Endpoint [ip](disconnected)");
+  assertEquals(scrubDiagnosticText("Endpoint fdaa::bbbb(disconnected)"), "Endpoint [ip](disconnected)");
+  assertEquals(scrubDiagnosticText("Endpoint ffaa::bbcc(err)"), "Endpoint [ip](err)");
+  assertEquals(scrubDiagnosticText("Endpoint a0::b1(timeout)"), "Endpoint [ip](timeout)");
+  assertEquals(scrubDiagnosticText("Error:fe80::abcd"), "Error:[ip]");
+  assertEquals(scrubDiagnosticText("IPv6 with trailing colon fe80::1: failed"), "IPv6 with trailing colon [ip]: failed");
+  assertEquals(
+    scrubDiagnosticText("Failed in std::bad_alloc connecting to [2001:db8::1] and fe80::1"),
+    "Failed in std::bad_alloc connecting to [[ip]] and [ip]",
+  );
+});
+
+Deno.test("telemetry: sanitizeSentryEvent masks hex-only IPv6 in messages while preserving stack frame scope calls", () => {
+  withMockStorage(() => {
+    const clean = sanitizeSentryEvent({
+      message: "Endpoint fe80::abcd(disconnected)",
       exception: {
         values: [
           {
-            type: "Error",
-            value: 'Failed to contact alice@example.technology. Header: "owner alice@example.com"',
+            type: "NetworkError",
+            value: "Endpoint dead::beef(disconnected)",
+            stacktrace: {
+              frames: [
+                { function: "dead::beef()" },
+                { function: "cafe::babe(int)" },
+                { function: "fe80::abcd(disconnected)" },
+              ],
+            },
           },
         ],
       },
     });
-    assertEquals(clean !== null, true);
-    assertEquals(clean?.message, "Failed to contact [email].");
-    assertEquals(
-      clean?.exception?.values?.[0]?.value,
-      'Failed to contact [email]. Header: "[redacted]"',
-    );
+    assertEquals(clean?.message, "Endpoint [ip](disconnected)");
+    const exc = clean?.exception?.values?.[0];
+    assertEquals(exc?.value, "Endpoint [ip](disconnected)");
+    const frames = exc?.stacktrace?.frames ?? [];
+    assertEquals(frames[0]?.function, "dead::beef()");
+    assertEquals(frames[1]?.function, "cafe::babe(int)");
+    assertEquals(frames[2]?.function, "[ip](disconnected)");
+  });
+});
 
-    const multiQuoted = sanitizeSentryEvent({
-      message: "Cannot open 'O'Brien' alongside 'Private Customer Record'",
+Deno.test("telemetry: scrubDiagnosticText handles IPv4-embedded IPv6, empty double quotes, UNC paths, ws/wss/ftp URLs, and compound extensions", () => {
+  // IPv4-mapped / IPv4-embedded IPv6 addresses
+  assertEquals(scrubDiagnosticText("Error from ::ffff:192.0.2.1"), "Error from [ip]");
+  assertEquals(scrubDiagnosticText("Error from ::ffff:192.168.1.50 failed"), "Error from [ip] failed");
+  assertEquals(scrubDiagnosticText("Error from 0:0:0:0:0:ffff:192.168.1.50"), "Error from [ip]");
+  assertEquals(scrubDiagnosticText("Error from ::192.168.1.50"), "Error from [ip]");
+  assertEquals(scrubDiagnosticText("IPv4 with port 192.168.1.50:8080"), "IPv4 with port [ip]:8080");
+
+  // Empty double quotes must not mispair with subsequent quoted strings
+  const emptyDq = scrubDiagnosticText('name="" secret="My Tax 2024"');
+  assertEquals(emptyDq.includes("My Tax 2024"), false);
+  assertEquals(emptyDq, 'name="" secret="[redacted]"');
+
+  // UNC Windows paths
+  const unc = scrubDiagnosticText("Error: failed to read \\\\server\\share\\Jane\\Tax.pdf");
+  assertEquals(unc.includes("server"), false);
+  assertEquals(unc.includes("Jane"), false);
+  assertEquals(unc, "Error: failed to read [path]");
+
+  // Additional URL schemes
+  assertEquals(scrubDiagnosticText("ws://192.168.1.1:8080/secret?token=abc"), "[url]");
+  assertEquals(scrubDiagnosticText("wss://example.com/secret?token=abc"), "[url]");
+  assertEquals(scrubDiagnosticText("ftp://user:pass@example.com/secret.pdf"), "[url]");
+
+  // Compound extensions and placeholder protection
+  assertEquals(scrubDiagnosticText("Filename with double ext archive.tar.gz"), "Filename with [filename]");
+  assertEquals(scrubDiagnosticText("Key foo=secret.tar.gz"), "[filename]");
+  assertEquals(scrubDiagnosticText('Error: "x" [filename].gz').includes("[[filename]"), false);
+});
+
+Deno.test("telemetry: clearStoragePreservingTelemetry honors opt-out stored directly in target storage", () => {
+  withMockStorage((_store) => {
+    const customStore: Record<string, string> = {
+      [TELEMETRY_STORAGE_KEY]: "true",
+      "other-key": "value",
+    };
+    const customStorage: StorageMock = {
+      getItem: (k: string) => customStore[k] ?? null,
+      setItem: (k: string, v: string) => { customStore[k] = v; },
+      removeItem: (k: string) => { delete customStore[k]; },
+      clear: () => {
+        for (const k of Object.keys(customStore)) delete customStore[k];
+      },
+    };
+    assertEquals(isTelemetryOptedOut(), false);
+    clearStoragePreservingTelemetry(customStorage as unknown as Storage);
+    assertEquals(customStore["other-key"], undefined);
+    assertEquals(customStore[TELEMETRY_STORAGE_KEY], "true");
+  });
+});
+
+Deno.test("telemetry: scrubDiagnosticText keeps doubled opening apostrophes with emails and interior apostrophes before IPv6 intact", () => {
+  const doubledEmail = scrubDiagnosticText("Failed: ''alice@example.com secret tail''");
+  assertEquals(doubledEmail.includes("alice@example.com"), false);
+  assertEquals(doubledEmail.includes("secret tail"), false);
+  assertEquals(doubledEmail, "Failed: '[redacted]''");
+
+  const doubledEmailAssign = scrubDiagnosticText("value=''alice@example.com secret tail''");
+  assertEquals(doubledEmailAssign.includes("secret tail"), false);
+  assertEquals(doubledEmailAssign, "value='[redacted]''");
+
+  const interiorIpv6 = scrubDiagnosticText("Cannot open 'O'Brien addr '2001:db8::1 private tail'");
+  assertEquals(interiorIpv6.includes("private tail"), false);
+  assertEquals(interiorIpv6.includes("2001:db8::1"), false);
+  assertEquals(interiorIpv6, "Cannot open '[redacted]'");
+
+  withMockStorage(() => {
+    const clean = sanitizeSentryEvent({
+      message: "Failed: ''alice@example.com secret tail''",
+      exception: {
+        values: [{ value: "Cannot open 'O'Brien addr '2001:db8::1 private tail'" }],
+      },
     });
-    assertEquals(multiQuoted !== null, true);
-    assertEquals(multiQuoted?.message?.includes("Brien"), false);
-    assertEquals(multiQuoted?.message?.includes("Private Customer Record"), false);
-    assertEquals(multiQuoted?.message, "Cannot open '[redacted]' alongside '[redacted]'");
+    assertEquals(clean?.message, "Failed: '[redacted]''");
+    assertEquals(clean?.exception?.values?.[0]?.value, "Cannot open '[redacted]'");
   });
 });

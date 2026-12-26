@@ -40,6 +40,7 @@
   import { openPdfDocument, getPdfLib } from "../lib/pdfLibs";
   import { runScheduled } from "../lib/resourceManager";
   import { getSettings, resolveExecutionProfile } from "../lib/settings";
+  import { clampCanvasDimensions } from "../lib/browserProfile";
   import { consumeStagedUniversalFile, currentRoute, stagedUniversalFile } from "../store";
   import { formatBytes, type EngineWarning } from "../lib/types";
   import { entryError } from "../lib/engineError";
@@ -646,10 +647,21 @@
     let p: PdfJsPageHandle | null = null;
     let canvas: HTMLCanvasElement | null = null;
     try {
-      const thumbScale = resolveExecutionProfile().browserProfile.ui.thumbnailScale;
+      const execProfile = resolveExecutionProfile();
+      const thumbScale = execProfile.browserProfile.ui.thumbnailScale;
       p = await doc.getPage(pageIndex0 + 1);
       if (mySeq !== loadSeq) return;
-      const vp = p.getViewport({ scale: thumbScale });
+      const rawVp = p.getViewport({ scale: thumbScale });
+      const safeDims = clampCanvasDimensions(
+        rawVp.width,
+        rawVp.height,
+        execProfile.browserProfile,
+      );
+      const scale =
+        safeDims.clamped && rawVp.width > 0 && rawVp.height > 0
+          ? thumbScale * Math.min(safeDims.width / rawVp.width, safeDims.height / rawVp.height)
+          : thumbScale;
+      const vp = safeDims.clamped ? p.getViewport({ scale }) : rawVp;
       canvas = document.createElement("canvas");
       canvas.width = Math.max(1, Math.round(vp.width));
       canvas.height = Math.max(1, Math.round(vp.height));
@@ -932,6 +944,7 @@
     }
 
     // Snapshot tool, file, bytes, and all active options before scheduling
+    const snapLoadSeq = loadSeq;
     const snapTool = activeTool;
     const snapBytes = pdfBytes;
     const snapFile = selectedFile;
@@ -1085,8 +1098,8 @@
 
     isProcessing = true;
     progressPct = 10;
-    suiteWarnings = [];
-    securityWarnings = [];
+    if (snapTool === "repair") suiteWarnings = [];
+    if (snapTool === "security") securityWarnings = [];
 
     try {
       const jobBytes = snapBytes?.byteLength ?? snapFile?.size ?? 0;
@@ -1289,25 +1302,19 @@
                 );
                 toast(`PDF encrypted with PDF 2.0 AES-256 + ${snapSecurity.par2Redundancy}% PAR2 recovery file`, "success");
               } catch (par2Err) {
-                const isAbort = (par2Err as { name?: string })?.name === "AbortError";
-                const failure = entryError(par2Err, "PAR2 sidecar generation failed");
-                const detail = isAbort
-                  ? "The recovery sidecar job was stopped before finishing."
-                  : failure.error;
-                securityWarnings = [
-                  {
-                    code: isAbort ? "par2-aborted" : "par2-failed",
-                    engine: "par2",
-                    severity: "warn",
-                    message: `Protected PDF "${protectedName}" was downloaded and remains usable, but its .par2 recovery sidecar is missing. ${detail}`,
-                  },
-                ];
-                toast(
-                  securityWarnings[0].message,
-                  "warn",
-                  undefined,
-                  isAbort ? undefined : { log: failure.errorLog },
-                );
+                const msg = par2Err instanceof Error ? par2Err.message : String(par2Err);
+                const warningMessage = `PDF encrypted and downloaded (${protectedName}), but the .par2 recovery file could not be created: ${msg}`;
+                if (snapLoadSeq === loadSeq) {
+                  securityWarnings = [
+                    {
+                      code: "par2-failed",
+                      engine: "par2",
+                      severity: "warn",
+                      message: warningMessage,
+                    },
+                  ];
+                }
+                toast(warningMessage, "warn");
               }
             } else {
               toast("PDF encrypted with PDF 2.0 AES-256 password", "success");
@@ -2679,7 +2686,7 @@
 
               <WarningBanner
                 warnings={securityWarnings}
-                title="Recovery sidecar notice"
+                title="Security & recovery sidecar notices"
                 onDismiss={() => (securityWarnings = [])}
               />
 
