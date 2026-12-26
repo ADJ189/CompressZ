@@ -27,6 +27,7 @@
     name: string;
     size: number;
     report: ImageMetadataReport | null;
+    sourceTags?: Record<string, string>;
     error?: string;
     cleanedBlob?: Blob;
     strippedSegments?: string[];
@@ -45,7 +46,7 @@
   const selectedItem = $derived(items.find((i) => i.id === selectedId) ?? items[0] ?? null);
   const estimatedApp1Bytes = $derived(
     selectedItem?.report?.format === "jpeg"
-      ? estimateJpegExifApp1Bytes(selectedItem.report.tags, {
+      ? estimateJpegExifApp1Bytes(selectedItem.sourceTags ?? selectedItem.report.tags, {
           artist: patchArtist,
           copyright: patchCopyright,
           description: patchDescription,
@@ -65,7 +66,7 @@
         try {
           const bytes = new Uint8Array(await file.arrayBuffer());
           const report = inspectImageMetadata(bytes, file.type);
-          added[i] = { id, file, name: file.name, size: file.size, report };
+          added[i] = { id, file, name: file.name, size: file.size, report, sourceTags: report.tags };
         } catch (err) {
           added[i] = {
             id,
