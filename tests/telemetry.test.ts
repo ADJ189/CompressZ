@@ -505,10 +505,101 @@ Deno.test("telemetry: scrubDiagnosticText preserves C++ scope names while redact
   assertEquals(scrubDiagnosticText("Frame cafe::babe(int)"), "Frame cafe::babe(int)");
   assertEquals(scrubDiagnosticText("Peer ::1,::2 disconnected"), "Peer [ip],[ip] disconnected");
   assertEquals(scrubDiagnosticText("Endpoint 2001:db8::1() and fe80::1()"), "Endpoint [ip]() and [ip]()");
+  assertEquals(scrubDiagnosticText("Endpoint fe80::abcd(disconnected)"), "Endpoint [ip](disconnected)");
+  assertEquals(scrubDiagnosticText("Endpoint fc00::abcd(disconnected)"), "Endpoint [ip](disconnected)");
+  assertEquals(scrubDiagnosticText("Endpoint fd12::beef(timeout)"), "Endpoint [ip](timeout)");
+  assertEquals(scrubDiagnosticText("Endpoint ff02::fb(mDNS)"), "Endpoint [ip](mDNS)");
+  assertEquals(scrubDiagnosticText("Endpoint feaa::bbbb(disconnected)"), "Endpoint [ip](disconnected)");
+  assertEquals(scrubDiagnosticText("Endpoint fdaa::bbbb(disconnected)"), "Endpoint [ip](disconnected)");
+  assertEquals(scrubDiagnosticText("Endpoint ffaa::bbcc(err)"), "Endpoint [ip](err)");
+  assertEquals(scrubDiagnosticText("Endpoint a0::b1(timeout)"), "Endpoint [ip](timeout)");
+  assertEquals(scrubDiagnosticText("Error:fe80::abcd"), "Error:[ip]");
+  assertEquals(scrubDiagnosticText("IPv6 with trailing colon fe80::1: failed"), "IPv6 with trailing colon [ip]: failed");
   assertEquals(
     scrubDiagnosticText("Failed in std::bad_alloc connecting to [2001:db8::1] and fe80::1"),
     "Failed in std::bad_alloc connecting to [[ip]] and [ip]",
   );
+});
+
+Deno.test("telemetry: sanitizeSentryEvent masks hex-only IPv6 in messages while preserving stack frame scope calls", () => {
+  withMockStorage(() => {
+    const clean = sanitizeSentryEvent({
+      message: "Endpoint fe80::abcd(disconnected)",
+      exception: {
+        values: [
+          {
+            type: "NetworkError",
+            value: "Endpoint dead::beef(disconnected)",
+            stacktrace: {
+              frames: [
+                { function: "dead::beef()" },
+                { function: "cafe::babe(int)" },
+                { function: "fe80::abcd(disconnected)" },
+              ],
+            },
+          },
+        ],
+      },
+    });
+    assertEquals(clean?.message, "Endpoint [ip](disconnected)");
+    const exc = clean?.exception?.values?.[0];
+    assertEquals(exc?.value, "Endpoint [ip](disconnected)");
+    const frames = exc?.stacktrace?.frames ?? [];
+    assertEquals(frames[0]?.function, "dead::beef()");
+    assertEquals(frames[1]?.function, "cafe::babe(int)");
+    assertEquals(frames[2]?.function, "[ip](disconnected)");
+  });
+});
+
+Deno.test("telemetry: scrubDiagnosticText handles IPv4-embedded IPv6, empty double quotes, UNC paths, ws/wss/ftp URLs, and compound extensions", () => {
+  // IPv4-mapped / IPv4-embedded IPv6 addresses
+  assertEquals(scrubDiagnosticText("Error from ::ffff:192.0.2.1"), "Error from [ip]");
+  assertEquals(scrubDiagnosticText("Error from ::ffff:192.168.1.50 failed"), "Error from [ip] failed");
+  assertEquals(scrubDiagnosticText("Error from 0:0:0:0:0:ffff:192.168.1.50"), "Error from [ip]");
+  assertEquals(scrubDiagnosticText("Error from ::192.168.1.50"), "Error from [ip]");
+  assertEquals(scrubDiagnosticText("IPv4 with port 192.168.1.50:8080"), "IPv4 with port [ip]:8080");
+
+  // Empty double quotes must not mispair with subsequent quoted strings
+  const emptyDq = scrubDiagnosticText('name="" secret="My Tax 2024"');
+  assertEquals(emptyDq.includes("My Tax 2024"), false);
+  assertEquals(emptyDq, 'name="" secret="[redacted]"');
+
+  // UNC Windows paths
+  const unc = scrubDiagnosticText("Error: failed to read \\\\server\\share\\Jane\\Tax.pdf");
+  assertEquals(unc.includes("server"), false);
+  assertEquals(unc.includes("Jane"), false);
+  assertEquals(unc, "Error: failed to read [path]");
+
+  // Additional URL schemes
+  assertEquals(scrubDiagnosticText("ws://192.168.1.1:8080/secret?token=abc"), "[url]");
+  assertEquals(scrubDiagnosticText("wss://example.com/secret?token=abc"), "[url]");
+  assertEquals(scrubDiagnosticText("ftp://user:pass@example.com/secret.pdf"), "[url]");
+
+  // Compound extensions and placeholder protection
+  assertEquals(scrubDiagnosticText("Filename with double ext archive.tar.gz"), "Filename with [filename]");
+  assertEquals(scrubDiagnosticText("Key foo=secret.tar.gz"), "[filename]");
+  assertEquals(scrubDiagnosticText('Error: "x" [filename].gz').includes("[[filename]"), false);
+});
+
+Deno.test("telemetry: clearStoragePreservingTelemetry honors opt-out stored directly in target storage", () => {
+  withMockStorage((_store) => {
+    const customStore: Record<string, string> = {
+      [TELEMETRY_STORAGE_KEY]: "true",
+      "other-key": "value",
+    };
+    const customStorage: StorageMock = {
+      getItem: (k: string) => customStore[k] ?? null,
+      setItem: (k: string, v: string) => { customStore[k] = v; },
+      removeItem: (k: string) => { delete customStore[k]; },
+      clear: () => {
+        for (const k of Object.keys(customStore)) delete customStore[k];
+      },
+    };
+    assertEquals(isTelemetryOptedOut(), false);
+    clearStoragePreservingTelemetry(customStorage as unknown as Storage);
+    assertEquals(customStore["other-key"], undefined);
+    assertEquals(customStore[TELEMETRY_STORAGE_KEY], "true");
+  });
 });
 
 Deno.test("telemetry: scrubDiagnosticText keeps doubled opening apostrophes with emails and interior apostrophes before IPv6 intact", () => {

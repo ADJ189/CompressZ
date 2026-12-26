@@ -143,7 +143,8 @@ export function clearStoragePreservingTelemetry(storage?: Storage | null): void 
   const target = storage ?? getStorage();
   if (!target) return;
   try {
-    const wasOptedOut = isTelemetryOptedOut();
+    const wasOptedOut =
+      isTelemetryOptedOut() || target.getItem(TELEMETRY_STORAGE_KEY) === "true";
     target.clear();
     if (wasOptedOut) {
       target.setItem(TELEMETRY_STORAGE_KEY, "true");
@@ -157,7 +158,7 @@ const CONTEXT_PREFIX_WORDS =
   "process(?:ing)?|read(?:ing)?|load(?:ing)?|pars(?:e|ing|er)|open(?:ing)?|convert(?:ing)?|compress(?:ing)?|decod(?:e|ing|er)|handl(?:e|ing)|fetch(?:ing)?|in|on|at|for|from|into|with|file|document|image|photo|picture|audio|video|clip|archive|target|source|name|error|exception|failed|failure";
 
 const KNOWN_FILE_EXTENSIONS =
-  "heic|heif|mov|m4v|mp4|webm|mkv|avi|wav|mp3|flac|aac|ogg|pdf|docx|xlsx|pptx|odt|ods|odp|png|jpe?g|webp|gif|svg|tiff?|bmp|zip|tar|gz|7z|[a-zA-Z0-9]{2,6}";
+  "tar\\.gz|tar\\.bz2|tar\\.xz|tar\\.zst|heic|heif|mov|m4v|mp4|webm|mkv|avi|wav|mp3|flac|aac|ogg|pdf|docx|xlsx|pptx|odt|ods|odp|png|jpe?g|webp|gif|svg|tiff?|bmp|zip|tar|gz|7z|[a-zA-Z0-9]{2,6}";
 
 function replaceUrlsBalanced(
   text: string,
@@ -274,7 +275,7 @@ function isValidIpv6Candidate(raw: string): boolean {
   return left.length === 8;
 }
 
-function redactIpv6Linear(text: string): string {
+function redactIpv6Linear(text: string, preserveHexScopeCalls = true): string {
   if (!text.includes(":")) return text;
   let out = "";
   let i = 0;
@@ -284,14 +285,47 @@ function redactIpv6Linear(text: string): string {
       let j = i + 1;
       while (j < text.length && /[0-9a-fA-F:]/.test(text[j])) j++;
       const token = text.slice(i, j);
+      // Trim a single leading/trailing colon delimiter (e.g. Error:fe80::abcd or fe80::1: failed)
+      // without trimming valid IPv6 double-colon markers (::1, 2001:db8::, ::).
+      const leadingTrim = token.length >= 2 && token[0] === ":" && token[1] !== ":" ? 1 : 0;
+      const trailingTrim =
+        token.length - leadingTrim >= 2 &&
+        token[token.length - 1] === ":" &&
+        token[token.length - 2] !== ":"
+          ? 1
+          : 0;
+      const s = i + leadingTrim;
+      const e = j - trailingTrim;
+      const candidate = token.slice(leadingTrim, token.length - trailingTrim);
       // Avoid redacting IPv6-like substrings inside C++ scope-qualified names (e.g. std::bad_alloc, foo::bar)
-      // or all-hex scope-qualified function calls (e.g. dead::beef()).
-      const prevWord = i > 0 && isWordChar(text[i - 1]);
-      const nextWord = j < text.length && isWordChar(text[j]);
+      // or purely alphabetic, non-reserved scope-qualified function calls (e.g. dead::beef()).
+      const prevWord = s > 0 && isWordChar(text[s - 1]);
+      if (!prevWord && trailingTrim === 0 && text[j] === ".") {
+        const lastColon = token.lastIndexOf(":");
+        if (lastColon >= leadingTrim) {
+          const prefix = token.slice(leadingTrim, lastColon + 1);
+          const groupStart = i + lastColon + 1;
+          const tailMatch = /^((?:\d{1,3}\.){3}\d{1,3})(?![\p{L}\p{N}_]|\.\d)/u.exec(
+            text.slice(groupStart),
+          );
+          if (tailMatch && isValidIpv6Candidate(prefix + "0:0")) {
+            if (leadingTrim) out += ":";
+            out += "[ip]";
+            i = groupStart + tailMatch[1].length;
+            continue;
+          }
+        }
+      }
+      const nextWord = e < text.length && isWordChar(text[e]);
       const isHexScopeCall =
-        text[j] === "(" && /^[a-fA-F][0-9a-fA-F]*::[a-fA-F][0-9a-fA-F]*$/.test(token);
-      if (!prevWord && !nextWord && !isHexScopeCall && isValidIpv6Candidate(token)) {
+        preserveHexScopeCalls &&
+        text[e] === "(" &&
+        /^[a-fA-F]{1,4}::[a-fA-F]{1,4}$/.test(candidate) &&
+        !/^f(?:[cdf][0-9a-f]|e[89a-f])[0-9a-f]::/i.test(candidate);
+      if (!prevWord && !nextWord && !isHexScopeCall && isValidIpv6Candidate(candidate)) {
+        if (leadingTrim) out += ":";
         out += "[ip]";
+        if (trailingTrim) out += ":";
       } else {
         out += token;
       }
@@ -459,16 +493,12 @@ function redactSingleQuotedLinear(text: string): string {
   return out;
 }
 
-/**
- * Thoroughly scrub filenames, system paths, and user-controlled strings from error text.
- * Handles Unicode, spaces, Windows/Unix paths, and unfamiliar extensions (e.g. HEIC, MOV, FLAC).
- */
-export function scrubDiagnosticText(text: string): string {
+function scrubDiagnosticTextInternal(text: string, preserveHexScopeCalls: boolean): string {
   if (!text) return "";
 
-  // 0. Strip URLs (http/https/file/blob/data) including balanced-paren paths, query strings, and fragments
+  // 0. Strip URLs (http/https/ws/wss/ftp/file/blob/data) including balanced-paren paths, query strings, and fragments
   const withoutUrls = replaceUrlsBalanced(
-    replaceUrlsBalanced(text, /\b(?:https?|file|blob):\/\//gi, true),
+    replaceUrlsBalanced(text, /\b(?:https?|file|blob|wss?|ftp):\/\//gi, true),
     /\bdata:[a-z0-9.+-]+\/[a-z0-9.+-]+/gi,
     false,
   );
@@ -480,14 +510,20 @@ export function scrubDiagnosticText(text: string): string {
   // IPv6 literals are not turned into closing delimiters by the [ip] placeholder.
   const preScrubbed = redactEmailsLinear(
     withoutUrls
-      // 1. Strip double quoted strings first so interior apostrophes cannot pair externally
-      .replace(/"[^"\r\n]+"/g, '"[redacted]"')
+      // 1. Strip double quoted strings first so interior apostrophes cannot pair externally;
+      //    keep empty "" intact so it cannot mispair with a subsequent quoted value.
+      .replace(/"[^"\r\n]*"/g, (m) => (m === '""' ? m : '"[redacted]"'))
       // 2. Strip complete Windows filesystem paths with spaces (e.g. C:\Users\Jane Doe\Docs\My Tax 2024.pdf)
       .replace(/[a-zA-Z]:\\(?:[^"'\n\r\t<>:*?/|:\\]+\\)*[^"'\n\r\t<>:*?/|\\:]+/g, "[path]")
+      // 2b. Strip Windows UNC paths (e.g. \\server\share\Jane Doe\My Tax 2024.pdf)
+      .replace(
+        /(^|[\s(,:])(\\\\[^"'\s<>:*?/|\\]+\\[^"'\n\r\t<>:*?/|\\]+(?:\\[^"'\n\r\t<>:*?/|\\]+)*)/g,
+        "$1[path]",
+      )
       // 3. Strip complete Unix filesystem paths with spaces (e.g. /Users/jane doe/docs/My Tax 2024.pdf)
       .replace(/(^|[\s(,:])((?:~|\.{1,2})?\/(?:[^"'\n\r\t<>:*?|/:]+\/)+[^"'\n\r\t<>:*?|/:]+)/g, "$1[path]"),
   );
-  return redactIpv6Linear(redactSingleQuotedLinear(preScrubbed))
+  return redactIpv6Linear(redactSingleQuotedLinear(preScrubbed), preserveHexScopeCalls)
     // 3b. Strip IPv4 literals (Unicode email & IPv6 scrubbed in linear passes above, no lookbehind for Safari 14/15)
     .replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, "[ip]")
     // 4. Strip filenames containing spaces following context verbs, nouns or delimiters (using non-backtracking groups)
@@ -500,16 +536,33 @@ export function scrubDiagnosticText(text: string): string {
       new RegExp(`(^|[\\r\\n]|[:\\-–—=\\t(]\\s*)([^\\r\\n/\\\\:?*"<>|\\s][^\\r\\n/\\\\:?*"<>|]*?\\.(?:${KNOWN_FILE_EXTENSIONS}))\\b`, "giu"),
       "$1[filename]",
     )
-    // 6. Strip standalone filenames with extensions
+    // 6. Strip standalone filenames with extensions (avoid corrupting [placeholder].ext tokens)
     .replace(
       new RegExp(`\\b[^\\s/\\\\:?*"<>|]{1,80}\\.(?:${KNOWN_FILE_EXTENSIONS})\\b`, "giu"),
-      "[filename]",
+      (match, offset: number, source: string) => {
+        if (
+          offset > 0 &&
+          source[offset - 1] === "[" &&
+          /^(?:filename|path|url|email|ip|redacted)\]\./i.test(match)
+        ) {
+          return match;
+        }
+        return "[filename]";
+      },
     )
     // 7. Collapse any redundant placeholders
     .replace(/(\[filename\]\s*)+/g, "[filename] ")
     .replace(/(\[path\]\s*)+/g, "[path] ")
     .replace(/\[url\](?:\s*\[url\])+/g, "[url]")
     .trim();
+}
+
+/**
+ * Thoroughly scrub filenames, system paths, and user-controlled strings from error text.
+ * Handles Unicode, spaces, Windows/Unix paths, and unfamiliar extensions (e.g. HEIC, MOV, FLAC).
+ */
+export function scrubDiagnosticText(text: string): string {
+  return scrubDiagnosticTextInternal(text, true);
 }
 
 function sanitizeStackFrames(frames: unknown): Sentry.StackFrame[] | undefined {
@@ -577,9 +630,9 @@ export function sanitizeSentryEvent(event: Sentry.Event): Sentry.Event | null {
     sanitized.request = { url: safeUrl };
   }
 
-  // 4. Scrub error message
+  // 4. Scrub error message (do not exempt hex-only scope calls in free-form message text)
   if (typeof event.message === "string" && event.message) {
-    sanitized.message = scrubDiagnosticText(event.message);
+    sanitized.message = scrubDiagnosticTextInternal(event.message, false);
   }
 
   // 5. Scrub exception values and stack frames (dropping paths, vars, context_line, module, package)
@@ -588,10 +641,10 @@ export function sanitizeSentryEvent(event: Sentry.Event): Sentry.Event | null {
       values: event.exception.values.map((val) => {
         const cleanVal: Sentry.Exception = {};
         if (typeof val.type === "string" && val.type) {
-          cleanVal.type = scrubDiagnosticText(val.type);
+          cleanVal.type = scrubDiagnosticTextInternal(val.type, false);
         }
         if (typeof val.value === "string" && val.value) {
-          cleanVal.value = scrubDiagnosticText(val.value);
+          cleanVal.value = scrubDiagnosticTextInternal(val.value, false);
         }
         if (val.mechanism && typeof val.mechanism === "object") {
           const mech: { type?: string; handled?: boolean } = {};
