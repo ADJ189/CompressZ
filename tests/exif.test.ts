@@ -328,12 +328,49 @@ Deno.test("exif: PNG inspection enforces aggregate tag count and total character
     0,
   );
   assert(
+    Object.keys(largeReport.tags).length >= 3,
+    `Expected multiple large tEXt tags retained, got ${Object.keys(largeReport.tags).length}`,
+  );
+  assertEquals(largeReport.tags["tEXt:Key0"], bigVal);
+  assert(
+    totalChars > MAX_EXIF_TEXT_CHARS * 2,
+    `Expected substantial retained total (> ${MAX_EXIF_TEXT_CHARS * 2}), got ${totalChars}`,
+  );
+  assert(
     totalChars <= MAX_EXIF_TOTAL_TEXT_CHARS,
     `Expected total chars <= ${MAX_EXIF_TOTAL_TEXT_CHARS}, got ${totalChars}`,
   );
   assert(Object.keys(largeReport.tags).length < 10, "Expected excess tEXt chunks to be skipped");
 
-  // 2. Many tiny tEXt chunks hit MAX_EXIF_TAG_COUNT
+  // 2. Near the total budget, a longer keyword (Author2) must NOT truncate into and overwrite Author
+  const authorVal = "Alice";
+  const fillerKey = "Pad";
+  const usedBeforeAuthor2 =
+    `tEXt:Author`.length + authorVal.length +
+    `tEXt:${fillerKey}`.length;
+  const remainingTarget = 11; // fits "tEXt:Author" (11 chars) if truncated, NOT "tEXt:Author2" (12 chars)
+  const fillerChunks: Uint8Array[] = [];
+  let remainingFiller = MAX_EXIF_TOTAL_TEXT_CHARS - remainingTarget - usedBeforeAuthor2;
+  let padIdx = 0;
+  while (remainingFiller > 0) {
+    const k = padIdx === 0 ? fillerKey : `P${padIdx}`;
+    const kOverhead = padIdx === 0 ? 0 : `tEXt:${k}`.length;
+    const chunkValLen = Math.min(MAX_EXIF_TEXT_CHARS, Math.max(0, remainingFiller - kOverhead));
+    if (chunkValLen <= 0 && kOverhead > remainingFiller) break;
+    fillerChunks.push(makePngChunk("tEXt", enc.encode(`${k}\0${"F".repeat(chunkValLen)}`)));
+    remainingFiller -= kOverhead + chunkValLen;
+    padIdx++;
+  }
+  const collisionPng = buildPngWithChunks([
+    makePngChunk("tEXt", enc.encode(`Author\0${authorVal}`)),
+    ...fillerChunks,
+    makePngChunk("tEXt", enc.encode("Author2\0Mallory")),
+  ]);
+  const collisionReport = inspectImageMetadata(collisionPng, "image/png");
+  assertEquals(collisionReport.tags["tEXt:Author"], authorVal);
+  assertEquals(collisionReport.tags["tEXt:Author2"], undefined);
+
+  // 3. Many tiny tEXt chunks hit MAX_EXIF_TAG_COUNT
   const manyPng = buildPngWithChunks(
     Array.from({ length: MAX_EXIF_TAG_COUNT + 40 }, (_, idx) =>
       makePngChunk("tEXt", enc.encode(`K${idx}\0v`)),
