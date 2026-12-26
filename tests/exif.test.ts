@@ -380,3 +380,136 @@ Deno.test("exif: PNG inspection enforces aggregate tag count and total character
   assertEquals(Object.keys(manyReport.tags).length, MAX_EXIF_TAG_COUNT);
   assertEquals(manyReport.segments.length, MAX_EXIF_TAG_COUNT);
 });
+
+Deno.test("exif: PNG tEXt and JPEG Comment replace existing keys at count and total text limits", () => {
+  const enc = new TextEncoder();
+
+  // 1. PNG tEXt replacement at MAX_EXIF_TAG_COUNT succeeds without growing tag count
+  const atLimitPng = buildPngWithChunks([
+    ...Array.from({ length: MAX_EXIF_TAG_COUNT }, (_, idx) =>
+      makePngChunk("tEXt", enc.encode(`K${idx}\0old${idx}`)),
+    ),
+    makePngChunk("tEXt", enc.encode("K0\0updated")),
+  ]);
+  const atLimitReport = inspectImageMetadata(atLimitPng, "image/png");
+  assertEquals(Object.keys(atLimitReport.tags).length, MAX_EXIF_TAG_COUNT);
+  assertEquals(atLimitReport.tags["tEXt:K0"], "updated");
+
+  // 2. PNG tEXt replacement at MAX_EXIF_TOTAL_TEXT_CHARS credits existing value length
+  const fullChunks: Uint8Array[] = [];
+  let remaining = MAX_EXIF_TOTAL_TEXT_CHARS;
+  let i = 0;
+  while (remaining > 0) {
+    const key = `F${i}`;
+    const overhead = `tEXt:${key}`.length;
+    const valLen = Math.min(MAX_EXIF_TEXT_CHARS, remaining - overhead);
+    fullChunks.push(makePngChunk("tEXt", enc.encode(`${key}\0${"A".repeat(valLen)}`)));
+    remaining -= overhead + valLen;
+    i++;
+  }
+  fullChunks.push(makePngChunk("tEXt", enc.encode(`F0\0${"B".repeat(MAX_EXIF_TEXT_CHARS)}`)));
+  const fullPng = buildPngWithChunks(fullChunks);
+  const fullReport = inspectImageMetadata(fullPng, "image/png");
+  assertEquals(fullReport.tags["tEXt:F0"], "B".repeat(MAX_EXIF_TEXT_CHARS));
+
+  // 3. JPEG COM replacement at MAX_EXIF_TOTAL_TEXT_CHARS credits existing Comment value length
+  //    and preserves last-value-wins without increasing tag count.
+  const makeCom = (text: string) => {
+    const payload = enc.encode(text);
+    const len = payload.length + 2;
+    const seg = new Uint8Array(2 + len);
+    seg[0] = 0xff;
+    seg[1] = 0xfe;
+    seg[2] = (len >> 8) & 0xff;
+    seg[3] = len & 0xff;
+    seg.set(payload, 4);
+    return seg;
+  };
+  const makeIfd0App1 = (tagId: number, val: string) => {
+    const valBytes = enc.encode(`${val}\0`);
+    const tiff = new Uint8Array(8 + 2 + 12 + 4 + valBytes.length);
+    const tv = new DataView(tiff.buffer);
+    tiff[0] = 0x49;
+    tiff[1] = 0x49;
+    tv.setUint16(2, 42, true);
+    tv.setUint32(4, 8, true);
+    tv.setUint16(8, 1, true);
+    tv.setUint16(10, tagId, true);
+    tv.setUint16(12, 2, true);
+    tv.setUint32(14, valBytes.length, true);
+    tv.setUint32(18, 26, true);
+    tiff.set(valBytes, 26);
+    const len = 2 + 6 + tiff.length;
+    const seg = new Uint8Array(2 + len);
+    seg[0] = 0xff;
+    seg[1] = 0xe1;
+    seg[2] = (len >> 8) & 0xff;
+    seg[3] = len & 0xff;
+    seg.set([0x45, 0x78, 0x69, 0x66, 0x00, 0x00], 4);
+    seg.set(tiff, 10);
+    return seg;
+  };
+  const firstCom = "C".repeat(65_500);
+  const comVal2 = "D".repeat(40_000);
+  const fillTags: Array<[number, string]> = [
+    [0x010e, "ImageDescription"],
+    [0x010f, "Make"],
+    [0x0110, "Model"],
+    [0x0131, "Software"],
+    [0x0132, "DateTime"],
+    [0x013b, "Artist"],
+    [0x8298, "Copyright"],
+  ];
+  const jpegParts: Uint8Array[] = [new Uint8Array([0xff, 0xd8]), makeCom(firstCom)];
+  let remJpeg = MAX_EXIF_TOTAL_TEXT_CHARS - "Comment".length - firstCom.length;
+  for (const [tagId, name] of fillTags) {
+    if (remJpeg <= name.length) break;
+    const vLen = Math.min(65_480, remJpeg - name.length);
+    jpegParts.push(makeIfd0App1(tagId, "F".repeat(vLen)));
+    remJpeg -= name.length + vLen;
+  }
+  if (remJpeg > "DateTimeOriginal".length) {
+    const vLen = remJpeg - "DateTimeOriginal".length;
+    const valBytes = enc.encode(`${"G".repeat(vLen)}\0`);
+    const tiff = new Uint8Array(8 + 2 + 12 + 4 + 2 + 12 + 4 + valBytes.length);
+    const tv = new DataView(tiff.buffer);
+    tiff[0] = 0x49;
+    tiff[1] = 0x49;
+    tv.setUint16(2, 42, true);
+    tv.setUint32(4, 8, true);
+    tv.setUint16(8, 1, true);
+    tv.setUint16(10, 0x8769, true);
+    tv.setUint16(12, 4, true);
+    tv.setUint32(14, 1, true);
+    tv.setUint32(18, 26, true);
+    tv.setUint16(26, 1, true);
+    tv.setUint16(28, 0x9003, true);
+    tv.setUint16(30, 2, true);
+    tv.setUint32(32, valBytes.length, true);
+    tv.setUint32(36, 44, true);
+    tiff.set(valBytes, 44);
+    const len = 2 + 6 + tiff.length;
+    const seg = new Uint8Array(2 + len);
+    seg[0] = 0xff;
+    seg[1] = 0xe1;
+    seg[2] = (len >> 8) & 0xff;
+    seg[3] = len & 0xff;
+    seg.set([0x45, 0x78, 0x69, 0x66, 0x00, 0x00], 4);
+    seg.set(tiff, 10);
+    jpegParts.push(seg);
+    remJpeg = 0;
+  }
+  assertEquals(remJpeg, 0);
+  jpegParts.push(makeCom(comVal2));
+  const scan = new Uint8Array([0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00, 0x11, 0xff, 0xd9]);
+  jpegParts.push(scan);
+  const jpeg = new Uint8Array(jpegParts.reduce((s, p) => s + p.length, 0));
+  let jp = 0;
+  for (const part of jpegParts) {
+    jpeg.set(part, jp);
+    jp += part.length;
+  }
+  const jpegReport = inspectImageMetadata(jpeg, "image/jpeg");
+  assertEquals(jpegReport.tags.Comment, comVal2);
+  assertEquals(Object.keys(jpegReport.tags).length, 2 + fillTags.length);
+});

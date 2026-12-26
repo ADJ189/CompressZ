@@ -28,6 +28,7 @@ import {
   gridToHtmlTable,
   gridToCsv,
   convertExcelToCsv,
+  extractWorksheetGrids,
 } from "../src/lib/conversions/excelToPdf.ts";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -609,6 +610,78 @@ Deno.test("conversions: selectWorkbookWorksheetTargets prefers exact percent-enc
     ]),
     [],
   );
+
+  // When encoded and decoded ZIP entries are distinct, hiding the encoded entry
+  // must NOT exclude the distinct visible decoded worksheet.
+  assertEquals(
+    selectWorkbookWorksheetTargets(bothEntries, [
+      { name: "Secret", state: "hidden", target: "worksheets/my%20sheet.xml" },
+      { name: "Visible", target: "worksheets/my sheet.xml" },
+    ]),
+    [{ key: "xl/worksheets/my sheet.xml", name: "Visible" }],
+  );
+  assertEquals(
+    selectWorkbookWorksheetTargets(bothEntries, [
+      { name: "Secret", state: "hidden", target: "worksheets/my%20sheet.xml" },
+      { name: "VisibleDot", target: "worksheets/%2E/my%20sheet.xml" },
+    ]),
+    [{ key: "xl/worksheets/my sheet.xml", name: "VisibleDot" }],
+  );
+});
+
+Deno.test("conversions: extractWorksheetGrids decodes XML char refs in hidden rels and preserves distinct visible sheet", async () => {
+  const enc = new TextEncoder();
+  const sheetXml = (val: string) =>
+    enc.encode(
+      `<?xml version="1.0"?><worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>${val}</t></is></c></row></sheetData></worksheet>`,
+    );
+
+  // 1. Hidden relationship spelled with XML numeric char ref (&#x25;) must block
+  //    an encoded-dot fallback to the same percent-preserving ZIP key.
+  const hiddenAliasZip = await writeZip([
+    {
+      name: "xl/workbook.xml",
+      data: enc.encode(
+        `<workbook><sheets><sheet name="VisibleAlias" r:id="rId1"/><sheet name="Secret" state="hidden" r:id="rId2"/></sheets></workbook>`,
+      ),
+    },
+    {
+      name: "xl/_rels/workbook.xml.rels",
+      data: enc.encode(
+        `<Relationships><Relationship Id="rId1" Target="worksheets/%2e/my%20sheet.xml"/><Relationship Id="rId2" Target="worksheets/my&#x25;20sheet.xml"/></Relationships>`,
+      ),
+    },
+    { name: "xl/worksheets/my%20sheet.xml", data: sheetXml("TOP_SECRET") },
+  ]);
+  let rejected = false;
+  try {
+    await extractWorksheetGrids(new File([hiddenAliasZip as BlobPart], "alias.xlsx"));
+  } catch (err) {
+    rejected = err instanceof Error && /No worksheet found/i.test(err.message);
+  }
+  assertEquals(rejected, true);
+
+  // 2. When both encoded (hidden) and decoded (visible) entries exist, return only the visible sheet.
+  const distinctZip = await writeZip([
+    {
+      name: "xl/workbook.xml",
+      data: enc.encode(
+        `<workbook><sheets><sheet name="Secret" state="hidden" r:id="rId1"/><sheet name="Public" r:id="rId2"/></sheets></workbook>`,
+      ),
+    },
+    {
+      name: "xl/_rels/workbook.xml.rels",
+      data: enc.encode(
+        `<Relationships><Relationship Id="rId1" Target="worksheets/my%20sheet.xml"/><Relationship Id="rId2" Target="worksheets/my sheet.xml"/></Relationships>`,
+      ),
+    },
+    { name: "xl/worksheets/my%20sheet.xml", data: sheetXml("TOP_SECRET") },
+    { name: "xl/worksheets/my sheet.xml", data: sheetXml("PUBLIC_VALUE") },
+  ]);
+  const grids = await extractWorksheetGrids(new File([distinctZip as BlobPart], "distinct.xlsx"));
+  assertEquals(grids.length, 1);
+  assertEquals(grids[0].name, "Public");
+  assertEquals(grids[0].grid, [["PUBLIC_VALUE"]]);
 });
 
 Deno.test("barcodes: parseBarcodePayload splits iCal SUMMARY at first colon outside quoted params", () => {

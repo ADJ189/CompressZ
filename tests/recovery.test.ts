@@ -680,3 +680,42 @@ Deno.test("recoveryWorker: cleans up isolated worker and shared pending state wh
     }
   }
 });
+
+Deno.test("recoveryWorker: cancellable createPar2Async does not spawn worker if input copy throws", async () => {
+  const origWorker = (globalThis as { Worker?: unknown }).Worker;
+  let spawnCount = 0;
+  class CountingWorker {
+    onmessage: ((ev: { data: unknown }) => void) | null = null;
+    onerror: ((ev: { message?: string }) => void) | null = null;
+    constructor() {
+      spawnCount++;
+    }
+    postMessage() {}
+    terminate() {}
+  }
+  (globalThis as { Worker?: unknown }).Worker = CountingWorker;
+  try {
+    const badData = new Uint8Array(4);
+    Object.defineProperty(badData, "byteLength", {
+      get() {
+        throw new RangeError("Out of memory during copy");
+      },
+    });
+    let errMsg = "";
+    try {
+      await createPar2Async([{ name: "oom.bin", data: badData }], {
+        signal: new AbortController().signal,
+      });
+    } catch (err) {
+      errMsg = err instanceof Error ? err.message : String(err);
+    }
+    assertEquals(/Out of memory/.test(errMsg), true);
+    assertEquals(spawnCount, 0, "worker must not be spawned before input copying succeeds");
+  } finally {
+    if (origWorker === undefined) {
+      delete (globalThis as { Worker?: unknown }).Worker;
+    } else {
+      (globalThis as { Worker?: unknown }).Worker = origWorker;
+    }
+  }
+});

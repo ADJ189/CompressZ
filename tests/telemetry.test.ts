@@ -497,3 +497,40 @@ Deno.test("telemetry: scrubDiagnosticText handles non-word delimiters, word-adja
   const manyUnclosed = "'a ".repeat(20000);
   assertEquals(scrubDiagnosticText(manyUnclosed), manyUnclosed.trim());
 });
+
+Deno.test("telemetry: scrubDiagnosticText preserves C++ scope names while redacting IPv6 literals", () => {
+  assertEquals(scrubDiagnosticText("Native error: std::bad_alloc"), "Native error: std::bad_alloc");
+  assertEquals(scrubDiagnosticText("Symbol lookup failed in foo::bar"), "Symbol lookup failed in foo::bar");
+  assertEquals(scrubDiagnosticText("Peer ::1,::2 disconnected"), "Peer [ip],[ip] disconnected");
+  assertEquals(
+    scrubDiagnosticText("Failed in std::bad_alloc connecting to [2001:db8::1] and fe80::1"),
+    "Failed in std::bad_alloc connecting to [[ip]] and [ip]",
+  );
+});
+
+Deno.test("telemetry: scrubDiagnosticText keeps doubled opening apostrophes with emails and interior apostrophes before IPv6 intact", () => {
+  const doubledEmail = scrubDiagnosticText("Failed: ''alice@example.com secret tail''");
+  assertEquals(doubledEmail.includes("alice@example.com"), false);
+  assertEquals(doubledEmail.includes("secret tail"), false);
+  assertEquals(doubledEmail, "Failed: '[redacted]''");
+
+  const doubledEmailAssign = scrubDiagnosticText("value=''alice@example.com secret tail''");
+  assertEquals(doubledEmailAssign.includes("secret tail"), false);
+  assertEquals(doubledEmailAssign, "value='[redacted]''");
+
+  const interiorIpv6 = scrubDiagnosticText("Cannot open 'O'Brien addr '2001:db8::1 private tail'");
+  assertEquals(interiorIpv6.includes("private tail"), false);
+  assertEquals(interiorIpv6.includes("2001:db8::1"), false);
+  assertEquals(interiorIpv6, "Cannot open '[redacted]'");
+
+  withMockStorage(() => {
+    const clean = sanitizeSentryEvent({
+      message: "Failed: ''alice@example.com secret tail''",
+      exception: {
+        values: [{ value: "Cannot open 'O'Brien addr '2001:db8::1 private tail'" }],
+      },
+    });
+    assertEquals(clean?.message, "Failed: '[redacted]''");
+    assertEquals(clean?.exception?.values?.[0]?.value, "Cannot open '[redacted]'");
+  });
+});
