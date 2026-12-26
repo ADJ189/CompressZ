@@ -493,6 +493,126 @@ function redactSingleQuotedLinear(text: string): string {
   return out;
 }
 
+function isDqBoundaryDelim(ch: string | undefined): boolean {
+  return ch === undefined || /[\s,;:)\]}]/.test(ch);
+}
+
+function isDqOpenPrefix(ch: string | undefined): boolean {
+  return ch === undefined || /[\s([{"'<,;:=–—-]/.test(ch);
+}
+
+function isEmptyDoubleQuoteEnd(line: string, afterIdx: number): boolean {
+  const ch = line[afterIdx];
+  if (isDqBoundaryDelim(ch)) return true;
+  // Treat sentence-ending period (e.g. got "". Expected "foo") as empty,
+  // while keeping dot-prefixed values (e.g. file "".env"") redacted.
+  return ch === "." && isDqBoundaryDelim(line[afterIdx + 1]);
+}
+
+function redactDoubleQuotedLineLinear(line: string): string {
+  if (!line.includes('"')) return line;
+
+  const quotes: number[] = [];
+  for (let i = 0; i < line.length; i++) {
+    if (line[i] === '"') quotes.push(i);
+  }
+  const qLen = quotes.length;
+  if (qLen < 2) return line;
+
+  let out = "";
+  let emitPos = 0;
+  let k = 0;
+  while (k < qLen) {
+    const idx = quotes[k];
+    const nextIdx = k + 1 < qLen ? quotes[k + 1] : -1;
+
+    // Preserve genuinely empty "" (e.g. name="" secret="foo", got "". Expected "bar").
+    // Do NOT preserve "" when content immediately follows (e.g. ""secret"", "".env"").
+    if (nextIdx === idx + 1 && isEmptyDoubleQuoteEnd(line, idx + 2)) {
+      k += 2;
+      continue;
+    }
+
+    // Consume an opening quote run (e.g. ", "", """) and scan linearly for matching closes.
+    let depth = 1;
+    let j = k + 1;
+    let openingRun = true;
+    while (j < qLen && quotes[j] === quotes[j - 1] + 1 && !isDqBoundaryDelim(line[quotes[j] + 1])) {
+      depth++;
+      j++;
+    }
+
+    let closeK = -1;
+    let lastClose = -1;
+    for (; j < qLen; j++) {
+      const qIdx = quotes[j];
+      const prev = line[qIdx - 1];
+      const next = line[qIdx + 1];
+      const adjacentToPrevQuote = qIdx === quotes[j - 1] + 1;
+
+      if (openingRun && adjacentToPrevQuote && !isDqBoundaryDelim(next)) {
+        depth++;
+        continue;
+      }
+
+      // Skip standalone empty "" inside an already-open outer quoted span
+      if (
+        !adjacentToPrevQuote &&
+        isDqOpenPrefix(prev) &&
+        j + 1 < qLen &&
+        quotes[j + 1] === qIdx + 1 &&
+        isEmptyDoubleQuoteEnd(line, qIdx + 2)
+      ) {
+        j++;
+        continue;
+      }
+
+      if (!adjacentToPrevQuote && isDqOpenPrefix(prev) && !isDqBoundaryDelim(next)) {
+        openingRun = true;
+        depth++;
+        continue;
+      }
+
+      openingRun = false;
+      lastClose = j;
+      depth--;
+      if (depth === 0) {
+        closeK = j;
+        break;
+      }
+    }
+
+    if (closeK === -1) {
+      if (lastClose === -1) break;
+      out += line.slice(emitPos, idx) + '"[redacted]"';
+      emitPos = quotes[lastClose] + 1;
+      break;
+    }
+
+    out += line.slice(emitPos, idx) + '"[redacted]"';
+    emitPos = quotes[closeK] + 1;
+    k = closeK + 1;
+  }
+
+  return emitPos === 0 ? line : out + line.slice(emitPos);
+}
+
+function redactDoubleQuotedLinear(text: string): string {
+  if (!text.includes('"')) return text;
+  let out = "";
+  let lineStart = 0;
+  for (let i = 0; i <= text.length; i++) {
+    if (i === text.length || text[i] === "\n" || text[i] === "\r") {
+      if (i > lineStart) {
+        out += redactDoubleQuotedLineLinear(text.slice(lineStart, i));
+      }
+      if (i < text.length) out += text[i];
+      lineStart = i + 1;
+    }
+  }
+  return out;
+}
+
 function scrubDiagnosticTextInternal(text: string, preserveHexScopeCalls: boolean): string {
   if (!text) return "";
 
@@ -509,15 +629,14 @@ function scrubDiagnosticTextInternal(text: string, preserveHexScopeCalls: boolea
   // Run IPv6 masking after single-quote pairing so interior quotes before word-starting
   // IPv6 literals are not turned into closing delimiters by the [ip] placeholder.
   const preScrubbed = redactEmailsLinear(
-    withoutUrls
-      // 1. Strip double quoted strings first so interior apostrophes cannot pair externally;
-      //    keep empty "" intact so it cannot mispair with a subsequent quoted value.
-      .replace(/"[^"\r\n]*"/g, (m) => (m === '""' ? m : '"[redacted]"'))
+    // 1. Strip double quoted strings first so interior apostrophes cannot pair externally;
+    //    preserve genuinely empty "" while redacting wrapped values like ""secret"".
+    redactDoubleQuotedLinear(withoutUrls)
       // 2. Strip complete Windows filesystem paths with spaces (e.g. C:\Users\Jane Doe\Docs\My Tax 2024.pdf)
       .replace(/[a-zA-Z]:\\(?:[^"'\n\r\t<>:*?/|:\\]+\\)*[^"'\n\r\t<>:*?/|\\:]+/g, "[path]")
       // 2b. Strip Windows UNC paths (e.g. \\server\share\Jane Doe\My Tax 2024.pdf)
       .replace(
-        /(^|[\s(,:])(\\\\[^"'\s<>:*?/|\\]+\\[^"'\n\r\t<>:*?/|\\]+(?:\\[^"'\n\r\t<>:*?/|\\]+)*)/g,
+        /(^|[\s([{"'<>,;:=–—-])(\\\\[^"'\s<>:*?/|\\]+\\[^"'\n\r\t<>:*?/|\\]+(?:\\[^"'\n\r\t<>:*?/|\\]+)*)/g,
         "$1[path]",
       )
       // 3. Strip complete Unix filesystem paths with spaces (e.g. /Users/jane doe/docs/My Tax 2024.pdf)

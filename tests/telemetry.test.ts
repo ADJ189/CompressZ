@@ -628,3 +628,85 @@ Deno.test("telemetry: scrubDiagnosticText keeps doubled opening apostrophes with
     assertEquals(clean?.exception?.values?.[0]?.value, "Cannot open '[redacted]'");
   });
 });
+
+Deno.test("telemetry: scrubDiagnosticText redacts double-quoted values wrapped in outer double quotes", () => {
+  // Real error templates from zip.ts, archives.ts, ocrPipeline.ts, pageNumbersPdf.ts
+  const zipErr = scrubDiagnosticText('""secret name"" Zip64 extra field is truncated');
+  assertEquals(zipErr.includes("secret name"), false);
+  assertEquals(zipErr, '"[redacted]" Zip64 extra field is truncated');
+
+  const archiveErr = scrubDiagnosticText(
+    'Unsupported archive format for file ""private archive"". Expected .zip, .tar.gz, .tar, .gz, or .7z.',
+  );
+  assertEquals(archiveErr.includes("private archive"), false);
+  assertEquals(
+    archiveErr,
+    'Unsupported archive format for file "[redacted]". Expected .zip, .[filename] , .tar, .gz, or .7z.',
+  );
+
+  const ocrErr = scrubDiagnosticText('Invalid page range ""my secret token"".');
+  assertEquals(ocrErr.includes("my secret token"), false);
+  assertEquals(ocrErr, 'Invalid page range "[redacted]".');
+
+  const pageNumErr = scrubDiagnosticText(
+    'Invalid page range ""confidential"": start page cannot exceed end page.',
+  );
+  assertEquals(pageNumErr.includes("confidential"), false);
+  assertEquals(pageNumErr, 'Invalid page range "[redacted]": start page cannot exceed end page.');
+
+  // Dot-prefixed, nested, triple-wrapped, and mixed empty/non-empty cases
+  assertEquals(scrubDiagnosticText('file "".env""'), 'file "[redacted]"');
+  assertEquals(scrubDiagnosticText('file ""a" "b""'), 'file "[redacted]"');
+  assertEquals(scrubDiagnosticText('file ""secret" tail"'), 'file "[redacted]"');
+  assertEquals(scrubDiagnosticText('file """secret"""'), 'file "[redacted]"');
+  assertEquals(scrubDiagnosticText('file ""secret"" and "other"'), 'file "[redacted]" and "[redacted]"');
+  assertEquals(scrubDiagnosticText('file ""secret"" note=""'), 'file "[redacted]" note=""');
+  assertEquals(scrubDiagnosticText('name="", secret="My Tax 2024"'), 'name="", secret="[redacted]"');
+  assertEquals(scrubDiagnosticText('got "". Expected "foo"'), 'got "". Expected "[redacted]"');
+  assertEquals(scrubDiagnosticText('value="a""b"'), 'value="[redacted]""[redacted]"');
+  assertEquals(scrubDiagnosticText('file ""a" "b""suffix'), 'file "[redacted]"suffix');
+
+  // Ensure adversarial unclosed double quotes terminate cleanly in linear time
+  const manyUnclosedDq = '"a '.repeat(20000);
+  assertEquals(scrubDiagnosticText(manyUnclosedDq), manyUnclosedDq.trim());
+
+  withMockStorage(() => {
+    const clean = sanitizeSentryEvent({
+      message: '""private entry"" Zip64 extra field is truncated',
+      exception: {
+        values: [{ value: 'Invalid page range ""secret token"".' }],
+      },
+    });
+    assertEquals(clean?.message, '"[redacted]" Zip64 extra field is truncated');
+    assertEquals(clean?.exception?.values?.[0]?.value, 'Invalid page range "[redacted]".');
+  });
+});
+
+Deno.test("telemetry: scrubDiagnosticText redacts UNC paths after = and other error delimiters", () => {
+  const eq = scrubDiagnosticText("path=\\\\server\\share\\Jane Doe\\Tax 2024.pdf");
+  assertEquals(eq.includes("server"), false);
+  assertEquals(eq.includes("share"), false);
+  assertEquals(eq.includes("Jane Doe"), false);
+  assertEquals(eq, "path=[path]");
+
+  const cliFlag = scrubDiagnosticText("open failed --input=\\\\fileserver\\private\\docs\\report.pdf");
+  assertEquals(cliFlag.includes("fileserver"), false);
+  assertEquals(cliFlag.includes("private"), false);
+  assertEquals(cliFlag, "open failed --input=[path]");
+
+  for (const delim of [";", "[", "{", "<", "-", "–", "—", "'", '"', ">"]) {
+    const input = `err${delim}\\\\srv\\shr\\dir\\file.bin`;
+    const scrubbed = scrubDiagnosticText(input);
+    assertEquals(scrubbed.includes("srv"), false);
+    assertEquals(scrubbed.includes("shr"), false);
+    assertEquals(scrubbed.includes("dir"), false);
+    assertEquals(scrubbed.includes("[path]"), true);
+  }
+
+  withMockStorage(() => {
+    const clean = sanitizeSentryEvent({
+      message: "src=\\\\corp\\team\\Alice\\secret.pdf",
+    });
+    assertEquals(clean?.message, "src=[path]");
+  });
+});
