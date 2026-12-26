@@ -11,7 +11,7 @@ The suffix is dropped on the release that ships it (`1.12.0`).
 
 
 
-## [1.16.6] - Beta release { ONGOING } 
+## [Unreleased]
 
 ### Audit Remediation: Not Found View, Route Titles, Security & Reliability Fixes
 
@@ -41,7 +41,7 @@ The suffix is dropped on the release that ships it (`1.12.0`).
   - Added zero-network `probeHardwareCapabilities()` and refreshed `BrowserCapabilityNotice.svelte` after async probing, qualifying WebCodecs `prefer-hardware`/`prefer-software` hints accurately.
   - Fixed `Ocr.svelte` to preprocess an OCR-only canvas copy (preserving original page colors for searchable PDFs), fixed `SettingsDialog.svelte` `saveChanges()` persistence for `webGpuCompute`, and wired `processRgbaAsync` (`ImageStudio.svelte`) and `applyAlphaMaskRgbaAsync` (`AiVisionLab.svelte`).
 
-
+## [1.16.5] - 2026-12-20
 
 - Fixed Trusted Types (`TrustedScriptURL` / `TrustedHTML`) enforcement in Tesseract OCR and FFmpeg `core-mt` classic workers and Office HTML→PDF rendering, addressed vertical-sidebar / mobile-header / settings / preview review polish, and preserved unknown settings keys and unsupported saved color schemes across versions.
 
