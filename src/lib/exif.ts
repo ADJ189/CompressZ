@@ -439,8 +439,11 @@ export function inspectImageMetadata(
         pushSegment("APP2 (ICC)");
       } else if (seg.marker === 0xfe) {
         pushSegment("COM (Comment)");
-        const remaining = MAX_EXIF_TOTAL_TEXT_CHARS - budget.chars - "Comment".length;
-        if (budget.count < MAX_EXIF_TAG_COUNT && remaining > 0) {
+        const hasExisting = Object.prototype.hasOwnProperty.call(report.tags, "Comment");
+        const existingLen = hasExisting ? report.tags.Comment.length : 0;
+        const keyCost = hasExisting ? 0 : "Comment".length;
+        const remaining = MAX_EXIF_TOTAL_TEXT_CHARS - (budget.chars - existingLen) - keyCost;
+        if ((hasExisting || budget.count < MAX_EXIF_TAG_COUNT) && remaining > 0) {
           const comment = readAscii(
             seg.payload,
             0,
@@ -462,13 +465,16 @@ export function inspectImageMetadata(
         if (res.gps) report.gps = res.gps;
       } else if (c.type === "tEXt") {
         pushSegment("tEXt");
-        if (budget.count < MAX_EXIF_TAG_COUNT && budget.chars < MAX_EXIF_TOTAL_TEXT_CHARS) {
-          const nul = c.data.indexOf(0);
-          if (nul > 0 && nul <= 256) {
-            const key = readAscii(c.data, 0, nul, 256);
-            if (key) {
-              const fullKey = `tEXt:${key}`;
-              const hasExisting = Object.prototype.hasOwnProperty.call(report.tags, fullKey);
+        const nul = c.data.indexOf(0);
+        if (nul > 0 && nul <= 256) {
+          const key = readAscii(c.data, 0, nul, 256);
+          if (key) {
+            const fullKey = `tEXt:${key}`;
+            const hasExisting = Object.prototype.hasOwnProperty.call(report.tags, fullKey);
+            if (
+              hasExisting ||
+              (budget.count < MAX_EXIF_TAG_COUNT && budget.chars < MAX_EXIF_TOTAL_TEXT_CHARS)
+            ) {
               const existingLen = hasExisting ? report.tags[fullKey].length : 0;
               const keyCost = hasExisting ? 0 : fullKey.length;
               const valBudget = Math.min(

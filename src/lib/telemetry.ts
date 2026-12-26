@@ -284,7 +284,10 @@ function redactIpv6Linear(text: string): string {
       let j = i + 1;
       while (j < text.length && /[0-9a-fA-F:]/.test(text[j])) j++;
       const token = text.slice(i, j);
-      if (isValidIpv6Candidate(token)) {
+      // Avoid redacting IPv6-like substrings inside C++ scope-qualified names (e.g. std::bad_alloc, foo::bar).
+      const prevWord = i > 0 && isWordChar(text[i - 1]);
+      const nextWord = j < text.length && isWordChar(text[j]);
+      if (!prevWord && !nextWord && isValidIpv6Candidate(token)) {
         out += "[ip]";
       } else {
         out += token;
@@ -322,8 +325,14 @@ function redactSingleQuotedLineLinear(line: string): string {
   const isWordAdj = new Uint8Array(qLen);
   for (let k = 0; k < qLen; k++) {
     const idx = quotes[k];
-    const prevWord = idx > 0 && isWordChar(line[idx - 1]);
-    const nextWord = idx + 1 < line.length && isWordChar(line[idx + 1]);
+    // Treat the [email] placeholder as word-like so doubled opening apostrophes
+    // (e.g. ''alice@example.com secret'') are not mistaken for an empty quoted pair.
+    const prevWord =
+      idx > 0 &&
+      (isWordChar(line[idx - 1]) || (idx >= 7 && line.startsWith("[email]", idx - 7)));
+    const nextWord =
+      idx + 1 < line.length &&
+      (isWordChar(line[idx + 1]) || line.startsWith("[email]", idx + 1));
     if (!prevWord) canStrongOpen[k] = 1;
     if (!nextWord) canClose[k] = 1;
     if (prevWord && nextWord) isWordAdj[k] = 1;
@@ -461,21 +470,21 @@ export function scrubDiagnosticText(text: string): string {
     false,
   );
 
-  // Run double-quote, path, email (preserving leading quote delimiters), and IPv6 passes
+  // Run double-quote, path, and email (preserving leading quote delimiters) passes
   // before single-quote pairing so apostrophes inside double quotes (e.g. "Record O'Brien")
   // or emails (e.g. bob.o'conn@example.org') never break surrounding delimiters.
-  const preScrubbed = redactIpv6Linear(
-    redactEmailsLinear(
-      withoutUrls
-        // 1. Strip double quoted strings first so interior apostrophes cannot pair externally
-        .replace(/"[^"\r\n]+"/g, '"[redacted]"')
-        // 2. Strip complete Windows filesystem paths with spaces (e.g. C:\Users\Jane Doe\Docs\My Tax 2024.pdf)
-        .replace(/[a-zA-Z]:\\(?:[^"'\n\r\t<>:*?/|:\\]+\\)*[^"'\n\r\t<>:*?/|\\:]+/g, "[path]")
-        // 3. Strip complete Unix filesystem paths with spaces (e.g. /Users/jane doe/docs/My Tax 2024.pdf)
-        .replace(/(^|[\s(,:])((?:~|\.{1,2})?\/(?:[^"'\n\r\t<>:*?|/:]+\/)+[^"'\n\r\t<>:*?|/:]+)/g, "$1[path]"),
-    ),
+  // Run IPv6 masking after single-quote pairing so interior quotes before word-starting
+  // IPv6 literals are not turned into closing delimiters by the [ip] placeholder.
+  const preScrubbed = redactEmailsLinear(
+    withoutUrls
+      // 1. Strip double quoted strings first so interior apostrophes cannot pair externally
+      .replace(/"[^"\r\n]+"/g, '"[redacted]"')
+      // 2. Strip complete Windows filesystem paths with spaces (e.g. C:\Users\Jane Doe\Docs\My Tax 2024.pdf)
+      .replace(/[a-zA-Z]:\\(?:[^"'\n\r\t<>:*?/|:\\]+\\)*[^"'\n\r\t<>:*?/|\\:]+/g, "[path]")
+      // 3. Strip complete Unix filesystem paths with spaces (e.g. /Users/jane doe/docs/My Tax 2024.pdf)
+      .replace(/(^|[\s(,:])((?:~|\.{1,2})?\/(?:[^"'\n\r\t<>:*?|/:]+\/)+[^"'\n\r\t<>:*?|/:]+)/g, "$1[path]"),
   );
-  return redactSingleQuotedLinear(preScrubbed)
+  return redactIpv6Linear(redactSingleQuotedLinear(preScrubbed))
     // 3b. Strip IPv4 literals (Unicode email & IPv6 scrubbed in linear passes above, no lookbehind for Safari 14/15)
     .replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, "[ip]")
     // 4. Strip filenames containing spaces following context verbs, nouns or delimiters (using non-backtracking groups)

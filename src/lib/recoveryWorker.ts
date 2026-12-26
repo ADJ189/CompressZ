@@ -282,6 +282,10 @@ export async function createPar2Async(
     return out;
   }
   const signal = opts.signal;
+  const cloned = files.map((f) => ({ name: f.name, data: copyToBuffer(f.data) }));
+  if (signal?.aborted) {
+    throw new DOMException("PAR2 operation aborted", "AbortError");
+  }
   // Cancellable jobs run on an isolated one-shot Worker so aborting one caller
   // never terminates the shared worker or cancels unrelated pending jobs.
   const isolated = Boolean(signal);
@@ -289,7 +293,6 @@ export async function createPar2Async(
     ? new Worker(new URL("./recoveryWorker.ts", import.meta.url), { type: "module" })
     : getWorker();
   const id = _jobId++;
-  const cloned = files.map((f) => ({ name: f.name, data: copyToBuffer(f.data) }));
   const res = await new Promise<RecoveryWorkerResponse>((resolve, reject) => {
     let settled = false;
     const cleanup = () => {

@@ -187,6 +187,7 @@ type PdfLoadedPage = Awaited<
 async function renderPdfPageForCompare(
   page: PdfLoadedPage,
   renderScale: number,
+  browserProfile = resolveExecutionProfile().browserProfile,
 ): Promise<{ rgba: Uint8ClampedArray; width: number; height: number; text: string }> {
   if (typeof document === "undefined") {
     throw new Error("HTMLCanvasElement unavailable for PDF page comparison.");
@@ -197,7 +198,7 @@ async function renderPdfPageForCompare(
     const safeDims = clampCanvasDimensions(
       rawViewport.width,
       rawViewport.height,
-      resolveExecutionProfile().browserProfile,
+      browserProfile,
     );
     const scale =
       safeDims.clamped && rawViewport.width > 0 && rawViewport.height > 0
@@ -306,7 +307,8 @@ export async function comparePdfPagePair(
       const vp = pageB.getViewport({ scale: 1 });
       baseDims.push({ width: vp.width, height: vp.height });
     }
-    const limits = resolveExecutionProfile().browserProfile.canvas;
+    const browserProfile = resolveExecutionProfile().browserProfile;
+    const limits = browserProfile.canvas;
     const sharedScale = computeSharedPdfCompareScale(
       baseDims,
       1.25,
@@ -315,8 +317,8 @@ export async function comparePdfPagePair(
       limits.maxCanvasPixels,
     );
 
-    const a = pageA ? await renderPdfPageForCompare(pageA, sharedScale) : null;
-    const b = pageB ? await renderPdfPageForCompare(pageB, sharedScale) : null;
+    const a = pageA ? await renderPdfPageForCompare(pageA, sharedScale, browserProfile) : null;
+    const b = pageB ? await renderPdfPageForCompare(pageB, sharedScale, browserProfile) : null;
 
     const textDiff = await diffPdfTextStrings(a?.text ?? "", b?.text ?? "");
     const addedLines = textDiff.filter((l) => l.kind === "add").length;
