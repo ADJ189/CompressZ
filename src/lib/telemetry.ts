@@ -284,10 +284,13 @@ function redactIpv6Linear(text: string): string {
       let j = i + 1;
       while (j < text.length && /[0-9a-fA-F:]/.test(text[j])) j++;
       const token = text.slice(i, j);
-      // Avoid redacting IPv6-like substrings inside C++ scope-qualified names (e.g. std::bad_alloc, foo::bar).
+      // Avoid redacting IPv6-like substrings inside C++ scope-qualified names (e.g. std::bad_alloc, foo::bar)
+      // or all-hex scope-qualified function calls (e.g. dead::beef()).
       const prevWord = i > 0 && isWordChar(text[i - 1]);
       const nextWord = j < text.length && isWordChar(text[j]);
-      if (!prevWord && !nextWord && isValidIpv6Candidate(token)) {
+      const isHexScopeCall =
+        text[j] === "(" && /^[a-fA-F][0-9a-fA-F]*::[a-fA-F][0-9a-fA-F]*$/.test(token);
+      if (!prevWord && !nextWord && !isHexScopeCall && isValidIpv6Candidate(token)) {
         out += "[ip]";
       } else {
         out += token;
