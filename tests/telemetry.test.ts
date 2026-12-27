@@ -617,15 +617,33 @@ Deno.test("telemetry: scrubDiagnosticText keeps doubled opening apostrophes with
   assertEquals(interiorIpv6.includes("2001:db8::1"), false);
   assertEquals(interiorIpv6, "Cannot open '[redacted]'");
 
+  // Windows path masking and URL masking must not break enclosing single-quote pairing
+  const nestedWinPath = scrubDiagnosticText("Cannot open 'prefix 'C:\\Users\\O'Brien' private tail'");
+  assertEquals(nestedWinPath.includes("private tail"), false);
+  assertEquals(nestedWinPath.includes("Brien"), false);
+  assertEquals(nestedWinPath, "Cannot open '[redacted]'");
+
+  const doubledWinPath = scrubDiagnosticText("Cannot open ''C:\\Users\\Alice: private tail''");
+  assertEquals(doubledWinPath.includes("private tail"), false);
+  assertEquals(doubledWinPath, "Cannot open '[redacted]''");
+
+  const doubledUrl = scrubDiagnosticText("Cannot open ''https://example.com private tail''");
+  assertEquals(doubledUrl.includes("private tail"), false);
+  assertEquals(doubledUrl, "Cannot open '[redacted]''");
+
   withMockStorage(() => {
     const clean = sanitizeSentryEvent({
       message: "Failed: ''alice@example.com secret tail''",
       exception: {
-        values: [{ value: "Cannot open 'O'Brien addr '2001:db8::1 private tail'" }],
+        values: [
+          { value: "Cannot open 'O'Brien addr '2001:db8::1 private tail'" },
+          { value: "Cannot open 'prefix 'C:\\Users\\O'Brien' private tail'" },
+        ],
       },
     });
     assertEquals(clean?.message, "Failed: '[redacted]''");
     assertEquals(clean?.exception?.values?.[0]?.value, "Cannot open '[redacted]'");
+    assertEquals(clean?.exception?.values?.[1]?.value, "Cannot open '[redacted]'");
   });
 });
 

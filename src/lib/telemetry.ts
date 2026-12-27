@@ -347,6 +347,22 @@ function isLikelyContraction(text: string, quoteIdx: number): boolean {
   return /^(?:s|t|d|m|re|ve|ll)(?:$|[^\p{L}\p{N}_'])/iu.test(rest);
 }
 
+const QUOTE_ADJ_PLACEHOLDERS = ["[email]", "[path]", "[url]"] as const;
+
+function hasPlaceholderBefore(line: string, idx: number): boolean {
+  for (const ph of QUOTE_ADJ_PLACEHOLDERS) {
+    if (idx >= ph.length && line.startsWith(ph, idx - ph.length)) return true;
+  }
+  return false;
+}
+
+function hasPlaceholderAfter(line: string, idx: number): boolean {
+  for (const ph of QUOTE_ADJ_PLACEHOLDERS) {
+    if (line.startsWith(ph, idx)) return true;
+  }
+  return false;
+}
+
 function redactSingleQuotedLineLinear(line: string): string {
   if (!line.includes("'")) return line;
 
@@ -362,14 +378,12 @@ function redactSingleQuotedLineLinear(line: string): string {
   const isWordAdj = new Uint8Array(qLen);
   for (let k = 0; k < qLen; k++) {
     const idx = quotes[k];
-    // Treat the [email] placeholder as word-like so doubled opening apostrophes
-    // (e.g. ''alice@example.com secret'') are not mistaken for an empty quoted pair.
+    // Treat redacted placeholders ([email], [path], [url]) as word-like so interior
+    // or doubled quotes adjacent to masked values are not mistaken for delimiters.
     const prevWord =
-      idx > 0 &&
-      (isWordChar(line[idx - 1]) || (idx >= 7 && line.startsWith("[email]", idx - 7)));
+      idx > 0 && (isWordChar(line[idx - 1]) || hasPlaceholderBefore(line, idx));
     const nextWord =
-      idx + 1 < line.length &&
-      (isWordChar(line[idx + 1]) || line.startsWith("[email]", idx + 1));
+      idx + 1 < line.length && (isWordChar(line[idx + 1]) || hasPlaceholderAfter(line, idx + 1));
     if (!prevWord) canStrongOpen[k] = 1;
     if (!nextWord) canClose[k] = 1;
     if (prevWord && nextWord) isWordAdj[k] = 1;
@@ -562,13 +576,14 @@ function redactDoubleQuotedLineLinear(line: string): string {
 
     let closeK = -1;
     let lastClose = -1;
-    for (; j < qLen; j++) {
+    while (j < qLen) {
       const qIdx = quotes[j];
       const prev = line[qIdx - 1];
       const adjacentToPrevQuote = qIdx === quotes[j - 1] + 1;
 
       if (openingRun && adjacentToPrevQuote && !isDqCloseBoundary(line, qIdx + 1)) {
         depth++;
+        j++;
         continue;
       }
 
@@ -583,13 +598,14 @@ function redactDoubleQuotedLineLinear(line: string): string {
         // (e.g. "outer name="" secret"), while remembering lastClose as a fallback.
         if (runEnd === j + 1 && endsAtCloseBoundary && isDqEmptyPrefix(prev)) {
           lastClose = runEnd;
-          j = runEnd;
+          j = runEnd + 1;
           continue;
         }
 
         if (!endsAtCloseBoundary) {
           openingRun = true;
           depth++;
+          j++;
           continue;
         }
       }
@@ -601,6 +617,7 @@ function redactDoubleQuotedLineLinear(line: string): string {
         closeK = j;
         break;
       }
+      j++;
     }
 
     if (closeK === -1) {
