@@ -242,7 +242,7 @@ export async function applyTrueRedaction(
     }
     if (clipped.length === 0) {
       throw new Error(
-        `Redaction regions on page ${pageIdx + 1} did not intersect the visible page box. Refusing to return an unredacted page.`,
+        `Redaction region(s) on page ${pageIdx + 1} fell outside the visible page bounds. Refusing to return a partially unredacted PDF.`,
       );
     }
     redactionsMap.set(pageIdx, clipped);

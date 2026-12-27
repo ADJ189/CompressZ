@@ -28,6 +28,7 @@ import {
   gridToHtmlTable,
   gridToCsv,
   convertExcelToCsv,
+  extractWorksheetGrids,
 } from "../src/lib/conversions/excelToPdf.ts";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -46,6 +47,7 @@ import {
   normalizeOoxmlPartPath,
   selectWorkbookWorksheetTargets,
 } from "../src/lib/conversions/common.ts";
+import { parseBarcodePayload } from "../src/lib/barcodes.ts";
 
 Deno.test("conversions: pdfToWord generates valid WordprocessingML tags and packages .docx", async () => {
   const heading = buildHeadingXml("Test Title", 1);
@@ -204,6 +206,9 @@ Deno.test("conversions: officeWasm loads self-hosted compressz_office.wasm.gz an
     assertEquals(initial.loading, false);
 
     const gzBytes = await readFile(join(process.cwd(), "public", "wasm", "compressz_office.wasm.gz"));
+    // Unlisted/tampered digest must be rejected by default (no allowUnlistedDigest bypass)
+    const rejected = await initOfficeWasmFromBytes(gzBytes, true, "0".repeat(64));
+    assertEquals(rejected, null);
     const exp = await initOfficeWasmFromBytes(gzBytes, true);
     if (!exp) {
       throw new Error("Expected compressz_office.wasm.gz to instantiate");
@@ -527,45 +532,170 @@ Deno.test("conversions: normalizeOoxmlPartPath trims slashes linearly and percen
   assertEquals(normalizeOoxmlPartPath("worksheets/100%.xml", "xl"), "xl/worksheets/100%.xml");
   assertEquals(normalizeOoxmlPartPath("../%78l/worksheets/sheet1.xml", "xl"), "xl/worksheets/sheet1.xml");
   assertEquals(normalizeOoxmlPartPath("worksheets/%2e%2e/other/sheet1.xml", "xl"), "xl/other/sheet1.xml");
+  assertEquals(normalizeOoxmlPartPath("worksheets/my%20sheet.xml", "xl", false), "xl/worksheets/my%20sheet.xml");
+  assertEquals(normalizeOoxmlPartPath("worksheets/%2e%2e/other/sheet1.xml", "xl", false), "xl/other/sheet1.xml");
 });
 
-Deno.test("conversions: selectWorkbookWorksheetTargets prefers normalized escaped key before decoded fallback", () => {
-  const dummy = new TextEncoder().encode("<worksheet/>");
-  // When both escaped and decoded archive entries exist, prefer the normalized escaped key.
+Deno.test("conversions: selectWorkbookWorksheetTargets prefers exact percent-encoded entry and falls back to decoded", () => {
+  const dummy = new Uint8Array([1]);
   const bothEntries = new Map<string, Uint8Array>([
     ["xl/worksheets/my%20sheet.xml", dummy],
     ["xl/worksheets/my sheet.xml", dummy],
   ]);
-  const bothResult = selectWorkbookWorksheetTargets(bothEntries, [
-    { name: "Encoded", state: "visible", target: "./worksheets/my%20sheet.xml" },
+  const bothPicked = selectWorkbookWorksheetTargets(bothEntries, [
+    { name: "Encoded", target: "worksheets/my%20sheet.xml" },
   ]);
-  assertEquals(bothResult, [{ key: "xl/worksheets/my%20sheet.xml", name: "Encoded" }]);
+  assertEquals(bothPicked, [{ key: "xl/worksheets/my%20sheet.xml", name: "Encoded" }]);
 
-  // When only the decoded entry exists, fall back cleanly to the decoded path.
-  const decodedOnly = new Map<string, Uint8Array>([
+  const decodedOnly = new Map<string, Uint8Array>([["xl/worksheets/my sheet.xml", dummy]]);
+  const decodedPicked = selectWorkbookWorksheetTargets(decodedOnly, [
+    { name: "Decoded", target: "worksheets/my%20sheet.xml" },
+  ]);
+  assertEquals(decodedPicked, [{ key: "xl/worksheets/my sheet.xml", name: "Decoded" }]);
+
+  const encodedOnly = new Map<string, Uint8Array>([["xl/worksheets/my%20sheet.xml", dummy]]);
+  const encodedPicked = selectWorkbookWorksheetTargets(encodedOnly, [
+    { name: "EncodedOnly", target: "worksheets/my%20sheet.xml" },
+  ]);
+  assertEquals(encodedPicked, [{ key: "xl/worksheets/my%20sheet.xml", name: "EncodedOnly" }]);
+
+  const hiddenEntries = new Map<string, Uint8Array>([
+    ["xl/worksheets/my%20sheet.xml", dummy],
     ["xl/worksheets/my sheet.xml", dummy],
   ]);
-  const fallbackResult = selectWorkbookWorksheetTargets(decodedOnly, [
-    { name: "Decoded", state: "visible", target: "worksheets/my%20sheet.xml" },
-  ]);
-  assertEquals(fallbackResult, [{ key: "xl/worksheets/my sheet.xml", name: "Decoded" }]);
+  assertEquals(
+    selectWorkbookWorksheetTargets(hiddenEntries, [
+      { name: "Secret", state: "hidden", target: "worksheets/my%20sheet.xml" },
+    ]),
+    [],
+  );
 
-  // Encoded dot segments resolve to the decoded canonical target instead of a literal decoy.
-  const dotEntries = new Map<string, Uint8Array>([
-    ["xl/worksheets/%2e%2e/other/sheet1.xml", dummy],
-    ["xl/other/sheet1.xml", dummy],
+  // Encoded dot-segment targets must prefer decoded path when both raw and decoded exist.
+  const dotParentEntries = new Map<string, Uint8Array>([
+    ["xl/my%20sheet.xml", dummy],
+    ["xl/my sheet.xml", dummy],
   ]);
-  const dotResult = selectWorkbookWorksheetTargets(dotEntries, [
-    { name: "Canonical", state: "visible", target: "worksheets/%2e%2e/other/sheet1.xml" },
-  ]);
-  assertEquals(dotResult, [{ key: "xl/other/sheet1.xml", name: "Canonical" }]);
+  assertEquals(
+    selectWorkbookWorksheetTargets(dotParentEntries, [
+      { name: "DotDot", target: "worksheets/%2e%2e/my%20sheet.xml" },
+    ]),
+    [{ key: "xl/my sheet.xml", name: "DotDot" }],
+  );
+  assertEquals(
+    selectWorkbookWorksheetTargets(bothEntries, [
+      { name: "SingleDot", target: "worksheets/%2E/my%20sheet.xml" },
+    ]),
+    [{ key: "xl/worksheets/my sheet.xml", name: "SingleDot" }],
+  );
+  const dotRawOnly = new Map<string, Uint8Array>([["xl/my%20sheet.xml", dummy]]);
+  assertEquals(
+    selectWorkbookWorksheetTargets(dotRawOnly, [
+      { name: "DotDotFallback", target: "worksheets/%2e%2e/my%20sheet.xml" },
+    ]),
+    [{ key: "xl/my%20sheet.xml", name: "DotDotFallback" }],
+  );
 
-  // Encoded dot segments do not fall back to a literal decoy when canonical target is absent.
-  const decoyOnly = new Map<string, Uint8Array>([
-    ["xl/worksheets/%2e%2e/other/sheet1.xml", dummy],
+  // Visible encoded dot-segment fallback must NOT select a part declared hidden.
+  assertEquals(
+    selectWorkbookWorksheetTargets(dotRawOnly, [
+      { name: "VisibleAlias", target: "worksheets/%2e%2e/my%20sheet.xml" },
+      { name: "Secret", state: "hidden", target: "my%20sheet.xml" },
+    ]),
+    [],
+  );
+  assertEquals(
+    selectWorkbookWorksheetTargets(encodedOnly, [
+      { name: "Secret", state: "hidden", target: "worksheets/my%20sheet.xml" },
+      { name: "VisibleDotAlias", target: "worksheets/%2E/my%20sheet.xml" },
+    ]),
+    [],
+  );
+
+  // When encoded and decoded ZIP entries are distinct, hiding the encoded entry
+  // must NOT exclude the distinct visible decoded worksheet.
+  assertEquals(
+    selectWorkbookWorksheetTargets(bothEntries, [
+      { name: "Secret", state: "hidden", target: "worksheets/my%20sheet.xml" },
+      { name: "Visible", target: "worksheets/my sheet.xml" },
+    ]),
+    [{ key: "xl/worksheets/my sheet.xml", name: "Visible" }],
+  );
+  assertEquals(
+    selectWorkbookWorksheetTargets(bothEntries, [
+      { name: "Secret", state: "hidden", target: "worksheets/my%20sheet.xml" },
+      { name: "VisibleDot", target: "worksheets/%2E/my%20sheet.xml" },
+    ]),
+    [{ key: "xl/worksheets/my sheet.xml", name: "VisibleDot" }],
+  );
+});
+
+Deno.test("conversions: extractWorksheetGrids decodes XML char refs in hidden rels and preserves distinct visible sheet", async () => {
+  const enc = new TextEncoder();
+  const sheetXml = (val: string) =>
+    enc.encode(
+      `<?xml version="1.0"?><worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>${val}</t></is></c></row></sheetData></worksheet>`,
+    );
+
+  // 1. Hidden relationship spelled with XML numeric char ref (&#x25;) must block
+  //    an encoded-dot fallback to the same percent-preserving ZIP key.
+  const hiddenAliasZip = await writeZip([
+    {
+      name: "xl/workbook.xml",
+      data: enc.encode(
+        `<workbook><sheets><sheet name="VisibleAlias" r:id="rId1"/><sheet name="Secret" state="hidden" r:id="rId2"/></sheets></workbook>`,
+      ),
+    },
+    {
+      name: "xl/_rels/workbook.xml.rels",
+      data: enc.encode(
+        `<Relationships><Relationship Id="rId1" Target="worksheets/%2e/my%20sheet.xml"/><Relationship Id="rId2" Target="worksheets/my&#x25;20sheet.xml"/></Relationships>`,
+      ),
+    },
+    { name: "xl/worksheets/my%20sheet.xml", data: sheetXml("TOP_SECRET") },
   ]);
-  const decoyResult = selectWorkbookWorksheetTargets(decoyOnly, [
-    { name: "Decoy", state: "visible", target: "worksheets/%2e%2e/other/sheet1.xml" },
+  let rejected = false;
+  try {
+    await extractWorksheetGrids(new File([hiddenAliasZip as BlobPart], "alias.xlsx"));
+  } catch (err) {
+    rejected = err instanceof Error && /No worksheet found/i.test(err.message);
+  }
+  assertEquals(rejected, true);
+
+  // 2. When both encoded (hidden) and decoded (visible) entries exist, return only the visible sheet.
+  const distinctZip = await writeZip([
+    {
+      name: "xl/workbook.xml",
+      data: enc.encode(
+        `<workbook><sheets><sheet name="Secret" state="hidden" r:id="rId1"/><sheet name="Public" r:id="rId2"/></sheets></workbook>`,
+      ),
+    },
+    {
+      name: "xl/_rels/workbook.xml.rels",
+      data: enc.encode(
+        `<Relationships><Relationship Id="rId1" Target="worksheets/my%20sheet.xml"/><Relationship Id="rId2" Target="worksheets/my sheet.xml"/></Relationships>`,
+      ),
+    },
+    { name: "xl/worksheets/my%20sheet.xml", data: sheetXml("TOP_SECRET") },
+    { name: "xl/worksheets/my sheet.xml", data: sheetXml("PUBLIC_VALUE") },
   ]);
-  assertEquals(decoyResult, []);
+  const grids = await extractWorksheetGrids(new File([distinctZip as BlobPart], "distinct.xlsx"));
+  assertEquals(grids.length, 1);
+  assertEquals(grids[0].name, "Public");
+  assertEquals(grids[0].grid, [["PUBLIC_VALUE"]]);
+});
+
+Deno.test("barcodes: parseBarcodePayload splits iCal SUMMARY at first colon outside quoted params", () => {
+  const ical = [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "BEGIN:VEVENT",
+    'SUMMARY;ALTREP="https://example.com/event":Quarterly Review',
+    'LOCATION;ALTREP="https://maps.example.com/a:b":Room 42: East',
+    "END:VEVENT",
+    "END:VCALENDAR",
+  ].join("\r\n");
+  const parsed = parseBarcodePayload(ical);
+  assertEquals(parsed.kind, "ical");
+  assertEquals(parsed.fields.summary, "Quarterly Review");
+  assertEquals(parsed.fields.location, "Room 42: East");
 });

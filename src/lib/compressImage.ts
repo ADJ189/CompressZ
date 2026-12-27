@@ -396,25 +396,28 @@ async function measureEncoded(
   if (typeof createImageBitmap !== "function") return null;
   try {
     const { width: sw, height: sh } = sampleSize(width, height);
-    let decoded: ImageBitmap;
+    let decoded: ImageBitmap | null = null;
     try {
-      decoded = await createImageBitmap(blob, {
-        resizeWidth: sw,
-        resizeHeight: sh,
-        resizeQuality: "high",
-      });
-    } catch {
-      // Some engines reject the resize options themselves. Fall back to a
-      // plain decode rather than losing the measurement entirely.
-      decoded = await createImageBitmap(blob);
+      try {
+        decoded = await createImageBitmap(blob, {
+          resizeWidth: sw,
+          resizeHeight: sh,
+          resizeQuality: "high",
+        });
+      } catch {
+        // Some engines reject the resize options themselves. Fall back to a
+        // plain decode rather than losing the measurement entirely.
+        decoded = await createImageBitmap(blob);
+      }
+      const a = await sampleCanvasLuma(source, width, height);
+      const b = await sampleCanvasLuma(decoded, sw, sh);
+      // The planned dimensions are the encoder's own input, so they are the
+      // correct fallback when the header can't be parsed (unknown container).
+      const actual = (await encodedDimensions(blob)) ?? { width, height };
+      return { ssim: computeSsim(a, b), width: actual.width, height: actual.height };
+    } finally {
+      decoded?.close();
     }
-    const a = await sampleCanvasLuma(source, width, height);
-    const b = await sampleCanvasLuma(decoded, sw, sh);
-    decoded.close();
-    // The planned dimensions are the encoder's own input, so they are the
-    // correct fallback when the header can't be parsed (unknown container).
-    const actual = (await encodedDimensions(blob)) ?? { width, height };
-    return { ssim: computeSsim(a, b), width: actual.width, height: actual.height };
   } catch {
     return null;
   }
@@ -447,17 +450,26 @@ async function encodedDimensions(
     // JPEG: walk the marker chain until a Start Of Frame segment.
     if (head[0] === 0xff && head[1] === 0xd8) {
       let off = 2;
-      while (off + 9 <= head.length) {
+      while (off + 2 <= head.length) {
         if (head[off] !== 0xff) {
           off++;
           continue;
         }
-        const marker = head[off + 1];
-        if (marker === 0xd8 || marker === 0xd9) {
-          off += 2;
+        // Skip any JPEG 0xFF fill padding bytes before the marker byte.
+        while (off < head.length && head[off] === 0xff) off++;
+        if (off >= head.length) return null;
+        const marker = head[off];
+        // Standalone markers with no length field (stuffed 0x00, TEM, RST0-7, SOI, EOI).
+        if (
+          marker === 0x00 ||
+          marker === 0x01 ||
+          (marker >= 0xd0 && marker <= 0xd9)
+        ) {
+          off++;
           continue;
         }
-        const len = view.getUint16(off + 2);
+        if (off + 3 > head.length) return null;
+        const len = view.getUint16(off + 1);
         if (len < 2) return null;
         const isSof =
           marker >= 0xc0 &&
@@ -466,12 +478,13 @@ async function encodedDimensions(
           marker !== 0xc8 && // JPG extension
           marker !== 0xcc; // DAC
         if (isSof) {
+          if (off + 8 > head.length) return null;
           return {
-            height: view.getUint16(off + 5),
-            width: view.getUint16(off + 7),
+            height: view.getUint16(off + 4),
+            width: view.getUint16(off + 6),
           };
         }
-        off += 2 + len;
+        off += 1 + len;
       }
       return null;
     }

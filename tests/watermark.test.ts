@@ -52,10 +52,11 @@ Deno.test("watermark: calculateWatermarkPositions tiles grid across page", () =>
   }
 });
 
-Deno.test("watermark: resolveTargetPages filters target pages safely", () => {
+Deno.test("watermark: resolveTargetPages filters and deduplicates target pages safely", () => {
   assertEquals(resolveTargetPages(5, "all"), [0, 1, 2, 3, 4]);
   assertEquals(resolveTargetPages(5, "first"), [0]);
   assertEquals(resolveTargetPages(5, [1, 3, 9]), [1, 3]); // 9 clamped out
+  assertEquals(resolveTargetPages(5, [1, 1, 2, 2, 4]), [1, 2, 4]);
 });
 
 Deno.test("watermark: sanitizeWinAnsi neutralizes non-WinAnsi glyphs", () => {

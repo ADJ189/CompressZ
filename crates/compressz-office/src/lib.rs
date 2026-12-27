@@ -750,13 +750,13 @@ mod tests {
   </office:spreadsheet></office:body>
 </office:document-content>"#;
         let ods = build_store_zip(&[("content.xml", ods_sparse)]);
-        let (ods_pdf, ods_warn) = odf::convert_odf_to_pdf_with_fonts(&ods, odf::OdfFormat::Ods, &[bundled_font.clone()]).unwrap();
+        let (ods_pdf, ods_warn) = odf::convert_odf_to_pdf_with_fonts(&ods, odf::OdfFormat::Ods, std::slice::from_ref(&bundled_font)).unwrap();
         assert!(ods_pdf.starts_with(b"%PDF-"));
         assert!(!ods_warn.is_empty(), "Expected truncation warning when row repeat exceeds MAX_ODS_ROWS");
 
         // 3. RTF with CP1251, \pc/\pca/\mac, \binN containing '}', surrogate emoji, and final line without \par
         let rtf_raw = b"{\\rtf1\\ansi\\ansicpg1251 \\'cf\\'f0\\'e8\\'e2\\'e5\\'f2 {\\pict\\bin4 }}}} \\u55357?\\u56832? {\\pc \\'80\\'9b} {\\pca \\'9b} {\\mac \\'80} Tail}";
-        let (rtf_pdf, rtf_warn) = rtf::convert_rtf_to_pdf_with_fonts(rtf_raw, &[bundled_font.clone()]).unwrap();
+        let (rtf_pdf, rtf_warn) = rtf::convert_rtf_to_pdf_with_fonts(rtf_raw, std::slice::from_ref(&bundled_font)).unwrap();
         assert!(rtf_pdf.starts_with(b"%PDF-"));
         assert!(rtf_warn.is_empty());
 

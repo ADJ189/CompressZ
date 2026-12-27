@@ -261,11 +261,12 @@ export function parseBarcodePayload(raw: string): ParsedBarcodePayload {
       if (eventDepth !== 1 || nestedDepth > 0) continue;
       let idx = -1;
       let inQuotes = false;
-      for (let i = 0; i < line.length; i++) {
-        const ch = line[i];
-        if (ch === '"') inQuotes = !inQuotes;
-        else if (ch === ":" && !inQuotes) {
-          idx = i;
+      for (let c = 0; c < line.length; c++) {
+        const ch = line[c];
+        if (ch === '"') {
+          inQuotes = !inQuotes;
+        } else if (ch === ":" && !inQuotes) {
+          idx = c;
           break;
         }
       }

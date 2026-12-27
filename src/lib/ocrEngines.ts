@@ -60,19 +60,21 @@ export interface OcrWordBox {
   y: number;
   w: number;
   h: number;
-  confidence: number;
+  confidence: number | null;
 }
 
 export interface OcrLineResult {
   text: string;
-  confidence: number;
+  confidence: number | null;
+  confidenceUnavailable?: boolean;
   bbox: { x: number; y: number; w: number; h: number };
   words: OcrWordBox[];
 }
 
 export interface OcrPageResult {
   text: string;
-  confidence: number;
+  confidence: number | null;
+  confidenceUnavailable?: boolean;
   lines: OcrLineResult[];
   engineId: OcrEngineId;
   language: OcrLanguage;
@@ -700,7 +702,7 @@ export async function runPrintedOcr(
           };
         });
         const avgConf = mappedLines.length > 0
-          ? Math.round(mappedLines.reduce((s, l) => s + l.confidence, 0) / mappedLines.length)
+          ? Math.round(mappedLines.reduce((s, l) => s + (l.confidence ?? 0), 0) / mappedLines.length)
           : 0;
         appendLowConfidenceWarning(avgConf, mappedLines.length, warnings, engineWarnings);
         return {

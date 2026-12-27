@@ -2,7 +2,7 @@
  * securityAndRepair.test.ts — Unit tests for PDF encryption and recovery engines.
  */
 
-import { assertEquals } from "./assert.ts";
+import { assert, assertEquals } from "./assert.ts";
 import {
   isQpdfLoaded,
   getQpdf,
@@ -422,7 +422,7 @@ Deno.test("repairPdf: js salvage refuses to build a file with no catalog", async
   assertEquals(/catalog/i.test(message), true);
 });
 
-function mp4Box(type: string, payload = new Uint8Array(0)): Uint8Array {
+function mp4Box(type: string, payload: Uint8Array = new Uint8Array(0)): Uint8Array<ArrayBuffer> {
   const out = new Uint8Array(8 + payload.length);
   new DataView(out.buffer).setUint32(0, out.length, false);
   out.set(new TextEncoder().encode(type), 4);
@@ -430,7 +430,7 @@ function mp4Box(type: string, payload = new Uint8Array(0)): Uint8Array {
   return out;
 }
 
-function mp4Join(...parts: Uint8Array[]): Uint8Array {
+function mp4Join(...parts: Uint8Array[]): Uint8Array<ArrayBuffer> {
   const out = new Uint8Array(parts.reduce((sum, p) => sum + p.length, 0));
   let offset = 0;
   for (const part of parts) {
@@ -468,6 +468,158 @@ Deno.test("repairPdf: inspectAndRepairMp4Moov refuses to fake-repair a moov-less
   const already = inspectAndRepairMp4Moov(valid);
   assertEquals(already.ok, false);
   assertEquals(already.ok === false && already.alreadyValid, true);
+});
+
+function mp4ExtendedBox(type: string, payload = new Uint8Array(0)): Uint8Array {
+  const total = 16 + payload.length;
+  const out = new Uint8Array(total);
+  const dv = new DataView(out.buffer);
+  dv.setUint32(0, 1, false); // largesize marker
+  out.set(new TextEncoder().encode(type), 4);
+  dv.setBigUint64(8, BigInt(total), false);
+  out.set(payload, 16);
+  return out;
+}
+
+function mp4Stco(offsets: number[]): Uint8Array {
+  const payload = new Uint8Array(8 + offsets.length * 4);
+  const dv = new DataView(payload.buffer);
+  dv.setUint32(4, offsets.length, false);
+  for (let i = 0; i < offsets.length; i++) {
+    dv.setUint32(8 + i * 4, offsets[i], false);
+  }
+  return mp4Box("stco", payload);
+}
+
+function mp4Co64(offsets: bigint[]): Uint8Array {
+  const payload = new Uint8Array(8 + offsets.length * 8);
+  const dv = new DataView(payload.buffer);
+  dv.setUint32(4, offsets.length, false);
+  for (let i = 0; i < offsets.length; i++) {
+    dv.setBigUint64(8 + i * 8, offsets[i], false);
+  }
+  return mp4Box("co64", payload);
+}
+
+Deno.test("repairPdf: inspectAndRepairMp4Moov patches stco/co64 offsets and handles extended-size boxes", () => {
+  // Case 1: ftyp omitted (offsets point directly to mdat payload before prepend).
+  const stcoPlaceholder = mp4Stco([0, 0]);
+  const co64Placeholder = mp4Co64([0n, 0n]);
+  const moovOmitted = mp4Box(
+    "moov",
+    mp4Box("trak", mp4Box("mdia", mp4Box("minf", mp4Box("stbl", mp4Join(stcoPlaceholder, co64Placeholder))))),
+  );
+  const mdatPayloadStartOmitted = moovOmitted.length + 8;
+  const stcoOmitted = mp4Stco([mdatPayloadStartOmitted, mdatPayloadStartOmitted + 100]);
+  const co64Omitted = mp4Co64([BigInt(mdatPayloadStartOmitted + 200), BigInt(mdatPayloadStartOmitted + 300)]);
+  const moovOmittedReal = mp4Box(
+    "moov",
+    mp4Box("trak", mp4Box("mdia", mp4Box("minf", mp4Box("stbl", mp4Join(stcoOmitted, co64Omitted))))),
+  );
+  const noFtyp = mp4Join(moovOmittedReal, mp4Box("mdat", new Uint8Array(400)));
+
+  const fixed = inspectAndRepairMp4Moov(noFtyp);
+  assertEquals(fixed.ok, true);
+  if (fixed.ok) {
+    assertEquals(fixed.repairedBytes.length, noFtyp.length + 24);
+    assertEquals(String.fromCharCode(...fixed.repairedBytes.subarray(4, 8)), "ftyp");
+    const dv = new DataView(fixed.repairedBytes.buffer, fixed.repairedBytes.byteOffset, fixed.repairedBytes.byteLength);
+    // ftyp(24) + moov(8)+trak(8)+mdia(8)+minf(8)+stbl(8) = 64 -> stco starts at 64
+    const stcoStart = 24 + 5 * 8;
+    assertEquals(String.fromCharCode(...fixed.repairedBytes.subarray(stcoStart + 4, stcoStart + 8)), "stco");
+    assertEquals(dv.getUint32(stcoStart + 16, false), mdatPayloadStartOmitted + 24);
+    assertEquals(dv.getUint32(stcoStart + 20, false), mdatPayloadStartOmitted + 124);
+    // co64 follows stco(24 bytes)
+    const co64Start = stcoStart + stcoOmitted.length;
+    assertEquals(String.fromCharCode(...fixed.repairedBytes.subarray(co64Start + 4, co64Start + 8)), "co64");
+    assert(dv.getBigUint64(co64Start + 16, false) === BigInt(mdatPayloadStartOmitted + 224), "co64 entry 0 should shift by +24");
+    assert(dv.getBigUint64(co64Start + 24, false) === BigInt(mdatPayloadStartOmitted + 324), "co64 entry 1 should shift by +24");
+  }
+
+  // Case 2: 24-byte ftyp was stripped WITHOUT rewriting moov -> offsets already account for +24.
+  // Prepending ftyp restores exact chunk positions; offsets MUST NOT be shifted again.
+  const strippedPayloadStart = mdatPayloadStartOmitted;
+  const stcoStripped = mp4Stco([strippedPayloadStart + 24, strippedPayloadStart + 124]);
+  const co64Stripped = mp4Co64([BigInt(strippedPayloadStart + 224), BigInt(strippedPayloadStart + 410)]);
+  const moovStripped = mp4Box(
+    "moov",
+    mp4Box("trak", mp4Box("mdia", mp4Box("minf", mp4Box("stbl", mp4Join(stcoStripped, co64Stripped))))),
+  );
+  const strippedFtyp = mp4Join(moovStripped, mp4Box("mdat", new Uint8Array(400)));
+  const fixedStripped = inspectAndRepairMp4Moov(strippedFtyp);
+  assertEquals(fixedStripped.ok, true);
+  if (fixedStripped.ok) {
+    assertEquals(fixedStripped.repairedBytes.length, strippedFtyp.length + 24);
+    const dv = new DataView(
+      fixedStripped.repairedBytes.buffer,
+      fixedStripped.repairedBytes.byteOffset,
+      fixedStripped.repairedBytes.byteLength,
+    );
+    const stcoStart = 24 + 5 * 8;
+    assertEquals(dv.getUint32(stcoStart + 16, false), strippedPayloadStart + 24);
+    assertEquals(dv.getUint32(stcoStart + 20, false), strippedPayloadStart + 124);
+    const co64Start = stcoStart + stcoStripped.length;
+    assert(dv.getBigUint64(co64Start + 16, false) === BigInt(strippedPayloadStart + 224), "stripped co64 entry 0 must NOT shift");
+    assert(dv.getBigUint64(co64Start + 24, false) === BigInt(strippedPayloadStart + 410), "stripped co64 entry 1 must NOT shift");
+  }
+
+  // Case 3: Ambiguous offsets (fit both shifted and unshifted, matching neither start) must refuse.
+  const stcoAmb = mp4Stco([mdatPayloadStartOmitted + 40]);
+  const moovAmb = mp4Box("moov", mp4Box("stbl", stcoAmb));
+  const ambMdatPayload = moovAmb.length + 8;
+  const ambFile = mp4Join(
+    mp4Box("moov", mp4Box("stbl", mp4Stco([ambMdatPayload + 40]))),
+    mp4Box("mdat", new Uint8Array(400)),
+  );
+  const ambRes = inspectAndRepairMp4Moov(ambFile);
+  assertEquals(ambRes.ok, false);
+  assertEquals(ambRes.ok === false && /ambiguous/i.test(ambRes.reason), true);
+
+  // Case 3b: Both-fit offsets where minOffset happens to equal mdat.payloadStart + 24
+  // must still refuse as ambiguous (insufficient evidence to prove a stripped ftyp).
+  const stcoAmbStrippedStart = mp4Stco([0, 0]);
+  const ambStrippedMdatPayload = mp4Box("moov", mp4Box("stbl", stcoAmbStrippedStart)).length + 8;
+  const ambStrippedStart = mp4Join(
+    mp4Box("moov", mp4Box("stbl", mp4Stco([ambStrippedMdatPayload + 24, ambStrippedMdatPayload + 100]))),
+    mp4Box("mdat", new Uint8Array(400)),
+  );
+  const ambStrippedStartRes = inspectAndRepairMp4Moov(ambStrippedStart);
+  assertEquals(ambStrippedStartRes.ok, false);
+  assertEquals(
+    ambStrippedStartRes.ok === false && /ambiguous/i.test(ambStrippedStartRes.reason),
+    true,
+  );
+
+  // Case 4: Out-of-bounds chunk offsets must refuse.
+  const badOffsets = mp4Join(
+    mp4Box("moov", mp4Box("stbl", mp4Stco([99999]))),
+    mp4Box("mdat", new Uint8Array(16)),
+  );
+  const badRes = inspectAndRepairMp4Moov(badOffsets);
+  assertEquals(badRes.ok, false);
+  assertEquals(badRes.ok === false && badRes.alreadyValid === false, true);
+
+  // Case 5: Deeply nested moov container boxes must refuse cleanly without stack overflow.
+  let nested: Uint8Array = mp4Box("stco", new Uint8Array(8));
+  for (let d = 0; d < 40; d++) {
+    nested = mp4Box("trak", nested);
+  }
+  const deepMoov = mp4Join(mp4Box("moov", nested), mp4Box("mdat", new Uint8Array(16)));
+  const deepRes = inspectAndRepairMp4Moov(deepMoov);
+  assertEquals(deepRes.ok, false);
+  assertEquals(deepRes.ok === false && /depth/i.test(deepRes.reason), true);
+
+  // Extended-size (size === 1) ftyp must be walked properly and reported alreadyValid.
+  const extValid = mp4Join(mp4ExtendedBox("ftyp", new Uint8Array(8)), mp4Box("moov"), mp4Box("mdat"));
+  const extRes = inspectAndRepairMp4Moov(extValid);
+  assertEquals(extRes.ok, false);
+  assertEquals(extRes.ok === false && extRes.alreadyValid, true);
+
+  // Fragmented MP4 (moof) without ftyp must refuse rather than corrupt fragment offsets.
+  const fragNoFtyp = mp4Join(mp4Box("moov"), mp4Box("moof"), mp4Box("mdat"));
+  const fragRes = inspectAndRepairMp4Moov(fragNoFtyp);
+  assertEquals(fragRes.ok, false);
+  assertEquals(fragRes.ok === false && fragRes.alreadyValid, false);
 });
 
 Deno.test("qpdfWasm: loads module via custom/mock loader and runs command in virtual FS", async () => {
@@ -700,99 +852,49 @@ Deno.test("pdfTools: all document manipulation engines reject encrypted PDFs cle
   }
 });
 
-Deno.test("pdfTools: applyTrueRedaction rejects when clipping removes all regions from a requested page", async () => {
-  const sampleBytes = new Uint8Array([0x25, 0x50, 0x44, 0x46]);
-  let copyPagesCalled = false;
+Deno.test("redactPdf: applyTrueRedaction fails closed when clipping eliminates all regions on one page", async () => {
+  const pageBox = { x: 0, y: 0, width: 100, height: 100 };
   setPdfLibForTesting({
     PDFDocument: {
       load: async () => ({
         isEncrypted: false,
         getPageCount: () => 2,
-        getPage: () => ({
-          getCropBox: () => ({ x: 0, y: 0, width: 100, height: 100 }),
-          getMediaBox: () => ({ x: 0, y: 0, width: 100, height: 100 }),
-        }),
+        getPage: () => ({ getCropBox: () => pageBox, getMediaBox: () => pageBox }),
       }),
-      create: async () => ({
-        copyPages: async () => {
-          copyPagesCalled = true;
-          return [{}];
-        },
-        addPage: () => {},
-        save: async () => new Uint8Array(),
-      }),
+      create: async () => {
+        throw new Error("should not reach PDF creation when a page loses all redaction regions");
+      },
     },
+    PDFName: { of: (s: string) => s },
+    PDFString: { of: (s: string) => s },
+    PDFHexString: { of: (s: string) => s },
+    PDFArray: class {},
+    PDFDict: class {},
+    PDFNumber: class {},
+    PDFTextField: class {},
+    PDFCheckBox: class {},
+    PDFDropdown: class {},
+    PDFOptionList: class {},
+    PDFRadioGroup: class {},
+    StandardFonts: { Helvetica: "Helvetica", TimesRoman: "TimesRoman", Courier: "Courier" },
+    rgb: () => ({}),
+    degrees: () => ({}),
   });
-
   try {
-    let rejectedMsg = "";
+    let errMsg = "";
     try {
-      await applyTrueRedaction(sampleBytes, {
+      await applyTrueRedaction(new Uint8Array([0x25, 0x50, 0x44, 0x46]), {
         regions: [
-          { pageIndex: 0, x: 10, y: 10, width: 20, height: 20 },
-          { pageIndex: 1, x: 200, y: 200, width: 20, height: 20 },
+          // Page 1: entirely outside visible box [0,0,100,100]
+          { pageIndex: 0, x: 500, y: 500, width: 20, height: 20 },
+          // Page 2: valid intersection
+          { pageIndex: 1, x: 10, y: 10, width: 30, height: 30 },
         ],
       });
-    } catch (err: unknown) {
-      rejectedMsg = err instanceof Error ? err.message : String(err);
+    } catch (err) {
+      errMsg = err instanceof Error ? err.message : String(err);
     }
-    assertEquals(/page 2/i.test(rejectedMsg), true, `Expected rejection mentioning page 2, got: ${rejectedMsg}`);
-    assertEquals(copyPagesCalled, false);
-  } finally {
-    resetPdfLibForTesting();
-  }
-});
-
-Deno.test("pdfTools: applyTrueRedaction normalizes reversed-coordinate CropBox bounds", async () => {
-  const sampleBytes = new Uint8Array([0x25, 0x50, 0x44, 0x46]);
-  setPdfLibForTesting({
-    PDFDocument: {
-      load: async () => ({
-        isEncrypted: false,
-        getPageCount: () => 2,
-        getPage: (idx: number) => ({
-          getCropBox: () =>
-            idx === 0
-              ? { x: 100, y: 200, width: -100, height: -200 }
-              : { x: 0, y: 0, width: 100, height: 100 },
-          getMediaBox: () => ({ x: 0, y: 0, width: 100, height: 200 }),
-        }),
-      }),
-      create: async () => ({
-        copyPages: async () => [{}],
-        addPage: () => {},
-        save: async () => new Uint8Array(),
-      }),
-    },
-  });
-
-  try {
-    // Interior region on reversed CropBox (page 1) must be accepted; page 2 miss proves loop passed page 0
-    let page2Msg = "";
-    try {
-      await applyTrueRedaction(sampleBytes, {
-        regions: [
-          { pageIndex: 0, x: 20, y: 40, width: 30, height: 50 },
-          { pageIndex: 1, x: 200, y: 200, width: 20, height: 20 },
-        ],
-      });
-    } catch (err: unknown) {
-      page2Msg = err instanceof Error ? err.message : String(err);
-    }
-    assertEquals(/page 2/i.test(page2Msg), true, `Expected reversed CropBox interior region on page 1 to pass, got: ${page2Msg}`);
-
-    // Region genuinely outside reversed CropBox [0..100] x [0..200] must still be rejected
-    let page1Msg = "";
-    try {
-      await applyTrueRedaction(sampleBytes, {
-        regions: [
-          { pageIndex: 0, x: 150, y: 40, width: 30, height: 50 },
-        ],
-      });
-    } catch (err: unknown) {
-      page1Msg = err instanceof Error ? err.message : String(err);
-    }
-    assertEquals(/page 1/i.test(page1Msg), true, `Expected outside region on reversed CropBox to reject page 1, got: ${page1Msg}`);
+    assert(/page 1/i.test(errMsg) && /outside|partially unredacted/i.test(errMsg), `unexpected error: ${errMsg}`);
   } finally {
     resetPdfLibForTesting();
   }

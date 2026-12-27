@@ -4,6 +4,7 @@
  * Runs pure-Rust Typst/office2pdf OOXML → vector PDF conversions off the main thread
  * with SHA-256 verified WASM loading and explicit linear-memory cleanup.
  */
+import { WASM_RAW_SHA256 } from "../wasm/wasmChecksums";
 import {
   createWasmShimImports,
   fetchAndInstantiateTrusted,
@@ -39,6 +40,7 @@ export const createOfficeWasmImports = createWasmShimImports;
 export async function initOfficeWasmFromBytes(
   bytes: BufferSource,
   gzipped = false,
+  expectedSha256: string | undefined = WASM_RAW_SHA256[OFFICE_WASM_URL],
 ): Promise<CompresszOfficeExports | null> {
   const raw =
     bytes instanceof ArrayBuffer
@@ -53,7 +55,7 @@ export async function initOfficeWasmFromBytes(
     wasmBytes as Uint8Array<ArrayBuffer>,
     {
       maxBytes: MAX_OFFICE_WASM_UNCOMPRESSED_BYTES,
-      allowUnlistedDigest: true,
+      expectedSha256,
       imports: createOfficeWasmImports,
     },
   );

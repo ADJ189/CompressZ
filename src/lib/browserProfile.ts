@@ -504,7 +504,7 @@ export function resolveBrowserProfile(
 export function clampCanvasDimensions(
   width: number,
   height: number,
-  profile: Pick<BrowserProfile, "canvas">,
+  profile: { canvas: Pick<BrowserProfile["canvas"], "maxCanvasDim" | "maxCanvasPixels"> },
 ): { width: number; height: number; clamped: boolean } {
   const w0 = Math.max(1, Math.round(width));
   const h0 = Math.max(1, Math.round(height));

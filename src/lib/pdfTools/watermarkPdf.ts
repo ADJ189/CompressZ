@@ -85,7 +85,7 @@ export function resolveTargetPages(
   if (pagesOption === "first") {
     return totalPages > 0 ? [0] : [];
   }
-  return pagesOption.filter((p) => p >= 0 && p < totalPages);
+  return Array.from(new Set(pagesOption.filter((p) => p >= 0 && p < totalPages)));
 }
 
 /**
@@ -148,10 +148,24 @@ export async function applyPdfWatermark(
   let embeddedImage: any = null;
 
   if (options.type === "image" && options.imageBytes) {
-    if (options.imageMime === "image/png") {
-      embeddedImage = await pdfDoc.embedPng(options.imageBytes);
+    const b = options.imageBytes;
+    const isPngMagic =
+      b.length >= 8 &&
+      b[0] === 0x89 &&
+      b[1] === 0x50 &&
+      b[2] === 0x4e &&
+      b[3] === 0x47 &&
+      b[4] === 0x0d &&
+      b[5] === 0x0a &&
+      b[6] === 0x1a &&
+      b[7] === 0x0a;
+    const isJpegMagic = b.length >= 2 && b[0] === 0xff && b[1] === 0xd8;
+    if (options.imageMime === "image/png" || (!options.imageMime && isPngMagic)) {
+      embeddedImage = await pdfDoc.embedPng(b);
+    } else if (options.imageMime === "image/jpeg" || (!options.imageMime && isJpegMagic)) {
+      embeddedImage = await pdfDoc.embedJpg(b);
     } else {
-      embeddedImage = await pdfDoc.embedJpg(options.imageBytes);
+      throw new Error("Unsupported watermark image format. Provide a PNG or JPEG image.");
     }
   } else {
     // Default to Helvetica StandardFont
@@ -163,14 +177,17 @@ export async function applyPdfWatermark(
   const fontSize = options.fontSize ?? 42;
   const color = hexToRgb01(options.colorHex || "#666666");
 
-  const rad = (rotation * Math.PI) / 180;
-  const cos = Math.cos(rad);
-  const sin = Math.sin(rad);
-
   for (let i = 0; i < targetIndices.length; i++) {
     const pageIndex = targetIndices[i];
     const page = pdfDoc.getPage(pageIndex);
     const box = page.getCropBox();
+    // Respect page /Rotate so watermarks stay upright relative to displayed orientation
+    const pageRotAngle = ((page.getRotation?.().angle ?? 0) % 360 + 360) % 360;
+    const effectiveRotation = rotation + pageRotAngle;
+    const rad = (effectiveRotation * Math.PI) / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+
     const positions = calculateWatermarkPositions(
       box.width,
       box.height,
@@ -195,7 +212,7 @@ export async function applyPdfWatermark(
           width: imgDims.width,
           height: imgDims.height,
           opacity,
-          rotate: degrees(rotation),
+          rotate: degrees(effectiveRotation),
         });
       } else {
         const textWidth = embeddedFont.widthOfTextAtSize(safeText, fontSize);
@@ -213,7 +230,7 @@ export async function applyPdfWatermark(
           font: embeddedFont,
           color: rgb(color.r, color.g, color.b),
           opacity,
-          rotate: degrees(rotation),
+          rotate: degrees(effectiveRotation),
         });
       }
     }

@@ -62,7 +62,7 @@ export interface ExtractedBlock {
   text: string;
   level?: number; // Heading level (1-6)
   bbox?: { x: number; y: number; w: number; h: number };
-  confidence?: number;
+  confidence?: number | null;
   assetPath?: string;
   source: "native" | "ocr-printed" | "ocr-handwriting" | "visual-preservation";
 }
@@ -75,7 +75,7 @@ export interface PageExtractionResult {
   previewPng?: Uint8Array;
   figures: Array<{ name: string; bytes: Uint8Array }>;
   sourceEngine: "native" | "tesseract" | "trocr";
-  confidence: number;
+  confidence: number | null;
 }
 
 export interface PdfMarkdownBundle {
@@ -687,7 +687,7 @@ export async function convertPdfToMarkdown(
         const isNative = hasNativeText && profile !== "printed" && profile !== "handwriting";
         let pageBlocks: ExtractedBlock[] = [];
         let pageEngine: "native" | "tesseract" | "trocr" = "native";
-        let pageConfidence = 100;
+        let pageConfidence: number | null = 100;
 
         // Render page canvas only when OCR needs pixels or when exporting a visual bundle
         const emitVisualAssets = includeVisuals && exportMode === "bundle-zip";
@@ -729,7 +729,7 @@ export async function convertPdfToMarkdown(
               readingOrder: idx,
               text: l.text,
               bbox: l.bbox,
-              confidence: l.confidence,
+              confidence: l.confidence ?? null,
               source: "ocr-handwriting",
             }));
             if (handwritingResult.warnings) warnings.push(...handwritingResult.warnings);
@@ -784,7 +784,7 @@ export async function convertPdfToMarkdown(
 
         for (const b of pageBlocks) {
           if (!b.source) b.source = pageEngine as any;
-          if (!b.confidence) b.confidence = pageConfidence;
+          if (b.confidence === undefined) b.confidence = pageConfidence;
         }
 
         pagesBlockList.push({ pageNum, blocks: pageBlocks });

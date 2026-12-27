@@ -465,6 +465,7 @@ async function runConvertVideo(
     // success path's output file too.
     if (isFFmpegInstanceLive(ff)) {
       for (const n of [
+        "cvpalette.png",
         "cvout.mp4",
         "cvout.webm",
         "cvout.mov",

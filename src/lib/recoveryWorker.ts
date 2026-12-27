@@ -233,15 +233,11 @@ const _pending = new Map<
   }
 >();
 
-function createRecoveryWorker(): Worker {
-  return new Worker(new URL("./recoveryWorker.ts", import.meta.url), {
-    type: "module",
-  });
-}
-
 function getWorker(): Worker {
   if (_worker) return _worker;
-  const worker = createRecoveryWorker();
+  const worker = new Worker(new URL("./recoveryWorker.ts", import.meta.url), {
+    type: "module",
+  });
   worker.onmessage = (ev: MessageEvent<RecoveryWorkerResponse>) => {
     const msg = ev.data;
     const job = _pending.get(msg.id);
@@ -285,80 +281,101 @@ export async function createPar2Async(
     }
     return out;
   }
-  const id = _jobId++;
+  const signal = opts.signal;
   const cloned = files.map((f) => ({ name: f.name, data: copyToBuffer(f.data) }));
-  const payload = {
-    id,
-    op: "create" as const,
-    files: cloned,
-    redundancyPct: opts.redundancyPct ?? 10,
-    blockSize: opts.blockSize,
-  };
-  const transfer = cloned.map((f) => f.data);
-  const res = opts.signal
-    ? await new Promise<RecoveryWorkerResponse>((resolve, reject) => {
-        // Isolate cancellable requests on a dedicated worker so aborting one job
-        // never terminates or rejects unrelated work on the shared worker.
-        const signal = opts.signal!;
-        const dedicatedWorker = createRecoveryWorker();
-        let settled = false;
-        const cleanup = () => {
-          signal.removeEventListener("abort", onAbort);
-          try {
-            dedicatedWorker.terminate();
-          } catch {
-            /* ignore */
-          }
-        };
-        const onAbort = () => {
-          if (settled) return;
-          settled = true;
-          cleanup();
-          reject(new DOMException("PAR2 operation aborted", "AbortError"));
-        };
-        dedicatedWorker.onmessage = (ev: MessageEvent<RecoveryWorkerResponse>) => {
-          const msg = ev.data;
-          if (!msg || msg.id !== id) return;
-          if (msg.ok && msg.kind === "progress") {
-            opts.onProgress?.(msg.ratio, msg.message);
-            return;
-          }
-          if (settled) return;
-          settled = true;
-          cleanup();
-          if (msg.ok) resolve(msg);
-          else reject(new Error(msg.error || "PAR2 worker error"));
-        };
-        dedicatedWorker.onerror = (ev) => {
-          if (settled) return;
-          settled = true;
-          cleanup();
-          reject(new Error(ev.message || "PAR2 worker crashed"));
-        };
-        signal.addEventListener("abort", onAbort, { once: true });
-        if (signal.aborted) {
-          onAbort();
+  if (signal?.aborted) {
+    throw new DOMException("PAR2 operation aborted", "AbortError");
+  }
+  // Cancellable jobs run on an isolated one-shot Worker so aborting one caller
+  // never terminates the shared worker or cancels unrelated pending jobs.
+  const isolated = Boolean(signal);
+  const worker = isolated
+    ? new Worker(new URL("./recoveryWorker.ts", import.meta.url), { type: "module" })
+    : getWorker();
+  const id = _jobId++;
+  const res = await new Promise<RecoveryWorkerResponse>((resolve, reject) => {
+    let settled = false;
+    const cleanup = () => {
+      if (signal) signal.removeEventListener("abort", onAbort);
+      if (isolated) {
+        try {
+          worker.terminate();
+        } catch {
+          /* ignore */
+        }
+      }
+    };
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      if (!isolated) _pending.delete(id);
+      cleanup();
+      reject(new DOMException("PAR2 operation aborted", "AbortError"));
+    };
+    if (signal) {
+      signal.addEventListener("abort", onAbort, { once: true });
+    }
+    if (isolated) {
+      worker.onmessage = (ev: MessageEvent<RecoveryWorkerResponse>) => {
+        const msg = ev.data;
+        if (msg.id !== id) return;
+        if (msg.ok && msg.kind === "progress") {
+          opts.onProgress?.(msg.ratio, msg.message);
           return;
         }
-        try {
-          dedicatedWorker.postMessage(payload, transfer);
-        } catch (err) {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        if (msg.ok) resolve(msg);
+        else reject(new Error(msg.error || "PAR2 worker error"));
+      };
+      worker.onerror = (ev) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(new Error(ev.message || "PAR2 worker crashed"));
+      };
+    } else {
+      _pending.set(id, {
+        onProgress: opts.onProgress,
+        resolve: (value) => {
           if (settled) return;
           settled = true;
           cleanup();
-          reject(err instanceof Error ? err : new Error(String(err)));
-        }
-      })
-    : await new Promise<RecoveryWorkerResponse>((resolve, reject) => {
-        const worker = getWorker();
-        _pending.set(id, { onProgress: opts.onProgress, resolve, reject });
-        try {
-          worker.postMessage(payload, transfer);
-        } catch (err) {
-          _pending.delete(id);
-          reject(err instanceof Error ? err : new Error(String(err)));
-        }
+          resolve(value);
+        },
+        reject: (err) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          reject(err);
+        },
       });
+    }
+    if (signal?.aborted) {
+      onAbort();
+      return;
+    }
+    try {
+      worker.postMessage(
+        {
+          id,
+          op: "create",
+          files: cloned,
+          redundancyPct: opts.redundancyPct ?? 10,
+          blockSize: opts.blockSize,
+        },
+        cloned.map((f) => f.data),
+      );
+    } catch (err) {
+      if (!settled) {
+        settled = true;
+        if (!isolated) _pending.delete(id);
+        cleanup();
+        reject(err);
+      }
+    }
+  });
   if (!res.ok || res.kind !== "create") {
     throw new Error("Unexpected PAR2 worker response.");
   }
@@ -386,15 +403,20 @@ export async function verifyPar2Async(
   const clonedTargets = targetFiles.map((f) => ({ name: f.name, data: copyToBuffer(f.data) }));
   const res = await new Promise<RecoveryWorkerResponse>((resolve, reject) => {
     _pending.set(id, { resolve, reject });
-    worker.postMessage(
-      {
-        id,
-        op: "verify",
-        par2Buffers: clonedPar2,
-        targetFiles: clonedTargets,
-      },
-      [...clonedPar2, ...clonedTargets.map((f) => f.data)],
-    );
+    try {
+      worker.postMessage(
+        {
+          id,
+          op: "verify",
+          par2Buffers: clonedPar2,
+          targetFiles: clonedTargets,
+        },
+        [...clonedPar2, ...clonedTargets.map((f) => f.data)],
+      );
+    } catch (err) {
+      _pending.delete(id);
+      reject(err);
+    }
   });
   if (!res.ok || res.kind !== "verify") {
     throw new Error("Unexpected PAR2 worker response.");
@@ -416,15 +438,20 @@ export async function repairWithPar2Async(
   const clonedTargets = targetFiles.map((f) => ({ name: f.name, data: copyToBuffer(f.data) }));
   const res = await new Promise<RecoveryWorkerResponse>((resolve, reject) => {
     _pending.set(id, { onProgress: opts.onProgress, resolve, reject });
-    worker.postMessage(
-      {
-        id,
-        op: "repair",
-        par2Buffers: clonedPar2,
-        targetFiles: clonedTargets,
-      },
-      [...clonedPar2, ...clonedTargets.map((f) => f.data)],
-    );
+    try {
+      worker.postMessage(
+        {
+          id,
+          op: "repair",
+          par2Buffers: clonedPar2,
+          targetFiles: clonedTargets,
+        },
+        [...clonedPar2, ...clonedTargets.map((f) => f.data)],
+      );
+    } catch (err) {
+      _pending.delete(id);
+      reject(err);
+    }
   });
   if (!res.ok || res.kind !== "repair") {
     throw new Error("Unexpected PAR2 worker response.");

@@ -385,78 +385,82 @@ async function videoViaFFmpeg(
       codec === "av1");
   const passPrefix = `pass_${Date.now()}_${randomToken(5)}`;
 
-  if (twoPass) {
-    const pass1 = [
+  let data!: Awaited<ReturnType<typeof ff.readFile>>;
+  try {
+    if (twoPass) {
+      const pass1 = [
+        ...trimArgs,
+        "-i",
+        inN,
+        "-map",
+        "0:v:0",
+        ...vArgs,
+        "-pass",
+        "1",
+        "-passlogfile",
+        passPrefix,
+        "-an",
+        "-f",
+        "null",
+        "-y",
+        "null_out",
+      ];
+      await ffExec(ff, pass1, "run the first video encoding pass", opts.signal);
+    }
+
+    // ── Stream mapping: video always, audio per audioTrackMode/muteAudio, subtitles
+    // per subtitleMode. `?` suffixes make a map optional so ffmpeg doesn't
+    // error on a file that simply has no subtitle/second audio track. ──
+    const mapArgs = ["-map", "0:v:0"];
+    if (!opts.muteAudio) {
+      mapArgs.push("-map", audioTrackMode === "all" ? "0:a?" : "0:a:0?");
+    }
+    if (subtitleMode === "all") mapArgs.push("-map", "0:s?");
+
+    const audioArgs: string[] = [];
+    if (opts.muteAudio) {
+      audioArgs.push("-an");
+    } else if (opts.audioPassthrough) {
+      // Copy the audio stream(s) untouched — keeps lossless/surround tracks
+      // (TrueHD, DTS, DTS-HD, etc.) intact while the video re-encodes.
+      audioArgs.push("-c:a", "copy");
+    } else {
+      const ab = `${effectiveAudioBitrateK}k`;
+      // WebM (vp8/vp9) can only legally carry Opus/Vorbis audio — AAC in a
+      // WebM container is invalid and can fail muxing or produce an
+      // unplayable file. Only mp4/mkv containers get AAC.
+      if (container === "webm")
+        audioArgs.push("-c:a", "libopus", "-b:a", ab);
+      else audioArgs.push("-c:a", "aac", "-b:a", ab);
+      if (opts.audioDownmixStereo) audioArgs.push("-ac", "2");
+    }
+
+    const subArgs: string[] = subtitleMode === "all" ? ["-c:s", "copy"] : [];
+
+    const finalArgs = [
       ...trimArgs,
       "-i",
       inN,
-      "-map",
-      "0:v:0",
+      ...mapArgs,
+      ...(opts.stripMetadata ? ["-map_metadata", "-1", "-map_chapters", "-1"] : []),
       ...vArgs,
-      "-pass",
-      "1",
-      "-passlogfile",
-      passPrefix,
-      "-an",
-      "-f",
-      "null",
-      "-y",
-      "null_out",
+      ...(twoPass ? ["-pass", "2", "-passlogfile", passPrefix] : []),
+      ...audioArgs,
+      ...subArgs,
     ];
-    await ffExec(ff, pass1, "run the first video encoding pass", opts.signal);
-  }
+    if (container === "mp4") finalArgs.push("-movflags", "+faststart");
+    finalArgs.push("-y", outN);
 
-  // ── Stream mapping: video always, audio per audioTrackMode/muteAudio, subtitles
-  // per subtitleMode. `?` suffixes make a map optional so ffmpeg doesn't
-  // error on a file that simply has no subtitle/second audio track. ──
-  const mapArgs = ["-map", "0:v:0"];
-  if (!opts.muteAudio) {
-    mapArgs.push("-map", audioTrackMode === "all" ? "0:a?" : "0:a:0?");
-  }
-  if (subtitleMode === "all") mapArgs.push("-map", "0:s?");
+    await ffExec(ff, finalArgs, "compress the video", opts.signal);
 
-  const audioArgs: string[] = [];
-  if (opts.muteAudio) {
-    audioArgs.push("-an");
-  } else if (opts.audioPassthrough) {
-    // Copy the audio stream(s) untouched — keeps lossless/surround tracks
-    // (TrueHD, DTS, DTS-HD, etc.) intact while the video re-encodes.
-    audioArgs.push("-c:a", "copy");
-  } else {
-    const ab = `${effectiveAudioBitrateK}k`;
-    // WebM (vp8/vp9) can only legally carry Opus/Vorbis audio — AAC in a
-    // WebM container is invalid and can fail muxing or produce an
-    // unplayable file. Only mp4/mkv containers get AAC.
-    if (container === "webm")
-      audioArgs.push("-c:a", "libopus", "-b:a", ab);
-    else audioArgs.push("-c:a", "aac", "-b:a", ab);
-    if (opts.audioDownmixStereo) audioArgs.push("-ac", "2");
-  }
-
-  const subArgs: string[] = subtitleMode === "all" ? ["-c:s", "copy"] : [];
-
-  const finalArgs = [
-    ...trimArgs,
-    "-i",
-    inN,
-    ...mapArgs,
-    ...(opts.stripMetadata ? ["-map_metadata", "-1", "-map_chapters", "-1"] : []),
-    ...vArgs,
-    ...(twoPass ? ["-pass", "2", "-passlogfile", passPrefix] : []),
-    ...audioArgs,
-    ...subArgs,
-  ];
-  if (container === "mp4") finalArgs.push("-movflags", "+faststart");
-  finalArgs.push("-y", outN);
-
-  await ffExec(ff, finalArgs, "compress the video", opts.signal);
-
-  const data = await ff.readFile(outN);
-  await ff.deleteFile(outN).catch(() => {});
-  if (twoPass) {
-    await ff.deleteFile(`${passPrefix}-0.log`).catch(() => {});
-    await ff.deleteFile(`${passPrefix}-0.log.mbtree`).catch(() => {});
-    await ff.deleteFile("null_out").catch(() => {});
+    data = await ff.readFile(outN);
+  } finally {
+    await ff.deleteFile(outN).catch(() => {});
+    if (twoPass) {
+      await ff.deleteFile(`${passPrefix}-0.log`).catch(() => {});
+      await ff.deleteFile(`${passPrefix}-0.log.mbtree`).catch(() => {});
+      await ff.deleteFile("null_out").catch(() => {});
+    }
   }
   assertNonEmptyOutput(data, "FFmpeg video compression");
 

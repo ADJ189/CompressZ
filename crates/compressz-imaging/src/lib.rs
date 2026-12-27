@@ -32,14 +32,14 @@ mod tests {
         let src = [42_u8, 128, 210, 255].repeat(8 * 8);
         let mut dst = vec![0_u8; 4 * 4 * 4];
         resample_lanczos3_slice(&src, 8, 8, &mut dst, 4, 4);
-        for px in dst.chunks_exact(4) {
-            assert_eq!(px, [42, 128, 210, 255]);
+        for px in dst.as_chunks::<4>().0 {
+            assert_eq!(px, &[42, 128, 210, 255]);
         }
 
         let mut dst_lin = vec![0_u8; 4 * 4 * 4];
         resample_rgba_slice(&src, 8, 8, &mut dst_lin, 4, 4, ResampleKernel::Mitchell, true);
-        for px in dst_lin.chunks_exact(4) {
-            assert_eq!(px, [42, 128, 210, 255]);
+        for px in dst_lin.as_chunks::<4>().0 {
+            assert_eq!(px, &[42, 128, 210, 255]);
         }
     }
 
@@ -77,7 +77,7 @@ mod tests {
 
         let mut fs = rgba.clone();
         dither_floyd_steinberg_slice(&mut fs, 16, 16, 2, true);
-        for px in fs.chunks_exact(4) {
+        for px in fs.as_chunks::<4>().0 {
             assert!(px[0] == 0 || px[0] == 255);
         }
 
@@ -90,7 +90,7 @@ mod tests {
         ] {
             let mut copy = rgba.clone();
             dither_rgba_slice(&mut copy, 16, 16, algo, 2, true, true);
-            for px in copy.chunks_exact(4) {
+            for px in copy.as_chunks::<4>().0 {
                 assert!(px[0] == 0 || px[0] == 255);
             }
         }

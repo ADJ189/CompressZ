@@ -33,17 +33,30 @@ function decodeXmlEntities(raw: string): string {
         `<root>${raw}</root>`,
         "text/xml",
       );
-      return doc.documentElement?.textContent ?? raw;
+      if (!doc.getElementsByTagName("parsererror").length) {
+        return doc.documentElement?.textContent ?? raw;
+      }
     } catch {
       // Fallback to manual replacement
     }
   }
-  return raw
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&amp;/g, "&");
+  return raw.replace(
+    /&(?:#x([0-9a-fA-F]+)|#([0-9]+)|quot|apos|lt|gt|amp);/g,
+    (match, hex?: string, dec?: string) => {
+      if (hex !== undefined || dec !== undefined) {
+        const code = hex !== undefined ? Number.parseInt(hex, 16) : Number.parseInt(dec!, 10);
+        return code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : match;
+      }
+      switch (match) {
+        case "&quot;": return '"';
+        case "&apos;": return "'";
+        case "&lt;": return "<";
+        case "&gt;": return ">";
+        case "&amp;": return "&";
+        default: return match;
+      }
+    },
+  );
 }
 
 /**
@@ -288,7 +301,7 @@ export async function extractWorksheetGrids(
       const idMatch = /\bId="([^"]+)"/.exec(attrs);
       const targetMatch = /\bTarget="([^"]+)"/.exec(attrs);
       if (idMatch && targetMatch) {
-        relsMap.set(idMatch[1], targetMatch[1]);
+        relsMap.set(decodeXmlEntities(idMatch[1]), decodeXmlEntities(targetMatch[1]));
       }
     }
   }
@@ -305,10 +318,11 @@ export async function extractWorksheetGrids(
       const stateMatch = /\bstate="([^"]+)"/i.exec(attrs);
       const rIdMatch = /\br:id="([^"]+)"/i.exec(attrs) || /\bid="([^"]+)"/i.exec(attrs);
       const nameMatch = /\bname="([^"]+)"/.exec(attrs);
+      const rId = rIdMatch ? decodeXmlEntities(rIdMatch[1]) : undefined;
       declaredSheets.push({
         name: nameMatch ? decodeXmlEntities(nameMatch[1]) : "Sheet",
-        state: stateMatch ? stateMatch[1] : "visible",
-        target: rIdMatch ? relsMap.get(rIdMatch[1]) : undefined,
+        state: stateMatch ? decodeXmlEntities(stateMatch[1]) : "visible",
+        target: rId ? relsMap.get(rId) : undefined,
       });
     }
   }

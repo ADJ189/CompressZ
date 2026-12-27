@@ -201,8 +201,17 @@
   async function renderStitch() {
     if (!files.length || destroyed) return;
     const myGen = ++renderGen.stitch;
-    const bitmaps = await Promise.all(files.map((f) => decodeImageBitmap(f, (w) => toast(w.message, "warn"))));
+    const settled = await Promise.allSettled(
+      files.map((f) => decodeImageBitmap(f, (w) => toast(w.message, "warn"))),
+    );
+    const bitmaps: ImageBitmap[] = [];
+    let firstErr: unknown = null;
+    for (const r of settled) {
+      if (r.status === "fulfilled") bitmaps.push(r.value);
+      else if (firstErr === null) firstErr = r.reason;
+    }
     try {
+      if (firstErr !== null) throw firstErr;
       if (destroyed || myGen !== renderGen.stitch) return;
       const plan = planStitchLayout(
         bitmaps.map((b) => ({ width: b.width, height: b.height })),

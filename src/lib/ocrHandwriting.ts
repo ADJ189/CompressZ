@@ -232,18 +232,14 @@ export async function runHandwritingOcr(
       const cleanText = text.trim();
       if (cleanText) {
         fullTextPieces.push(cleanText);
+        // TrOCR returns decoded text only (no calibrated confidence or word boxes).
+        // Never fabricate numeric confidence scores or zero-width word geometry.
         lines.push({
           text: cleanText,
-          confidence: 85,
+          confidence: null,
+          confidenceUnavailable: true,
           bbox: { x: 0, y: band.y, w: canvas.width, h: band.h },
-          words: cleanText.split(/\s+/).map((word: string) => ({
-            text: word,
-            x: 0,
-            y: band.y,
-            w: 0,
-            h: band.h,
-            confidence: 85,
-          })),
+          words: [],
         });
       }
     } catch (err) {
@@ -272,7 +268,8 @@ export async function runHandwritingOcr(
 
   return {
     text: fullTextPieces.join("\n"),
-    confidence: lines.length > 0 ? 82 : 0,
+    confidence: null,
+    confidenceUnavailable: true,
     lines,
     engineId: "trocr",
     language: "eng",

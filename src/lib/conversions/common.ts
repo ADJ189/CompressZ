@@ -71,7 +71,7 @@ export function normalizeOoxmlPartPath(
   const parts: string[] = [];
   for (const seg of combined.split("/")) {
     let decoded = seg;
-    if (decodeSegments && seg.includes("%")) {
+    if (seg.includes("%")) {
       try {
         decoded = decodeURIComponent(seg);
       } catch {
@@ -83,7 +83,7 @@ export function normalizeOoxmlPartPath(
       parts.pop();
       continue;
     }
-    parts.push(decoded);
+    parts.push(decodeSegments ? decoded : seg);
   }
   return parts.join("/");
 }
@@ -101,10 +101,33 @@ function hasEncodedDotSegment(rawTarget: string): boolean {
       const decoded = decodeURIComponent(seg);
       if (decoded === "." || decoded === "..") return true;
     } catch {
-      // Malformed percent-encoding is preserved literally.
+      // Ignore malformed percent-encoding.
     }
   }
   return false;
+}
+
+function resolveWorksheetTargetKey(
+  entries: Map<string, Uint8Array>,
+  target: string | undefined,
+  baseDir: string,
+): { rawTargetPath?: string; decodedTargetPath?: string; matchedKey?: string } {
+  if (!target) return {};
+  const rawTargetPath = normalizeOoxmlPartPath(target, baseDir, false);
+  const decodedTargetPath = normalizeOoxmlPartPath(target, baseDir, true);
+  const preferDecoded = hasEncodedDotSegment(target);
+  const matchedKey = preferDecoded
+    ? decodedTargetPath && entries.has(decodedTargetPath)
+      ? decodedTargetPath
+      : rawTargetPath && entries.has(rawTargetPath)
+        ? rawTargetPath
+        : undefined
+    : rawTargetPath && entries.has(rawTargetPath)
+      ? rawTargetPath
+      : decodedTargetPath && entries.has(decodedTargetPath)
+        ? decodedTargetPath
+        : undefined;
+  return { rawTargetPath, decodedTargetPath, matchedKey };
 }
 
 /**
@@ -124,30 +147,27 @@ export function selectWorkbookWorksheetTargets(
 
   for (const sheet of declaredSheets) {
     const state = (sheet.state || "visible").toLowerCase();
-    const escapedTarget = sheet.target
-      ? normalizeOoxmlPartPath(sheet.target, baseDir, false)
-      : undefined;
-    const decodedTarget = sheet.target
-      ? normalizeOoxmlPartPath(sheet.target, baseDir, true)
-      : undefined;
-    const encodedDot = sheet.target ? hasEncodedDotSegment(sheet.target) : false;
-    if (state === "hidden" || state === "veryhidden") {
-      hasHiddenSheet = true;
-      if (escapedTarget) explicitlyHiddenPaths.add(escapedTarget);
-      if (decodedTarget) explicitlyHiddenPaths.add(decodedTarget);
-      continue;
+    if (state !== "hidden" && state !== "veryhidden") continue;
+    hasHiddenSheet = true;
+    const { rawTargetPath, decodedTargetPath, matchedKey } = resolveWorksheetTargetKey(
+      entries,
+      sheet.target,
+      baseDir,
+    );
+    if (matchedKey) {
+      explicitlyHiddenPaths.add(matchedKey);
+    } else {
+      if (rawTargetPath) explicitlyHiddenPaths.add(rawTargetPath);
+      if (decodedTargetPath) explicitlyHiddenPaths.add(decodedTargetPath);
     }
-    const resolvedKey = encodedDot
-      ? decodedTarget && entries.has(decodedTarget)
-        ? decodedTarget
-        : undefined
-      : escapedTarget && entries.has(escapedTarget)
-        ? escapedTarget
-        : decodedTarget && entries.has(decodedTarget)
-          ? decodedTarget
-          : undefined;
-    if (resolvedKey) {
-      ordered.push({ key: resolvedKey, name: sheet.name });
+  }
+
+  for (const sheet of declaredSheets) {
+    const state = (sheet.state || "visible").toLowerCase();
+    if (state === "hidden" || state === "veryhidden") continue;
+    const { matchedKey } = resolveWorksheetTargetKey(entries, sheet.target, baseDir);
+    if (matchedKey && !explicitlyHiddenPaths.has(matchedKey)) {
+      ordered.push({ key: matchedKey, name: sheet.name });
     }
   }
 
