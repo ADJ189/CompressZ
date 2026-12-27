@@ -498,23 +498,41 @@ function isDqBoundaryDelim(ch: string | undefined): boolean {
 }
 
 function isDqOpenPrefix(ch: string | undefined): boolean {
-  return ch === undefined || /[\s([{"'<,;:=–—-]/.test(ch);
+  return ch === undefined || /[\s([{"'<>.,;:=–—!?/\\+*&|^%$#@~`)\]}-]/.test(ch);
 }
 
-function isEmptyDoubleQuoteEnd(line: string, afterIdx: number): boolean {
+function isDqEmptyPrefix(ch: string | undefined): boolean {
+  return ch === undefined || /[\s=:([{,;]/.test(ch);
+}
+
+function isDqCloseBoundary(line: string, afterIdx: number): boolean {
   const ch = line[afterIdx];
   if (isDqBoundaryDelim(ch)) return true;
-  // Treat sentence-ending period (e.g. got "". Expected "foo") as empty,
-  // while keeping dot-prefixed values (e.g. file "".env"") redacted.
-  return ch === "." && isDqBoundaryDelim(line[afterIdx + 1]);
+  // Treat sentence-ending period(s) (e.g. got "". Expected "foo", file "foo-".)
+  // as a closing boundary, while keeping dot-prefixed values (e.g. file "".env"") redacted.
+  if (ch === ".") {
+    let i = afterIdx + 1;
+    while (line[i] === ".") i++;
+    return isDqBoundaryDelim(line[i]);
+  }
+  return false;
 }
 
 function redactDoubleQuotedLineLinear(line: string): string {
   if (!line.includes('"')) return line;
 
   const quotes: number[] = [];
+  let backslashRun = 0;
   for (let i = 0; i < line.length; i++) {
-    if (line[i] === '"') quotes.push(i);
+    const ch = line[i];
+    if (ch === "\\") {
+      backslashRun++;
+      continue;
+    }
+    if (ch === '"' && (backslashRun & 1) === 0) {
+      quotes.push(i);
+    }
+    backslashRun = 0;
   }
   const qLen = quotes.length;
   if (qLen < 2) return line;
@@ -528,7 +546,7 @@ function redactDoubleQuotedLineLinear(line: string): string {
 
     // Preserve genuinely empty "" (e.g. name="" secret="foo", got "". Expected "bar").
     // Do NOT preserve "" when content immediately follows (e.g. ""secret"", "".env"").
-    if (nextIdx === idx + 1 && isEmptyDoubleQuoteEnd(line, idx + 2)) {
+    if (nextIdx === idx + 1 && isDqCloseBoundary(line, idx + 2)) {
       k += 2;
       continue;
     }
@@ -537,7 +555,7 @@ function redactDoubleQuotedLineLinear(line: string): string {
     let depth = 1;
     let j = k + 1;
     let openingRun = true;
-    while (j < qLen && quotes[j] === quotes[j - 1] + 1 && !isDqBoundaryDelim(line[quotes[j] + 1])) {
+    while (j < qLen && quotes[j] === quotes[j - 1] + 1 && !isDqCloseBoundary(line, quotes[j] + 1)) {
       depth++;
       j++;
     }
@@ -547,30 +565,33 @@ function redactDoubleQuotedLineLinear(line: string): string {
     for (; j < qLen; j++) {
       const qIdx = quotes[j];
       const prev = line[qIdx - 1];
-      const next = line[qIdx + 1];
       const adjacentToPrevQuote = qIdx === quotes[j - 1] + 1;
 
-      if (openingRun && adjacentToPrevQuote && !isDqBoundaryDelim(next)) {
+      if (openingRun && adjacentToPrevQuote && !isDqCloseBoundary(line, qIdx + 1)) {
         depth++;
         continue;
       }
 
-      // Skip standalone empty "" inside an already-open outer quoted span
-      if (
-        !adjacentToPrevQuote &&
-        isDqOpenPrefix(prev) &&
-        j + 1 < qLen &&
-        quotes[j + 1] === qIdx + 1 &&
-        isEmptyDoubleQuoteEnd(line, qIdx + 2)
-      ) {
-        j++;
-        continue;
-      }
+      if (!adjacentToPrevQuote && isDqOpenPrefix(prev)) {
+        let runEnd = j;
+        while (runEnd + 1 < qLen && quotes[runEnd + 1] === quotes[runEnd] + 1) {
+          runEnd++;
+        }
+        const endsAtCloseBoundary = isDqCloseBoundary(line, quotes[runEnd] + 1);
 
-      if (!adjacentToPrevQuote && isDqOpenPrefix(prev) && !isDqBoundaryDelim(next)) {
-        openingRun = true;
-        depth++;
-        continue;
+        // Skip standalone empty "" inside an already-open outer quoted span
+        // (e.g. "outer name="" secret"), while remembering lastClose as a fallback.
+        if (runEnd === j + 1 && endsAtCloseBoundary && isDqEmptyPrefix(prev)) {
+          lastClose = runEnd;
+          j = runEnd;
+          continue;
+        }
+
+        if (!endsAtCloseBoundary) {
+          openingRun = true;
+          depth++;
+          continue;
+        }
       }
 
       openingRun = false;

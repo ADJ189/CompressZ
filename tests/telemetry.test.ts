@@ -710,3 +710,97 @@ Deno.test("telemetry: scrubDiagnosticText redacts UNC paths after = and other er
     assertEquals(clean?.message, "src=[path]");
   });
 });
+
+Deno.test("telemetry: scrubDiagnosticText handles nested punctuation prefixes, escaped quotes, and hyphen-ending filenames before periods", () => {
+  // Violation 1: > before nested opening quote
+  const gtNested = scrubDiagnosticText('"outer >"secret" tail"');
+  assertEquals(gtNested.includes("secret"), false);
+  assertEquals(gtNested, '"[redacted]"');
+
+  const tagNested = scrubDiagnosticText('err "<tag>"private" tail"');
+  assertEquals(tagNested.includes("private"), false);
+  assertEquals(tagNested, 'err "[redacted]"');
+
+  // Violation 2: . and other punctuation before nested opening quote
+  const dotNested = scrubDiagnosticText('""secret."inner" tail""');
+  assertEquals(dotNested.includes("secret"), false);
+  assertEquals(dotNested.includes("inner"), false);
+  assertEquals(dotNested.includes("tail"), false);
+  assertEquals(dotNested, '"[redacted]"');
+
+  const punctNested = scrubDiagnosticText('""a/"b" c"" and ""d!"e" f"" and ""g()"h" i""');
+  assertEquals(punctNested, '"[redacted]" and "[redacted]" and "[redacted]"');
+
+  // Violation 3: escaped double quotes (odd vs even backslash runs)
+  const escaped = scrubDiagnosticText('Failed: "outer \\"private token\\" tail"');
+  assertEquals(escaped.includes("private token"), false);
+  assertEquals(escaped.includes("tail"), false);
+  assertEquals(escaped, 'Failed: "[redacted]"');
+
+  const escapedTriple = scrubDiagnosticText('Failed: "a \\\\\\"secret\\\\\\" b"');
+  assertEquals(escapedTriple.includes("secret"), false);
+  assertEquals(escapedTriple, 'Failed: "[redacted]"');
+
+  const evenBackslash = scrubDiagnosticText('"dir\\\\" "secret"');
+  assertEquals(evenBackslash, '"[redacted]" "[redacted]"');
+
+  const wrappedEscaped = scrubDiagnosticText('""\\"secret\\""" and "other"');
+  assertEquals(wrappedEscaped.includes("secret"), false);
+  assertEquals(wrappedEscaped, '"[redacted]" and "[redacted]"');
+
+  // Adversarial backslash/quote input remains linear and safe
+  const manyEscaped = '\\"'.repeat(20000);
+  assertEquals(scrubDiagnosticText(manyEscaped), manyEscaped);
+
+  // Violation 4: closing quote after hyphen (and other prefix punctuation) followed by terminal period(s)
+  const hyphenPeriod = scrubDiagnosticText('Invalid archive "my-secret-".');
+  assertEquals(hyphenPeriod.includes("my-secret-"), false);
+  assertEquals(hyphenPeriod, 'Invalid archive "[redacted]".');
+
+  const archiveErr = scrubDiagnosticText(
+    'Unsupported archive format for file "my-secret-". Expected .zip, .tar.gz, .tar, .gz, or .7z.',
+  );
+  assertEquals(archiveErr.includes("my-secret-"), false);
+  assertEquals(archiveErr.includes('file "[redacted]". Expected'), true);
+
+  const hyphenEllipsis = scrubDiagnosticText('Invalid archive "my-secret-"...');
+  assertEquals(hyphenEllipsis.includes("my-secret-"), false);
+  assertEquals(hyphenEllipsis, 'Invalid archive "[redacted]"...');
+
+  const wrappedHyphenPeriod = scrubDiagnosticText('Invalid archive ""my-secret-"". Expected "other"');
+  assertEquals(wrappedHyphenPeriod.includes("my-secret-"), false);
+  assertEquals(wrappedHyphenPeriod, 'Invalid archive "[redacted]". Expected "[redacted]"');
+
+  const wrappedDotAndGt = scrubDiagnosticText('""file."" and ""<tag>""');
+  assertEquals(wrappedDotAndGt.includes("file."), false);
+  assertEquals(wrappedDotAndGt.includes("<tag>"), false);
+  assertEquals(wrappedDotAndGt, '"[redacted]" and "[redacted]"');
+
+  const wrappedInnerEmpty = scrubDiagnosticText('""outer name="" secret""');
+  assertEquals(wrappedInnerEmpty.includes("secret"), false);
+  assertEquals(wrappedInnerEmpty, '"[redacted]"');
+
+  const wrappedTrailingEmpty = scrubDiagnosticText('""outer name=""');
+  assertEquals(wrappedTrailingEmpty.includes("outer"), false);
+  assertEquals(wrappedTrailingEmpty, '"[redacted]"');
+
+  const dotPrefixedStillRedacted = scrubDiagnosticText('file "".env""');
+  assertEquals(dotPrefixedStillRedacted, 'file "[redacted]"');
+
+  withMockStorage(() => {
+    const clean = sanitizeSentryEvent({
+      message: 'Invalid archive "my-secret-".',
+      exception: {
+        values: [
+          { value: 'Failed: "outer \\"private token\\" tail"' },
+          { value: '""secret."inner" tail""' },
+          { value: '"outer >"secret" tail"' },
+        ],
+      },
+    });
+    assertEquals(clean?.message, 'Invalid archive "[redacted]".');
+    assertEquals(clean?.exception?.values?.[0]?.value, 'Failed: "[redacted]"');
+    assertEquals(clean?.exception?.values?.[1]?.value, '"[redacted]"');
+    assertEquals(clean?.exception?.values?.[2]?.value, '"[redacted]"');
+  });
+});
