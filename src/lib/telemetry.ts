@@ -376,14 +376,16 @@ function redactSingleQuotedLineLinear(line: string): string {
   const canStrongOpen = new Uint8Array(qLen);
   const canClose = new Uint8Array(qLen);
   const isWordAdj = new Uint8Array(qLen);
+  const prevPh = new Uint8Array(qLen);
+  const nextPh = new Uint8Array(qLen);
   for (let k = 0; k < qLen; k++) {
     const idx = quotes[k];
-    // Treat redacted placeholders ([email], [path], [url]) as word-like so interior
-    // or doubled quotes adjacent to masked values are not mistaken for delimiters.
-    const prevWord =
-      idx > 0 && (isWordChar(line[idx - 1]) || hasPlaceholderBefore(line, idx));
-    const nextWord =
-      idx + 1 < line.length && (isWordChar(line[idx + 1]) || hasPlaceholderAfter(line, idx + 1));
+    // Treat redacted placeholders ([email], [path], [url]) as word-like inside active spans
+    // so interior or doubled quotes adjacent to masked values are not mistaken for delimiters.
+    if (idx > 0 && hasPlaceholderBefore(line, idx)) prevPh[k] = 1;
+    if (idx + 1 < line.length && hasPlaceholderAfter(line, idx + 1)) nextPh[k] = 1;
+    const prevWord = idx > 0 && (isWordChar(line[idx - 1]) || prevPh[k] === 1);
+    const nextWord = idx + 1 < line.length && (isWordChar(line[idx + 1]) || nextPh[k] === 1);
     if (!prevWord) canStrongOpen[k] = 1;
     if (!nextWord) canClose[k] = 1;
     if (prevWord && nextWord) isWordAdj[k] = 1;
@@ -406,7 +408,7 @@ function redactSingleQuotedLineLinear(line: string): string {
   const prevWordClose = new Int32Array(qLen);
   let lastWordAdj = -1;
   for (let k = 0; k < qLen; k++) {
-    if (isWordAdj[k]) lastWordAdj = k;
+    if (isWordAdj[k] || nextPh[k]) lastWordAdj = k;
     prevWordClose[k] = lastWordAdj;
   }
 
@@ -416,7 +418,9 @@ function redactSingleQuotedLineLinear(line: string): string {
   while (k < qLen) {
     const idx = quotes[k];
 
-    if (canStrongOpen[k]) {
+    // Allow a top-level quote immediately after a placeholder (e.g. [url]' secret value')
+    // to open a separate span without weakening interior placeholder closing behavior.
+    if (canStrongOpen[k] || (prevPh[k] && canClose[k])) {
       if (k + 1 < qLen && quotes[k + 1] === idx + 1 && canClose[k + 1]) {
         k += 2;
         continue;
@@ -458,7 +462,9 @@ function redactSingleQuotedLineLinear(line: string): string {
       }
       if (closeK === -1) {
         const fallbackK = prevWordClose[qLen - 1];
-        if (fallbackK > k) closeK = fallbackK;
+        if (fallbackK > k && (isWordAdj[fallbackK] || quotes[fallbackK] > idx + 1)) {
+          closeK = fallbackK;
+        }
       }
       if (closeK === -1) break;
       out += line.slice(emitPos, idx) + "'[redacted]'";

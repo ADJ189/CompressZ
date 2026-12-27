@@ -700,6 +700,84 @@ Deno.test("telemetry: scrubDiagnosticText redacts double-quoted values wrapped i
   });
 });
 
+Deno.test("telemetry: scrubDiagnosticText redacts separate single quotes touching [url], [path], or [email]", () => {
+  // Separate quote starting immediately after a redacted URL, path, or email
+  assertEquals(
+    scrubDiagnosticText("Failed: https://example.com/a' secret value'"),
+    "Failed: [url]'[redacted]'",
+  );
+  assertEquals(
+    scrubDiagnosticText("Failed: C:\\Users\\Alice' secret value'"),
+    "Failed: [path] '[redacted]'",
+  );
+  assertEquals(
+    scrubDiagnosticText("Failed: alice@example.com' secret value'"),
+    "Failed: [email]'[redacted]'",
+  );
+
+  // Separate quote ending immediately before a redacted path, URL, or email (no trailing close quote)
+  assertEquals(
+    scrubDiagnosticText("Cannot open 'secret 'C:\\Users\\Alice"),
+    "Cannot open '[redacted]'[path]",
+  );
+  assertEquals(
+    scrubDiagnosticText("Cannot open 'secret 'https://example.com/a"),
+    "Cannot open '[redacted]'[url]",
+  );
+  assertEquals(
+    scrubDiagnosticText("Cannot open 'secret 'alice@example.com"),
+    "Cannot open '[redacted]'[email]",
+  );
+
+  // Empty doubled quote before placeholder with no closing quote stays untouched
+  assertEquals(scrubDiagnosticText("Cannot open ''alice@example.com"), "Cannot open ''[email]");
+  // Empty pair immediately after a placeholder stays untouched
+  assertEquals(scrubDiagnosticText("Failed: https://example.com/a''"), "Failed: [url]''");
+
+  // Nested/doubled placeholder cases continue to redact full spans
+  assertEquals(
+    scrubDiagnosticText("Cannot open 'prefix 'C:\\Users\\O'Brien' private tail'"),
+    "Cannot open '[redacted]'",
+  );
+  assertEquals(
+    scrubDiagnosticText("Failed: ''alice@example.com secret tail''"),
+    "Failed: '[redacted]''",
+  );
+  assertEquals(
+    scrubDiagnosticText("Cannot open ''C:\\Users\\Alice: private tail''"),
+    "Cannot open '[redacted]''",
+  );
+  assertEquals(
+    scrubDiagnosticText("Cannot open ''https://example.com private tail''"),
+    "Cannot open '[redacted]''",
+  );
+
+  // Interior apostrophes before an unclosed placeholder quote still redact cleanly
+  assertEquals(
+    scrubDiagnosticText("Cannot open 'O'Brien 'C:\\Users\\Alice"),
+    "Cannot open '[redacted]'[path]",
+  );
+  assertEquals(
+    scrubDiagnosticText("Failed: 'prefix [path]' and 'secret'"),
+    "Failed: '[redacted]' and '[redacted]'",
+  );
+
+  withMockStorage(() => {
+    const clean = sanitizeSentryEvent({
+      message: "Failed: https://example.com/a' secret value'",
+      exception: {
+        values: [
+          { value: "Cannot open 'secret 'C:\\Users\\Alice" },
+          { value: "Failed: alice@example.com' secret value'" },
+        ],
+      },
+    });
+    assertEquals(clean?.message, "Failed: [url]'[redacted]'");
+    assertEquals(clean?.exception?.values?.[0]?.value, "Cannot open '[redacted]'[path]");
+    assertEquals(clean?.exception?.values?.[1]?.value, "Failed: [email]'[redacted]'");
+  });
+});
+
 Deno.test("telemetry: scrubDiagnosticText redacts UNC paths after = and other error delimiters", () => {
   const eq = scrubDiagnosticText("path=\\\\server\\share\\Jane Doe\\Tax 2024.pdf");
   assertEquals(eq.includes("server"), false);
