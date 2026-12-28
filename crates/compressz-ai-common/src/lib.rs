@@ -1,5 +1,11 @@
 #![forbid(unsafe_code)]
 
+// Force Cargo to link getrandom 0.3 with `wasm_js` enabled on wasm32-unknown-unknown
+// so transitive deps (candle-core, office2pdf, rav1e, tokenizers 0.23) keep working,
+// and silence `cargo::unused_dependencies`.
+#[cfg(target_arch = "wasm32")]
+use getrandom as _;
+
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
 
