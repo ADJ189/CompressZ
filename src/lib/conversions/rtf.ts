@@ -6,7 +6,7 @@
  * and feeds CompressZ's vector PDF, DOCX, ODT, HTML, and TXT pipelines.
  */
 
-import { escapeHtml, extractPdfPageBlocks } from "./common";
+import { extractPdfPageBlocks } from "./common";
 import {
   docBlocksToHtmlBody,
   docBlocksToPlainText,
