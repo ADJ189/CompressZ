@@ -10,34 +10,40 @@ test("markdownPreview: escapes raw HTML to prevent XSS", () => {
 });
 
 test("markdownPreview: renders headings and inline formatting", () => {
-  const input = "# Title\n## Subtitle\n\n**bold** and *italic* and `code`";
-  const html = renderMarkdownToHtml(input);
-  assert.ok(html.includes("<h1>Title</h1>"), "Renders h1");
-  assert.ok(html.includes("<h2>Subtitle</h2>"), "Renders h2");
-  assert.ok(html.includes("<strong>bold</strong>"), "Renders bold");
-  assert.ok(html.includes("<em>italic</em>"), "Renders italic");
-  assert.ok(html.includes("<code>code</code>"), "Renders inline code");
+  const html = renderMarkdownToHtml("# Title\n## Subtitle\n\n**bold** and *italic* and `code`");
+  const expected: Array<[string, string]> = [
+    ["<h1>Title</h1>", "Renders h1"],
+    ["<h2>Subtitle</h2>", "Renders h2"],
+    ["<strong>bold</strong>", "Renders bold"],
+    ["<em>italic</em>", "Renders italic"],
+    ["<code>code</code>", "Renders inline code"],
+  ];
+  for (const [needle, label] of expected) {
+    assert.ok(html.includes(needle), label);
+  }
 });
 
-test("markdownPreview: renders LaTeX math blocks and inline math", () => {
-  const input = "$$ E = mc^2 $$\n\nThe equation is $x = 1$.";
-  const html = renderMarkdownToHtml(input);
-  assert.ok(html.includes('<div class="cz-rendered-math-block"><code>E = mc^2</code></div>'), "Renders math block");
-  assert.ok(html.includes('<code class="cz-math-inline">x = 1</code>'), "Renders inline math");
-});
-
-test("markdownPreview: renders code blocks with language", () => {
-  const input = "```typescript\nconst x: number = 42;\n```";
-  const html = renderMarkdownToHtml(input);
-  assert.ok(html.includes('<pre class="cz-code-block" data-lang="typescript"><code>const x: number = 42;</code></pre>'), "Renders code block");
-});
-
-test("markdownPreview: renders GFM tables", () => {
-  const input = "| Col 1 | Col 2 |\n| --- | --- |\n| Val A | Val B |";
-  const html = renderMarkdownToHtml(input);
-  assert.ok(html.includes('<table class="cz-rendered-table">'), "Renders table");
-  assert.ok(html.includes("<th>Col 1</th>"), "Renders th");
-  assert.ok(html.includes("<td>Val A</td>"), "Renders td");
+test("markdownPreview: renders LaTeX math, code blocks, and GFM tables", () => {
+  const cases: Array<[string, string[]]> = [
+    [
+      "$$ E = mc^2 $$\n\nThe equation is $x = 1$.",
+      ['<div class="cz-rendered-math-block"><code>E = mc^2</code></div>', '<code class="cz-math-inline">x = 1</code>'],
+    ],
+    [
+      "```typescript\nconst x: number = 42;\n```",
+      ['<pre class="cz-code-block" data-lang="typescript"><code>const x: number = 42;</code></pre>'],
+    ],
+    [
+      "| Col 1 | Col 2 |\n| --- | --- |\n| Val A | Val B |",
+      ['<table class="cz-rendered-table">', "<th>Col 1</th>", "<td>Val A</td>"],
+    ],
+  ];
+  for (const [input, snippets] of cases) {
+    const html = renderMarkdownToHtml(input);
+    for (const s of snippets) {
+      assert.ok(html.includes(s), `Missing ${s} in ${html}`);
+    }
+  }
 });
 
 test("markdownPreview: sanitizes link protocols", () => {
@@ -82,38 +88,39 @@ test("markdownPreview: allows mailto and site-relative links", () => {
   assert.ok(html.includes('href="#summary"'));
 });
 
-test("markdownPreview: F4 renders multi-line math blocks", () => {
-  const input = "$$\n\\int_{0}^{\\infty} e^{-x^2} dx = \\frac{\\sqrt{\\pi}}{2}\n$$";
-  const html = renderMarkdownToHtml(input);
-  assert.ok(html.includes('<div class="cz-rendered-math-block">'));
-  assert.ok(html.includes("int_{0}"));
-});
-
-test("markdownPreview: F4 table escapes pipes and pads ragged rows", () => {
-  const input = "| Header 1 | Header 2 | Header 3 |\n| --- | --- | --- |\n| Cell \\| with pipe | Second |\n| Only One |";
-  const html = renderMarkdownToHtml(input);
-  assert.ok(html.includes('<table class="cz-rendered-table">'));
-  assert.ok(html.includes("<td>Cell | with pipe</td>"));
-  assert.ok(html.includes("<td>Second</td>"));
-  assert.ok(html.includes("<td></td>")); // padded empty cell
-});
-
-test("markdownPreview: F4 renders safe image tags", () => {
-  const pixel = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
-  const ok = renderMarkdownToHtml(`![Preview](${pixel})`);
-  assert.ok(ok.includes('<img src="data:image/gif;base64,'));
-  assert.ok(ok.includes('alt="Preview"'));
-
-  const filtered = renderMarkdownToHtml("![Blocked](javascript:alert(1))");
-  assert.ok(!filtered.includes("<img"));
-  assert.ok(filtered.includes("<!-- [image: Blocked] -->"));
-});
-
-test("markdownPreview: F4 does not create emphasis inside code spans", () => {
-  const input = "Use `foo * bar * baz` in your code.";
-  const html = renderMarkdownToHtml(input);
-  assert.ok(html.includes("<code>foo * bar * baz</code>"));
-  assert.ok(!html.includes("<em>bar</em>"));
+test("markdownPreview: F4 handles multi-line math, escaped tables, images, and code spans", () => {
+  const cases: Array<[string, string[], string[]]> = [
+    [
+      "$$\n\\int_{0}^{\\infty} e^{-x^2} dx = \\frac{\\sqrt{\\pi}}{2}\n$$",
+      ['<div class="cz-rendered-math-block">', "int_{0}"],
+      [],
+    ],
+    [
+      "| Header 1 | Header 2 | Header 3 |\n| --- | --- | --- |\n| Cell \\| with pipe | Second |\n| Only One |",
+      ['<table class="cz-rendered-table">', "<td>Cell | with pipe</td>", "<td>Second</td>", "<td></td>"],
+      [],
+    ],
+    [
+      "![Preview](data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7)",
+      ['<img src="data:image/gif;base64,', 'alt="Preview"'],
+      [],
+    ],
+    [
+      "![Blocked](javascript:alert(1))",
+      ["<!-- [image: Blocked] -->"],
+      ["<img"],
+    ],
+    [
+      "Use `foo * bar * baz` in your code.",
+      ["<code>foo * bar * baz</code>"],
+      ["<em>bar</em>"],
+    ],
+  ];
+  for (const [input, includes, excludes] of cases) {
+    const html = renderMarkdownToHtml(input);
+    for (const s of includes) assert.ok(html.includes(s), `Expected ${s} in ${html}`);
+    for (const s of excludes) assert.ok(!html.includes(s), `Unexpected ${s} in ${html}`);
+  }
 });
 
 test("markdownPreview: safeHref rejects tokens preventing event handler injection", () => {

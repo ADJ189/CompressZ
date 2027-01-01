@@ -128,76 +128,64 @@ test("videoMeta: getVideoMeta rejects on timeout with clear error and cleans up"
   }
 });
 
-test("compressVideo: videoViaMediaRecorder revokes blob URL when metadata loading fails", async () => {
-  const env = setupMockVideoEnv("mock-url");
+async function verifyMediaRecorderRevokesUrl(
+  prefix: string,
+  onSecondVideo: ((el: { onerror: (() => void) | null }) => void) | null,
+  timeoutMs: number | undefined,
+  expectedErr: RegExp,
+): Promise<boolean> {
+  const env = setupMockVideoEnv(prefix);
   try {
     let createdCount = 0;
     env.setElementCreator((tag: string) => {
-      if (tag === "video") {
-        createdCount++;
-        const el: any = {
-          preload: "",
-          src: "",
-          videoWidth: 640,
-          videoHeight: 360,
-          duration: 10,
-          onloadedmetadata: null,
-          onerror: null,
-        };
-        if (createdCount === 1) {
-          // First call is for getVideoMeta: trigger onloadedmetadata
-          setTimeout(() => el.onloadedmetadata?.(), 5);
-        } else {
-          // Second call is for fallback vid: trigger onerror
-          setTimeout(() => el.onerror?.(), 5);
-        }
-        return el;
+      if (tag !== "video") return {};
+      createdCount++;
+      const el = {
+        preload: "",
+        src: "",
+        videoWidth: 640,
+        videoHeight: 360,
+        duration: 10,
+        onloadedmetadata: null as (() => void) | null,
+        onerror: null as (() => void) | null,
+      };
+      if (createdCount === 1) {
+        // First call is for getVideoMeta: trigger onloadedmetadata
+        setTimeout(() => el.onloadedmetadata?.(), 5);
+      } else {
+        onSecondVideo?.(el);
       }
-      return {};
+      return el;
     });
 
     const file = new File(["dummy"], "test.mp4", { type: "video/mp4" });
-    await assert.rejects(() => videoViaMediaRecorder(file, {}), /Failed to load video in MediaRecorder fallback/);
+    await assert.rejects(() => videoViaMediaRecorder(file, {}, undefined, timeoutMs), expectedErr);
     // URL 1 was from getVideoMeta (revoked on metadata load)
-    // URL 2 was from videoViaMediaRecorder fallback (MUST be revoked on metadata error)
-    assert.deepStrictEqual(env.revokedUrls.includes("blob:mock-url-2"), true);
+    // URL 2 was from videoViaMediaRecorder fallback (MUST be revoked on error/timeout)
+    return env.revokedUrls.includes(`blob:${prefix}-2`);
   } finally {
     env.restore();
   }
+}
+
+test("compressVideo: videoViaMediaRecorder revokes blob URL when metadata loading fails", async () => {
+  const revoked = await verifyMediaRecorderRevokesUrl(
+    "mock-url",
+    (el) => setTimeout(() => el.onerror?.(), 5),
+    undefined,
+    /Failed to load video in MediaRecorder fallback/,
+  );
+  assert.deepStrictEqual(revoked, true);
 });
 
 test("compressVideo: videoViaMediaRecorder revokes blob URL when metadata loading times out", async () => {
-  const env = setupMockVideoEnv("mock-timeout-url");
-  try {
-    let createdCount = 0;
-    env.setElementCreator((tag: string) => {
-      if (tag === "video") {
-        createdCount++;
-        const el: any = {
-          preload: "",
-          src: "",
-          videoWidth: 640,
-          videoHeight: 360,
-          duration: 10,
-          onloadedmetadata: null,
-          onerror: null,
-        };
-        if (createdCount === 1) {
-          // First call is for getVideoMeta: trigger onloadedmetadata so initial read succeeds
-          setTimeout(() => el.onloadedmetadata?.(), 5);
-        }
-        return el;
-      }
-      return {};
-    });
-
-    const file = new File(["dummy"], "test.mp4", { type: "video/mp4" });
-    await assert.rejects(() => videoViaMediaRecorder(file, {}, undefined, 20), /Timeout loading video metadata in MediaRecorder fallback/);
-    // URL 2 was from videoViaMediaRecorder fallback (MUST be revoked on metadata timeout)
-    assert.deepStrictEqual(env.revokedUrls.includes("blob:mock-timeout-url-2"), true);
-  } finally {
-    env.restore();
-  }
+  const revoked = await verifyMediaRecorderRevokesUrl(
+    "mock-timeout-url",
+    null,
+    20,
+    /Timeout loading video metadata in MediaRecorder fallback/,
+  );
+  assert.deepStrictEqual(revoked, true);
 });
 
 test("compressVideo: videoViaMediaRecorder stops recorder and capture tracks when play() rejects", async () => {

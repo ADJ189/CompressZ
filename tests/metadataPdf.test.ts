@@ -13,6 +13,53 @@ import {
 } from "../src/lib/pdfTools/metadataPdf.ts";
 import { setPdfLibForTesting, resetPdfLibForTesting } from "../src/lib/pdfLibs.ts";
 
+function createMockMetadataPdfLib(opts: {
+  catalogEntries: Map<string, unknown>;
+  pageEntries: Map<string, unknown>;
+  indirectObjects: Map<number, unknown>;
+  deletedRefs: number[];
+  trailerInfo?: Record<string, unknown>;
+  pageRef?: { objectNumber: number; generationNumber: number };
+}) {
+  return {
+    PDFName: { of: (name: string) => name },
+    PDFDocument: {
+      load: async () => ({
+        isEncrypted: false,
+        getPageCount: () => 1,
+        getPages: () => [
+          {
+            ...(opts.pageRef ? { ref: opts.pageRef } : {}),
+            node: {
+              get: (k: string) => opts.pageEntries.get(k),
+              delete: (k: string) => opts.pageEntries.delete(k),
+              entries: () => Array.from(opts.pageEntries.entries()),
+            },
+          },
+        ],
+        catalog: {
+          get: (k: string) => opts.catalogEntries.get(k),
+          delete: (k: string) => opts.catalogEntries.delete(k),
+          entries: () => Array.from(opts.catalogEntries.entries()),
+        },
+        context: {
+          trailerInfo: opts.trailerInfo ?? {},
+          lookup: (ref: { objectNumber?: number }) =>
+            typeof ref?.objectNumber === "number"
+              ? opts.indirectObjects.get(ref.objectNumber)
+              : undefined,
+          delete: (ref: { objectNumber?: number }) => {
+            if (typeof ref?.objectNumber === "number") {
+              opts.deletedRefs.push(ref.objectNumber);
+            }
+          },
+        },
+        save: async () => new Uint8Array([1, 2, 3]),
+      }),
+    },
+  };
+}
+
 test("metadata: sanitizeMetadataString strips unprintable and control codes", () => {
   assert.deepStrictEqual(sanitizeMetadataString("Clean Title"), "Clean Title");
   assert.deepStrictEqual(sanitizeMetadataString("  Spaces Around  "), "Spaces Around");
@@ -217,38 +264,12 @@ test("metadata: stripAll deletes PieceInfo, LastModified, SpiderInfo, and nested
     [202, { entries: () => [["Private", pagePrivateRef]] }],
   ]);
 
-  const mockLib = {
-    PDFName: { of: (name: string) => name },
-    PDFDocument: {
-      load: async () => ({
-        isEncrypted: false,
-        getPageCount: () => 1,
-        getPages: () => [
-          {
-            node: {
-              get: (k: string) => pageEntries.get(k),
-              delete: (k: string) => pageEntries.delete(k),
-            },
-          },
-        ],
-        catalog: {
-          get: (k: string) => catalogEntries.get(k),
-          delete: (k: string) => catalogEntries.delete(k),
-        },
-        context: {
-          trailerInfo: {},
-          lookup: (ref: { objectNumber?: number }) =>
-            typeof ref?.objectNumber === "number" ? indirectObjects.get(ref.objectNumber) : undefined,
-          delete: (ref: { objectNumber?: number }) => {
-            if (typeof ref?.objectNumber === "number") {
-              deletedRefs.push(ref.objectNumber);
-            }
-          },
-        },
-        save: async () => new Uint8Array([1, 2, 3]),
-      }),
-    },
-  };
+  const mockLib = createMockMetadataPdfLib({
+    catalogEntries,
+    pageEntries,
+    indirectObjects,
+    deletedRefs,
+  });
 
   setPdfLibForTesting(mockLib);
   try {
@@ -370,41 +391,14 @@ test("metadata: stripAll preserves objects reached via PieceInfo/SpiderInfo if s
     ],
   ]);
 
-  const mockLib = {
-    PDFName: { of: (name: string) => name },
-    PDFDocument: {
-      load: async () => ({
-        isEncrypted: false,
-        getPageCount: () => 1,
-        getPages: () => [
-          {
-            ref: pageRef,
-            node: {
-              get: (k: string) => pageMap.get(k),
-              delete: (k: string) => pageMap.delete(k),
-              entries: () => Array.from(pageMap.entries()),
-            },
-          },
-        ],
-        catalog: {
-          get: (k: string) => catalogMap.get(k),
-          delete: (k: string) => catalogMap.delete(k),
-          entries: () => Array.from(catalogMap.entries()),
-        },
-        context: {
-          trailerInfo: { Root: catalogRef },
-          lookup: (ref: { objectNumber?: number }) =>
-            typeof ref?.objectNumber === "number" ? indirectObjects.get(ref.objectNumber) : undefined,
-          delete: (ref: { objectNumber?: number }) => {
-            if (typeof ref?.objectNumber === "number") {
-              deletedRefs.push(ref.objectNumber);
-            }
-          },
-        },
-        save: async () => new Uint8Array([1, 2, 3]),
-      }),
-    },
-  };
+  const mockLib = createMockMetadataPdfLib({
+    catalogEntries: catalogMap,
+    pageEntries: pageMap,
+    indirectObjects,
+    deletedRefs,
+    trailerInfo: { Root: catalogRef },
+    pageRef,
+  });
 
   setPdfLibForTesting(mockLib);
   try {
