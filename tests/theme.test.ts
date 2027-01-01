@@ -26,51 +26,82 @@ test("theme: defaults system preference gracefully in headless runtime", () => {
   assert.deepStrictEqual(resolved === "light" || resolved === "dark", true);
 });
 
-test("theme: color schemes persist and default to polished", () => {
-  const store: Record<string, string> = {};
-  const origDesc = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
-  Object.defineProperty(globalThis, "localStorage", {
-    value: {
-      getItem: (k: string) => store[k] ?? null,
-      setItem: (k: string, v: string) => { store[k] = v; },
-      removeItem: (k: string) => { delete store[k]; },
-    },
-    configurable: true,
-    writable: true,
-  });
+interface StorageLike {
+  getItem: (key: string) => string | null;
+  setItem: (key: string, value: string) => void;
+  removeItem: (key: string) => void;
+}
 
+function createMemoryStorage(store: Record<string, string> = {}): StorageLike {
+  return {
+    getItem: (k) => store[k] ?? null,
+    setItem: (k, v) => { store[k] = v; },
+    removeItem: (k) => { delete store[k]; },
+  };
+}
+
+function createFakeDocument(metaAttrs?: Record<string, string>) {
+  const attrs: Record<string, string> = {};
+  const fakeDoc = {
+    documentElement: {
+      setAttribute: (k: string, v: string) => { attrs[k] = v; },
+      getAttribute: (k: string) => attrs[k] ?? null,
+    },
+    querySelector: (sel: string) =>
+      metaAttrs && sel === 'meta[name="theme-color"]'
+        ? {
+            setAttribute: (k: string, v: string) => { metaAttrs[k] = v; },
+            getAttribute: (k: string) => metaAttrs[k] ?? null,
+          }
+        : null,
+    dispatchEvent: () => true,
+  };
+  return { attrs, fakeDoc };
+}
+
+function withMockGlobals(mocks: Record<string, unknown>, run: () => void): void {
+  const saved = Object.keys(mocks).map((key) => ({
+    key,
+    desc: Object.getOwnPropertyDescriptor(globalThis, key),
+  }));
+  for (const [key, value] of Object.entries(mocks)) {
+    Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
+  }
   try {
+    run();
+  } finally {
+    for (const { key, desc } of saved) {
+      if (desc) {
+        Object.defineProperty(globalThis, key, desc);
+      } else {
+        delete (globalThis as Record<string, unknown>)[key];
+      }
+    }
+  }
+}
+
+test("theme: color schemes persist and default to polished", () => {
+  withMockGlobals({ localStorage: createMemoryStorage() }, () => {
     // Test default is polished
     localStorage.removeItem(COLOR_SCHEME_KEY);
     assert.deepStrictEqual(getColorScheme(), "polished");
 
-    // Test setting origin
-    assert.deepStrictEqual(setColorScheme("origin"), "origin");
-    assert.deepStrictEqual(getColorScheme(), "origin");
+    // Standard and effectful schemes round-trip cleanly
+    for (const scheme of ["origin", "lime", "soft-rose", "christmas", "retro", "arcade"] as const) {
+      assert.deepStrictEqual(setColorScheme(scheme), scheme);
+      assert.deepStrictEqual(getColorScheme(), scheme);
+    }
 
-    // Test setting lime
-    assert.deepStrictEqual(setColorScheme("lime"), "lime");
-    assert.deepStrictEqual(getColorScheme(), "lime");
-
-    // Test setting soft-rose
-    assert.deepStrictEqual(setColorScheme("soft-rose"), "soft-rose");
-    assert.deepStrictEqual(getColorScheme(), "soft-rose");
-
-    // Test new schemes: christmas, retro, arcade
-    assert.deepStrictEqual(setColorScheme("christmas"), "christmas");
-    assert.deepStrictEqual(getColorScheme(), "christmas");
     assert.deepStrictEqual(isSeasonalScheme("christmas"), true);
-    assert.deepStrictEqual(schemeHasEffects("christmas"), true);
-
-    assert.deepStrictEqual(setColorScheme("retro"), "retro");
-    assert.deepStrictEqual(getColorScheme(), "retro");
     assert.deepStrictEqual(isSeasonalScheme("retro"), false);
-    assert.deepStrictEqual(schemeHasEffects("retro"), true);
-
-    assert.deepStrictEqual(setColorScheme("arcade"), "arcade");
-    assert.deepStrictEqual(getColorScheme(), "arcade");
-    assert.deepStrictEqual(schemeHasEffects("arcade"), true);
-    assert.deepStrictEqual(schemeHasEffects("polished"), false);
+    for (const [scheme, hasEffects] of [
+      ["christmas", true],
+      ["retro", true],
+      ["arcade", true],
+      ["polished", false],
+    ] as const) {
+      assert.deepStrictEqual(schemeHasEffects(scheme), hasEffects);
+    }
 
     // Every metadata entry maps cleanly to SCHEME_LABELS
     assert.deepStrictEqual(COLOR_SCHEME_META.length, Object.keys(SCHEME_LABELS).length);
@@ -84,157 +115,69 @@ test("theme: color schemes persist and default to polished", () => {
     assert.deepStrictEqual(localStorage.getItem(COLOR_SCHEME_KEY), "soft-rose");
 
     // Test invalid scheme resets to polished
-    assert.deepStrictEqual(setColorScheme("invalid" as any), "polished");
+    assert.deepStrictEqual(setColorScheme("invalid" as never), "polished");
     assert.deepStrictEqual(getColorScheme(), "polished");
-  } finally {
-    if (origDesc) {
-      Object.defineProperty(globalThis, "localStorage", origDesc);
-    } else {
-      delete (globalThis as any).localStorage;
-    }
-  }
+  });
 });
 
 test("theme: meta theme-color reflects applied scheme/theme regardless of order or storage failures", () => {
-  const origStorageDesc = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
-  const origDocDesc = Object.getOwnPropertyDescriptor(globalThis, "document");
-
-  const attrs: Record<string, string> = {};
   const metaAttrs: Record<string, string> = { content: "#5b5fc7" };
-  const fakeDoc = {
-    documentElement: {
-      setAttribute: (k: string, v: string) => { attrs[k] = v; },
-      getAttribute: (k: string) => attrs[k] ?? null,
-    },
-    querySelector: (sel: string) =>
-      sel === 'meta[name="theme-color"]'
-        ? {
-            setAttribute: (k: string, v: string) => { metaAttrs[k] = v; },
-            getAttribute: (k: string) => metaAttrs[k] ?? null,
-          }
-        : null,
-    dispatchEvent: () => true,
+  const { attrs, fakeDoc } = createFakeDocument(metaAttrs);
+  const throwingStorage: StorageLike = {
+    getItem: () => { throw new Error("storage disabled"); },
+    setItem: () => { throw new Error("storage disabled"); },
+    removeItem: () => { throw new Error("storage disabled"); },
   };
 
-  Object.defineProperty(globalThis, "localStorage", {
-    value: {
-      getItem: () => { throw new Error("storage disabled"); },
-      setItem: () => { throw new Error("storage disabled"); },
-      removeItem: () => { throw new Error("storage disabled"); },
-    },
-    configurable: true,
-    writable: true,
-  });
-  Object.defineProperty(globalThis, "document", {
-    value: fakeDoc,
-    configurable: true,
-    writable: true,
-  });
-
-  try {
-    // Order 1: setColorScheme first, then applyThemePreference
-    setColorScheme("lime");
-    applyThemePreference("dark");
-    assert.deepStrictEqual(attrs["data-color-scheme"], "lime");
-    assert.deepStrictEqual(attrs["data-theme"], "dark");
-    assert.deepStrictEqual(metaAttrs["content"], "#0a0e07");
-
-    // Order 2: applyThemePreference first, then setColorScheme
-    applyThemePreference("light");
-    setColorScheme("soft-rose");
-    assert.deepStrictEqual(attrs["data-theme"], "light");
-    assert.deepStrictEqual(attrs["data-color-scheme"], "soft-rose");
-    assert.deepStrictEqual(metaAttrs["content"], "#be185d");
-
-    // Switching back to dark preserves applied soft-rose even with disabled storage
-    applyThemePreference("dark");
-    assert.deepStrictEqual(metaAttrs["content"], "#130d11");
+  withMockGlobals({ localStorage: throwingStorage, document: fakeDoc }, () => {
+    const cases: Array<[() => void, Record<string, string>, string]> = [
+      // Order 1: setColorScheme first, then applyThemePreference
+      [() => { setColorScheme("lime"); applyThemePreference("dark"); }, { "data-color-scheme": "lime", "data-theme": "dark" }, "#0a0e07"],
+      // Order 2: applyThemePreference first, then setColorScheme
+      [() => { applyThemePreference("light"); setColorScheme("soft-rose"); }, { "data-theme": "light", "data-color-scheme": "soft-rose" }, "#be185d"],
+      // Switching back to dark preserves applied soft-rose even with disabled storage
+      [() => { applyThemePreference("dark"); }, {}, "#130d11"],
+    ];
+    for (const [act, expectedAttrs, expectedMeta] of cases) {
+      act();
+      for (const [k, v] of Object.entries(expectedAttrs)) assert.deepStrictEqual(attrs[k], v);
+      assert.deepStrictEqual(metaAttrs["content"], expectedMeta);
+    }
 
     // New schemes update meta theme-color in both light and dark
-    setColorScheme("christmas");
-    applyThemePreference("light");
-    assert.deepStrictEqual(metaAttrs["content"], "#b91c1c");
-    applyThemePreference("dark");
-    assert.deepStrictEqual(metaAttrs["content"], "#08120e");
-
-    setColorScheme("retro");
-    applyThemePreference("light");
-    assert.deepStrictEqual(metaAttrs["content"], "#000080");
-    applyThemePreference("dark");
-    assert.deepStrictEqual(metaAttrs["content"], "#08100a");
-
-    setColorScheme("arcade");
-    applyThemePreference("light");
-    assert.deepStrictEqual(metaAttrs["content"], "#1d4ed8");
-    applyThemePreference("dark");
-    assert.deepStrictEqual(metaAttrs["content"], "#0d0b1a");
-  } finally {
-    if (origStorageDesc) {
-      Object.defineProperty(globalThis, "localStorage", origStorageDesc);
-    } else {
-      delete (globalThis as { localStorage?: unknown }).localStorage;
+    for (const [scheme, lightHex, darkHex] of [
+      ["christmas", "#b91c1c", "#08120e"],
+      ["retro", "#000080", "#08100a"],
+      ["arcade", "#1d4ed8", "#0d0b1a"],
+    ] as const) {
+      setColorScheme(scheme);
+      for (const [mode, hex] of [["light", lightHex], ["dark", darkHex]] as const) {
+        applyThemePreference(mode);
+        assert.deepStrictEqual(metaAttrs["content"], hex);
+      }
     }
-    if (origDocDesc) {
-      Object.defineProperty(globalThis, "document", origDocDesc);
-    } else {
-      delete (globalThis as { document?: unknown }).document;
-    }
-  }
+  });
 });
 
 test("theme: initTheme display fallback does not overwrite unsupported future scheme in storage", () => {
   const store: Record<string, string> = { [COLOR_SCHEME_KEY]: "future-neon" };
-  const attrs: Record<string, string> = {};
-  const origStorageDesc = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
-  const origDocDesc = Object.getOwnPropertyDescriptor(globalThis, "document");
-  Object.defineProperty(globalThis, "localStorage", {
-    value: {
-      getItem: (k: string) => store[k] ?? null,
-      setItem: (k: string, v: string) => { store[k] = v; },
-      removeItem: (k: string) => { delete store[k]; },
-    },
-    configurable: true,
-    writable: true,
-  });
-  Object.defineProperty(globalThis, "document", {
-    value: {
-      documentElement: {
-        setAttribute: (k: string, v: string) => { attrs[k] = v; },
-        getAttribute: (k: string) => attrs[k] ?? null,
-      },
-      querySelector: () => null,
-      dispatchEvent: () => true,
-    },
-    configurable: true,
-    writable: true,
-  });
-  try {
-    initTheme();
-    // DOM falls back to polished, while storage retains the newer saved value
-    assert.deepStrictEqual(attrs["data-color-scheme"], "polished");
-    assert.deepStrictEqual(store[COLOR_SCHEME_KEY], "future-neon");
+  const { attrs, fakeDoc } = createFakeDocument();
 
-    // applyColorScheme updates DOM without persisting
-    applyColorScheme("retro");
-    assert.deepStrictEqual(attrs["data-color-scheme"], "retro");
-    assert.deepStrictEqual(store[COLOR_SCHEME_KEY], "future-neon");
-
-    // Explicit user selection persists
-    setColorScheme("arcade");
-    assert.deepStrictEqual(attrs["data-color-scheme"], "arcade");
-    assert.deepStrictEqual(store[COLOR_SCHEME_KEY], "arcade");
-  } finally {
-    if (origStorageDesc) {
-      Object.defineProperty(globalThis, "localStorage", origStorageDesc);
-    } else {
-      delete (globalThis as { localStorage?: unknown }).localStorage;
+  withMockGlobals({ localStorage: createMemoryStorage(store), document: fakeDoc }, () => {
+    const steps: Array<[() => void, string, string]> = [
+      // DOM falls back to polished, while storage retains the newer saved value
+      [() => initTheme(), "polished", "future-neon"],
+      // applyColorScheme updates DOM without persisting
+      [() => applyColorScheme("retro"), "retro", "future-neon"],
+      // Explicit user selection persists
+      [() => setColorScheme("arcade"), "arcade", "arcade"],
+    ];
+    for (const [act, expectedDom, expectedStored] of steps) {
+      act();
+      assert.deepStrictEqual(attrs["data-color-scheme"], expectedDom);
+      assert.deepStrictEqual(store[COLOR_SCHEME_KEY], expectedStored);
     }
-    if (origDocDesc) {
-      Object.defineProperty(globalThis, "document", origDocDesc);
-    } else {
-      delete (globalThis as { document?: unknown }).document;
-    }
-  }
+  });
 });
 
 test("theme: head startup module src/init.ts uses non-persisting applyColorScheme", async () => {
