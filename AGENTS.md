@@ -68,7 +68,7 @@ specification, see [STANDARDS.md](STANDARDS.md).
 
 ### Verification checklist (run all before calling work done)
 
-1. `bun test --parallel` locally and `npm test` for Node 26 CI parity (also optionally `bun test --aot` / `bun test --check`) — runs all suites offline (83 test files, 614 tests including automated `bun.lock` parity — run `bun test --parallel` to see the exact current count).
+1. `bun test --parallel` locally and `npm test` for Node 26 CI parity (also optionally `bun test --aot` / `bun test --check`) — runs all suites offline (83 test files, 609 tests including automated `bun.lock` parity — run `bun test --parallel` to see the exact current count).
 2. `npm run typecheck` — must be clean. This runs `tsc --noEmit` **and**
    `svelte-check`; `tsc` alone never inspects `.svelte` files, so a clean
    `tsc` is not evidence that the UI type-checks.

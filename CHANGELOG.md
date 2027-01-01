@@ -17,7 +17,7 @@ The suffix is dropped on the release that ships it (`1.12.0`).
 
 - **Deno Removal & Standard Test Suite (`tests/*.test.ts`, `scripts/test.mjs`, `scripts/ts-loader.mjs`, `bunfig.toml`, `playwright.config.ts`)**:
   - Removed Deno fully (`tests/deno.d.ts`, `scripts/bun-preload.ts`, and Deno fallback in `playwright.config.ts`).
-  - Migrated all 83 test files (614 tests) to standard `node:test`, `node:assert/strict`, and `node:fs/promises`, running natively in both Bun (`bun test --parallel`) and Node 26 (`npm test` via in-memory `scripts/ts-loader.mjs`).
+  - Migrated all 83 test files (609 tests) to standard `node:test`, `node:assert/strict`, and `node:fs/promises`, running natively in both Bun (`bun test --parallel`) and Node 26 (`npm test` via in-memory `scripts/ts-loader.mjs`), and deduplicated repeated fixtures in `videoMeta.test.ts`, `markdownPreview.test.ts`, and `metadataPdf.test.ts`.
   - Updated `bunfig.toml` for Bun 1.5 (`timeout = 15000`, `environment = "node"`, `isolate = true`, `saveTextLockfile = true`) and updated active documentation to reflect Bun/Node workflows.
 - **Dependencies & Security Advisories (`package.json`, `package-lock.json`, `bun.lock`, `.github/appium/package.json`)**:
   - Updated `@sentry/svelte` (`11.29.0` → `11.30.0`), `svelte` (`5.63.0` → `5.64.0`), and `typescript-eslint` (`8.77.0` → `8.79.0`); kept `typescript` at `~5.9.3` for `typescript-eslint` peer compatibility.
