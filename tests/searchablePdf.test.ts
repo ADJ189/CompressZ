@@ -8,7 +8,7 @@
  * flip. A test PDF with mis-placed invisible text still "looks" fine.
  */
 import { test } from "node:test";
-import { assert, assertEquals } from "./assert.ts";
+import assert from "node:assert/strict";
 import {
   describeTextLayerGap,
   rasterPageSizePt,
@@ -21,12 +21,12 @@ test("searchablePdf: raster pixels map to real page points", () => {
   // A4 at 300 DPI is 2480×3508 px, which must come back as ~595×842 pt —
   // not a 2480-point page.
   const a4 = rasterPageSizePt(2480, 3508, 300);
-  assertEquals(near(a4.widthPt, 595.2), true, `A4 width was ${a4.widthPt}`);
-  assertEquals(near(a4.heightPt, 841.92), true, `A4 height was ${a4.heightPt}`);
+  assert.deepStrictEqual(near(a4.widthPt, 595.2), true, `A4 width was ${a4.widthPt}`);
+  assert.deepStrictEqual(near(a4.heightPt, 841.92), true, `A4 height was ${a4.heightPt}`);
 
   // 96 DPI is the CSS-pixel case used for image inputs.
-  assertEquals(rasterPageSizePt(960, 540, 96).widthPt, 720);
-  assertEquals(rasterPageSizePt(960, 540, 96).heightPt, 405);
+  assert.deepStrictEqual(rasterPageSizePt(960, 540, 96).widthPt, 720);
+  assert.deepStrictEqual(rasterPageSizePt(960, 540, 96).heightPt, 405);
 });
 
 test("searchablePdf: word boxes flip from top-left to baseline coordinates", () => {
@@ -34,34 +34,34 @@ test("searchablePdf: word boxes flip from top-left to baseline coordinates", () 
   const box = { x: 100, y: 100, w: 200, h: 20 };
   const placed = wordPlacementPt(box, 1000, 100);
 
-  assertEquals(near(placed.x, 72), true, `x was ${placed.x}`);
+  assert.deepStrictEqual(near(placed.x, 72), true, `x was ${placed.x}`);
   // Bottom edge of the box is y+h = 120 px from the top → 880 px from the
   // bottom → 633.6 pt.
-  assertEquals(near(placed.y, 633.6), true, `y was ${placed.y}`);
-  assertEquals(near(placed.size, 14.4), true, `size was ${placed.size}`);
-  assertEquals(near(placed.maxWidth, 144), true, `maxWidth was ${placed.maxWidth}`);
+  assert.deepStrictEqual(near(placed.y, 633.6), true, `y was ${placed.y}`);
+  assert.deepStrictEqual(near(placed.size, 14.4), true, `size was ${placed.size}`);
+  assert.deepStrictEqual(near(placed.maxWidth, 144), true, `maxWidth was ${placed.maxWidth}`);
 
   // A box touching the bottom of the page must land at y≈0, and one touching
   // the top must land at y = pageHeight - boxHeight.
-  assertEquals(near(wordPlacementPt({ x: 0, y: 980, w: 10, h: 20 }, 1000, 100).y, 0), true);
-  assertEquals(near(wordPlacementPt({ x: 0, y: 0, w: 10, h: 20 }, 1000, 100).y, 705.6), true);
+  assert.deepStrictEqual(near(wordPlacementPt({ x: 0, y: 980, w: 10, h: 20 }, 1000, 100).y, 0), true);
+  assert.deepStrictEqual(near(wordPlacementPt({ x: 0, y: 0, w: 10, h: 20 }, 1000, 100).y, 705.6), true);
 });
 
 test("searchablePdf: placement never emits a zero or negative font size", () => {
   const tiny = wordPlacementPt({ x: 0, y: 0, w: 0.5, h: 0 }, 100, 300);
-  assertEquals(tiny.size, 1, "Font size floor must be 1 pt");
-  assert(tiny.maxWidth > 0, "maxWidth must stay positive");
+  assert.deepStrictEqual(tiny.size, 1, "Font size floor must be 1 pt");
+  assert.ok(tiny.maxWidth > 0, "maxWidth must stay positive");
 });
 
 test("searchablePdf: unsupported-script gap note is explicit and stable", () => {
-  assertEquals(describeTextLayerGap([]), null, "No skipped glyphs means no note");
+  assert.deepStrictEqual(describeTextLayerGap([]), null, "No skipped glyphs means no note");
 
   const note = describeTextLayerGap([0x4e2d, 0x6587]);
-  assert(note !== null, "Skipped glyphs must produce a note");
-  assert(note!.includes("U+4E2D"), `Note should name the code point: ${note}`);
-  assert(note!.includes("U+6587"), `Note should name the code point: ${note}`);
-  assert(note!.includes("selection is unavailable"), "Note must state the user-visible consequence");
+  assert.ok(note !== null, "Skipped glyphs must produce a note");
+  assert.ok(note!.includes("U+4E2D"), `Note should name the code point: ${note}`);
+  assert.ok(note!.includes("U+6587"), `Note should name the code point: ${note}`);
+  assert.ok(note!.includes("selection is unavailable"), "Note must state the user-visible consequence");
 
   const singular = describeTextLayerGap([0x05d0]);
-  assert(singular !== null && /character\b/.test(singular), `Expected singular wording: ${singular}`);
+  assert.ok(singular !== null && /character\b/.test(singular), `Expected singular wording: ${singular}`);
 });

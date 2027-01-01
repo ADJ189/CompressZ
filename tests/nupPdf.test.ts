@@ -3,7 +3,7 @@
  */
 
 import { test } from "node:test";
-import { assertEquals } from "./assert.ts";
+import assert from "node:assert/strict";
 import {
   calculateFittedDimensions,
   planNupGrid,
@@ -17,21 +17,21 @@ import { setPdfLibForTesting, resetPdfLibForTesting } from "../src/lib/pdfLibs.t
 test("nup: calculateFittedDimensions preserves aspect ratio", () => {
   // Portrait in Landscape slot: 400x600 into 400x400 slot -> scales to 266.66 x 400
   const fit1 = calculateFittedDimensions(400, 600, 400, 400);
-  assertEquals(fit1.height, 400);
-  assertEquals(Math.round(fit1.width), 267);
-  assertEquals(fit1.scale < 1, true);
-  assertEquals(fit1.offsetY, 0);
-  assertEquals(fit1.offsetX > 0, true);
+  assert.deepStrictEqual(fit1.height, 400);
+  assert.deepStrictEqual(Math.round(fit1.width), 267);
+  assert.deepStrictEqual(fit1.scale < 1, true);
+  assert.deepStrictEqual(fit1.offsetY, 0);
+  assert.deepStrictEqual(fit1.offsetX > 0, true);
 
   // Landscape into Landscape slot: 800x400 into 400x400 -> scales to 400 x 200
   const fit2 = calculateFittedDimensions(800, 400, 400, 400);
-  assertEquals(fit2.width, 400);
-  assertEquals(fit2.height, 200);
-  assertEquals(fit2.offsetX, 0);
-  assertEquals(fit2.offsetY, 100);
+  assert.deepStrictEqual(fit2.width, 400);
+  assert.deepStrictEqual(fit2.height, 200);
+  assert.deepStrictEqual(fit2.offsetX, 0);
+  assert.deepStrictEqual(fit2.offsetY, 100);
 
   // Zero dimensions handled safely
-  assertEquals(calculateFittedDimensions(0, 100, 200, 200), {
+  assert.deepStrictEqual(calculateFittedDimensions(0, 100, 200, 200), {
     width: 0,
     height: 0,
     scale: 0,
@@ -43,44 +43,44 @@ test("nup: calculateFittedDimensions preserves aspect ratio", () => {
 test("nup: planNupGrid creates correct slot counts and orientations", () => {
   // 2-Up defaults to landscape on A4
   const grid2 = planNupGrid(2, "a4", "auto", 24, 16);
-  assertEquals(grid2.sheetWidth, STANDARD_SHEET_SIZES.a4.height); // 841.89
-  assertEquals(grid2.sheetHeight, STANDARD_SHEET_SIZES.a4.width); // 595.28
-  assertEquals(grid2.rows, 1);
-  assertEquals(grid2.cols, 2);
-  assertEquals(grid2.slots.length, 2);
+  assert.deepStrictEqual(grid2.sheetWidth, STANDARD_SHEET_SIZES.a4.height); // 841.89
+  assert.deepStrictEqual(grid2.sheetHeight, STANDARD_SHEET_SIZES.a4.width); // 595.28
+  assert.deepStrictEqual(grid2.rows, 1);
+  assert.deepStrictEqual(grid2.cols, 2);
+  assert.deepStrictEqual(grid2.slots.length, 2);
 
   // Left slot comes before right slot
-  assertEquals(grid2.slots[0].x < grid2.slots[1].x, true);
-  assertEquals(grid2.slots[0].y, grid2.slots[1].y);
+  assert.deepStrictEqual(grid2.slots[0].x < grid2.slots[1].x, true);
+  assert.deepStrictEqual(grid2.slots[0].y, grid2.slots[1].y);
 
   // 4-Up creates 4 slots in 2x2 grid
   const grid4 = planNupGrid(4, "a4", "portrait", 20, 10);
-  assertEquals(grid4.rows, 2);
-  assertEquals(grid4.cols, 2);
-  assertEquals(grid4.slots.length, 4);
+  assert.deepStrictEqual(grid4.rows, 2);
+  assert.deepStrictEqual(grid4.cols, 2);
+  assert.deepStrictEqual(grid4.slots.length, 4);
 
   // Top row Y is higher than bottom row Y
-  assertEquals(grid4.slots[0].y > grid4.slots[2].y, true);
-  assertEquals(grid4.slots[1].y > grid4.slots[3].y, true);
+  assert.deepStrictEqual(grid4.slots[0].y > grid4.slots[2].y, true);
+  assert.deepStrictEqual(grid4.slots[1].y > grid4.slots[3].y, true);
 
   // 9-Up creates 9 slots in 3x3 grid
   const grid9 = planNupGrid(9, "letter", "landscape", 10, 5);
-  assertEquals(grid9.rows, 3);
-  assertEquals(grid9.cols, 3);
-  assertEquals(grid9.slots.length, 9);
+  assert.deepStrictEqual(grid9.rows, 3);
+  assert.deepStrictEqual(grid9.cols, 3);
+  assert.deepStrictEqual(grid9.slots.length, 9);
 });
 
 test("nup: chunkPages breaks total pages into expected sheet groups", () => {
   // 5 pages with 2-up -> [ [0,1], [2,3], [4] ]
   const c2 = chunkPages(5, 2);
-  assertEquals(c2, [[0, 1], [2, 3], [4]]);
+  assert.deepStrictEqual(c2, [[0, 1], [2, 3], [4]]);
 
   // 4 pages with 4-up -> [ [0,1,2,3] ]
   const c4 = chunkPages(4, 4);
-  assertEquals(c4, [[0, 1, 2, 3]]);
+  assert.deepStrictEqual(c4, [[0, 1, 2, 3]]);
 
   // 0 pages -> []
-  assertEquals(chunkPages(0, 2), []);
+  assert.deepStrictEqual(chunkPages(0, 2), []);
 });
 
 test("nup: planRotatedNupDraw fits rotated 90/180/270 pages within slot bounds", () => {
@@ -88,29 +88,29 @@ test("nup: planRotatedNupDraw fits rotated 90/180/270 pages within slot bounds",
 
   // 200x400 unrotated page rotated 90 deg becomes 400x200 visual -> fits 300x150 inside 300x200
   const p90 = planRotatedNupDraw(200, 400, 90, slot);
-  assertEquals(p90.visualWidth, 300);
-  assertEquals(p90.visualHeight, 150);
-  assertEquals(p90.rotateDeg, -90);
-  assertEquals(p90.x, p90.visualX);
-  assertEquals(p90.y, p90.visualY + p90.visualHeight);
-  assertEquals(p90.width, 150);
-  assertEquals(p90.height, 300);
+  assert.deepStrictEqual(p90.visualWidth, 300);
+  assert.deepStrictEqual(p90.visualHeight, 150);
+  assert.deepStrictEqual(p90.rotateDeg, -90);
+  assert.deepStrictEqual(p90.x, p90.visualX);
+  assert.deepStrictEqual(p90.y, p90.visualY + p90.visualHeight);
+  assert.deepStrictEqual(p90.width, 150);
+  assert.deepStrictEqual(p90.height, 300);
 
   // 180 deg preserves aspect ratio and anchors at top-right of visual rect
   const p180 = planRotatedNupDraw(400, 200, 180, slot);
-  assertEquals(p180.visualWidth, 300);
-  assertEquals(p180.visualHeight, 150);
-  assertEquals(p180.rotateDeg, -180);
-  assertEquals(p180.x, p180.visualX + p180.visualWidth);
-  assertEquals(p180.y, p180.visualY + p180.visualHeight);
+  assert.deepStrictEqual(p180.visualWidth, 300);
+  assert.deepStrictEqual(p180.visualHeight, 150);
+  assert.deepStrictEqual(p180.rotateDeg, -180);
+  assert.deepStrictEqual(p180.x, p180.visualX + p180.visualWidth);
+  assert.deepStrictEqual(p180.y, p180.visualY + p180.visualHeight);
 
   // 270 deg swaps dimensions and anchors at bottom-right of visual rect
   const p270 = planRotatedNupDraw(200, 400, 270, slot);
-  assertEquals(p270.visualWidth, 300);
-  assertEquals(p270.visualHeight, 150);
-  assertEquals(p270.rotateDeg, -270);
-  assertEquals(p270.x, p270.visualX + p270.visualWidth);
-  assertEquals(p270.y, p270.visualY);
+  assert.deepStrictEqual(p270.visualWidth, 300);
+  assert.deepStrictEqual(p270.visualHeight, 150);
+  assert.deepStrictEqual(p270.rotateDeg, -270);
+  assert.deepStrictEqual(p270.x, p270.visualX + p270.visualWidth);
+  assert.deepStrictEqual(p270.y, p270.visualY);
 });
 
 test("nup: createNupPdf passes CropBox bounding box to embedPage and preserves rotated orientations", async () => {
@@ -199,14 +199,14 @@ test("nup: createNupPdf passes CropBox bounding box to embedPage and preserves r
   setPdfLibForTesting(mockLib);
   try {
     await createNupPdf(new Uint8Array([1]), { pagesPerSheet: 4, sheetSize: "a4" });
-    assertEquals(embedCalls.length, 3);
+    assert.deepStrictEqual(embedCalls.length, 3);
     // Page 0 CropBox [50, 100, 350, 500] passed to embedPage so clipped content outside is excluded
-    assertEquals(embedCalls[0].bbox, { left: 50, bottom: 100, right: 350, top: 500 });
-    assertEquals(drawCalls[0].embeddedWidth, 300);
-    assertEquals(drawCalls[0].embeddedHeight, 400);
-    assertEquals(drawCalls[0].rotate, -90);
-    assertEquals(drawCalls[1].rotate, -180);
-    assertEquals(drawCalls[2].rotate, -270);
+    assert.deepStrictEqual(embedCalls[0].bbox, { left: 50, bottom: 100, right: 350, top: 500 });
+    assert.deepStrictEqual(drawCalls[0].embeddedWidth, 300);
+    assert.deepStrictEqual(drawCalls[0].embeddedHeight, 400);
+    assert.deepStrictEqual(drawCalls[0].rotate, -90);
+    assert.deepStrictEqual(drawCalls[1].rotate, -180);
+    assert.deepStrictEqual(drawCalls[2].rotate, -270);
   } finally {
     resetPdfLibForTesting();
   }
@@ -215,16 +215,16 @@ test("nup: createNupPdf passes CropBox bounding box to embedPage and preserves r
 test("nup: planNupGrid keeps all slots inside tight sheets when margins/spacing exceed bounds", () => {
   const tight = planNupGrid(9, "source", "portrait", 40, 20, 60, 80);
   for (const slot of tight.slots) {
-    assertEquals(slot.x >= 0, true);
-    assertEquals(slot.y >= 0, true);
-    assertEquals(slot.x + slot.width <= tight.sheetWidth + 1e-6, true);
-    assertEquals(slot.y + slot.height <= tight.sheetHeight + 1e-6, true);
+    assert.deepStrictEqual(slot.x >= 0, true);
+    assert.deepStrictEqual(slot.y >= 0, true);
+    assert.deepStrictEqual(slot.x + slot.width <= tight.sheetWidth + 1e-6, true);
+    assert.deepStrictEqual(slot.y + slot.height <= tight.sheetHeight + 1e-6, true);
   }
 
   // Standard A4 4-up remains unchanged
   const standard = planNupGrid(4, "a4", "portrait", 24, 16);
   const expectedSlotW = (STANDARD_SHEET_SIZES.a4.width - 48 - 16) / 2;
-  assertEquals(standard.slots[0].width, expectedSlotW);
+  assert.deepStrictEqual(standard.slots[0].width, expectedSlotW);
 });
 
 test("nup: createNupPdf flattens AcroForm fields before embedding and skips blank pages lacking /Contents", async () => {
@@ -272,8 +272,8 @@ test("nup: createNupPdf flattens AcroForm fields before embedding and skips blan
   setPdfLibForTesting(mockLib);
   try {
     await createNupPdf(new Uint8Array([1]), { pagesPerSheet: 2, drawBorder: true });
-    assertEquals(flattenCount, 1);
-    assertEquals(embeddedIndices, [0]);
+    assert.deepStrictEqual(flattenCount, 1);
+    assert.deepStrictEqual(embeddedIndices, [0]);
   } finally {
     resetPdfLibForTesting();
   }

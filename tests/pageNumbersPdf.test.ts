@@ -3,7 +3,7 @@
  */
 
 import { test } from "node:test";
-import { assertEquals, assertThrows, assertRejects } from "./assert.ts";
+import assert from "node:assert/strict";
 import {
   toRomanNumeral,
   formatPageNumber,
@@ -18,48 +18,48 @@ import {
 import { setPdfLibForTesting, resetPdfLibForTesting } from "../src/lib/pdfLibs.ts";
 
 test("pageNumbers: toRomanNumeral converts integers accurately and bounds out-of-range values", () => {
-  assertEquals(toRomanNumeral(1), "I");
-  assertEquals(toRomanNumeral(3), "III");
-  assertEquals(toRomanNumeral(4), "IV");
-  assertEquals(toRomanNumeral(9), "IX");
-  assertEquals(toRomanNumeral(14), "XIV");
-  assertEquals(toRomanNumeral(42), "XLII");
-  assertEquals(toRomanNumeral(99), "XCIX");
-  assertEquals(toRomanNumeral(2026), "MMXXVI");
-  assertEquals(toRomanNumeral(MAX_ROMAN_NUMERAL), "MMMCMXCIX");
-  assertEquals(toRomanNumeral(MAX_ROMAN_NUMERAL + 1), String(MAX_ROMAN_NUMERAL + 1));
-  assertEquals(toRomanNumeral(0), "0");
-  assertEquals(toRomanNumeral(-5), "-5");
-  assertEquals(toRomanNumeral(10_000_000), "10000000");
+  assert.deepStrictEqual(toRomanNumeral(1), "I");
+  assert.deepStrictEqual(toRomanNumeral(3), "III");
+  assert.deepStrictEqual(toRomanNumeral(4), "IV");
+  assert.deepStrictEqual(toRomanNumeral(9), "IX");
+  assert.deepStrictEqual(toRomanNumeral(14), "XIV");
+  assert.deepStrictEqual(toRomanNumeral(42), "XLII");
+  assert.deepStrictEqual(toRomanNumeral(99), "XCIX");
+  assert.deepStrictEqual(toRomanNumeral(2026), "MMXXVI");
+  assert.deepStrictEqual(toRomanNumeral(MAX_ROMAN_NUMERAL), "MMMCMXCIX");
+  assert.deepStrictEqual(toRomanNumeral(MAX_ROMAN_NUMERAL + 1), String(MAX_ROMAN_NUMERAL + 1));
+  assert.deepStrictEqual(toRomanNumeral(0), "0");
+  assert.deepStrictEqual(toRomanNumeral(-5), "-5");
+  assert.deepStrictEqual(toRomanNumeral(10_000_000), "10000000");
 });
 
 test("pageNumbers: formatPageNumber generates standard formats", () => {
-  assertEquals(formatPageNumber(1, 10, "page-n-of-total"), "Page 1 of 10");
-  assertEquals(formatPageNumber(2, 5, "n-of-total"), "2 of 5");
-  assertEquals(formatPageNumber(3, 8, "n-slash-total"), "3 / 8");
-  assertEquals(formatPageNumber(4, 12, "page-n"), "Page 4");
-  assertEquals(formatPageNumber(5, 20, "n"), "5");
-  assertEquals(formatPageNumber(4, 10, "roman-lower"), "iv");
-  assertEquals(formatPageNumber(9, 10, "roman-upper"), "IX");
+  assert.deepStrictEqual(formatPageNumber(1, 10, "page-n-of-total"), "Page 1 of 10");
+  assert.deepStrictEqual(formatPageNumber(2, 5, "n-of-total"), "2 of 5");
+  assert.deepStrictEqual(formatPageNumber(3, 8, "n-slash-total"), "3 / 8");
+  assert.deepStrictEqual(formatPageNumber(4, 12, "page-n"), "Page 4");
+  assert.deepStrictEqual(formatPageNumber(5, 20, "n"), "5");
+  assert.deepStrictEqual(formatPageNumber(4, 10, "roman-lower"), "iv");
+  assert.deepStrictEqual(formatPageNumber(9, 10, "roman-upper"), "IX");
 });
 
 test("pageNumbers: formatPageNumber generates Bates stamping with prefixes and padding", () => {
-  assertEquals(
+  assert.deepStrictEqual(
     formatPageNumber(1, 100, "bates", undefined, "BATES-", 6, ""),
     "BATES-000001",
   );
-  assertEquals(
+  assert.deepStrictEqual(
     formatPageNumber(42, 100, "bates", undefined, "CASE-2026-", 8, "-CONFIDENTIAL"),
     "CASE-2026-00000042-CONFIDENTIAL",
   );
 });
 
 test("pageNumbers: formatPageNumber supports custom pattern tokens", () => {
-  assertEquals(
+  assert.deepStrictEqual(
     formatPageNumber(3, 10, "custom", "Doc #{n} of {total} (Part {ROMAN})"),
     "Doc #3 of 10 (Part III)",
   );
-  assertEquals(
+  assert.deepStrictEqual(
     formatPageNumber(5, 12, "custom", "Draft p.{roman}"),
     "Draft p.v",
   );
@@ -85,8 +85,8 @@ test("pageNumbers: calculateNumberPosition computes correct anchor points", () =
     0,
     0,
   );
-  assertEquals(bCenter.x, (600 - 60) / 2); // 270
-  assertEquals(bCenter.y, 30);
+  assert.deepStrictEqual(bCenter.x, (600 - 60) / 2); // 270
+  assert.deepStrictEqual(bCenter.y, 30);
 
   // Bottom Left
   const bLeft = calculateNumberPosition(
@@ -100,8 +100,8 @@ test("pageNumbers: calculateNumberPosition computes correct anchor points", () =
     0,
     0,
   );
-  assertEquals(bLeft.x, 40);
-  assertEquals(bLeft.y, 30);
+  assert.deepStrictEqual(bLeft.x, 40);
+  assert.deepStrictEqual(bLeft.y, 30);
 
   // Bottom Right
   const bRight = calculateNumberPosition(
@@ -115,8 +115,8 @@ test("pageNumbers: calculateNumberPosition computes correct anchor points", () =
     0,
     0,
   );
-  assertEquals(bRight.x, 600 - 40 - 60); // 500
-  assertEquals(bRight.y, 30);
+  assert.deepStrictEqual(bRight.x, 600 - 40 - 60); // 500
+  assert.deepStrictEqual(bRight.y, 30);
 
   // Top Center: centered horizontally, marginY from top
   const tCenter = calculateNumberPosition(
@@ -130,8 +130,8 @@ test("pageNumbers: calculateNumberPosition computes correct anchor points", () =
     0,
     0,
   );
-  assertEquals(tCenter.x, 270);
-  assertEquals(tCenter.y, 800 - 30 - 10); // 760
+  assert.deepStrictEqual(tCenter.x, 270);
+  assert.deepStrictEqual(tCenter.y, 800 - 30 - 10); // 760
 
   // Top Left
   const tLeft = calculateNumberPosition(
@@ -145,8 +145,8 @@ test("pageNumbers: calculateNumberPosition computes correct anchor points", () =
     0,
     0,
   );
-  assertEquals(tLeft.x, 40);
-  assertEquals(tLeft.y, 760);
+  assert.deepStrictEqual(tLeft.x, 40);
+  assert.deepStrictEqual(tLeft.y, 760);
 
   // With CropBox offset (originX = 50, originY = 100)
   const offsetPos = calculateNumberPosition(
@@ -160,39 +160,39 @@ test("pageNumbers: calculateNumberPosition computes correct anchor points", () =
     50,
     100,
   );
-  assertEquals(offsetPos.x, 50 + 270); // 320
-  assertEquals(offsetPos.y, 100 + 30); // 130
+  assert.deepStrictEqual(offsetPos.x, 50 + 270); // 320
+  assert.deepStrictEqual(offsetPos.y, 100 + 30); // 130
 });
 
 test("pageNumbers: parseTargetPages resolves ranges and keywords", () => {
   // All pages
-  assertEquals(parseTargetPages("all", 5), [0, 1, 2, 3, 4]);
-  assertEquals(parseTargetPages("", 3), [0, 1, 2]);
+  assert.deepStrictEqual(parseTargetPages("all", 5), [0, 1, 2, 3, 4]);
+  assert.deepStrictEqual(parseTargetPages("", 3), [0, 1, 2]);
 
   // Odd / Even (0-based: odd pages in 1-based are 1, 3, 5 -> 0, 2, 4)
-  assertEquals(parseTargetPages("odd", 5), [0, 2, 4]);
-  assertEquals(parseTargetPages("even", 5), [1, 3]);
+  assert.deepStrictEqual(parseTargetPages("odd", 5), [0, 2, 4]);
+  assert.deepStrictEqual(parseTargetPages("even", 5), [1, 3]);
 
   // Range syntax: "2-" (pages 2 to 5 -> 1, 2, 3, 4)
-  assertEquals(parseTargetPages("2-", 5), [1, 2, 3, 4]);
+  assert.deepStrictEqual(parseTargetPages("2-", 5), [1, 2, 3, 4]);
 
   // Specific range: "2-4" -> 1, 2, 3
-  assertEquals(parseTargetPages("2-4", 6), [1, 2, 3]);
+  assert.deepStrictEqual(parseTargetPages("2-4", 6), [1, 2, 3]);
 
   // Discrete list: "1, 3, 5" -> 0, 2, 4
-  assertEquals(parseTargetPages("1, 3, 5", 6), [0, 2, 4]);
+  assert.deepStrictEqual(parseTargetPages("1, 3, 5", 6), [0, 2, 4]);
 
   // Out of bounds clamped
-  assertEquals(parseTargetPages("1-99", 3), [0, 1, 2]);
-  assertEquals(parseTargetPages("99", 3), []);
+  assert.deepStrictEqual(parseTargetPages("1-99", 3), [0, 1, 2]);
+  assert.deepStrictEqual(parseTargetPages("99", 3), []);
 
   // Invalid / non-positive tokens throw visibly (both wholly invalid and mixed)
-  assertThrows(() => parseTargetPages("0", 3), "Page numbers must be 1 or greater");
-  assertThrows(() => parseTargetPages("abc", 5), "Unrecognized page range token");
-  assertThrows(() => parseTargetPages("-3", 5), "Unrecognized page range token");
-  assertThrows(() => parseTargetPages("1, abc, 3", 5), "Unrecognized page range token");
-  assertThrows(() => parseTargetPages("2-4, xyz", 5), "Unrecognized page range token");
-  assertThrows(() => parseTargetPages("5-2", 5), "start page cannot exceed end page");
+  assert.throws(() => parseTargetPages("0", 3), /Page numbers must be 1 or greater/);
+  assert.throws(() => parseTargetPages("abc", 5), /Unrecognized page range token/);
+  assert.throws(() => parseTargetPages("-3", 5), /Unrecognized page range token/);
+  assert.throws(() => parseTargetPages("1, abc, 3", 5), /Unrecognized page range token/);
+  assert.throws(() => parseTargetPages("2-4, xyz", 5), /Unrecognized page range token/);
+  assert.throws(() => parseTargetPages("5-2", 5), /start page cannot exceed end page/);
 });
 
 test("pageNumbers: calculateRotatedNumberPlacement maps visual anchors and text angles for 0, 90, 180, 270", () => {
@@ -204,17 +204,17 @@ test("pageNumbers: calculateRotatedNumberPlacement maps visual anchors and text 
 
   // 0 degrees
   const p0 = calculateRotatedNumberPlacement(box, 0, textW, textH, "bottom-center", mx, my);
-  assertEquals(p0, { x: 10 + (600 - 50) / 2, y: 20 + 40, textAngle: 0 });
+  assert.deepStrictEqual(p0, { x: 10 + (600 - 50) / 2, y: 20 + 40, textAngle: 0 });
 
   // 90 degrees CW: visual width is 800, visual height is 600
   const p90BottomCenter = calculateRotatedNumberPlacement(box, 90, textW, textH, "bottom-center", mx, my);
-  assertEquals(p90BottomCenter, {
+  assert.deepStrictEqual(p90BottomCenter, {
     x: 10 + 600 - 40,
     y: 20 + (800 - 50) / 2,
     textAngle: 90,
   });
   const p90TopLeft = calculateRotatedNumberPlacement(box, 90, textW, textH, "top-left", mx, my);
-  assertEquals(p90TopLeft, {
+  assert.deepStrictEqual(p90TopLeft, {
     x: 10 + 600 - (600 - 40 - 10),
     y: 20 + 30,
     textAngle: 90,
@@ -222,13 +222,13 @@ test("pageNumbers: calculateRotatedNumberPlacement maps visual anchors and text 
 
   // 180 degrees CW
   const p180BottomCenter = calculateRotatedNumberPlacement(box, 180, textW, textH, "bottom-center", mx, my);
-  assertEquals(p180BottomCenter, {
+  assert.deepStrictEqual(p180BottomCenter, {
     x: 10 + 600 - (600 - 50) / 2,
     y: 20 + 800 - 40,
     textAngle: 180,
   });
   const p180TopRight = calculateRotatedNumberPlacement(box, 180, textW, textH, "top-right", mx, my);
-  assertEquals(p180TopRight, {
+  assert.deepStrictEqual(p180TopRight, {
     x: 10 + 600 - (600 - 30 - 50),
     y: 20 + 800 - (800 - 40 - 10),
     textAngle: 180,
@@ -236,13 +236,13 @@ test("pageNumbers: calculateRotatedNumberPlacement maps visual anchors and text 
 
   // 270 degrees CW: visual width is 800, visual height is 600
   const p270BottomCenter = calculateRotatedNumberPlacement(box, 270, textW, textH, "bottom-center", mx, my);
-  assertEquals(p270BottomCenter, {
+  assert.deepStrictEqual(p270BottomCenter, {
     x: 10 + 40,
     y: 20 + 800 - (800 - 50) / 2,
     textAngle: 270,
   });
   const p270BottomRight = calculateRotatedNumberPlacement(box, 270, textW, textH, "bottom-right", mx, my);
-  assertEquals(p270BottomRight, {
+  assert.deepStrictEqual(p270BottomRight, {
     x: 10 + 40,
     y: 20 + 800 - (800 - 30 - 50),
     textAngle: 270,
@@ -277,33 +277,18 @@ test("pageNumbers: applyPdfPageNumbers rejects invalid/empty ranges and passes r
 
   setPdfLibForTesting(mockLib);
   try {
-    await assertRejects(
-      () => applyPdfPageNumbers(new Uint8Array([1]), { pageRange: "invalid" }),
-      "Unrecognized page range token",
-    );
-    await assertRejects(
-      () => applyPdfPageNumbers(new Uint8Array([1]), { pageRange: "1, bad" }),
-      "Unrecognized page range token",
-    );
-    await assertRejects(
-      () => applyPdfPageNumbers(new Uint8Array([1]), { pageRange: "99" }),
-      "No valid pages matched",
-    );
+    await assert.rejects(() => applyPdfPageNumbers(new Uint8Array([1]), { pageRange: "invalid" }), /Unrecognized page range token/);
+    await assert.rejects(() => applyPdfPageNumbers(new Uint8Array([1]), { pageRange: "1, bad" }), /Unrecognized page range token/);
+    await assert.rejects(() => applyPdfPageNumbers(new Uint8Array([1]), { pageRange: "99" }), /No valid pages matched/);
 
     await applyPdfPageNumbers(new Uint8Array([1]), { pageRange: "all", position: "bottom-center" });
-    assertEquals(drawn.length, 2);
-    assertEquals(drawn[0].rotate, 90);
-    assertEquals(drawn[1].rotate, 270);
+    assert.deepStrictEqual(drawn.length, 2);
+    assert.deepStrictEqual(drawn[0].rotate, 90);
+    assert.deepStrictEqual(drawn[1].rotate, 270);
 
     // Enforces startNumber bounds before processing pages
-    await assertRejects(
-      () => applyPdfPageNumbers(new Uint8Array([1]), { startNumber: 0 }),
-      "Start number must be a whole number",
-    );
-    await assertRejects(
-      () => applyPdfPageNumbers(new Uint8Array([1]), { startNumber: MAX_PAGE_NUMBER_START + 1 }),
-      "Start number must be a whole number",
-    );
+    await assert.rejects(() => applyPdfPageNumbers(new Uint8Array([1]), { startNumber: 0 }), /Start number must be a whole number/);
+    await assert.rejects(() => applyPdfPageNumbers(new Uint8Array([1]), { startNumber: MAX_PAGE_NUMBER_START + 1 }), /Start number must be a whole number/);
 
     // Custom pattern without Roman tokens works at high startNumber cleanly
     drawn.length = 0;
@@ -312,20 +297,17 @@ test("pageNumbers: applyPdfPageNumbers rejects invalid/empty ranges and passes r
       customPattern: "Doc #{n}",
       startNumber: 5000,
     });
-    assertEquals(drawn[0].text, "Doc #5000");
+    assert.deepStrictEqual(drawn[0].text, "Doc #5000");
 
     // Enforces MAX_BATES_DIGITS bounds when format is "bates"
     for (const badDigits of [0, -2, 1.5, Number.NaN, MAX_BATES_DIGITS + 1]) {
-      await assertRejects(
-        () => applyPdfPageNumbers(new Uint8Array([1]), { format: "bates", batesDigits: badDigits }),
-        "Bates digits must be a whole number",
-      );
+      await assert.rejects(() => applyPdfPageNumbers(new Uint8Array([1]), { format: "bates", batesDigits: badDigits }), /Bates digits must be a whole number/);
     }
 
     // Valid Bates digits (default 6, boundary 1, and MAX_BATES_DIGITS) succeed
     drawn.length = 0;
     await applyPdfPageNumbers(new Uint8Array([1]), { format: "bates", batesPrefix: "B-" });
-    assertEquals(drawn[0].text, "B-000001");
+    assert.deepStrictEqual(drawn[0].text, "B-000001");
 
     drawn.length = 0;
     await applyPdfPageNumbers(new Uint8Array([1]), {
@@ -333,7 +315,7 @@ test("pageNumbers: applyPdfPageNumbers rejects invalid/empty ranges and passes r
       batesPrefix: "B-",
       batesDigits: MAX_BATES_DIGITS,
     });
-    assertEquals(drawn[0].text, `B-${"0".repeat(MAX_BATES_DIGITS - 1)}1`);
+    assert.deepStrictEqual(drawn[0].text, `B-${"0".repeat(MAX_BATES_DIGITS - 1)}1`);
   } finally {
     resetPdfLibForTesting();
   }

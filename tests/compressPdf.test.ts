@@ -1,5 +1,5 @@
 import { test } from "node:test";
-import { assertEquals, assert } from "./assert.ts";
+import assert from "node:assert/strict";
 import {
   applyDecodeSample,
   calculateImageDrawnSizes,
@@ -72,17 +72,17 @@ test("compressPdf: calculateImageDrawnSizes extracts drawn dimensions from CTM",
     Q
   `;
   const drawn = calculateImageDrawnSizes(stream);
-  assertEquals(drawn.has("Im1"), true);
+  assert.deepStrictEqual(drawn.has("Im1"), true);
   const im1 = drawn.get("Im1")!;
-  assertEquals(im1.length, 1);
-  assertEquals(Math.round(im1[0].widthPt), 100);
-  assertEquals(Math.round(im1[0].heightPt), 200);
+  assert.deepStrictEqual(im1.length, 1);
+  assert.deepStrictEqual(Math.round(im1[0].widthPt), 100);
+  assert.deepStrictEqual(Math.round(im1[0].heightPt), 200);
 
-  assertEquals(drawn.has("Im2"), true);
+  assert.deepStrictEqual(drawn.has("Im2"), true);
   const im2 = drawn.get("Im2")!;
-  assertEquals(im2.length, 1);
-  assertEquals(Math.round(im2[0].widthPt), 300);
-  assertEquals(Math.round(im2[0].heightPt), 150);
+  assert.deepStrictEqual(im2.length, 1);
+  assert.deepStrictEqual(Math.round(im2[0].widthPt), 300);
+  assert.deepStrictEqual(Math.round(im2[0].heightPt), 150);
 });
 
 test("compressPdf: calculateImageDrawnSizes ignores strings and comments", () => {
@@ -95,11 +95,11 @@ test("compressPdf: calculateImageDrawnSizes ignores strings and comments", () =>
     Q
   `;
   const drawn = calculateImageDrawnSizes(stream);
-  assertEquals(drawn.has("ImFake"), false);
-  assertEquals(drawn.has("ImReal"), true);
+  assert.deepStrictEqual(drawn.has("ImFake"), false);
+  assert.deepStrictEqual(drawn.has("ImReal"), true);
   const imReal = drawn.get("ImReal")!;
-  assertEquals(Math.round(imReal[0].widthPt), 120);
-  assertEquals(Math.round(imReal[0].heightPt), 240);
+  assert.deepStrictEqual(Math.round(imReal[0].widthPt), 120);
+  assert.deepStrictEqual(Math.round(imReal[0].heightPt), 240);
 });
 
 test("compressPdf: calculateImageDrawnSizes handles TJ text arrays with [ and ] without infinite loop", () => {
@@ -115,11 +115,11 @@ test("compressPdf: calculateImageDrawnSizes handles TJ text arrays with [ and ] 
     Q
   `;
   const drawn = calculateImageDrawnSizes(stream);
-  assertEquals(drawn.has("ImWithTJ"), true);
+  assert.deepStrictEqual(drawn.has("ImWithTJ"), true);
   const im = drawn.get("ImWithTJ")!;
-  assertEquals(im.length, 1);
-  assertEquals(Math.round(im[0].widthPt), 150);
-  assertEquals(Math.round(im[0].heightPt), 250);
+  assert.deepStrictEqual(im.length, 1);
+  assert.deepStrictEqual(Math.round(im[0].widthPt), 150);
+  assert.deepStrictEqual(Math.round(im[0].heightPt), 250);
 });
 
 test("compressPdf: effective DPI and dpiScale avoids blanket 300 DPI assumption", () => {
@@ -128,10 +128,10 @@ test("compressPdf: effective DPI and dpiScale avoids blanket 300 DPI assumption"
   // If targetDpi is 150, effDpi (72) <= targetDpi (150).
   // dpiScale MUST be 1 (no downsampling!), unlike old blanket targetDpi/300 which gave 0.5.
   const effDpi = calculateEffectiveDpi(300, 300, 300, 300);
-  assertEquals(Math.round(effDpi), 72);
+  assert.deepStrictEqual(Math.round(effDpi), 72);
 
   const scale = calculateDpiScale(effDpi, 150);
-  assertEquals(scale, 1);
+  assert.deepStrictEqual(scale, 1);
 });
 
 test("compressPdf: effective DPI downsamples only when exceeding targetDpi", () => {
@@ -139,10 +139,10 @@ test("compressPdf: effective DPI downsamples only when exceeding targetDpi", () 
   // effDpi = 1200 / (144 / 72) = 600 DPI.
   // If targetDpi is 150: dpiScale = 150 / 600 = 0.25.
   const effDpi = calculateEffectiveDpi(1200, 1200, 144, 144);
-  assertEquals(Math.round(effDpi), 600);
+  assert.deepStrictEqual(Math.round(effDpi), 600);
 
   const scale = calculateDpiScale(effDpi, 150);
-  assertEquals(scale, 0.25);
+  assert.deepStrictEqual(scale, 0.25);
 });
 
 test("compressPdf: effective DPI falls back to page bound when displayed size unavailable", () => {
@@ -150,11 +150,11 @@ test("compressPdf: effective DPI falls back to page bound when displayed size un
   // Page size in inches = 792 / 72 = 11 inches.
   // effDpi = 1584 / 11 = 144 DPI.
   const effDpi = calculateEffectiveDpi(1584, 1224, undefined, undefined, 612, 792);
-  assertEquals(Math.round(effDpi), 144);
+  assert.deepStrictEqual(Math.round(effDpi), 144);
 
   // If target is 150, 144 <= 150, so scale is 1
   const scale = calculateDpiScale(effDpi, 150);
-  assertEquals(scale, 1);
+  assert.deepStrictEqual(scale, 1);
 });
 
 test("compressPdf: calculateTargetQuality does not scale quality by pixel area ratio", () => {
@@ -165,17 +165,17 @@ test("compressPdf: calculateTargetQuality does not scale quality by pixel area r
   // New formula derives quality from target size vs original size and does not multiply by area ratio.
   const quality = calculateTargetQuality(baseQuality, 500, 1000 * 1024);
   // Quality should be based on sizeRatio (e.g. 0.75 * 0.5 = 0.375), well above the 0.2 floor
-  assert(quality > 0.3, `Quality ${quality} should be above 0.3 and not crushed to 0.2 floor`);
-  assertEquals(Math.round(quality * 100) / 100, 0.38);
+  assert.ok(quality > 0.3, `Quality ${quality} should be above 0.3 and not crushed to 0.2 floor`);
+  assert.deepStrictEqual(Math.round(quality * 100) / 100, 0.38);
 
   // If targetSizeKB is not set (<= 0), quality remains baseQuality
   const unconstrainedQuality = calculateTargetQuality(baseQuality, 0, 1000 * 1024);
-  assertEquals(unconstrainedQuality, baseQuality);
+  assert.deepStrictEqual(unconstrainedQuality, baseQuality);
 });
 
 test("compressPdf: decompressFlate respects decoded-byte limits", async () => {
-  assertEquals(MAX_PAGE_SCAN_STREAM_BYTES > 0, true);
-  assertEquals(MAX_PAGE_SCAN_TOTAL_BYTES > MAX_PAGE_SCAN_STREAM_BYTES, true);
+  assert.deepStrictEqual(MAX_PAGE_SCAN_STREAM_BYTES > 0, true);
+  assert.deepStrictEqual(MAX_PAGE_SCAN_TOTAL_BYTES > MAX_PAGE_SCAN_STREAM_BYTES, true);
 
   // Compress a repeated sequence
   const raw = new TextEncoder().encode("Hello world! ".repeat(1000)); // 13,000 bytes
@@ -184,13 +184,13 @@ test("compressPdf: decompressFlate respects decoded-byte limits", async () => {
 
   // Decompressing with limit of 100 bytes must cap output at 100 bytes
   const bounded = await decompressFlate(compressed, 100);
-  assert(bounded !== null);
-  assertEquals(bounded!.length, 100);
+  assert.ok(bounded !== null);
+  assert.deepStrictEqual(bounded!.length, 100);
 
   // Decompressing without limit (or large limit) returns all bytes
   const full = await decompressFlate(compressed, 50_000);
-  assert(full !== null);
-  assertEquals(full!.length, raw.length);
+  assert.ok(full !== null);
+  assert.deepStrictEqual(full!.length, raw.length);
 });
 
 test("compressPdf: getPageContentText stops reading when decoded-byte limit is reached", async () => {
@@ -207,10 +207,10 @@ test("compressPdf: getPageContentText stops reading when decoded-byte limit is r
 
   // With a limit of 25 bytes, it reads item1 up to 25 bytes and stops before item2
   const { text, bytesRead, truncated } = await getPageContentText(mockPage, mockPdfDoc, undefined, 25);
-  assertEquals(bytesRead, 25);
-  assertEquals(truncated, true);
-  assertEquals(text.includes("/Im1"), true);
-  assertEquals(text.includes("/Im2"), false);
+  assert.deepStrictEqual(bytesRead, 25);
+  assert.deepStrictEqual(truncated, true);
+  assert.deepStrictEqual(text.includes("/Im1"), true);
+  assert.deepStrictEqual(text.includes("/Im2"), false);
 });
 
 test("compressPdf: production decoder path limits highly compressible Flate stream incrementally", async () => {
@@ -230,10 +230,10 @@ test("compressPdf: production decoder path limits highly compressible Flate stre
   // Decode with remaining budget of 500 bytes: must stop decoding and not expand the full 185 KB
   const cap = 500;
   const { text, bytesRead, truncated } = await getPageContentText(mockPage, mockPdfDoc, undefined, cap);
-  assertEquals(bytesRead, cap);
-  assertEquals(truncated, true);
-  assertEquals(text.length <= cap + 10, true);
-  assertEquals(text.includes("/HugeImage"), true);
+  assert.deepStrictEqual(bytesRead, cap);
+  assert.deepStrictEqual(truncated, true);
+  assert.deepStrictEqual(text.length <= cap + 10, true);
+  assert.deepStrictEqual(text.includes("/HugeImage"), true);
 });
 
 test("compressPdf: getPageContentText handles PDFArray filter chains (ASCIIHexDecode + FlateDecode)", async () => {
@@ -271,9 +271,9 @@ test("compressPdf: getPageContentText handles PDFArray filter chains (ASCIIHexDe
   const { mockPage, mockPdfDoc } = createMockPageAndDoc([mockItem]);
 
   const res = await getPageContentText(mockPage, mockPdfDoc);
-  assertEquals(res.incomplete, false);
-  assertEquals(res.truncated, false);
-  assertEquals(res.text.includes("/TargetImage"), true);
+  assert.deepStrictEqual(res.incomplete, false);
+  assert.deepStrictEqual(res.truncated, false);
+  assert.deepStrictEqual(res.text.includes("/TargetImage"), true);
 });
 
 test("compressPdf: getPageContentText marks incomplete: true on unsupported filter (e.g. ASCII85Decode)", async () => {
@@ -286,29 +286,29 @@ test("compressPdf: getPageContentText marks incomplete: true on unsupported filt
   const { mockPage, mockPdfDoc } = createMockPageAndDoc([mockItem]);
 
   const res = await getPageContentText(mockPage, mockPdfDoc);
-  assertEquals(res.incomplete, true);
+  assert.deepStrictEqual(res.incomplete, true);
 });
 
 test("compressPdf: decodeAsciiHex handles valid hex and returns null on malformed content", () => {
   // Valid hex with whitespace and termination '>'
   const valid = new TextEncoder().encode(" 48 65 6c 6c 6f >");
   const decoded = decodeAsciiHex(valid, 1000);
-  assert(decoded !== null);
-  assertEquals(new TextDecoder().decode(decoded!), "Hello");
+  assert.ok(decoded !== null);
+  assert.deepStrictEqual(new TextDecoder().decode(decoded!), "Hello");
 
   // Invalid non-hexadecimal character before '>'
   const invalidChar = new TextEncoder().encode("4865ZZ6c>");
-  assertEquals(decodeAsciiHex(invalidChar, 1000), null);
+  assert.deepStrictEqual(decodeAsciiHex(invalidChar, 1000), null);
 
   // Unterminated non-empty stream (missing '>')
   const unterminated = new TextEncoder().encode("48656c6c6f");
-  assertEquals(decodeAsciiHex(unterminated, 1000), null);
+  assert.deepStrictEqual(decodeAsciiHex(unterminated, 1000), null);
 });
 
 test("compressPdf: decompressFlate returns null on corrupted or invalid zlib payload", async () => {
   const corrupted = new Uint8Array([0x78, 0x9c, 0xff, 0xff, 0x00, 0x12, 0x34]);
   const result = await decompressFlate(corrupted, 1000);
-  assertEquals(result, null);
+  assert.deepStrictEqual(result, null);
 });
 
 test("compressPdf: getPageContentText marks incomplete: true when ASCIIHex or Flate decoding fails", async () => {
@@ -321,7 +321,7 @@ test("compressPdf: getPageContentText marks incomplete: true when ASCIIHex or Fl
   };
   const { mockPage: mockPage1, mockPdfDoc: mockPdfDoc1 } = createMockPageAndDoc([malformedHexItem]);
   const res1 = await getPageContentText(mockPage1, mockPdfDoc1);
-  assertEquals(res1.incomplete, true);
+  assert.deepStrictEqual(res1.incomplete, true);
 
   // 2. Corrupted Flate stream
   const corruptedFlateItem = {
@@ -332,7 +332,7 @@ test("compressPdf: getPageContentText marks incomplete: true when ASCIIHex or Fl
   };
   const { mockPage: mockPage2, mockPdfDoc: mockPdfDoc2 } = createMockPageAndDoc([corruptedFlateItem]);
   const res2 = await getPageContentText(mockPage2, mockPdfDoc2);
-  assertEquals(res2.incomplete, true);
+  assert.deepStrictEqual(res2.incomplete, true);
 });
 
 test("compressPdf: valid ASCIIHex stream exceeding cap returns prefix and counts toward budget", async () => {
@@ -348,9 +348,9 @@ test("compressPdf: valid ASCIIHex stream exceeding cap returns prefix and counts
 
   // 1. Direct decodeAsciiHex with small maxBytes returns capped bytes and is not treated as null
   const cappedDecoded = decodeAsciiHex(hexBytes, 50);
-  assert(cappedDecoded !== null);
-  assertEquals(cappedDecoded!.length, 50);
-  assertEquals(new TextDecoder().decode(cappedDecoded!).startsWith("q 100 0 0"), true);
+  assert.ok(cappedDecoded !== null);
+  assert.deepStrictEqual(cappedDecoded!.length, 50);
+  assert.deepStrictEqual(new TextDecoder().decode(cappedDecoded!).startsWith("q 100 0 0"), true);
 
   // 2. In getPageContentText, bytesRead must count the 50 bytes toward budget, and mark truncated & incomplete
   const mockItem = {
@@ -362,10 +362,10 @@ test("compressPdf: valid ASCIIHex stream exceeding cap returns prefix and counts
   const { mockPage, mockPdfDoc } = createMockPageAndDoc([mockItem]);
   const res = await getPageContentText(mockPage, mockPdfDoc, undefined, 50);
 
-  assertEquals(res.bytesRead, 50);
-  assertEquals(res.truncated, true);
-  assertEquals(res.incomplete, true);
-  assertEquals(res.text.includes("/AsciiImage"), true);
+  assert.deepStrictEqual(res.bytesRead, 50);
+  assert.deepStrictEqual(res.truncated, true);
+  assert.deepStrictEqual(res.incomplete, true);
+  assert.deepStrictEqual(res.text.includes("/AsciiImage"), true);
 });
 
 test("compressPdf: decompressFlateNode settles at maxBytes limit for normal and raw inflate", async () => {
@@ -375,16 +375,16 @@ test("compressPdf: decompressFlateNode settles at maxBytes limit for normal and 
   // Normal zlib inflate
   const normalDeflated = new Uint8Array(zlib.deflateSync(payload));
   const normalResult = await decompressFlateNode(normalDeflated, 50);
-  assert(normalResult !== null);
-  assertEquals(normalResult!.length, 50);
-  assertEquals(new TextDecoder().decode(normalResult!).startsWith("q 10 0 0"), true);
+  assert.ok(normalResult !== null);
+  assert.deepStrictEqual(normalResult!.length, 50);
+  assert.deepStrictEqual(new TextDecoder().decode(normalResult!).startsWith("q 10 0 0"), true);
 
   // Raw deflate (no zlib headers)
   const rawDeflated = new Uint8Array(zlib.deflateRawSync(payload));
   const rawResult = await decompressFlateNode(rawDeflated, 50);
-  assert(rawResult !== null);
-  assertEquals(rawResult!.length, 50);
-  assertEquals(new TextDecoder().decode(rawResult!).startsWith("q 10 0 0"), true);
+  assert.ok(rawResult !== null);
+  assert.deepStrictEqual(rawResult!.length, 50);
+  assert.deepStrictEqual(new TextDecoder().decode(rawResult!).startsWith("q 10 0 0"), true);
 });
 
 test("compressPdf: valid ASCIIHex stream exceeding per-stream limit MAX_PAGE_SCAN_STREAM_BYTES is capped and accounted for", async () => {
@@ -396,9 +396,9 @@ test("compressPdf: valid ASCIIHex stream exceeding per-stream limit MAX_PAGE_SCA
 
   // 1. decodeAsciiHex caps at MAX_PAGE_SCAN_STREAM_BYTES and marks terminated: false
   const directDecoded = decodeAsciiHex(hexInput, MAX_PAGE_SCAN_STREAM_BYTES);
-  assert(directDecoded !== null);
-  assertEquals(directDecoded!.length, MAX_PAGE_SCAN_STREAM_BYTES);
-  assertEquals(directDecoded!.terminated, false);
+  assert.ok(directDecoded !== null);
+  assert.deepStrictEqual(directDecoded!.length, MAX_PAGE_SCAN_STREAM_BYTES);
+  assert.deepStrictEqual(directDecoded!.terminated, false);
 
   // 2. getPageContentText processes up to MAX_PAGE_SCAN_STREAM_BYTES, marks truncated & incomplete,
   // and counts all capped bytes toward the PDF budget
@@ -411,9 +411,9 @@ test("compressPdf: valid ASCIIHex stream exceeding per-stream limit MAX_PAGE_SCA
   const { mockPage, mockPdfDoc } = createMockPageAndDoc([mockItem]);
   const res = await getPageContentText(mockPage, mockPdfDoc);
 
-  assertEquals(res.bytesRead, MAX_PAGE_SCAN_STREAM_BYTES);
-  assertEquals(res.truncated, true);
-  assertEquals(res.incomplete, true);
+  assert.deepStrictEqual(res.bytesRead, MAX_PAGE_SCAN_STREAM_BYTES);
+  assert.deepStrictEqual(res.truncated, true);
+  assert.deepStrictEqual(res.incomplete, true);
 });
 
 test("compressPdf: decodeAsciiHex distinguishes output cap from terminator and terminated streams decode cleanly", () => {
@@ -423,20 +423,20 @@ test("compressPdf: decodeAsciiHex distinguishes output cap from terminator and t
 
   // Decoded with exact budget: terminated is true
   const exact = decodeAsciiHex(bytes, 5);
-  assert(exact !== null);
-  assertEquals(exact!.length, 5);
-  assertEquals(exact!.terminated, true);
+  assert.ok(exact !== null);
+  assert.deepStrictEqual(exact!.length, 5);
+  assert.deepStrictEqual(exact!.terminated, true);
 
   // Decoded with cap smaller than available: terminated is false, does not fail
   const capped = decodeAsciiHex(bytes, 3);
-  assert(capped !== null);
-  assertEquals(capped!.length, 3);
-  assertEquals(capped!.terminated, false);
+  assert.ok(capped !== null);
+  assert.deepStrictEqual(capped!.length, 3);
+  assert.deepStrictEqual(capped!.terminated, false);
 
   // Unterminated stream with cap larger than available: returns null (genuinely missing terminator)
   const unterminated = new TextEncoder().encode("48656c6c6f");
   const malformed = decodeAsciiHex(unterminated, 10);
-  assertEquals(malformed, null);
+  assert.deepStrictEqual(malformed, null);
 });
 
 test("compressPdf: calculateImageDrawnSizes skips inline images (BI...ID...EI)", () => {
@@ -447,11 +447,11 @@ test("compressPdf: calculateImageDrawnSizes skips inline images (BI...ID...EI)",
   `;
   const drawn = calculateImageDrawnSizes(stream);
   const im1 = drawn.get("Im1") ?? [];
-  assertEquals(im1.length, 2);
-  assertEquals(Math.round(im1[0].widthPt), 100);
-  assertEquals(Math.round(im1[0].heightPt), 100);
-  assertEquals(Math.round(im1[1].widthPt), 10);
-  assertEquals(Math.round(im1[1].heightPt), 10);
+  assert.deepStrictEqual(im1.length, 2);
+  assert.deepStrictEqual(Math.round(im1[0].widthPt), 100);
+  assert.deepStrictEqual(Math.round(im1[0].heightPt), 100);
+  assert.deepStrictEqual(Math.round(im1[1].widthPt), 10);
+  assert.deepStrictEqual(Math.round(im1[1].heightPt), 10);
 });
 
 test("compressPdf: decodeXObjectToBlob rejects unsupported filters, predictors, CMYK, and bad DCTDecode", async () => {
@@ -463,40 +463,34 @@ test("compressPdf: decodeXObjectToBlob rejects unsupported filters, predictors, 
     },
   });
 
-  const assertRejects = async (label: string, fn: () => Promise<unknown>) => {
-    let threw = false;
-    try {
-      await fn();
-    } catch {
-      threw = true;
-    }
-    assert(threw, `${label} should reject`);
-  };
-
   // Unsupported filter (LZWDecode)
-  await assertRejects("LZWDecode", () =>
-    decodeXObjectToBlob(
-      makeXObj(new Uint8Array(64), {
-        Filter: { encodedName: "/LZWDecode" },
-        ColorSpace: { encodedName: "/DeviceRGB" },
-      }),
-      2,
-      2,
-      pdfName,
-    ),
+  await assert.rejects(
+    () =>
+      decodeXObjectToBlob(
+        makeXObj(new Uint8Array(64), {
+          Filter: { encodedName: "/LZWDecode" },
+          ColorSpace: { encodedName: "/DeviceRGB" },
+        }),
+        2,
+        2,
+        pdfName,
+      ),
+    "LZWDecode should reject",
   );
 
   // DCTDecode missing JPEG SOI marker
-  await assertRejects("DCTDecode bad magic", () =>
-    decodeXObjectToBlob(
-      makeXObj(new Uint8Array([0x00, 0x01, 0x02, 0x03]), {
-        Filter: { encodedName: "/DCTDecode" },
-        ColorSpace: { encodedName: "/DeviceRGB" },
-      }),
-      2,
-      2,
-      pdfName,
-    ),
+  await assert.rejects(
+    () =>
+      decodeXObjectToBlob(
+        makeXObj(new Uint8Array([0x00, 0x01, 0x02, 0x03]), {
+          Filter: { encodedName: "/DCTDecode" },
+          ColorSpace: { encodedName: "/DeviceRGB" },
+        }),
+        2,
+        2,
+        pdfName,
+      ),
+    "DCTDecode bad magic should reject",
   );
 
   // DCTDecode valid JPEG SOI marker succeeds
@@ -510,95 +504,107 @@ test("compressPdf: decodeXObjectToBlob rejects unsupported filters, predictors, 
     2,
     pdfName,
   );
-  assertEquals(jpegBlob.type, "image/jpeg");
-  assertEquals(jpegBlob.size, jpegBytes.length);
+  assert.deepStrictEqual(jpegBlob.type, "image/jpeg");
+  assert.deepStrictEqual(jpegBlob.size, jpegBytes.length);
 
   // FlateDecode with PNG predictor > 1 must reject so stream is left untouched
   const rawPixels = new Uint8Array(2 * 2 * 3).fill(128);
   const deflated = (await compressWithDeflate(rawPixels)) ?? rawPixels;
-  await assertRejects("FlateDecode predictor > 1", () =>
-    decodeXObjectToBlob(
-      makeXObj(deflated, {
-        Filter: { encodedName: "/FlateDecode" },
-        ColorSpace: { encodedName: "/DeviceRGB" },
-        DecodeParms: { lookup: (k: string) => (k === "Predictor" ? { numberValue: 12 } : null) },
-      }),
-      2,
-      2,
-      pdfName,
-    ),
+  await assert.rejects(
+    () =>
+      decodeXObjectToBlob(
+        makeXObj(deflated, {
+          Filter: { encodedName: "/FlateDecode" },
+          ColorSpace: { encodedName: "/DeviceRGB" },
+          DecodeParms: { lookup: (k: string) => (k === "Predictor" ? { numberValue: 12 } : null) },
+        }),
+        2,
+        2,
+        pdfName,
+      ),
+    "FlateDecode predictor > 1 should reject",
   );
 
   // FlateDecode with CMYK / unsupported ColorSpace must reject
-  await assertRejects("FlateDecode CMYK", () =>
-    decodeXObjectToBlob(
-      makeXObj(deflated, {
-        Filter: { encodedName: "/FlateDecode" },
-        ColorSpace: { encodedName: "/DeviceCMYK" },
-      }),
-      2,
-      2,
-      pdfName,
-    ),
+  await assert.rejects(
+    () =>
+      decodeXObjectToBlob(
+        makeXObj(deflated, {
+          Filter: { encodedName: "/FlateDecode" },
+          ColorSpace: { encodedName: "/DeviceCMYK" },
+        }),
+        2,
+        2,
+        pdfName,
+      ),
+    "FlateDecode CMYK should reject",
   );
 
   // Multi-filter chain must reject
-  await assertRejects("multi-filter chain", () =>
-    decodeXObjectToBlob(
-      makeXObj(deflated, {
-        Filter: {
-          asArray: () => [{ encodedName: "/ASCII85Decode" }, { encodedName: "/FlateDecode" }],
-        },
-        ColorSpace: { encodedName: "/DeviceRGB" },
-      }),
-      2,
-      2,
-      pdfName,
-    ),
+  await assert.rejects(
+    () =>
+      decodeXObjectToBlob(
+        makeXObj(deflated, {
+          Filter: {
+            asArray: () => [{ encodedName: "/ASCII85Decode" }, { encodedName: "/FlateDecode" }],
+          },
+          ColorSpace: { encodedName: "/DeviceRGB" },
+        }),
+        2,
+        2,
+        pdfName,
+      ),
+    "multi-filter chain should reject",
   );
 
   // Unfiltered raw XObject exceeding MAX_XOBJECT_DECODED_BYTES must reject BEFORE canvas allocation
-  await assertRejects("unfiltered oversized raw XObject", () =>
-    decodeXObjectToBlob(
-      makeXObj(new Uint8Array([1, 2, 3, 4]), {
-        ColorSpace: { encodedName: "/DeviceRGB" },
-      }),
-      10000,
-      10000,
-      pdfName,
-    ),
+  await assert.rejects(
+    () =>
+      decodeXObjectToBlob(
+        makeXObj(new Uint8Array([1, 2, 3, 4]), {
+          ColorSpace: { encodedName: "/DeviceRGB" },
+        }),
+        10000,
+        10000,
+        pdfName,
+      ),
+    "unfiltered oversized raw XObject should reject",
   );
 
   // DCTDecode with non-default /Decode [1 0] must reject rather than lose inversion
-  await assertRejects("DCTDecode non-default Decode", () =>
-    decodeXObjectToBlob(
-      makeXObj(jpegBytes, {
-        Filter: { encodedName: "/DCTDecode" },
-        ColorSpace: { encodedName: "/DeviceGray" },
-        Decode: {
-          asArray: () => [{ numberValue: 1 }, { numberValue: 0 }],
-        },
-      }),
-      2,
-      2,
-      pdfName,
-    ),
+  await assert.rejects(
+    () =>
+      decodeXObjectToBlob(
+        makeXObj(jpegBytes, {
+          Filter: { encodedName: "/DCTDecode" },
+          ColorSpace: { encodedName: "/DeviceGray" },
+          Decode: {
+            asArray: () => [{ numberValue: 1 }, { numberValue: 0 }],
+          },
+        }),
+        2,
+        2,
+        pdfName,
+      ),
+    "DCTDecode non-default Decode should reject",
   );
 
   // FlateDecode with malformed /Decode array length must reject
-  await assertRejects("FlateDecode malformed Decode", () =>
-    decodeXObjectToBlob(
-      makeXObj(deflated, {
-        Filter: { encodedName: "/FlateDecode" },
-        ColorSpace: { encodedName: "/DeviceRGB" },
-        Decode: {
-          asArray: () => [{ numberValue: 1 }, { numberValue: 0 }],
-        },
-      }),
-      2,
-      2,
-      pdfName,
-    ),
+  await assert.rejects(
+    () =>
+      decodeXObjectToBlob(
+        makeXObj(deflated, {
+          Filter: { encodedName: "/FlateDecode" },
+          ColorSpace: { encodedName: "/DeviceRGB" },
+          Decode: {
+            asArray: () => [{ numberValue: 1 }, { numberValue: 0 }],
+          },
+        }),
+        2,
+        2,
+        pdfName,
+      ),
+    "FlateDecode malformed Decode should reject",
   );
 });
 
@@ -611,9 +617,9 @@ test("compressPdf: calculateImageDrawnSizes skips inline images with embedded EI
     `q 20 0 0 20 0 0 cm /Im1 Do Q`;
   const drawn1 = calculateImageDrawnSizes(streamUnfiltered);
   const im1 = drawn1.get("Im1") ?? [];
-  assertEquals(im1.length, 2);
-  assertEquals(Math.round(im1[0].widthPt), 100);
-  assertEquals(Math.round(im1[1].widthPt), 20);
+  assert.deepStrictEqual(im1.length, 2);
+  assert.deepStrictEqual(Math.round(im1[0].widthPt), 100);
+  assert.deepStrictEqual(Math.round(im1[1].widthPt), 20);
 
   // 2. Binary Flate inline image containing " EI " followed by binary bytes (must not terminate early)
   const streamFlate =
@@ -622,9 +628,9 @@ test("compressPdf: calculateImageDrawnSizes skips inline images with embedded EI
     `q 30 0 0 30 0 0 cm /Im2 Do Q`;
   const drawn2 = calculateImageDrawnSizes(streamFlate);
   const im2 = drawn2.get("Im2") ?? [];
-  assertEquals(im2.length, 2);
-  assertEquals(Math.round(im2[0].widthPt), 80);
-  assertEquals(Math.round(im2[1].widthPt), 30);
+  assert.deepStrictEqual(im2.length, 2);
+  assert.deepStrictEqual(Math.round(im2[0].widthPt), 80);
+  assert.deepStrictEqual(Math.round(im2[1].widthPt), 30);
 
   // 3. ASCIIHex inline image ignores fake tokens until `>` EOD + EI
   const streamAhx =
@@ -633,23 +639,23 @@ test("compressPdf: calculateImageDrawnSizes skips inline images with embedded EI
     `q 15 0 0 15 0 0 cm /Im3 Do Q`;
   const drawn3 = calculateImageDrawnSizes(streamAhx);
   const im3 = drawn3.get("Im3") ?? [];
-  assertEquals(im3.length, 2);
-  assertEquals(Math.round(im3[0].widthPt), 60);
-  assertEquals(Math.round(im3[1].widthPt), 15);
+  assert.deepStrictEqual(im3.length, 2);
+  assert.deepStrictEqual(Math.round(im3[0].widthPt), 60);
+  assert.deepStrictEqual(Math.round(im3[1].widthPt), 15);
 });
 
 test("compressPdf: applyDecodeSample honors DeviceGray [1 0] inversion and clamps bounds", () => {
   // Inverted grayscale (/Decode [1 0]): 0 -> 255 (white), 255 -> 0 (black), 128 -> 127
-  assertEquals(applyDecodeSample(0, 1, 0), 255);
-  assertEquals(applyDecodeSample(255, 1, 0), 0);
-  assertEquals(applyDecodeSample(128, 1, 0), 127);
+  assert.deepStrictEqual(applyDecodeSample(0, 1, 0), 255);
+  assert.deepStrictEqual(applyDecodeSample(255, 1, 0), 0);
+  assert.deepStrictEqual(applyDecodeSample(128, 1, 0), 127);
   // Identity (/Decode [0 1])
-  assertEquals(applyDecodeSample(0, 0, 1), 0);
-  assertEquals(applyDecodeSample(200, 0, 1), 200);
-  assertEquals(applyDecodeSample(255, 0, 1), 255);
+  assert.deepStrictEqual(applyDecodeSample(0, 0, 1), 0);
+  assert.deepStrictEqual(applyDecodeSample(200, 0, 1), 200);
+  assert.deepStrictEqual(applyDecodeSample(255, 0, 1), 255);
   // Out-of-range values clamp to [0, 255]
-  assertEquals(applyDecodeSample(255, 0, 2), 255);
-  assertEquals(applyDecodeSample(0, -1, 1), 0);
+  assert.deepStrictEqual(applyDecodeSample(255, 0, 2), 255);
+  assert.deepStrictEqual(applyDecodeSample(0, -1, 1), 0);
 });
 
 test("comparePdf: computeSharedPdfCompareScale applies one shared scale when either page clamps", () => {
@@ -665,7 +671,7 @@ test("comparePdf: computeSharedPdfCompareScale applies one shared scale when eit
     10_000_000,
   );
   // 1600 * 1.25 = 2000 -> clamped to 1000 -> scale 0.625 for BOTH pages.
-  assertEquals(shared, 0.625);
+  assert.deepStrictEqual(shared, 0.625);
 
   // Neither page exceeds limits -> keeps targetScale.
   const unclamped = computeSharedPdfCompareScale(
@@ -678,7 +684,7 @@ test("comparePdf: computeSharedPdfCompareScale applies one shared scale when eit
     2000,
     10_000_000,
   );
-  assertEquals(unclamped, 1.25);
+  assert.deepStrictEqual(unclamped, 1.25);
 
   // Area limit triggers shared downscale.
   const areaClamped = computeSharedPdfCompareScale(
@@ -691,7 +697,7 @@ test("comparePdf: computeSharedPdfCompareScale applies one shared scale when eit
     4096,
     250_000,
   );
-  assertEquals(areaClamped, 0.5);
+  assert.deepStrictEqual(areaClamped, 0.5);
 });
 
 test("compressPdf: scanImageDrawnSizes preserves Q before a subsequent binary inline image and scopes uncertainty to affected names", () => {
@@ -703,16 +709,16 @@ test("compressPdf: scanImageDrawnSizes preserves Q before a subsequent binary in
     `BI /W 4 /H 4 /CS /G /BPC 8 /F /Fl ID \x89\x90\xfe\xff EI\n` +
     `/Im1 Do Q`;
   const scan = scanImageDrawnSizes(stream);
-  assertEquals(scan.incomplete, true);
-  assertEquals(scan.uncertainNames.has("Im1"), true);
-  assertEquals(scan.uncertainNames.has("ImClean"), false);
+  assert.deepStrictEqual(scan.incomplete, true);
+  assert.deepStrictEqual(scan.uncertainNames.has("Im1"), true);
+  assert.deepStrictEqual(scan.uncertainNames.has("ImClean"), false);
   const imClean = scan.sizes.get("ImClean") ?? [];
-  assertEquals(imClean.length, 1);
-  assertEquals(Math.round(imClean[0].widthPt), 150);
+  assert.deepStrictEqual(imClean.length, 1);
+  assert.deepStrictEqual(Math.round(imClean[0].widthPt), 150);
   const im1 = scan.sizes.get("Im1") ?? [];
-  assertEquals(im1.length, 1);
-  assertEquals(Math.round(im1[0].widthPt), 100);
-  assertEquals(Math.round(im1[0].heightPt), 100);
+  assert.deepStrictEqual(im1.length, 1);
+  assert.deepStrictEqual(Math.round(im1[0].widthPt), 100);
+  assert.deepStrictEqual(Math.round(im1[0].heightPt), 100);
 
   // Unfiltered exact-length inline image should NOT mark the placement scan incomplete.
   const exactStream =
@@ -720,9 +726,9 @@ test("compressPdf: scanImageDrawnSizes preserves Q before a subsequent binary in
     `BI /W 2 /H 1 /CS /RGB /BPC 8 ID 123456 EI\n` +
     `/Im1 Do Q`;
   const exactScan = scanImageDrawnSizes(exactStream);
-  assertEquals(exactScan.incomplete, false);
-  assertEquals(exactScan.uncertainNames.size, 0);
-  assertEquals(Math.round(exactScan.sizes.get("Im1")![0].widthPt), 100);
+  assert.deepStrictEqual(exactScan.incomplete, false);
+  assert.deepStrictEqual(exactScan.uncertainNames.size, 0);
+  assert.deepStrictEqual(Math.round(exactScan.sizes.get("Im1")![0].widthPt), 100);
 });
 
 test("compressPdf: scanImageDrawnSizes ignores non-Do slash tokens after uncertain inline image", () => {
@@ -734,10 +740,10 @@ test("compressPdf: scanImageDrawnSizes ignores non-Do slash tokens after uncerta
     `<</Name /ImClean>>\n` +
     `q 200 0 0 200 0 0 cm /Im#20After Do Q`;
   const scan = scanImageDrawnSizes(stream);
-  assertEquals(scan.incomplete, true);
-  assertEquals(scan.uncertainNames.has("ImClean"), false);
-  assertEquals(scan.uncertainNames.has("Im#20After"), true);
-  assertEquals(scan.uncertainNames.has("Im After"), true);
+  assert.deepStrictEqual(scan.incomplete, true);
+  assert.deepStrictEqual(scan.uncertainNames.has("ImClean"), false);
+  assert.deepStrictEqual(scan.uncertainNames.has("Im#20After"), true);
+  assert.deepStrictEqual(scan.uncertainNames.has("Im After"), true);
 });
 
 test("comparePdf: computeSharedPdfCompareScale accounts for rounded canvas dimensions on area limits", () => {
@@ -753,8 +759,8 @@ test("comparePdf: computeSharedPdfCompareScale accounts for rounded canvas dimen
     2000,
     999_999,
   );
-  assert(shared < 1.0, `Expected shared scale < 1.0 when rounded area exceeds maxArea, got ${shared}`);
-  assertEquals(Math.round(999.6 * shared), 999);
+  assert.ok(shared < 1.0, `Expected shared scale < 1.0 when rounded area exceeds maxArea, got ${shared}`);
+  assert.deepStrictEqual(Math.round(999.6 * shared), 999);
 });
 
 

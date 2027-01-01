@@ -3,7 +3,7 @@
  */
 
 import { test } from "node:test";
-import { assertEquals } from "./assert.ts";
+import assert from "node:assert/strict";
 import {
   computeTargetSequence,
   type PageSpec,
@@ -19,12 +19,12 @@ test("organizePdf: computeTargetSequence handles reorder, rotation, duplicates, 
 
   const planned = computeTargetSequence(specs);
 
-  assertEquals(planned.length, 4);
+  assert.deepStrictEqual(planned.length, 4);
   // First item: original 0, rotated 90
-  assertEquals(planned[0], { sourceIndex: 0, rotation: 90, isBlank: false });
+  assert.deepStrictEqual(planned[0], { sourceIndex: 0, rotation: 90, isBlank: false });
   // Second & third items: original 2 duplicated twice, rotated 180
-  assertEquals(planned[1], { sourceIndex: 2, rotation: 180, isBlank: false });
-  assertEquals(planned[2], { sourceIndex: 2, rotation: 180, isBlank: false });
+  assert.deepStrictEqual(planned[1], { sourceIndex: 2, rotation: 180, isBlank: false });
+  assert.deepStrictEqual(planned[2], { sourceIndex: 2, rotation: 180, isBlank: false });
   // Fourth item: blank page
-  assertEquals(planned[3], { sourceIndex: -1, rotation: 0, isBlank: true });
+  assert.deepStrictEqual(planned[3], { sourceIndex: -1, rotation: 0, isBlank: true });
 });

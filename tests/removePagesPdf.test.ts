@@ -3,7 +3,7 @@
  */
 
 import { test } from "node:test";
-import { assertEquals, assertThrows, assertRejects } from "./assert.ts";
+import assert from "node:assert/strict";
 import {
   parseRemovalRange,
   formatRemovalRange,
@@ -17,113 +17,95 @@ import { setPdfLibForTesting, resetPdfLibForTesting } from "../src/lib/pdfLibs.t
 test("removePagesPdf: parseRemovalRange parses single pages and ranges", () => {
   const result = parseRemovalRange("1, 3, 5-7", 10);
   // Pages 1, 3, 5, 6, 7 -> 0-based indices 0, 2, 4, 5, 6
-  assertEquals(result, [0, 2, 4, 5, 6]);
+  assert.deepStrictEqual(result, [0, 2, 4, 5, 6]);
 });
 
 test("removePagesPdf: parseRemovalRange handles whitespace and reverse ranges", () => {
   const result = parseRemovalRange("  2 - 4 ,  6 ", 10);
-  assertEquals(result, [1, 2, 3, 5]);
+  assert.deepStrictEqual(result, [1, 2, 3, 5]);
 
   // Reverse range "6-4" normalized to 4, 5, 6 -> 0-based 3, 4, 5
   const reverse = parseRemovalRange("6-4", 10);
-  assertEquals(reverse, [3, 4, 5]);
+  assert.deepStrictEqual(reverse, [3, 4, 5]);
 });
 
 test("removePagesPdf: parseRemovalRange tokenizes mixed whitespace and ranges (1 3-5 regression)", () => {
   // Regression test: "1 3-5" should tokenize into "1" and "3-5"
   const result = parseRemovalRange("1 3-5", 10);
-  assertEquals(result, [0, 2, 3, 4]);
+  assert.deepStrictEqual(result, [0, 2, 3, 4]);
 
   // Multiple spaces and ranges: "1   3 - 5   8"
   const multiSpace = parseRemovalRange("1   3 - 5   8", 10);
-  assertEquals(multiSpace, [0, 2, 3, 4, 7]);
+  assert.deepStrictEqual(multiSpace, [0, 2, 3, 4, 7]);
 });
 
 test("removePagesPdf: parseRemovalRange clamps out-of-bounds indices", () => {
   const result = parseRemovalRange("1-3, 8-12", 5);
   // Total pages is 5, so 8-12 is discarded, only 1-3 remains -> 0-based [0, 1, 2]
-  assertEquals(result, [0, 1, 2]);
+  assert.deepStrictEqual(result, [0, 1, 2]);
 });
 
 test("removePagesPdf: parseRemovalRange rejects non-positive pages and unrecognized tokens visibly", () => {
   // Non-positive page numbers throw descriptive error
-  assertThrows(
-    () => parseRemovalRange("0", 5),
-    "Page numbers must be 1 or greater",
-  );
-  assertThrows(
-    () => parseRemovalRange("0-3", 5),
-    "Page numbers must be 1 or greater",
-  );
+  assert.throws(() => parseRemovalRange("0", 5), /Page numbers must be 1 or greater/);
+  assert.throws(() => parseRemovalRange("0-3", 5), /Page numbers must be 1 or greater/);
 
   // Unrecognized tokens throw visibly rather than silently applying partial selection
-  assertThrows(
-    () => parseRemovalRange("abc, xyz", 5),
-    "Unrecognized page token",
-  );
-  assertThrows(
-    () => parseRemovalRange("1, invalid-token, 3", 5),
-    "Unrecognized page token",
-  );
+  assert.throws(() => parseRemovalRange("abc, xyz", 5), /Unrecognized page token/);
+  assert.throws(() => parseRemovalRange("1, invalid-token, 3", 5), /Unrecognized page token/);
 
   // Empty or whitespace strings return empty array cleanly
-  assertEquals(parseRemovalRange("", 5), []);
-  assertEquals(parseRemovalRange("   ", 5), []);
+  assert.deepStrictEqual(parseRemovalRange("", 5), []);
+  assert.deepStrictEqual(parseRemovalRange("   ", 5), []);
 });
 
 test("removePagesPdf: formatRemovalRange formats compact page strings", () => {
-  assertEquals(formatRemovalRange([0]), "1");
-  assertEquals(formatRemovalRange([0, 1, 2]), "1-3");
-  assertEquals(formatRemovalRange([0, 2, 3, 4, 7]), "1, 3-5, 8");
-  assertEquals(formatRemovalRange([]), "");
+  assert.deepStrictEqual(formatRemovalRange([0]), "1");
+  assert.deepStrictEqual(formatRemovalRange([0, 1, 2]), "1-3");
+  assert.deepStrictEqual(formatRemovalRange([0, 2, 3, 4, 7]), "1, 3-5, 8");
+  assert.deepStrictEqual(formatRemovalRange([]), "");
 });
 
 test("removePagesPdf: getEvenPageIndices and getOddPageIndices calculate correctly", () => {
   // 5 total pages: pages 1, 2, 3, 4, 5
   // Evens: 2, 4 -> 0-based [1, 3]
-  assertEquals(getEvenPageIndices(5), [1, 3]);
+  assert.deepStrictEqual(getEvenPageIndices(5), [1, 3]);
   // Odds: 1, 3, 5 -> 0-based [0, 2, 4]
-  assertEquals(getOddPageIndices(5), [0, 2, 4]);
+  assert.deepStrictEqual(getOddPageIndices(5), [0, 2, 4]);
 
   // 1 total page
-  assertEquals(getEvenPageIndices(1), []);
-  assertEquals(getOddPageIndices(1), [0]);
+  assert.deepStrictEqual(getEvenPageIndices(1), []);
+  assert.deepStrictEqual(getOddPageIndices(1), [0]);
 });
 
 test("removePagesPdf: planPageRemoval treats Set inputs as 0-based and preserves 1-based default for arrays", () => {
   // Arrays default to 1-based: 0 is invalid, page 1 maps to index 0.
   const planArray = planPageRemoval(5, [0, 1], false);
-  assertEquals(planArray.toRemoveIndices, [0]);
-  assertEquals(planArray.remainingIndices, [1, 2, 3, 4]);
+  assert.deepStrictEqual(planArray.toRemoveIndices, [0]);
+  assert.deepStrictEqual(planArray.remainingIndices, [1, 2, 3, 4]);
 
   // Set<number> always represents 0-based indices regardless of zeroBased flag
   const planSet = planPageRemoval(5, new Set([0, 1]), false);
-  assertEquals(planSet.toRemoveIndices, [0, 1]);
-  assertEquals(planSet.remainingIndices, [2, 3, 4]);
+  assert.deepStrictEqual(planSet.toRemoveIndices, [0, 1]);
+  assert.deepStrictEqual(planSet.remainingIndices, [2, 3, 4]);
 
   // Valid 1-based pages [1, 3]
   const plan1Based = planPageRemoval(5, [1, 3], false);
-  assertEquals(plan1Based.toRemoveIndices, [0, 2]);
-  assertEquals(plan1Based.remainingIndices, [1, 3, 4]);
+  assert.deepStrictEqual(plan1Based.toRemoveIndices, [0, 2]);
+  assert.deepStrictEqual(plan1Based.remainingIndices, [1, 3, 4]);
 
   // Explicit 0-based indices [0, 1]
   const plan0Based = planPageRemoval(5, [0, 1], true);
-  assertEquals(plan0Based.toRemoveIndices, [0, 1]);
-  assertEquals(plan0Based.remainingIndices, [2, 3, 4]);
+  assert.deepStrictEqual(plan0Based.toRemoveIndices, [0, 1]);
+  assert.deepStrictEqual(plan0Based.remainingIndices, [2, 3, 4]);
 });
 
 test("removePagesPdf: planPageRemoval rejects when 0 pages or all pages are selected", () => {
   // Empty input throws
-  assertThrows(
-    () => planPageRemoval(5, ""),
-    "No valid pages were selected for removal.",
-  );
+  assert.throws(() => planPageRemoval(5, ""), /No valid pages were selected for removal\./);
 
   // Removing all pages throws
-  assertThrows(
-    () => planPageRemoval(3, "1-3"),
-    "Cannot remove all 3 pages from the PDF. At least 1 page must remain.",
-  );
+  assert.throws(() => planPageRemoval(3, "1-3"), /Cannot remove all 3 pages from the PDF\. At least 1 page must remain\./);
 });
 
 // Mock document infrastructure for engine-level testing
@@ -455,36 +437,36 @@ test("removePagesPdf: removePagesFromPdf removes target pages in-place and prese
       pagesToRemove: "2",
       onProgress: (pct) => {
         progressCalls++;
-        assertEquals(pct >= 0 && pct <= 100, true);
+        assert.deepStrictEqual(pct >= 0 && pct <= 100, true);
       },
     });
 
-    assertEquals(result.removedCount, 1);
-    assertEquals(result.remainingCount, 2);
-    assertEquals(result.removedPages, [2]);
-    assertEquals(result.remainingPages, [1, 3]);
-    assertEquals(progressCalls > 0, true);
+    assert.deepStrictEqual(result.removedCount, 1);
+    assert.deepStrictEqual(result.remainingCount, 2);
+    assert.deepStrictEqual(result.removedPages, [2]);
+    assert.deepStrictEqual(result.remainingPages, [1, 3]);
+    assert.deepStrictEqual(progressCalls > 0, true);
 
     // Reopen the result bytes and verify contents, metadata, and form fields
     const reopenedDoc = await mockLib.PDFDocument.load(result.bytes);
-    assertEquals(reopenedDoc.getPageCount(), 2);
+    assert.deepStrictEqual(reopenedDoc.getPageCount(), 2);
 
     const pages = reopenedDoc.getPages();
-    assertEquals(pages[0].content, "Page 1 - Executive Summary");
-    assertEquals(pages[1].content, "Page 3 - Balance Sheet");
+    assert.deepStrictEqual(pages[0].content, "Page 1 - Executive Summary");
+    assert.deepStrictEqual(pages[1].content, "Page 3 - Balance Sheet");
 
     // Verify document-level properties are preserved
-    assertEquals(reopenedDoc.getTitle(), "Quarterly Financial Report");
-    assertEquals(reopenedDoc.getAuthor(), "CompressZ Team");
-    assertEquals(reopenedDoc.getSubject(), "Audit 2026");
-    assertEquals(reopenedDoc.getBookmarks(), ["Cover", "Balance Sheet", "Disclosures"]);
+    assert.deepStrictEqual(reopenedDoc.getTitle(), "Quarterly Financial Report");
+    assert.deepStrictEqual(reopenedDoc.getAuthor(), "CompressZ Team");
+    assert.deepStrictEqual(reopenedDoc.getSubject(), "Audit 2026");
+    assert.deepStrictEqual(reopenedDoc.getBookmarks(), ["Cover", "Balance Sheet", "Disclosures"]);
 
     // Verify form fields remain editable by default
     const form = reopenedDoc.getForm();
     const fields = form.getFields();
-    assertEquals(fields.length, 1);
-    assertEquals(fields[0].isEditable, true);
-    assertEquals(fields[0].value, "CFO");
+    assert.deepStrictEqual(fields.length, 1);
+    assert.deepStrictEqual(fields[0].isEditable, true);
+    assert.deepStrictEqual(fields[0].value, "CFO");
   } finally {
     resetPdfLibForTesting();
   }
@@ -517,13 +499,13 @@ test("removePagesPdf: removePagesFromPdf flattens forms when flattenForms is tru
       flattenForms: true,
     });
 
-    assertEquals(result.remainingCount, 1);
+    assert.deepStrictEqual(result.remainingCount, 1);
 
     // Reopen result and assert form fields are flattened
     const reopened = await mockLib.PDFDocument.load(result.bytes);
     const form = reopened.getForm();
     const fields = form.getFields();
-    assertEquals(fields[0].isEditable, false);
+    assert.deepStrictEqual(fields[0].isEditable, false);
   } finally {
     resetPdfLibForTesting();
   }
@@ -547,14 +529,11 @@ test("removePagesPdf: removePagesFromPdf rejects encrypted PDFs with clear secur
   setPdfLibForTesting(mockLib);
 
   try {
-    await assertRejects(
-      async () => {
+    await assert.rejects(async () => {
         await removePagesFromPdf(initialBytes, {
           pagesToRemove: "1",
         });
-      },
-      "encrypted",
-    );
+      }, /encrypted/);
   } finally {
     resetPdfLibForTesting();
   }
@@ -588,12 +567,12 @@ test("removePagesPdf: pruned indirect objects exclude removed page unique text f
     });
 
     const rawOutput = new TextDecoder().decode(result.bytes);
-    assertEquals(rawOutput.includes(uniqueSecret), false);
-    assertEquals(rawOutput.includes("Retained Page 1 Text"), true);
-    assertEquals(rawOutput.includes("Retained Page 3 Text"), true);
+    assert.deepStrictEqual(rawOutput.includes(uniqueSecret), false);
+    assert.deepStrictEqual(rawOutput.includes("Retained Page 1 Text"), true);
+    assert.deepStrictEqual(rawOutput.includes("Retained Page 3 Text"), true);
 
     const reopened = await mockLib.PDFDocument.load(result.bytes);
-    assertEquals(reopened.getPageCount(), 2);
+    assert.deepStrictEqual(reopened.getPageCount(), 2);
   } finally {
     resetPdfLibForTesting();
   }
@@ -640,20 +619,20 @@ test("removePagesPdf: removes widgets on deleted pages, prunes dead fields, and 
     });
 
     const reopened = await mockLib.PDFDocument.load(result.bytes);
-    assertEquals(reopened.getPageCount(), 1);
-    assertEquals(reopened.getBookmarks(), ["Intro", "Details"]);
+    assert.deepStrictEqual(reopened.getPageCount(), 1);
+    assert.deepStrictEqual(reopened.getBookmarks(), ["Intro", "Details"]);
 
     const fields = reopened.getForm().getFields();
-    assertEquals(fields.length, 1);
-    assertEquals(fields[0].name, "SharedField");
-    assertEquals(fields[0].value, "keep-me");
-    assertEquals(fields[0].isEditable, true);
-    assertEquals(fields[0].acroField.getWidgets().length, 1);
+    assert.deepStrictEqual(fields.length, 1);
+    assert.deepStrictEqual(fields[0].name, "SharedField");
+    assert.deepStrictEqual(fields[0].value, "keep-me");
+    assert.deepStrictEqual(fields[0].isEditable, true);
+    assert.deepStrictEqual(fields[0].acroField.getWidgets().length, 1);
 
     const serialized = JSON.parse(new TextDecoder().decode(result.bytes)) as MockDocState;
-    assertEquals(serialized.formFields.length, 1);
-    assertEquals(serialized.formFields[0].name, "SharedField");
-    assertEquals(
+    assert.deepStrictEqual(serialized.formFields.length, 1);
+    assert.deepStrictEqual(serialized.formFields[0].name, "SharedField");
+    assert.deepStrictEqual(
       serialized.formFields[0].widgets?.map((w) => w.pageNum),
       [1],
     );

@@ -1,5 +1,5 @@
 import { test } from "node:test";
-import { assert, assertEquals } from "./assert.ts";
+import assert from "node:assert/strict";
 import { writeZip } from "../src/lib/zip.ts";
 import { resetPdfLibForTesting, setPdfLibForTesting } from "../src/lib/pdfLibs.ts";
 import type { EngineWarning } from "../src/lib/types.ts";
@@ -107,9 +107,9 @@ test("vectorOfficePdf: parseDocxToBlocks works headlessly and preserves w:hyperl
 
   const entries = new Map<string, Uint8Array>([["word/document.xml", enc.encode(docXml)]]);
   const parsed = parseDocxToBlocks(entries);
-  assertEquals(parsed.blocks.length, 1);
+  assert.deepStrictEqual(parsed.blocks.length, 1);
   const text = (parsed.blocks[0].runs ?? []).map((r) => r.text).join("");
-  assertEquals(text, "Visit CompressZ\nNext line");
+  assert.deepStrictEqual(text, "Visit CompressZ\nNext line");
 
   const fake = createFakePdfLib();
   setPdfLibForTesting(fake.lib);
@@ -117,8 +117,8 @@ test("vectorOfficePdf: parseDocxToBlocks works headlessly and preserves w:hyperl
     const docx = await writeZip([{ name: "word/document.xml", data: enc.encode(docXml) }]);
     await convertDocxToVectorPdf(docx);
     const drawn = fake.pages.flatMap((p) => p.texts.map((t) => t.text));
-    assertEquals(drawn.includes("Visit CompressZ"), true);
-    assertEquals(drawn.includes("Next line"), true);
+    assert.deepStrictEqual(drawn.includes("Visit CompressZ"), true);
+    assert.deepStrictEqual(drawn.includes("Next line"), true);
   } finally {
     resetPdfLibForTesting();
   }
@@ -147,15 +147,15 @@ test("vectorOfficePdf: wrapLines splits long uninterrupted words and paginates t
     await convertDocxToVectorPdf(docx);
     // Long uninterrupted word must be split across multiple drawn lines
     const firstPage = fake.pages[0];
-    assert(firstPage.texts.length >= 2, "Expected long uninterrupted word to wrap onto multiple lines");
+    assert.ok(firstPage.texts.length >= 2, "Expected long uninterrupted word to wrap onto multiple lines");
     for (const t of firstPage.texts) {
-      assert(t.text.length < longWord.length, "Wrapped chunk must be shorter than full unbreakable word");
+      assert.ok(t.text.length < longWord.length, "Wrapped chunk must be shorter than full unbreakable word");
     }
     // Tall 80-line table row must split across multiple pages instead of overflowing bottom margin
-    assert(fake.pages.length >= 2, `Expected tall table row to paginate across >=2 pages, got ${fake.pages.length}`);
+    assert.ok(fake.pages.length >= 2, `Expected tall table row to paginate across >=2 pages, got ${fake.pages.length}`);
     for (const p of fake.pages) {
       for (const t of p.texts) {
-        assert(t.y >= 60, `Text y=${t.y} drew past bottom margin`);
+        assert.ok(t.y >= 60, `Text y=${t.y} drew past bottom margin`);
       }
     }
   } finally {
@@ -213,13 +213,13 @@ test("vectorOfficePdf: parsePptxSlides uses r:id all-or-fallback, nested grpSp t
   ]);
 
   const parsed = parsePptxSlides(entries);
-  assertEquals(parsed.slides.length, 2);
+  assert.deepStrictEqual(parsed.slides.length, 2);
   // Presentation order is slide2 (rId2) then slide1 (rId1)
-  assertEquals(parsed.slides[0].shapes[0].paragraphs[0].text, "GroupedChild");
+  assert.deepStrictEqual(parsed.slides[0].shapes[0].paragraphs[0].text, "GroupedChild");
   // Group transform: offset 100pt + 10pt * 2x scale = 120pt
-  assertEquals(parsed.slides[0].shapes[0].xPt, 120);
-  assertEquals(parsed.slides[0].shapes[0].wPt, 100);
-  assertEquals(parsed.slides[1].shapes[0].paragraphs[0].text, "SlideOneText");
+  assert.deepStrictEqual(parsed.slides[0].shapes[0].xPt, 120);
+  assert.deepStrictEqual(parsed.slides[0].shapes[0].wPt, 100);
+  assert.deepStrictEqual(parsed.slides[1].shapes[0].paragraphs[0].text, "SlideOneText");
 
   // Partial sldId resolution must fall back to filename order instead of dropping slide1
   const partialRels = presRels.replace('<Relationship Id="rId1"', '<Relationship Id="rIdMissing"');
@@ -231,8 +231,8 @@ test("vectorOfficePdf: parsePptxSlides uses r:id all-or-fallback, nested grpSp t
       ["ppt/slides/slide2.xml", enc.encode(slide2Xml)],
     ]),
   );
-  assertEquals(partialParsed.slides.length, 2);
-  assertEquals(partialParsed.slides[0].shapes[0].paragraphs[0].text, "SlideOneText");
+  assert.deepStrictEqual(partialParsed.slides.length, 2);
+  assert.deepStrictEqual(partialParsed.slides[0].shapes[0].paragraphs[0].text, "SlideOneText");
 
   const fake = createFakePdfLib();
   setPdfLibForTesting(fake.lib);
@@ -247,8 +247,8 @@ test("vectorOfficePdf: parsePptxSlides uses r:id all-or-fallback, nested grpSp t
     await convertPptxToVectorPdf(pptx, { onWarning: (w) => warnings.push(w) });
     // Table has height 32pt (406400 / 12700 = 32pt) -> 2 lines fit, and excess lines emit warning
     const tableLines = fake.pages[0].texts.filter((t) => t.text.includes("Cell") || t.text.includes("word") || t.text.includes("three") || t.text.includes("four"));
-    assertEquals(tableLines.length, 2, `Expected 2 table lines to render in 32pt row, got ${tableLines.length}`);
-    assertEquals(warnings.some((w) => w.code === "vector-pptx-table-truncated"), true);
+    assert.deepStrictEqual(tableLines.length, 2, `Expected 2 table lines to render in 32pt row, got ${tableLines.length}`);
+    assert.deepStrictEqual(warnings.some((w) => w.code === "vector-pptx-table-truncated"), true);
   } finally {
     resetPdfLibForTesting();
   }
@@ -294,7 +294,7 @@ test("vectorOfficePdf: XLSX resolves xl/ baseDir targets without double-prefixin
     } catch (err) {
       msg = err instanceof Error ? err.message : String(err);
     }
-    assertEquals(/drawn area .* exceeds safety limit/i.test(msg), true, `Unexpected message: ${msg}`);
+    assert.deepStrictEqual(/drawn area .* exceeds safety limit/i.test(msg), true, `Unexpected message: ${msg}`);
 
     // Also verify xl/ target resolution and tall XLSX row splitting across pages
     const tallXlsx = await writeZip([
@@ -303,10 +303,10 @@ test("vectorOfficePdf: XLSX resolves xl/ baseDir targets without double-prefixin
       { name: "xl/worksheets/sheet1.xml", data: enc.encode(tallRowSheetXml) },
     ]);
     await convertXlsxToVectorPdf(tallXlsx);
-    assert(fake.pages.length >= 2, `Expected tall XLSX row to paginate across >=2 pages, got ${fake.pages.length}`);
+    assert.ok(fake.pages.length >= 2, `Expected tall XLSX row to paginate across >=2 pages, got ${fake.pages.length}`);
     for (const p of fake.pages) {
       for (const t of p.texts) {
-        assert(t.y >= 36, `XLSX text y=${t.y} drew past bottom margin`);
+        assert.ok(t.y >= 36, `XLSX text y=${t.y} drew past bottom margin`);
       }
     }
   } finally {
@@ -345,14 +345,14 @@ test("vectorOfficePdf: reports unsupported glyphs (e.g. 中文) and deduplicates
     } catch (err) {
       threw = /cannot preserve some characters/i.test((err as Error).message);
     }
-    assertEquals(threw, true);
+    assert.deepStrictEqual(threw, true);
 
     // Calling with onWarning records the warning and identifies the unsupported characters
     const warnings: EngineWarning[] = [];
     await convertDocxToVectorPdf(docxCn, { onWarning: (w) => warnings.push(w) });
-    assertEquals(warnings.length, 1);
-    assertEquals(warnings[0].code, "vector-font-unsupported-glyphs");
-    assertEquals(warnings[0].detail?.includes("中"), true);
+    assert.deepStrictEqual(warnings.length, 1);
+    assert.deepStrictEqual(warnings[0].code, "vector-font-unsupported-glyphs");
+    assert.deepStrictEqual(warnings[0].detail?.includes("中"), true);
 
     // Concurrent failed fetch allows subsequent retry once connectivity returns
     const docxGr = await writeZip([{ name: "word/document.xml", data: enc.encode(docGreek) }]);
@@ -369,7 +369,7 @@ test("vectorOfficePdf: reports unsupported glyphs (e.g. 中文) and deduplicates
     const p2 = convertDocxToVectorPdf(docxGr, { onWarning: () => {} });
     // Let both reach fetchNotoSansBytes
     await new Promise((r) => setTimeout(r, 20));
-    assertEquals(fetchCount, 1, "Concurrent conversions must share the pending Noto Sans fetch promise");
+    assert.deepStrictEqual(fetchCount, 1, "Concurrent conversions must share the pending Noto Sans fetch promise");
     resolveFetch(new Response(null, { status: 503 }));
     await Promise.all([p1, p2]);
 
@@ -379,7 +379,7 @@ test("vectorOfficePdf: reports unsupported glyphs (e.g. 中文) and deduplicates
       return new Response(null, { status: 503 });
     }) as typeof fetch;
     await convertDocxToVectorPdf(docxGr, { onWarning: () => {} });
-    assertEquals(fetchCount, 2, "Failed Noto Sans fetch must allow a later retry");
+    assert.deepStrictEqual(fetchCount, 2, "Failed Noto Sans fetch must allow a later retry");
   } finally {
     globalThis.fetch = origFetch;
     resetVectorOfficeFontCacheForTesting();
@@ -414,7 +414,7 @@ test("vectorOfficePdf: XLSX resolves root-relative and percent-encoded worksheet
     ]);
     await convertXlsxToVectorPdf(xlsx);
     const drawn = fake.pages.flatMap((p) => p.texts.map((t) => t.text));
-    assertEquals(drawn.some((t) => t.includes("RootTargetFound")), true);
+    assert.deepStrictEqual(drawn.some((t) => t.includes("RootTargetFound")), true);
   } finally {
     resetPdfLibForTesting();
   }

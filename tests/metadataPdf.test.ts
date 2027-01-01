@@ -3,7 +3,7 @@
  */
 
 import { test } from "node:test";
-import { assertEquals } from "./assert.ts";
+import assert from "node:assert/strict";
 import {
   sanitizeMetadataString,
   formatPdfDate,
@@ -14,20 +14,20 @@ import {
 import { setPdfLibForTesting, resetPdfLibForTesting } from "../src/lib/pdfLibs.ts";
 
 test("metadata: sanitizeMetadataString strips unprintable and control codes", () => {
-  assertEquals(sanitizeMetadataString("Clean Title"), "Clean Title");
-  assertEquals(sanitizeMetadataString("  Spaces Around  "), "Spaces Around");
+  assert.deepStrictEqual(sanitizeMetadataString("Clean Title"), "Clean Title");
+  assert.deepStrictEqual(sanitizeMetadataString("  Spaces Around  "), "Spaces Around");
   // Null bytes and control codes
-  assertEquals(sanitizeMetadataString("Hello\x00World\x08"), "HelloWorld");
-  assertEquals(sanitizeMetadataString(undefined), "");
-  assertEquals(sanitizeMetadataString(""), "");
+  assert.deepStrictEqual(sanitizeMetadataString("Hello\x00World\x08"), "HelloWorld");
+  assert.deepStrictEqual(sanitizeMetadataString(undefined), "");
+  assert.deepStrictEqual(sanitizeMetadataString(""), "");
 });
 
 test("metadata: formatPdfDate formats valid Dates and handles invalid dates", () => {
   const d = new Date("2026-05-15T10:30:00.000Z");
-  assertEquals(formatPdfDate(d), "2026-05-15T10:30:00.000Z");
+  assert.deepStrictEqual(formatPdfDate(d), "2026-05-15T10:30:00.000Z");
 
-  assertEquals(formatPdfDate(undefined), undefined);
-  assertEquals(formatPdfDate(new Date("invalid")), undefined);
+  assert.deepStrictEqual(formatPdfDate(undefined), undefined);
+  assert.deepStrictEqual(formatPdfDate(new Date("invalid")), undefined);
 });
 
 test("metadata: stripAll deletes Info fields, dates, custom entries, and XMP Metadata stream", async () => {
@@ -116,33 +116,33 @@ test("metadata: stripAll deletes Info fields, dates, custom entries, and XMP Met
     const sanitizedBytes = await updatePdfMetadata(inputBytes, {}, true);
     const parsed: StoredMetaState = JSON.parse(new TextDecoder().decode(sanitizedBytes));
 
-    assertEquals(parsed.updateMetadataArg, false);
-    assertEquals(Object.keys(parsed.info), []);
-    assertEquals(parsed.catalogHasMetadata, false);
-    assertEquals(parsed.xmpDeletedFromContext, true);
-    assertEquals(parsed.infoDeletedFromContext, true);
+    assert.deepStrictEqual(parsed.updateMetadataArg, false);
+    assert.deepStrictEqual(Object.keys(parsed.info), []);
+    assert.deepStrictEqual(parsed.catalogHasMetadata, false);
+    assert.deepStrictEqual(parsed.xmpDeletedFromContext, true);
+    assert.deepStrictEqual(parsed.infoDeletedFromContext, true);
 
     const readBack = await readPdfMetadata(sanitizedBytes);
-    assertEquals(readBack.title, undefined);
-    assertEquals(readBack.author, undefined);
-    assertEquals(readBack.subject, undefined);
-    assertEquals(readBack.keywords, undefined);
-    assertEquals(readBack.creator, undefined);
-    assertEquals(readBack.producer, undefined);
-    assertEquals(readBack.creationDate, undefined);
-    assertEquals(readBack.modificationDate, undefined);
+    assert.deepStrictEqual(readBack.title, undefined);
+    assert.deepStrictEqual(readBack.author, undefined);
+    assert.deepStrictEqual(readBack.subject, undefined);
+    assert.deepStrictEqual(readBack.keywords, undefined);
+    assert.deepStrictEqual(readBack.creator, undefined);
+    assert.deepStrictEqual(readBack.producer, undefined);
+    assert.deepStrictEqual(readBack.creationDate, undefined);
+    assert.deepStrictEqual(readBack.modificationDate, undefined);
   } finally {
     resetPdfLibForTesting();
   }
 });
 
 test("metadata: parseMetadataKeywords preserves multi-word comma-separated phrases across save and read", async () => {
-  assertEquals(parseMetadataKeywords("annual report, Q4; tax filing"), [
+  assert.deepStrictEqual(parseMetadataKeywords("annual report, Q4; tax filing"), [
     "annual report",
     "Q4",
     "tax filing",
   ]);
-  assertEquals(parseMetadataKeywords("   "), []);
+  assert.deepStrictEqual(parseMetadataKeywords("   "), []);
 
   let storedKeywords: string | undefined;
   const mockLib = {
@@ -181,7 +181,7 @@ test("metadata: parseMetadataKeywords preserves multi-word comma-separated phras
       keywords: parseMetadataKeywords("annual report, Q4"),
     });
     const reopened = await readPdfMetadata(saved);
-    assertEquals(reopened.keywords, ["annual report", "Q4"]);
+    assert.deepStrictEqual(reopened.keywords, ["annual report", "Q4"]);
   } finally {
     resetPdfLibForTesting();
   }
@@ -253,21 +253,21 @@ test("metadata: stripAll deletes PieceInfo, LastModified, SpiderInfo, and nested
   setPdfLibForTesting(mockLib);
   try {
     await updatePdfMetadata(new Uint8Array([1]), {}, true);
-    assertEquals(catalogEntries.has("Metadata"), false);
-    assertEquals(catalogEntries.has("PieceInfo"), false);
-    assertEquals(catalogEntries.has("LastModified"), false);
-    assertEquals(catalogEntries.has("SpiderInfo"), false);
-    assertEquals(pageEntries.has("Metadata"), false);
-    assertEquals(pageEntries.has("PieceInfo"), false);
-    assertEquals(pageEntries.has("LastModified"), false);
+    assert.deepStrictEqual(catalogEntries.has("Metadata"), false);
+    assert.deepStrictEqual(catalogEntries.has("PieceInfo"), false);
+    assert.deepStrictEqual(catalogEntries.has("LastModified"), false);
+    assert.deepStrictEqual(catalogEntries.has("SpiderInfo"), false);
+    assert.deepStrictEqual(pageEntries.has("Metadata"), false);
+    assert.deepStrictEqual(pageEntries.has("PieceInfo"), false);
+    assert.deepStrictEqual(pageEntries.has("LastModified"), false);
 
-    assertEquals(deletedRefs.includes(101), true);
-    assertEquals(deletedRefs.includes(102), true);
-    assertEquals(deletedRefs.includes(103), true);
-    assertEquals(deletedRefs.includes(104), true);
-    assertEquals(deletedRefs.includes(201), true);
-    assertEquals(deletedRefs.includes(202), true);
-    assertEquals(deletedRefs.includes(203), true);
+    assert.deepStrictEqual(deletedRefs.includes(101), true);
+    assert.deepStrictEqual(deletedRefs.includes(102), true);
+    assert.deepStrictEqual(deletedRefs.includes(103), true);
+    assert.deepStrictEqual(deletedRefs.includes(104), true);
+    assert.deepStrictEqual(deletedRefs.includes(201), true);
+    assert.deepStrictEqual(deletedRefs.includes(202), true);
+    assert.deepStrictEqual(deletedRefs.includes(203), true);
   } finally {
     resetPdfLibForTesting();
   }
@@ -310,10 +310,10 @@ test("metadata: updatePdfMetadata loads with updateMetadata: false when editing 
   setPdfLibForTesting(mockLib);
   try {
     await updatePdfMetadata(new Uint8Array([1]), { title: "New Title" }, false);
-    assertEquals(seenUpdateMetadata, false);
-    assertEquals(title, "New Title");
-    assertEquals(producer, "Existing Producer");
-    assertEquals(modDateUpdated, true);
+    assert.deepStrictEqual(seenUpdateMetadata, false);
+    assert.deepStrictEqual(title, "New Title");
+    assert.deepStrictEqual(producer, "Existing Producer");
+    assert.deepStrictEqual(modDateUpdated, true);
   } finally {
     resetPdfLibForTesting();
   }
@@ -409,17 +409,17 @@ test("metadata: stripAll preserves objects reached via PieceInfo/SpiderInfo if s
   setPdfLibForTesting(mockLib);
   try {
     await updatePdfMetadata(new Uint8Array([1]), {}, true);
-    assertEquals(pageMap.has("PieceInfo"), false);
-    assertEquals(catalogMap.has("SpiderInfo"), false);
+    assert.deepStrictEqual(pageMap.has("PieceInfo"), false);
+    assert.deepStrictEqual(catalogMap.has("SpiderInfo"), false);
 
     // Exclusive private objects are deleted
-    assertEquals(deletedRefs.includes(exclusivePrivateRef.objectNumber), true);
-    assertEquals(deletedRefs.includes(pagePieceAppRef.objectNumber), true);
-    assertEquals(deletedRefs.includes(catalogSpiderRef.objectNumber), true);
+    assert.deepStrictEqual(deletedRefs.includes(exclusivePrivateRef.objectNumber), true);
+    assert.deepStrictEqual(deletedRefs.includes(pagePieceAppRef.objectNumber), true);
+    assert.deepStrictEqual(deletedRefs.includes(catalogSpiderRef.objectNumber), true);
 
     // Shared page font & image objects remain intact
-    assertEquals(deletedRefs.includes(sharedFontRef.objectNumber), false);
-    assertEquals(deletedRefs.includes(sharedImageRef.objectNumber), false);
+    assert.deepStrictEqual(deletedRefs.includes(sharedFontRef.objectNumber), false);
+    assert.deepStrictEqual(deletedRefs.includes(sharedImageRef.objectNumber), false);
   } finally {
     resetPdfLibForTesting();
   }
