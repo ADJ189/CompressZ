@@ -1,5 +1,6 @@
 import { test } from "node:test";
-import { assert, assertEquals, installMemoryStorage } from "./assert.ts";
+import assert from "node:assert/strict";
+import { installMemoryStorage } from "./assert.ts";
 import {
   analyzeBatchForWorkflow,
   buildImageOptimalPlan,
@@ -19,12 +20,12 @@ test("aiOrganizer: records anonymized tool frequencies and transitions", () => {
   recordWorkflowUse("/compress/images");
 
   const insights = getWorkflowInsights("/pdf-suite");
-  assertEquals(insights.totalActions, 5);
-  assertEquals(insights.frequentTools[0].route, "/pdf-suite");
-  assertEquals(insights.nextToolSuggestions[0].route, "/compress/pdf");
+  assert.deepStrictEqual(insights.totalActions, 5);
+  assert.deepStrictEqual(insights.frequentTools[0].route, "/pdf-suite");
+  assert.deepStrictEqual(insights.nextToolSuggestions[0].route, "/compress/pdf");
 
   clearWorkflowMemory();
-  assertEquals(getWorkflowInsights().totalActions, 0);
+  assert.deepStrictEqual(getWorkflowInsights().totalActions, 0);
 });
 
 test("aiOrganizer: classifies screenshots vs high-res photos accurately", () => {
@@ -35,8 +36,8 @@ test("aiOrganizer: classifies screenshots vs high-res photos accurately", () => 
     height: 720,
     fileCount: 1,
   });
-  assertEquals(uiPlan.suggestedFormat, "png");
-  assert(uiPlan.suggestedQuality! >= 85);
+  assert.deepStrictEqual(uiPlan.suggestedFormat, "png");
+  assert.ok(uiPlan.suggestedQuality! >= 85);
 
   const photoPlan = buildImageOptimalPlan({
     flatUiScore: 0.12,
@@ -45,9 +46,9 @@ test("aiOrganizer: classifies screenshots vs high-res photos accurately", () => 
     height: 3000,
     fileCount: 3,
   });
-  assertEquals(photoPlan.suggestedFormat, "webp");
-  assertEquals(photoPlan.suggestedQuality, 82);
-  assertEquals(photoPlan.secondaryRoute, "/compress/images-to-pdf");
+  assert.deepStrictEqual(photoPlan.suggestedFormat, "webp");
+  assert.deepStrictEqual(photoPlan.suggestedQuality, 82);
+  assert.deepStrictEqual(photoPlan.secondaryRoute, "/compress/images-to-pdf");
 });
 
 test("aiOrganizer: recommends appropriate pipeline for video/audio/svg files", async () => {
@@ -55,9 +56,9 @@ test("aiOrganizer: recommends appropriate pipeline for video/audio/svg files", a
     type: "image/svg+xml",
   });
   const svgPlan = await analyzeBatchForWorkflow([svgFile]);
-  assertEquals(svgPlan?.tool, "images");
+  assert.deepStrictEqual(svgPlan?.tool, "images");
 
   const vidFile = new File([new Uint8Array([0, 0, 0, 24])], "clip.mp4", { type: "video/mp4" });
   const vidPlan = await analyzeBatchForWorkflow([vidFile]);
-  assertEquals(vidPlan?.tool, "video");
+  assert.deepStrictEqual(vidPlan?.tool, "video");
 });

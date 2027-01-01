@@ -1,5 +1,5 @@
 import { test } from "node:test";
-import { assert, assertEquals } from "./assert.ts";
+import assert from "node:assert/strict";
 import {
   FILTER_CATALOG,
   parseCubeLut,
@@ -43,7 +43,7 @@ function gradientRgba(w: number, h: number): Uint8ClampedArray {
 }
 
 test("phase2/filters: exposes >= 45 catalog filters, .cube LUT, curves, and CPU pipeline", () => {
-  assert(FILTER_CATALOG.length >= 45, `Expected >= 45 filters, got ${FILTER_CATALOG.length}`);
+  assert.ok(FILTER_CATALOG.length >= 45, `Expected >= 45 filters, got ${FILTER_CATALOG.length}`);
 
   const lines = [
     'TITLE "Channel Swap R<->B"',
@@ -58,21 +58,21 @@ test("phase2/filters: exposes >= 45 catalog filters, .cube LUT, curves, and CPU 
     "1 1 1",
   ];
   const lut = parseCubeLut(lines.join("\n"));
-  assertEquals(lut.size, 2);
-  assertEquals(lut.title, "Channel Swap R<->B");
+  assert.deepStrictEqual(lut.size, 2);
+  assert.deepStrictEqual(lut.title, "Channel Swap R<->B");
   const px = new Uint8ClampedArray([255, 0, 0, 255]);
   const outLut = applyCubeLutRgba(px, lut, 1);
-  assertEquals([outLut[0], outLut[1], outLut[2]], [0, 0, 255]);
+  assert.deepStrictEqual([outLut[0], outLut[1], outLut[2]], [0, 0, 255]);
 
   const curveLut = evaluateCurveLut([
     { x: 0, y: 0 },
     { x: 0.5, y: 0.75 },
     { x: 1, y: 1 },
   ]);
-  assertEquals(curveLut.length, 256);
-  assertEquals(curveLut[0], 0);
-  assertEquals(curveLut[255], 255);
-  assert(curveLut[128] > 180, `Expected lifted midtone > 180, got ${curveLut[128]}`);
+  assert.deepStrictEqual(curveLut.length, 256);
+  assert.deepStrictEqual(curveLut[0], 0);
+  assert.deepStrictEqual(curveLut[255], 255);
+  assert.ok(curveLut[128] > 180, `Expected lifted midtone > 180, got ${curveLut[128]}`);
 
   const src = gradientRgba(16, 16);
   const outChain = applyFilterChainRgba(src, 16, 16, {
@@ -82,8 +82,8 @@ test("phase2/filters: exposes >= 45 catalog filters, .cube LUT, curves, and CPU 
       { id: "3", kind: "invert", intensity: 1 },
     ],
   });
-  assertEquals(outChain.length, src.length);
-  assert(outChain[0] > 128, "Expected top-left red channel > 128 after invert");
+  assert.deepStrictEqual(outChain.length, src.length);
+  assert.ok(outChain[0] > 128, "Expected top-left red channel > 128 after invert");
 });
 
 test("phase2/dither: quantizes pixels to binary levels & converts RGBA to ASCII", () => {
@@ -91,14 +91,14 @@ test("phase2/dither: quantizes pixels to binary levels & converts RGBA to ASCII"
   for (const algo of ["bayer-4x4", "bayer-16x16", "ign", "floyd-steinberg", "atkinson", "ostromoukhov"] as const) {
     const out = applyDitherRgba(src, 16, 16, { algorithm: algo, levels: 2, grayscale: true });
     for (let i = 0; i < out.length; i += 4) {
-      assert(out[i] === 0 || out[i] === 255, `${algo} emitted non-binary level ${out[i]}`);
+      assert.ok(out[i] === 0 || out[i] === 255, `${algo} emitted non-binary level ${out[i]}`);
     }
   }
 
   const art = rgbaToAscii(gradientRgba(32, 32), 32, 32, { columns: 24, charset: "minimal" });
   const lines = art.split("\n");
-  assertEquals(lines.length, 12);
-  assertEquals(lines[0].length, 24);
+  assert.deepStrictEqual(lines.length, 12);
+  assert.deepStrictEqual(lines[0].length, 24);
 });
 
 test("phase2/geometry+stego: perspective warp, masks, grid split, rotate, and LSB steganography", () => {
@@ -118,7 +118,7 @@ test("phase2/geometry+stego: perspective warp, masks, grid split, rotate, and LS
     [{ x: 0, y: 0 }, { x: 15, y: 0 }, { x: 15, y: 15 }, { x: 0, y: 15 }],
     [{ x: 8, y: 8 }, { x: 23, y: 8 }, { x: 23, y: 23 }, { x: 8, y: 23 }],
   );
-  assertEquals(H.length, 9);
+  assert.deepStrictEqual(H.length, 9);
   const warped = warpPerspectiveRgba(
     src,
     srcW,
@@ -127,36 +127,36 @@ test("phase2/geometry+stego: perspective warp, masks, grid split, rotate, and LS
     16,
     16,
   );
-  assertEquals(warped[0], 250);
-  assertEquals(warped[(15 * 16 + 15) * 4], 250);
+  assert.deepStrictEqual(warped[0], 250);
+  assert.deepStrictEqual(warped[(15 * 16 + 15) * 4], 250);
 
   const heart = getShapeMaskPath("heart", 100, 100);
-  assert(heart.startsWith("M "), "Expected valid SVG path");
+  assert.ok(heart.startsWith("M "), "Expected valid SVG path");
   const tiles = planImageGridSplit(100, 90, 3, 2, "shot");
-  assertEquals(tiles.length, 6);
-  assertEquals(tiles[0].filename, "shot_r1_c1.png");
-  assertEquals(tiles[5].x + tiles[5].width, 100);
-  assertEquals(tiles[5].y + tiles[5].height, 90);
+  assert.deepStrictEqual(tiles.length, 6);
+  assert.deepStrictEqual(tiles[0].filename, "shot_r1_c1.png");
+  assert.deepStrictEqual(tiles[5].x + tiles[5].width, 100);
+  assert.deepStrictEqual(tiles[5].y + tiles[5].height, 90);
 
   const rot = rotateFlipRgba(gradientRgba(4, 2), 4, 2, 1);
-  assertEquals(rot.width, 2);
-  assertEquals(rot.height, 4);
+  assert.deepStrictEqual(rot.width, 2);
+  assert.deepStrictEqual(rot.height, 4);
 
   const stegoSrc = gradientRgba(32, 32);
   const cap = maxStegoCapacityBytes(32, 32);
-  assert(cap > 200, `Expected > 200 bytes stego capacity, got ${cap}`);
+  assert.ok(cap > 200, `Expected > 200 bytes stego capacity, got ${cap}`);
   const secret = "CompressZ offline stego test";
   const encoded = embedLsbMessage(stegoSrc, 32, 32, secret);
   const decoded = extractLsbMessage(encoded);
-  assertEquals(decoded.found, true);
-  assertEquals(decoded.crcValid, true);
-  assertEquals(decoded.message, secret);
+  assert.deepStrictEqual(decoded.found, true);
+  assert.deepStrictEqual(decoded.crcValid, true);
+  assert.deepStrictEqual(decoded.message, secret);
 
   const corrupted = new Uint8ClampedArray(encoded);
   corrupted[100] ^= 1;
   const bad = extractLsbMessage(corrupted);
-  assertEquals(bad.found, true);
-  assertEquals(bad.crcValid, false);
+  assert.deepStrictEqual(bad.found, true);
+  assert.deepStrictEqual(bad.crcValid, false);
 });
 
 test("phase2/studioHistory: reuses unchanged buffers, preserves rotation/effect state, and evicts by byte budget", () => {
@@ -182,11 +182,11 @@ test("phase2/studioHistory: reuses unchanged buffers, preserves rotation/effect 
     shaderSource: "",
     shaderIntensity: 0.8,
   });
-  assert(s1.baseRgba === s1.workingRgba, "Identical working buffer should share base reference");
-  assertEquals(estimateUndoBytes([s1]), 1024);
-  assertEquals(s1.rotateSteps, 1);
-  assertEquals(s1.flipH, true);
-  assertEquals(s1.flipV, false);
+  assert.ok(s1.baseRgba === s1.workingRgba, "Identical working buffer should share base reference");
+  assert.deepStrictEqual(estimateUndoBytes([s1]), 1024);
+  assert.deepStrictEqual(s1.rotateSteps, 1);
+  assert.deepStrictEqual(s1.flipH, true);
+  assert.deepStrictEqual(s1.flipV, false);
 
   const work2 = new Uint8ClampedArray(1024);
   const s2 = createStudioSnapshot(
@@ -226,8 +226,8 @@ test("phase2/studioHistory: reuses unchanged buffers, preserves rotation/effect 
     },
     s1,
   );
-  assert(s2Shared.baseRgba === s1.baseRgba, "Unchanged base buffer should be reused across snapshots");
-  assertEquals(estimateUndoBytes([s1, s2Shared]), 2048);
+  assert.ok(s2Shared.baseRgba === s1.baseRgba, "Unchanged base buffer should be reused across snapshots");
+  assert.deepStrictEqual(estimateUndoBytes([s1, s2Shared]), 2048);
 
   const work3 = new Uint8ClampedArray(1024);
   const s3 = createStudioSnapshot(
@@ -255,9 +255,9 @@ test("phase2/studioHistory: reuses unchanged buffers, preserves rotation/effect 
   stack = pushBoundedUndoSnapshot(stack, s3, { maxEntries: 8, maxBytes: 2500 });
   // Total unique bytes for [s1, s2Shared, s3] is 3072 > 2500, so oldest (s1) stays evicted; s2+s3 is 3072? Wait:
   // s2Shared references base + work2 (2048), s3 references base + work3 (+1024 = 3072), so s2Shared is also evicted leaving [s3] (2048 <= 2500).
-  assertEquals(stack.length, 1);
-  assertEquals(stack[0], s3);
-  assert(estimateUndoBytes(stack) <= 2500);
+  assert.deepStrictEqual(stack.length, 1);
+  assert.deepStrictEqual(stack[0], s3);
+  assert.ok(estimateUndoBytes(stack) <= 2500);
   // Sanity check s2 exists for TypeScript
-  assertEquals(s2.flipV, true);
+  assert.deepStrictEqual(s2.flipV, true);
 });

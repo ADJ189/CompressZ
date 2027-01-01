@@ -1,5 +1,5 @@
 import { test } from "node:test";
-import { assert, assertEquals } from "./assert.ts";
+import assert from "node:assert/strict";
 import {
   AI_VISION_MODELS,
   detectDocumentQuad,
@@ -23,9 +23,9 @@ test("phase4/doc+heal+bokeh: detects document corners, inpaints mask, and blurs 
     }
   }
   const quad = detectDocumentQuad(rgba, w, h);
-  assert(quad.confidence >= 0.7, `Expected confident document quad, got ${quad.confidence}`);
-  assert(quad.corners[0].x <= 12 && quad.corners[0].y <= 14, "Top-left corner near (8,10)");
-  assert(quad.corners[2].x >= 35 && quad.corners[2].y >= 33, "Bottom-right corner near (39,37)");
+  assert.ok(quad.confidence >= 0.7, `Expected confident document quad, got ${quad.confidence}`);
+  assert.ok(quad.corners[0].x <= 12 && quad.corners[0].y <= 14, "Top-left corner near (8,10)");
+  assert.ok(quad.corners[2].x >= 35 && quad.corners[2].y >= 33, "Bottom-right corner near (39,37)");
 
   const hw = 16, hh = 16;
   const hRgba = new Uint8ClampedArray(hw * hh * 4);
@@ -42,9 +42,9 @@ test("phase4/doc+heal+bokeh: detects document corners, inpaints mask, and blurs 
   }
   const healed = inpaintMaskRgba(hRgba, mask, hw, hh, 20);
   const center = (7 * hw + 7) * 4;
-  assert(Math.abs(healed[center] - 80) <= 3, `Expected R~80, got ${healed[center]}`);
-  assert(Math.abs(healed[center + 1] - 160) <= 3, `Expected G~160, got ${healed[center + 1]}`);
-  assert(Math.abs(healed[center + 2] - 220) <= 3, `Expected B~220, got ${healed[center + 2]}`);
+  assert.ok(Math.abs(healed[center] - 80) <= 3, `Expected R~80, got ${healed[center]}`);
+  assert.ok(Math.abs(healed[center + 1] - 160) <= 3, `Expected G~160, got ${healed[center + 1]}`);
+  assert.ok(Math.abs(healed[center + 2] - 220) <= 3, `Expected B~220, got ${healed[center + 2]}`);
 
   const bw = 12, bh = 12;
   const bSrc = new Uint8ClampedArray(bw * bh * 4);
@@ -58,17 +58,17 @@ test("phase4/doc+heal+bokeh: detects document corners, inpaints mask, and blurs 
     }
   }
   const bokeh = applyDepthBokehRgba(bSrc, depth, bw, bh, 200, 4);
-  assertEquals(bokeh[0], bSrc[0]);
+  assert.deepStrictEqual(bokeh[0], bSrc[0]);
   const rightPx = (6 * bw + 9) * 4;
-  assert(bokeh[rightPx] > 40 && bokeh[rightPx] < 215, `Expected blurred distant pixel, got ${bokeh[rightPx]}`);
+  assert.ok(bokeh[rightPx] > 40 && bokeh[rightPx] < 215, `Expected blurred distant pixel, got ${bokeh[rightPx]}`);
 });
 
 test("phase4/models: curated ONNX registry discloses MB sizes & executes mocked pipeline", async () => {
   const keys = Object.keys(AI_VISION_MODELS) as Array<keyof typeof AI_VISION_MODELS>;
-  assertEquals(keys.length, 5);
+  assert.deepStrictEqual(keys.length, 5);
   for (const k of keys) {
-    assert(AI_VISION_MODELS[k].downloadMb > 0, `${k} must disclose downloadMb`);
-    assert(AI_VISION_MODELS[k].modelId.includes("/"), `${k} must specify modelId`);
+    assert.ok(AI_VISION_MODELS[k].downloadMb > 0, `${k} must disclose downloadMb`);
+    assert.ok(AI_VISION_MODELS[k].modelId.includes("/"), `${k} must specify modelId`);
   }
 
   setVisionPipelineForTesting(async (task) => {
@@ -88,16 +88,16 @@ test("phase4/models: curated ONNX registry discloses MB sizes & executes mocked 
 
   try {
     const bg = await runBackgroundRemoval("blob:fake");
-    assertEquals(bg.mask.width, 1);
-    assertEquals(bg.meta.backend, "wasm");
+    assert.deepStrictEqual(bg.mask.width, 1);
+    assert.deepStrictEqual(bg.meta.backend, "wasm");
 
     const det = await runPrivacyObjectDetection("blob:fake", 0.5);
-    assertEquals(det.boxes.length, 1);
-    assertEquals(det.boxes[0].label, "person");
+    assert.deepStrictEqual(det.boxes.length, 1);
+    assert.deepStrictEqual(det.boxes[0].label, "person");
   } finally {
     setVisionPipelineForTesting(null);
   }
 
   const cacheStats = await inspectTransformersCache();
-  assertEquals(cacheStats.supported, false);
+  assert.deepStrictEqual(cacheStats.supported, false);
 });

@@ -1,5 +1,5 @@
 import { test } from "node:test";
-import { assert, assertEquals, assertRejects } from "./assert.ts";
+import assert from "node:assert/strict";
 import { planVideoSize, buildFfmpegScaleFilter, getVideoMeta } from "../src/lib/videoMeta.ts";
 import { videoViaMediaRecorder } from "../src/lib/compressVideo.ts";
 import {
@@ -68,41 +68,41 @@ function createMockCanvas(onTrackStop?: () => void) {
 
 test("videoMeta: planVideoSize rounds odd dimensions down without upscaling", () => {
   const result = planVideoSize(641, 481);
-  assertEquals(result.width, 640);
-  assertEquals(result.height, 480);
-  assertEquals(result.resized, true);
-  assert(result.scale < 1);
+  assert.deepStrictEqual(result.width, 640);
+  assert.deepStrictEqual(result.height, 480);
+  assert.deepStrictEqual(result.resized, true);
+  assert.ok(result.scale < 1);
 });
 
 test("videoMeta: planVideoSize keeps even dimensions untouched when no cap", () => {
   const result = planVideoSize(1920, 1080);
-  assertEquals(result.width, 1920);
-  assertEquals(result.height, 1080);
-  assertEquals(result.resized, false);
-  assertEquals(result.scale, 1);
+  assert.deepStrictEqual(result.width, 1920);
+  assert.deepStrictEqual(result.height, 1080);
+  assert.deepStrictEqual(result.resized, false);
+  assert.deepStrictEqual(result.scale, 1);
 });
 
 test("videoMeta: planVideoSize never exceeds odd maxWidth cap", () => {
   const result = planVideoSize(1920, 1080, 1001);
-  assert(result.width <= 1001);
-  assertEquals(result.width % 2, 0);
-  assertEquals(result.height % 2, 0);
-  assertEquals(result.width, 1000);
+  assert.ok(result.width <= 1001);
+  assert.deepStrictEqual(result.width % 2, 0);
+  assert.deepStrictEqual(result.height % 2, 0);
+  assert.deepStrictEqual(result.width, 1000);
 });
 
 test("videoMeta: buildFfmpegScaleFilter matches planned even dimensions for odd-width inputs below and above cap", () => {
   const belowCap = planVideoSize(641, 361, 1001);
-  assertEquals(belowCap.width, 640);
-  assertEquals(belowCap.height, 360);
-  assertEquals(buildFfmpegScaleFilter(belowCap), "scale=640:360:flags=lanczos");
+  assert.deepStrictEqual(belowCap.width, 640);
+  assert.deepStrictEqual(belowCap.height, 360);
+  assert.deepStrictEqual(buildFfmpegScaleFilter(belowCap), "scale=640:360:flags=lanczos");
 
   const aboveCap = planVideoSize(1921, 1081, 1001);
-  assertEquals(aboveCap.width, 1000);
-  assertEquals(aboveCap.height, 562);
-  assertEquals(buildFfmpegScaleFilter(aboveCap), "scale=1000:562:flags=lanczos");
+  assert.deepStrictEqual(aboveCap.width, 1000);
+  assert.deepStrictEqual(aboveCap.height, 562);
+  assert.deepStrictEqual(buildFfmpegScaleFilter(aboveCap), "scale=1000:562:flags=lanczos");
 
   const noResize = planVideoSize(640, 360, 1280);
-  assertEquals(buildFfmpegScaleFilter(noResize), undefined);
+  assert.deepStrictEqual(buildFfmpegScaleFilter(noResize), undefined);
 });
 
 test("videoMeta: getVideoMeta rejects on timeout with clear error and cleans up", async () => {
@@ -121,11 +121,8 @@ test("videoMeta: getVideoMeta rejects on timeout with clear error and cleans up"
     });
 
     const file = new File(["dummy video"], "test.mp4", { type: "video/mp4" });
-    await assertRejects(
-      () => getVideoMeta(file, 20),
-      "Timed out reading video metadata"
-    );
-    assertEquals(env.revokedUrls.includes("blob:mock-video-url-1"), true);
+    await assert.rejects(() => getVideoMeta(file, 20), /Timed out reading video metadata/);
+    assert.deepStrictEqual(env.revokedUrls.includes("blob:mock-video-url-1"), true);
   } finally {
     env.restore();
   }
@@ -160,13 +157,10 @@ test("compressVideo: videoViaMediaRecorder revokes blob URL when metadata loadin
     });
 
     const file = new File(["dummy"], "test.mp4", { type: "video/mp4" });
-    await assertRejects(
-      () => videoViaMediaRecorder(file, {}),
-      "Failed to load video in MediaRecorder fallback"
-    );
+    await assert.rejects(() => videoViaMediaRecorder(file, {}), /Failed to load video in MediaRecorder fallback/);
     // URL 1 was from getVideoMeta (revoked on metadata load)
     // URL 2 was from videoViaMediaRecorder fallback (MUST be revoked on metadata error)
-    assertEquals(env.revokedUrls.includes("blob:mock-url-2"), true);
+    assert.deepStrictEqual(env.revokedUrls.includes("blob:mock-url-2"), true);
   } finally {
     env.restore();
   }
@@ -198,12 +192,9 @@ test("compressVideo: videoViaMediaRecorder revokes blob URL when metadata loadin
     });
 
     const file = new File(["dummy"], "test.mp4", { type: "video/mp4" });
-    await assertRejects(
-      () => videoViaMediaRecorder(file, {}, undefined, 20),
-      "Timeout loading video metadata in MediaRecorder fallback",
-    );
+    await assert.rejects(() => videoViaMediaRecorder(file, {}, undefined, 20), /Timeout loading video metadata in MediaRecorder fallback/);
     // URL 2 was from videoViaMediaRecorder fallback (MUST be revoked on metadata timeout)
-    assertEquals(env.revokedUrls.includes("blob:mock-timeout-url-2"), true);
+    assert.deepStrictEqual(env.revokedUrls.includes("blob:mock-timeout-url-2"), true);
   } finally {
     env.restore();
   }
@@ -251,14 +242,11 @@ test("compressVideo: videoViaMediaRecorder stops recorder and capture tracks whe
     });
 
     const file = new File(["dummy"], "test.mp4", { type: "video/mp4" });
-    await assertRejects(
-      () => videoViaMediaRecorder(file, {}),
-      "MediaRecorder fallback could not start playback",
-    );
+    await assert.rejects(() => videoViaMediaRecorder(file, {}), /MediaRecorder fallback could not start playback/);
 
-    assertEquals(recorderStopped, true);
-    assertEquals(trackStopped, true);
-    assertEquals(env.revokedUrls.includes("blob:mock-play-fail-2"), true);
+    assert.deepStrictEqual(recorderStopped, true);
+    assert.deepStrictEqual(trackStopped, true);
+    assert.deepStrictEqual(env.revokedUrls.includes("blob:mock-play-fail-2"), true);
   } finally {
     env.restore();
   }
@@ -337,13 +325,10 @@ test("compressVideo: videoViaMediaRecorder rejects when MediaRecorder errors or 
     });
 
     const file = new File(["dummy"], "test.mp4", { type: "video/mp4" });
-    await assertRejects(
-      () => videoViaMediaRecorder(file, {}),
-      "Hardware encoder reset",
-    );
+    await assert.rejects(() => videoViaMediaRecorder(file, {}), /Hardware encoder reset/);
 
-    assertEquals(trackStopped, true);
-    assertEquals(env.revokedUrls.includes("blob:mock-rec-fail-2"), true);
+    assert.deepStrictEqual(trackStopped, true);
+    assert.deepStrictEqual(env.revokedUrls.includes("blob:mock-rec-fail-2"), true);
   } finally {
     env.restore();
   }
@@ -351,9 +336,9 @@ test("compressVideo: videoViaMediaRecorder rejects when MediaRecorder errors or 
 
 test("videoMeta: planVideoSize constrains portrait video height when maxHeight is supplied", () => {
   const planned = planVideoSize(1080, 1920, undefined, 720);
-  assertEquals(planned.width, 404);
-  assertEquals(planned.height, 720);
-  assertEquals(planned.resized, true);
+  assert.deepStrictEqual(planned.width, 404);
+  assert.deepStrictEqual(planned.height, 720);
+  assert.deepStrictEqual(planned.resized, true);
 });
 
 test("webcodecsVideo: tryVideoViaWebCodecs distinguishes unsupported-request from unavailable capability (H-6)", async () => {
@@ -366,9 +351,9 @@ test("webcodecsVideo: tryVideoViaWebCodecs distinguishes unsupported-request fro
     { videoPreset: "slow" as const },
   ]) {
     const attempt = await tryVideoViaWebCodecs(file, opts);
-    assertEquals(attempt.status, "unsupported-request");
-    assertEquals(webCodecsFallbackWarningFor(attempt), null);
-    assertEquals(await videoViaWebCodecs(file, opts), null);
+    assert.deepStrictEqual(attempt.status, "unsupported-request");
+    assert.deepStrictEqual(webCodecsFallbackWarningFor(attempt), null);
+    assert.deepStrictEqual(await videoViaWebCodecs(file, opts), null);
   }
 
   // Eligible request when VideoEncoder/VideoDecoder are missing returns unavailable + warning
@@ -378,12 +363,12 @@ test("webcodecsVideo: tryVideoViaWebCodecs distinguishes unsupported-request fro
     delete (globalThis as { VideoEncoder?: unknown }).VideoEncoder;
     delete (globalThis as { VideoDecoder?: unknown }).VideoDecoder;
     const attempt = await tryVideoViaWebCodecs(file, { videoCodec: "h264", videoPreset: "fast" });
-    assertEquals(attempt.status, "unavailable");
+    assert.deepStrictEqual(attempt.status, "unavailable");
     const warning = webCodecsFallbackWarningFor(attempt, "compressed");
-    assertEquals(warning?.code, "webcodecs-fallback");
-    assertEquals(warning?.engine, "video");
-    assert(Boolean(warning?.detail), "fallback warning should include reason detail");
-    assertEquals(await videoViaWebCodecs(file, { videoCodec: "h264", videoPreset: "fast" }), null);
+    assert.deepStrictEqual(warning?.code, "webcodecs-fallback");
+    assert.deepStrictEqual(warning?.engine, "video");
+    assert.ok(Boolean(warning?.detail), "fallback warning should include reason detail");
+    assert.deepStrictEqual(await videoViaWebCodecs(file, { videoCodec: "h264", videoPreset: "fast" }), null);
   } finally {
     if (origEncoder !== undefined) (globalThis as { VideoEncoder?: unknown }).VideoEncoder = origEncoder;
     if (origDecoder !== undefined) (globalThis as { VideoDecoder?: unknown }).VideoDecoder = origDecoder;

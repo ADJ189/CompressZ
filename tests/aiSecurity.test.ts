@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import { gunzipSync } from "node:zlib";
 import { readFileSync } from "node:fs";
-import { assert, assertEquals, assertMatch, assertRejects } from "./assert.ts";
+import assert from "node:assert/strict";
 import { AI_MODEL_MANIFEST, buildPinnedHfUrl, isPinnedHfAssetUrl } from "../src/lib/ai/modelManifest.ts";
 import {
   AI_MODEL_CACHE_NAME,
@@ -14,29 +14,23 @@ import { WASM_RAW_SHA256, type TrustedWasmUrl } from "../src/lib/wasm/wasmChecks
 
 test("modelManifest pins every Hugging Face asset to a 40-char commit SHA and SHA-256", () => {
   const keys = Object.keys(AI_MODEL_MANIFEST);
-  assert(keys.length >= 10, `expected >= 10 model specs, got ${keys.length}`);
+  assert.ok(keys.length >= 10, `expected >= 10 model specs, got ${keys.length}`);
 
   for (const key of keys) {
     const spec = AI_MODEL_MANIFEST[key as keyof typeof AI_MODEL_MANIFEST];
-    assertMatch(spec.revision, /^[0-9a-f]{40}$/, `${key} revision must be 40-char hex SHA`);
-    assert(spec.files.length > 0, `${key} must declare files`);
+    assert.match(spec.revision, /^[0-9a-f]{40}$/, `${key} revision must be 40-char hex SHA`);
+    assert.ok(spec.files.length > 0, `${key} must declare files`);
     for (const f of spec.files) {
-      assertMatch(f.sha256, /^[0-9a-f]{64}$/, `${key}/${f.path} sha256 must be 64-char hex`);
-      assert(!f.path.endsWith(".bin") && !f.path.endsWith(".pkl"), `${key}/${f.path} must never use pickle weights`);
-      assert(f.bytes > 0 && f.bytes <= f.maxBytes, `${key}/${f.path} byte bounds invalid`);
+      assert.match(f.sha256, /^[0-9a-f]{64}$/, `${key}/${f.path} sha256 must be 64-char hex`);
+      assert.ok(!f.path.endsWith(".bin") && !f.path.endsWith(".pkl"), `${key}/${f.path} must never use pickle weights`);
+      assert.ok(f.bytes > 0 && f.bytes <= f.maxBytes, `${key}/${f.path} byte bounds invalid`);
       const url = `https://huggingface.co/${spec.repo}/resolve/${spec.revision}/${f.path}`;
-      assertEquals(isPinnedHfAssetUrl(url), true, `URL must pass pinning check: ${url}`);
+      assert.deepStrictEqual(isPinnedHfAssetUrl(url), true, `URL must pass pinning check: ${url}`);
     }
   }
 
-  assertEquals(
-    isPinnedHfAssetUrl("https://huggingface.co/google/vit-base-patch16-224/resolve/main/model.safetensors"),
-    false,
-  );
-  assertEquals(
-    isPinnedHfAssetUrl("https://huggingface.co/google/vit-base-patch16-224/resolve/1234/model.safetensors"),
-    false,
-  );
+  assert.deepStrictEqual(isPinnedHfAssetUrl("https://huggingface.co/google/vit-base-patch16-224/resolve/main/model.safetensors"), false);
+  assert.deepStrictEqual(isPinnedHfAssetUrl("https://huggingface.co/google/vit-base-patch16-224/resolve/1234/model.safetensors"), false);
 });
 
 test("verifiedModelFetch verifies SHA-256 on download and cache hit, rejecting tampered bytes", async () => {
@@ -52,27 +46,21 @@ test("verifiedModelFetch verifies SHA-256 on download and cache hit, rejecting t
   };
 
   // Tampered network response must throw EngineError
-  await assertRejects(
-    () =>
+  await assert.rejects(() =>
       fetchVerifiedModelFile(specFile, {
         fetcher: async () =>
           new Response(new Uint8Array([1, 2, 3, 4]), { status: 200 }),
-      }),
-    "checksum",
-  );
+      }), /checksum/);
 
   // Oversized Content-Length must abort before buffering
-  await assertRejects(
-    () =>
+  await assert.rejects(() =>
       fetchVerifiedModelFile(specFile, {
         fetcher: async () =>
           new Response(payload, {
             status: 200,
             headers: { "content-length": String(specFile.maxBytes + 1) },
           }),
-      }),
-    "exceeds",
-  );
+      }), /exceeds/);
 
   // Non-finite or non-positive Content-Length with null body must fail before calling arrayBuffer()
   for (const [badLen, expected] of [
@@ -83,8 +71,7 @@ test("verifiedModelFetch verifies SHA-256 on download and cache hit, rejecting t
     ["0", "Content-Length"],
   ] as const) {
     let abCalled = false;
-    await assertRejects(
-      () =>
+    await assert.rejects(() =>
         fetchVerifiedModelFile(specFile, {
           fetcher: async () =>
             ({
@@ -98,15 +85,12 @@ test("verifiedModelFetch verifies SHA-256 on download and cache hit, rejecting t
                 return payload.buffer;
               },
             }) as unknown as Response,
-        }),
-      expected,
-    );
-    assertEquals(abCalled, false, `arrayBuffer() must not be called for Content-Length=${badLen}`);
+        }), (err: unknown) => err instanceof Error && err.message.includes(expected));
+    assert.deepStrictEqual(abCalled, false, `arrayBuffer() must not be called for Content-Length=${badLen}`);
   }
 
   // Disallowed redirect target must fail closed
-  await assertRejects(
-    () =>
+  await assert.rejects(() =>
       fetchVerifiedModelFile(specFile, {
         fetcher: async () =>
           ({
@@ -116,9 +100,7 @@ test("verifiedModelFetch verifies SHA-256 on download and cache hit, rejecting t
             headers: new Headers(),
             arrayBuffer: async () => payload.buffer,
           }) as unknown as Response,
-      }),
-    "origin",
-  );
+      }), /origin/);
 
   // Valid bytes succeed and return exact Uint8Array
   const okBytes = await fetchVerifiedModelFile(specFile, {
@@ -128,7 +110,7 @@ test("verifiedModelFetch verifies SHA-256 on download and cache hit, rejecting t
         headers: { "content-length": String(payload.byteLength) },
       }),
   });
-  assertEquals(Array.from(okBytes), Array.from(payload));
+  assert.deepStrictEqual(Array.from(okBytes), Array.from(payload));
 
   // Cache-hit path without custom fetcher: seed valid cache entry, assert zero network calls,
   // then replace with same-size tampered bytes and assert cache eviction + verified network replacement.
@@ -175,8 +157,8 @@ test("verifiedModelFetch verifies SHA-256 on download and cache hit, rejecting t
     }) as typeof fetch;
 
     const cachedHit = await fetchVerifiedModelFile(specFile);
-    assertEquals(networkCalls, 0);
-    assertEquals(Array.from(cachedHit), Array.from(payload));
+    assert.deepStrictEqual(networkCalls, 0);
+    assert.deepStrictEqual(Array.from(cachedHit), Array.from(payload));
 
     // Replace cached entry with different bytes of the exact same length
     const tamperedSameLen = new Uint8Array(payload);
@@ -191,11 +173,11 @@ test("verifiedModelFetch verifies SHA-256 on download and cache hit, rejecting t
     }) as typeof fetch;
 
     const refreshed = await fetchVerifiedModelFile(specFile);
-    assertEquals(networkCalls, 1);
-    assertEquals(Array.from(refreshed), Array.from(payload));
+    assert.deepStrictEqual(networkCalls, 1);
+    assert.deepStrictEqual(Array.from(refreshed), Array.from(payload));
     const reCached = await mockCache.match(pinnedUrl);
-    assert(reCached !== undefined, "Evicted cache entry must be replaced with verified bytes");
-    assertEquals(Array.from(new Uint8Array(await reCached.arrayBuffer())), Array.from(payload));
+    assert.ok(reCached !== undefined, "Evicted cache entry must be replaced with verified bytes");
+    assert.deepStrictEqual(Array.from(new Uint8Array(await reCached.arrayBuffer())), Array.from(payload));
 
     // Failure path: when cached bytes are corrupted and the network retry fails,
     // the invalid entry must remain evicted from mockCache.
@@ -209,12 +191,8 @@ test("verifiedModelFetch verifies SHA-256 on download and cache hit, rejecting t
     } catch {
       failedRetry = true;
     }
-    assert(failedRetry, "Tampered cache with failed network retry must reject");
-    assertEquals(
-      await mockCache.match(pinnedUrl),
-      undefined,
-      "Invalid cached entry must remain deleted when network retry fails",
-    );
+    assert.ok(failedRetry, "Tampered cache with failed network retry must reject");
+    assert.deepStrictEqual(await mockCache.match(pinnedUrl), undefined, "Invalid cached entry must remain deleted when network retry fails");
   } finally {
     globalThis.fetch = origFetch;
     Object.defineProperty(globalThis, "caches", { value: origCaches, configurable: true });
@@ -243,10 +221,10 @@ test("self-hosted Rust AI WASM modules instantiate with verified SHA-256 and pas
       maxBytes: 16 * 1024 * 1024,
       imports: createWasmShimImports,
     });
-    assert(exportsObj !== null, `Expected ${modSpec.url} to instantiate`);
+    assert.ok(exportsObj !== null, `Expected ${modSpec.url} to instantiate`);
     const fn = exportsObj[modSpec.abiFn];
-    assert(typeof fn === "function", `Missing ABI export ${modSpec.abiFn} in ${modSpec.url}`);
-    assertEquals((fn as () => number)(), 1);
+    assert.ok(typeof fn === "function", `Missing ABI export ${modSpec.abiFn} in ${modSpec.url}`);
+    assert.deepStrictEqual((fn as () => number)(), 1);
   }
 });
 
@@ -303,10 +281,10 @@ test("verifiedModelFetch aborts stalled stream reads immediately and clearAiMode
     } catch (err) {
       abortErrName = (err as { name?: string }).name ?? "";
     }
-    assertEquals(abortErrName, "AbortError");
+    assert.deepStrictEqual(abortErrName, "AbortError");
     const cleared = await clearAiModelCache();
-    assert(deleteCalls > 0, "clearAiModelCache must invoke caches.delete when caches.has returns true");
-    assertEquals(cleared, false, "Storage delete failure must report false");
+    assert.ok(deleteCalls > 0, "clearAiModelCache must invoke caches.delete when caches.has returns true");
+    assert.deepStrictEqual(cleared, false, "Storage delete failure must report false");
   } finally {
     globalThis.fetch = origFetch;
     if (origCaches) {

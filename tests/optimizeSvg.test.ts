@@ -1,5 +1,5 @@
 import { test } from "node:test";
-import { assert, assertEquals } from "./assert.ts";
+import assert from "node:assert/strict";
 import { optimizeSvg } from "../src/lib/optimizeSvg.ts";
 
 async function optimize(svg: string, fileName = "test.svg") {
@@ -29,15 +29,15 @@ test("optimizeSvg: strips scripts and XSS inline handlers", async () => {
 
   const { text } = await optimize(dirtySvg);
 
-  assert(!text.match(/<script(?=[\s/>])/i), "Must strip <script> tags");
-  assert(!text.includes("alert(1);"), "Must strip script body");
-  assert(text.includes("<script:rect"), "Must preserve valid namespace-qualified script:rect element");
-  assert(text.includes("</script:rect>"), "Must preserve closing tag of namespace-qualified script:rect element");
-  assert(!text.includes("onclick"), "Must strip onclick attribute");
-  assert(!text.includes("onload"), "Must strip onload attribute");
-  assert(!text.includes("javascript:"), "Must strip javascript: pseudo-protocol");
-  assert(!text.includes("<!-- comment"), "Must strip comments");
-  assert(text.includes("<circle"), "Must preserve valid SVG circle geometry");
+  assert.ok(!text.match(/<script(?=[\s/>])/i), "Must strip <script> tags");
+  assert.ok(!text.includes("alert(1);"), "Must strip script body");
+  assert.ok(text.includes("<script:rect"), "Must preserve valid namespace-qualified script:rect element");
+  assert.ok(text.includes("</script:rect>"), "Must preserve closing tag of namespace-qualified script:rect element");
+  assert.ok(!text.includes("onclick"), "Must strip onclick attribute");
+  assert.ok(!text.includes("onload"), "Must strip onload attribute");
+  assert.ok(!text.includes("javascript:"), "Must strip javascript: pseudo-protocol");
+  assert.ok(!text.includes("<!-- comment"), "Must strip comments");
+  assert.ok(text.includes("<circle"), "Must preserve valid SVG circle geometry");
 });
 
 test("optimizeSvg: strips unquoted javascript: href, entity-encoded javascript:, and foreignObject tags", async () => {
@@ -53,10 +53,10 @@ test("optimizeSvg: strips unquoted javascript: href, entity-encoded javascript:,
 
   const { text } = await optimize(hostileSvg, "hostile.svg");
 
-  assert(!/href\s*=\s*javascript:/i.test(text), "Must strip unquoted javascript: href");
-  assert(!/href\s*=\s*['"]?&#(?:106|x6a);/i.test(text), "Must strip entity-encoded javascript: href");
-  assert(!text.includes("foreignObject"), "Must strip <foreignObject> tags");
-  assert(!text.includes("<iframe"), "Must strip child HTML tags in foreignObject");
+  assert.ok(!/href\s*=\s*javascript:/i.test(text), "Must strip unquoted javascript: href");
+  assert.ok(!/href\s*=\s*['"]?&#(?:106|x6a);/i.test(text), "Must strip entity-encoded javascript: href");
+  assert.ok(!text.includes("foreignObject"), "Must strip <foreignObject> tags");
+  assert.ok(!text.includes("<iframe"), "Must strip child HTML tags in foreignObject");
 });
 
 test("optimizeSvg: rounds long decimals and preserves clean structure", async () => {
@@ -66,9 +66,9 @@ test("optimizeSvg: rounds long decimals and preserves clean structure", async ()
 
   const { result, text } = await optimize(rawSvg, "path.svg");
 
-  assert(!text.includes("12.345678"), "Should round long floating point values");
-  assert(text.includes("12.35"), "Should format rounded numbers cleanly");
-  assert(result.format.includes("SVG"), "Format note should describe SVG output");
+  assert.ok(!text.includes("12.345678"), "Should round long floating point values");
+  assert.ok(text.includes("12.35"), "Should format rounded numbers cleanly");
+  assert.ok(result.format.includes("SVG"), "Format note should describe SVG output");
 });
 
 test("optimizeSvg: trims trailing zeros from rounded decimals without regex backtracking", async () => {
@@ -80,7 +80,7 @@ test("optimizeSvg: trims trailing zeros from rounded decimals without regex back
 
   // 10.0001 -> 10, 20.3004 -> 20.3, 30.2501 -> 30.25, 40.0000 -> 40
   // Path data compactor strips whitespace around commands (M10 20.3L30.25 40)
-  assert(text.includes('d="M10 20.3L30.25 40"'), "Should cleanly strip trailing zeros without leaving .00 or trailing dot");
+  assert.ok(text.includes('d="M10 20.3L30.25 40"'), "Should cleanly strip trailing zeros without leaving .00 or trailing dot");
 });
 
 test("optimizeSvg: creates valid unitless viewBox from dimensions with units", async () => {
@@ -91,9 +91,9 @@ test("optimizeSvg: creates valid unitless viewBox from dimensions with units", a
   const { text } = await optimize(rawSvg, "units.svg");
 
   // 150px -> 150, 250pt -> 250 * 4/3 = 333.33
-  assert(text.includes('viewBox="0 0 150 333.33"'), "viewBox must convert pt to CSS pixels (approx 333.33)");
-  assert(!text.includes('viewBox="0 0 150 250"'), "viewBox must not naively strip units without conversion");
-  assert(!text.includes('viewBox="0 0 150px 250pt"'), "viewBox must not contain raw CSS unit strings");
+  assert.ok(text.includes('viewBox="0 0 150 333.33"'), "viewBox must convert pt to CSS pixels (approx 333.33)");
+  assert.ok(!text.includes('viewBox="0 0 150 250"'), "viewBox must not naively strip units without conversion");
+  assert.ok(!text.includes('viewBox="0 0 150px 250pt"'), "viewBox must not contain raw CSS unit strings");
 });
 
 test("optimizeSvg: does not invent viewBox for percentage or em dimensions", async () => {
@@ -102,13 +102,13 @@ test("optimizeSvg: does not invent viewBox for percentage or em dimensions", asy
   </svg>`;
 
   const { text: percentText } = await optimize(percentSvg, "percent.svg");
-  assert(!percentText.includes("viewBox="), "Must not invent a viewBox for percentage dimensions");
+  assert.ok(!percentText.includes("viewBox="), "Must not invent a viewBox for percentage dimensions");
 
   const emSvg = `<svg width="10em" height="5em" xmlns="http://www.w3.org/2000/svg">
     <circle cx="50" cy="50" r="40" fill="green"/>
   </svg>`;
   const { text: emText } = await optimize(emSvg, "em.svg");
-  assert(!emText.includes("viewBox="), "Must not invent a viewBox for em dimensions");
+  assert.ok(!emText.includes("viewBox="), "Must not invent a viewBox for em dimensions");
 });
 
 test("optimizeSvg: extracts dimensions strictly from root svg element attributes", async () => {
@@ -117,14 +117,14 @@ test("optimizeSvg: extracts dimensions strictly from root svg element attributes
     <rect width="100" height="100" fill="red"/>
   </svg>`;
   const { text: dataText } = await optimize(dataSvg, "data.svg");
-  assert(!dataText.includes("viewBox="), "Must not extract dimensions from data-width/data-height or descendant elements");
+  assert.ok(!dataText.includes("viewBox="), "Must not extract dimensions from data-width/data-height or descendant elements");
 
   // 2. Root svg with single quotes width/height should generate viewBox
   const singleQuoteSvg = `<svg width='120' height='80' xmlns="http://www.w3.org/2000/svg">
     <circle cx="60" cy="40" r="20" fill="blue"/>
   </svg>`;
   const { text: singleText } = await optimize(singleQuoteSvg, "single.svg");
-  assert(singleText.includes('viewBox="0 0 120 80"'), "Must extract dimensions from single-quoted root svg attributes");
+  assert.ok(singleText.includes('viewBox="0 0 120 80"'), "Must extract dimensions from single-quoted root svg attributes");
 });
 
 test("optimizeSvg: handles long unterminated script closing tag without quadratic backtracking", async () => {
@@ -135,8 +135,8 @@ test("optimizeSvg: handles long unterminated script closing tag without quadrati
 
   const { duration, text } = await optimizeWithTiming(longWhitespaceClosingTag, "unterminated.svg");
 
-  assert(duration < 1000, `Processing must be linear (<1000ms), took ${duration.toFixed(1)}ms`);
-  assert(text.includes("<rect"), "Must preserve valid SVG rect geometry");
+  assert.ok(duration < 1000, `Processing must be linear (<1000ms), took ${duration.toFixed(1)}ms`);
+  assert.ok(text.includes("<rect"), "Must preserve valid SVG rect geometry");
 });
 
 test("optimizeSvg: preserves paired script:rect namespace-qualified element while stripping script", async () => {
@@ -148,11 +148,11 @@ test("optimizeSvg: preserves paired script:rect namespace-qualified element whil
 
   const { text } = await optimize(svg, "ns.svg");
 
-  assert(!text.match(/<script(?=[\s/>])/i), "Must strip genuine <script> tag");
-  assert(!text.includes('alert("evil")'), "Must strip script content");
-  assert(text.includes('<script:rect id="target"'), "Must preserve paired <script:rect>");
-  assert(text.includes('Drawing</script:rect>'), "Must preserve paired <script:rect> body and close tag");
-  assert(text.includes('<script:rect id="self-closing"'), "Must preserve self-closing <script:rect/>");
+  assert.ok(!text.match(/<script(?=[\s/>])/i), "Must strip genuine <script> tag");
+  assert.ok(!text.includes('alert("evil")'), "Must strip script content");
+  assert.ok(text.includes('<script:rect id="target"'), "Must preserve paired <script:rect>");
+  assert.ok(text.includes('Drawing</script:rect>'), "Must preserve paired <script:rect> body and close tag");
+  assert.ok(text.includes('<script:rect id="self-closing"'), "Must preserve self-closing <script:rect/>");
 });
 
 test("optimizeSvg: removes hidden elements without regex backtracking", async () => {
@@ -165,11 +165,11 @@ test("optimizeSvg: removes hidden elements without regex backtracking", async ()
 
   const { text } = await optimize(svg, "hidden.svg");
 
-  assert(!text.includes("<rect"), "Should remove self-closing element with display:none");
-  assert(!text.includes("<circle"), "Should remove element inside group with visibility:hidden");
-  assert(!text.includes("<g"), "Should remove group with visibility:hidden");
-  assert(text.includes("<path"), "Should preserve visible path");
-  assert(text.includes("<text>display:none</text>"), "Should preserve text node containing literal 'display:none'");
+  assert.ok(!text.includes("<rect"), "Should remove self-closing element with display:none");
+  assert.ok(!text.includes("<circle"), "Should remove element inside group with visibility:hidden");
+  assert.ok(!text.includes("<g"), "Should remove group with visibility:hidden");
+  assert.ok(text.includes("<path"), "Should preserve visible path");
+  assert.ok(text.includes("<text>display:none</text>"), "Should preserve text node containing literal 'display:none'");
 });
 
 test("optimizeSvg: preserves text nodes beginning with onload= and editor namespace strings", async () => {
@@ -182,11 +182,11 @@ test("optimizeSvg: preserves text nodes beginning with onload= and editor namesp
   const { text } = await optimize(svg, "text-nodes.svg");
 
   // Attribute onload handler on circle must be stripped
-  assert(!text.includes('onload="evilHandler()"'), "Must strip onload attribute from element tag");
+  assert.ok(!text.includes('onload="evilHandler()"'), "Must strip onload attribute from element tag");
   // Visible text node content starting with onload= must be untouched
-  assert(text.includes("<text x=\"10\" y=\"30\">onload=executeUserFormula();</text>"), "Must preserve visible text starting with onload=");
+  assert.ok(text.includes("<text x=\"10\" y=\"30\">onload=executeUserFormula();</text>"), "Must preserve visible text starting with onload=");
   // Visible text node content containing namespace and editor attribute names must be untouched
-  assert(text.includes('xmlns:inkscape="http://inkscape.org" and inkscape:label="User Diagram"'), "Must preserve editor namespace strings inside text nodes");
+  assert.ok(text.includes('xmlns:inkscape="http://inkscape.org" and inkscape:label="User Diagram"'), "Must preserve editor namespace strings inside text nodes");
 });
 
 test("optimizeSvg: linear single-pass parser processes large sequence of hidden siblings in linear time", async () => {
@@ -202,10 +202,10 @@ test("optimizeSvg: linear single-pass parser processes large sequence of hidden 
 
   const { duration: elapsed, text } = await optimizeWithTiming(svg, "large-hidden.svg");
 
-  assert(elapsed < 1000, `Large sequence of hidden siblings must be parsed in linear time (<1000ms), took ${elapsed.toFixed(1)}ms`);
-  assert(!text.includes("<rect"), "All 500 hidden sibling rects must be removed");
-  assert(text.includes("<circle"), "Visible circle must be preserved");
-  assert(text.includes("<path"), "Visible path must be preserved");
+  assert.ok(elapsed < 1000, `Large sequence of hidden siblings must be parsed in linear time (<1000ms), took ${elapsed.toFixed(1)}ms`);
+  assert.ok(!text.includes("<rect"), "All 500 hidden sibling rects must be removed");
+  assert.ok(text.includes("<circle"), "Visible circle must be preserved");
+  assert.ok(text.includes("<path"), "Visible path must be preserved");
 });
 
 test("optimizeSvg: retains complete CDATA section containing script token without removing CDATA terminator", async () => {
@@ -215,7 +215,7 @@ test("optimizeSvg: retains complete CDATA section containing script token withou
 
   const { text } = await optimize(cdataSvg, "cdata.svg");
 
-  assert(text.includes("<text><![CDATA[<script ]]></text>"), "Output must retain the complete CDATA section including CDATA terminator");
+  assert.ok(text.includes("<text><![CDATA[<script ]]></text>"), "Output must retain the complete CDATA section including CDATA terminator");
 });
 
 test("optimizeSvg: handles SVG with URL-bearing DOCTYPE without infinite loop", async () => {
@@ -227,10 +227,10 @@ test("optimizeSvg: handles SVG with URL-bearing DOCTYPE without infinite loop", 
 
   const { duration, text } = await optimizeWithTiming(svgWithDoctype, "doctype.svg");
 
-  assert(duration < 1000, `Processing SVG with DOCTYPE must be fast (<1000ms), took ${duration.toFixed(1)}ms`);
-  assert(text.includes("<!DOCTYPE svg PUBLIC"), "Must preserve DOCTYPE declaration");
-  assert(text.includes("http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd"), "Must preserve DOCTYPE URL");
-  assert(text.includes("<circle"), "Must preserve circle element");
+  assert.ok(duration < 1000, `Processing SVG with DOCTYPE must be fast (<1000ms), took ${duration.toFixed(1)}ms`);
+  assert.ok(text.includes("<!DOCTYPE svg PUBLIC"), "Must preserve DOCTYPE declaration");
+  assert.ok(text.includes("http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd"), "Must preserve DOCTYPE URL");
+  assert.ok(text.includes("<circle"), "Must preserve circle element");
 });
 
 test("optimizeSvg: attribute scanner handles slashes in unquoted and standalone attributes without looping", async () => {
@@ -241,9 +241,9 @@ test("optimizeSvg: attribute scanner handles slashes in unquoted and standalone 
 
   const { duration, text } = await optimizeWithTiming(svgWithSlashes, "slashes.svg");
 
-  assert(duration < 1000, `Processing SVG with attribute slashes must be fast (<1000ms), took ${duration.toFixed(1)}ms`);
-  assert(text.includes("http://example.com/test/pic.svg"), "Must preserve unquoted URL containing slashes");
-  assert(text.includes("<rect"), "Must preserve rect element");
+  assert.ok(duration < 1000, `Processing SVG with attribute slashes must be fast (<1000ms), took ${duration.toFixed(1)}ms`);
+  assert.ok(text.includes("http://example.com/test/pic.svg"), "Must preserve unquoted URL containing slashes");
+  assert.ok(text.includes("<rect"), "Must preserve rect element");
 });
 
 test("optimizeSvg: does not copy entity declarations and neutralizes entity-defined javascript href", async () => {
@@ -257,10 +257,10 @@ test("optimizeSvg: does not copy entity declarations and neutralizes entity-defi
 
   const { text } = await optimize(entitySvg, "entity-js.svg");
 
-  assert(!text.includes("<!ENTITY"), "Must not copy entity declarations into optimized SVG");
-  assert(!text.includes("javascript:alert"), "Must not contain executable javascript URL");
-  assert(text.includes('href="#"'), "Must neutralize unresolved entity href to #");
-  assert(text.includes("<circle"), "Must preserve circle element");
+  assert.ok(!text.includes("<!ENTITY"), "Must not copy entity declarations into optimized SVG");
+  assert.ok(!text.includes("javascript:alert"), "Must not contain executable javascript URL");
+  assert.ok(text.includes('href="#"'), "Must neutralize unresolved entity href to #");
+  assert.ok(text.includes("<circle"), "Must preserve circle element");
 });
 
 test("optimizeSvg: does not delete visible element whose aria-label contains display none", async () => {
@@ -270,7 +270,7 @@ test("optimizeSvg: does not delete visible element whose aria-label contains dis
 
   const { text } = await optimize(svg, "aria-display.svg");
 
-  assert(text.includes("<circle"), "Must not delete element whose aria-label mentions display none");
+  assert.ok(text.includes("<circle"), "Must not delete element whose aria-label mentions display none");
 });
 
 test("optimizeSvg: resolves DOCTYPE entities before stripping definitions so SVG remains valid XML", async () => {
@@ -286,11 +286,11 @@ test("optimizeSvg: resolves DOCTYPE entities before stripping definitions so SVG
 
   const { text } = await optimize(svg, "entity-resolve.svg");
 
-  assert(!text.includes("<!ENTITY"), "Entity declarations must be stripped from DOCTYPE");
-  assert(text.includes("<text>Hello</text>"), "Supported entity &label; must resolve to Hello");
-  assert(text.includes('aria-label="CompressZ"'), "Entity in attribute &author; must resolve to CompressZ");
-  assert(!text.includes("&label;"), "No unresolved &label; entity should remain");
-  assert(!text.includes("&author;"), "No unresolved &author; entity should remain");
+  assert.ok(!text.includes("<!ENTITY"), "Entity declarations must be stripped from DOCTYPE");
+  assert.ok(text.includes("<text>Hello</text>"), "Supported entity &label; must resolve to Hello");
+  assert.ok(text.includes('aria-label="CompressZ"'), "Entity in attribute &author; must resolve to CompressZ");
+  assert.ok(!text.includes("&label;"), "No unresolved &label; entity should remain");
+  assert.ok(!text.includes("&author;"), "No unresolved &author; entity should remain");
 });
 
 test("optimizeSvg: rejects external SYSTEM/PUBLIC DTD entities to prevent XXE", async () => {
@@ -305,9 +305,9 @@ test("optimizeSvg: rejects external SYSTEM/PUBLIC DTD entities to prevent XXE", 
     await optimize(xxeSvg, "xxe.svg");
   } catch (err: any) {
     threw = true;
-    assert(err.message.includes("SYSTEM/PUBLIC"), "Must reject external DTD entities");
+    assert.ok(err.message.includes("SYSTEM/PUBLIC"), "Must reject external DTD entities");
   }
-  assertEquals(threw, true);
+  assert.deepStrictEqual(threw, true);
 });
 
 test("optimizeSvg: rejects short document with repeated entity references exceeding projected expansion budget", async () => {
@@ -328,9 +328,9 @@ test("optimizeSvg: rejects short document with repeated entity references exceed
     await optimize(boomSvg, "boom.svg");
   } catch (err: any) {
     threw = true;
-    assert(err.message.includes("exceeded safety limit"), "Must reject aggregate entity expansion");
+    assert.ok(err.message.includes("exceeded safety limit"), "Must reject aggregate entity expansion");
   }
-  assertEquals(threw, true);
+  assert.deepStrictEqual(threw, true);
 });
 
 test("optimizeSvg: expands repeated references to permitted entity within budget", async () => {
@@ -345,9 +345,9 @@ test("optimizeSvg: expands repeated references to permitted entity within budget
 </svg>`;
 
   const { text } = await optimize(safeSvg, "safe-repeat.svg");
-  assert(!text.includes("<!ENTITY"), "Entities must be stripped from DTD");
-  assert(!text.includes("&item;"), "All occurrences of &item; must be replaced");
-  assert(text.includes("CompressZ CompressZ"), "Entity replacements must be present in output");
+  assert.ok(!text.includes("<!ENTITY"), "Entities must be stripped from DTD");
+  assert.ok(!text.includes("&item;"), "All occurrences of &item; must be replaced");
+  assert.ok(text.includes("CompressZ CompressZ"), "Entity replacements must be present in output");
 });
 
 test("optimizeSvg: out-of-range numeric character reference &#x110000; does not throw RangeError", async () => {
@@ -356,8 +356,8 @@ test("optimizeSvg: out-of-range numeric character reference &#x110000; does not 
   </svg>`;
 
   const { text } = await optimize(chaosSvg, "chaos-codepoint.svg");
-  assert(text.includes("<circle"), "Circle must be preserved");
-  assert(text.includes("<a "), "Link must be preserved without throwing RangeError");
+  assert.ok(text.includes("<circle"), "Circle must be preserved");
+  assert.ok(text.includes("<a "), "Link must be preserved without throwing RangeError");
 });
 
 function assertSvgOutput(
@@ -365,8 +365,8 @@ function assertSvgOutput(
   expected: readonly string[],
   forbidden: readonly string[] = [],
 ) {
-  assertEquals(expected.filter((s) => !text.includes(s)), []);
-  assertEquals(forbidden.filter((s) => text.includes(s)), []);
+  assert.deepStrictEqual(expected.filter((s) => !text.includes(s)), []);
+  assert.deepStrictEqual(forbidden.filter((s) => text.includes(s)), []);
 }
 
 test("optimizeSvg: strips data:image/svg+xml, vbscript:, style, and SMIL tags while preserving IDs", async () => {
@@ -383,7 +383,7 @@ test("optimizeSvg: strips data:image/svg+xml, vbscript:, style, and SMIL tags wh
 
 test("optimizeSvg: returns finite compressionRatio when output is empty", async () => {
   const { result } = await optimize(`<script>alert(1)</script>`, "empty.svg");
-  assert(Number.isFinite(result.compressionRatio), "compressionRatio must be finite when blob.size is 0");
+  assert.ok(Number.isFinite(result.compressionRatio), "compressionRatio must be finite when blob.size is 0");
 });
 
 test("optimizeSvg: preserves url(#id) references with long decimals across paint/style attrs while rounding geometry", async () => {
@@ -444,8 +444,8 @@ test("optimizeSvg: strips !important and handles huge whitespace in CSS values i
     <rect class="slow" x="0" y="0" width="10" height="10"/>
   </svg>`;
   const { duration, text } = await optimizeWithTiming(svg, "css-whitespace.svg");
-  assert(duration < 1000, `CSS declaration parsing must be linear (<1000ms), took ${duration.toFixed(1)}ms`);
-  assert(text.includes("stroke:#112233"), "Must strip case-insensitive !IMPORTANT suffix");
+  assert.ok(duration < 1000, `CSS declaration parsing must be linear (<1000ms), took ${duration.toFixed(1)}ms`);
+  assert.ok(text.includes("stroke:#112233"), "Must strip case-insensitive !IMPORTANT suffix");
 });
 
 test("optimizeSvg: self-closing <g/> with attributes does not consume parent </g>", async () => {
@@ -502,7 +502,7 @@ test("optimizeSvg: entity expansion preserves CDATA/comments and allows SYSTEM i
     } catch {
       threw = true;
     }
-    assertEquals(threw, true);
+    assert.deepStrictEqual(threw, true);
   }
 });
 
@@ -521,8 +521,8 @@ test("optimizeSvg: sanitizes inline style attributes and merged stylesheet decla
     ["evil.example", "expression(", "data:text/html", "background:"],
   );
   // r1 and r4 had only unsafe inline styles, so style attr must be dropped
-  assert(!/id="r1"[^>]*style=/i.test(text), "r1 style attribute must be dropped");
-  assert(!/id="r4"[^>]*style=/i.test(text), "r4 unquoted style attribute must be dropped");
+  assert.ok(!/id="r1"[^>]*style=/i.test(text), "r1 style attribute must be dropped");
+  assert.ok(!/id="r4"[^>]*style=/i.test(text), "r4 unquoted style attribute must be dropped");
 });
 
 test("optimizeSvg: decodes entities and strips comments in inline styles and merge path", async () => {
@@ -551,14 +551,14 @@ test("optimizeSvg: decodes entities and strips comments in inline styles and mer
     ],
     ["evil.example", "&#x75;", "&#104;", "/* lead */", "/* mid */", "u/*x*/rl"],
   );
-  assert(!/id="enc1"[^>]*style=/i.test(text), "enc1 style attribute must be dropped");
+  assert.ok(!/id="enc1"[^>]*style=/i.test(text), "enc1 style attribute must be dropped");
 });
 
 test("optimizeSvg: repeated CDATA sections in DOCTYPE SVG scan in linear time", async () => {
   const cdataBlocks = Array.from({ length: 4000 }, (_, i) => `<![CDATA[block-${i} &ent;]]>`).join("");
   const svg = `<!DOCTYPE svg [<!ENTITY ent "VAL">]><svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><text>${cdataBlocks}&ent;</text></svg>`;
   const { duration, text } = await optimizeWithTiming(svg, "many-cdata.svg");
-  assert(duration < 1000, `Scanning 4000 CDATA sections must be linear (<1000ms), took ${duration.toFixed(1)}ms`);
-  assert(text.includes("<![CDATA[block-0 &ent;]]>"), "CDATA content must stay untouched");
-  assert(text.includes("]]>VAL</text>"), "Entity outside CDATA must still expand");
+  assert.ok(duration < 1000, `Scanning 4000 CDATA sections must be linear (<1000ms), took ${duration.toFixed(1)}ms`);
+  assert.ok(text.includes("<![CDATA[block-0 &ent;]]>"), "CDATA content must stay untouched");
+  assert.ok(text.includes("]]>VAL</text>"), "Entity outside CDATA must still expand");
 });

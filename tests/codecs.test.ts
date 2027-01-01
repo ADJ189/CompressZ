@@ -1,5 +1,5 @@
 import { test } from "node:test";
-import { assert, assertEquals } from "./assert.ts";
+import assert from "node:assert/strict";
 import {
   decodeBmp,
   decodeQoi,
@@ -30,15 +30,15 @@ test("codecs/qoi: round-trip RGBA and reject malformed headers", () => {
   const h = 13;
   const src = makeGradientRgba(w, h);
   const encoded = encodeQoi(src, w, h);
-  assert(isQoiBytes(encoded), "Encoded buffer must start with qoif magic");
+  assert.ok(isQoiBytes(encoded), "Encoded buffer must start with qoif magic");
 
   const decoded = decodeQoi(encoded);
-  assertEquals(decoded.width, w);
-  assertEquals(decoded.height, h);
-  assertEquals(decoded.channels, 4);
-  assertEquals(decoded.data.length, src.length);
+  assert.deepStrictEqual(decoded.width, w);
+  assert.deepStrictEqual(decoded.height, h);
+  assert.deepStrictEqual(decoded.channels, 4);
+  assert.deepStrictEqual(decoded.data.length, src.length);
   for (let i = 0; i < src.length; i++) {
-    assertEquals(decoded.data[i], src[i]);
+    assert.deepStrictEqual(decoded.data[i], src[i]);
   }
 
   let badThrown = false;
@@ -47,7 +47,7 @@ test("codecs/qoi: round-trip RGBA and reject malformed headers", () => {
   } catch {
     badThrown = true;
   }
-  assert(badThrown, "Malformed QOI must throw");
+  assert.ok(badThrown, "Malformed QOI must throw");
 });
 
 test("codecs/bmp: 32-bit BGRA round-trip and header guards", () => {
@@ -55,13 +55,13 @@ test("codecs/bmp: 32-bit BGRA round-trip and header guards", () => {
   const h = 7;
   const src = makeGradientRgba(w, h);
   const bmp = encodeBmp(src, w, h);
-  assert(isBmpBytes(bmp), "Encoded buffer must start with BM");
+  assert.ok(isBmpBytes(bmp), "Encoded buffer must start with BM");
 
   const decoded = decodeBmp(bmp);
-  assertEquals(decoded.width, w);
-  assertEquals(decoded.height, h);
+  assert.deepStrictEqual(decoded.width, w);
+  assert.deepStrictEqual(decoded.height, h);
   for (let i = 0; i < src.length; i++) {
-    assertEquals(decoded.data[i], src[i]);
+    assert.deepStrictEqual(decoded.data[i], src[i]);
   }
 
   let zeroThrown = false;
@@ -70,7 +70,7 @@ test("codecs/bmp: 32-bit BGRA round-trip and header guards", () => {
   } catch {
     zeroThrown = true;
   }
-  assert(zeroThrown, "Zero dimension BMP must throw");
+  assert.ok(zeroThrown, "Zero dimension BMP must throw");
 });
 
 test("codecs/ico: multi-size PNG-in-ICO header and directory entries", () => {
@@ -82,23 +82,23 @@ test("codecs/ico: multi-size PNG-in-ICO header and directory entries", () => {
   ]);
 
   const view = new DataView(ico.buffer, ico.byteOffset, ico.byteLength);
-  assertEquals(view.getUint16(0, true), 0); // reserved
-  assertEquals(view.getUint16(2, true), 1); // type = ICO
-  assertEquals(view.getUint16(4, true), 2); // count = 2
+  assert.deepStrictEqual(view.getUint16(0, true), 0); // reserved
+  assert.deepStrictEqual(view.getUint16(2, true), 1); // type = ICO
+  assert.deepStrictEqual(view.getUint16(4, true), 2); // count = 2
 
   // Entry 0: 16x16
-  assertEquals(ico[6], 16);
-  assertEquals(ico[7], 16);
-  assertEquals(view.getUint32(14, true), png16.length);
+  assert.deepStrictEqual(ico[6], 16);
+  assert.deepStrictEqual(ico[7], 16);
+  assert.deepStrictEqual(view.getUint32(14, true), png16.length);
   const off0 = view.getUint32(18, true);
-  assertEquals(off0, 6 + 32);
+  assert.deepStrictEqual(off0, 6 + 32);
 
   // Entry 1: 256x256 encodes width/height byte as 0 per ICO spec
-  assertEquals(ico[22], 0);
-  assertEquals(ico[23], 0);
-  assertEquals(view.getUint32(30, true), png256.length);
+  assert.deepStrictEqual(ico[22], 0);
+  assert.deepStrictEqual(ico[23], 0);
+  assert.deepStrictEqual(view.getUint32(30, true), png256.length);
   const off1 = view.getUint32(34, true);
-  assertEquals(off1, off0 + png16.length);
+  assert.deepStrictEqual(off1, off0 + png16.length);
 });
 
 test("codecs/resample: lanczos3, mitchell, catmull-rom, bilinear, nearest preserve bounds & alpha", () => {
@@ -108,17 +108,17 @@ test("codecs/resample: lanczos3, mitchell, catmull-rom, bilinear, nearest preser
 
   for (const kernel of ["nearest", "bilinear", "catmull-rom", "mitchell", "lanczos2", "lanczos3"] as const) {
     const out = resampleRgba(src, srcW, srcH, 16, 12, kernel, kernel === "lanczos3");
-    assertEquals(out.length, 16 * 12 * 4);
+    assert.deepStrictEqual(out.length, 16 * 12 * 4);
     for (let i = 0; i < out.length; i++) {
-      assert(out[i] >= 0 && out[i] <= 255, `Pixel out of byte range for ${kernel}`);
+      assert.ok(out[i] >= 0 && out[i] <= 255, `Pixel out of byte range for ${kernel}`);
     }
   }
 
   // Same dimensions short-circuit returns an exact copy
   const same = resampleRgba(src, srcW, srcH, srcW, srcH, "lanczos3", true);
-  assertEquals(same.length, src.length);
-  assertEquals(same[0], src[0]);
-  assertEquals(same[src.length - 1], src[src.length - 1]);
+  assert.deepStrictEqual(same.length, src.length);
+  assert.deepStrictEqual(same[0], src[0]);
+  assert.deepStrictEqual(same[src.length - 1], src[src.length - 1]);
 
   let invalidThrown = false;
   try {
@@ -126,5 +126,5 @@ test("codecs/resample: lanczos3, mitchell, catmull-rom, bilinear, nearest preser
   } catch {
     invalidThrown = true;
   }
-  assert(invalidThrown, "Zero target dimensions must throw");
+  assert.ok(invalidThrown, "Zero target dimensions must throw");
 });
