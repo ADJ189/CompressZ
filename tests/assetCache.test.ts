@@ -1,5 +1,5 @@
 import { test } from "node:test";
-import { assert, assertEquals } from "./assert.ts";
+import assert from "node:assert/strict";
 import {
   AI_MODEL_CACHE_NAME,
   ENGINE_CACHE_NAME,
@@ -66,31 +66,25 @@ function createFakeCacheStorage(opts?: { deleteResult?: boolean; throwOnDelete?:
 }
 
 test("assetCache: shares TESS_LANGS URL with ocrEngines and uses correct versioned WASM paths", () => {
-  assertEquals(TESS_LANGS, OCR_TESS_LANGS);
+  assert.deepStrictEqual(TESS_LANGS, OCR_TESS_LANGS);
   const catalog = getAssetCacheCatalog({ ocrLang: "eng" });
   const ocr = catalog.find((c) => c.id === "ocr-tesseract")!;
-  assert(
-    ocr.entries.some((e) => e.url === getTesseractTrainedDataUrl("eng")),
-    "Catalog must use the shared Tesseract traineddata URL",
-  );
-  assert(
-    !ocr.entries.some((e) => e.url.includes("4.0.0_fast")),
-    "Catalog must not hardcode 4.0.0_fast",
-  );
+  assert.ok(ocr.entries.some((e) => e.url === getTesseractTrainedDataUrl("eng")), "Catalog must use the shared Tesseract traineddata URL");
+  assert.ok(!ocr.entries.some((e) => e.url.includes("4.0.0_fast")), "Catalog must not hardcode 4.0.0_fast");
 
   const wasm = catalog.find((c) => c.id === "core-wasm")!;
   const byLabel = new Map(wasm.entries.map((e) => [e.label, e]));
   for (const label of ["Imaging WASM", "Core WASM", "Crypto WASM", "Codecs WASM"]) {
     const entry = byLabel.get(label)!;
-    assert(entry.wasmBaseUrl && entry.wasmBaseUrl.endsWith(".wasm"), `${label} must use .wasm`);
-    assert(!entry.wasmBaseUrl!.endsWith(".gz"), `${label} must not use .wasm.gz`);
-    assertEquals(entry.url, getTrustedWasmVersionedUrl(entry.wasmBaseUrl!));
-    assert(entry.verified, `${label} must be marked verified`);
-    assert(Boolean(WASM_SHA256[entry.wasmBaseUrl!]), `${label} base URL must exist in WASM_SHA256`);
+    assert.ok(entry.wasmBaseUrl && entry.wasmBaseUrl.endsWith(".wasm"), `${label} must use .wasm`);
+    assert.ok(!entry.wasmBaseUrl!.endsWith(".gz"), `${label} must not use .wasm.gz`);
+    assert.deepStrictEqual(entry.url, getTrustedWasmVersionedUrl(entry.wasmBaseUrl!));
+    assert.ok(entry.verified, `${label} must be marked verified`);
+    assert.ok(Boolean(WASM_SHA256[entry.wasmBaseUrl!]), `${label} base URL must exist in WASM_SHA256`);
   }
   const aiOcr = byLabel.get("AI OCR WASM")!;
-  assert(aiOcr.wasmBaseUrl!.endsWith(".wasm.gz"), "AI OCR WASM must stay .wasm.gz");
-  assertEquals(aiOcr.url, getTrustedWasmVersionedUrl(aiOcr.wasmBaseUrl!));
+  assert.ok(aiOcr.wasmBaseUrl!.endsWith(".wasm.gz"), "AI OCR WASM must stay .wasm.gz");
+  assert.deepStrictEqual(aiOcr.url, getTrustedWasmVersionedUrl(aiOcr.wasmBaseUrl!));
 
   if (supportsWasmSimd()) {
     const pairs: Array<[string, string]> = [
@@ -102,10 +96,10 @@ test("assetCache: shares TESS_LANGS URL with ocrEngines and uses correct version
     ];
     for (const [label, baseline] of pairs) {
       const fb = byLabel.get(`${label} (baseline fallback)`);
-      assert(Boolean(fb), `Expected baseline fallback entry for ${label} when SIMD is supported`);
-      assertEquals(fb!.wasmBaseUrl, baseline);
-      assertEquals(fb!.url, getTrustedWasmVersionedUrl(baseline as keyof typeof WASM_SHA256));
-      assert(Boolean(WASM_SHA256[fb!.wasmBaseUrl!]), `Baseline fallback for ${label} must exist in WASM_SHA256`);
+      assert.ok(Boolean(fb), `Expected baseline fallback entry for ${label} when SIMD is supported`);
+      assert.deepStrictEqual(fb!.wasmBaseUrl, baseline);
+      assert.deepStrictEqual(fb!.url, getTrustedWasmVersionedUrl(baseline as keyof typeof WASM_SHA256));
+      assert.ok(Boolean(WASM_SHA256[fb!.wasmBaseUrl!]), `Baseline fallback for ${label} must exist in WASM_SHA256`);
     }
   }
 });
@@ -139,12 +133,12 @@ test("assetCache: precacheAssets reports cancelled state without counting abort 
       signal: ac.signal,
       onProgress: (pct, label) => events.push({ pct, label }),
     });
-    assertEquals(summary.cancelled, true);
-    assertEquals(summary.failed, 0);
-    assertEquals(fetchCalls, 1);
+    assert.deepStrictEqual(summary.cancelled, true);
+    assert.deepStrictEqual(summary.failed, 0);
+    assert.deepStrictEqual(fetchCalls, 1);
     const last = events[events.length - 1];
-    assert(last.pct < 100, `Cancelled progress must be < 100, got ${last.pct}`);
-    assert(last.label.startsWith("Cancelled"), `Expected Cancelled message, got "${last.label}"`);
+    assert.ok(last.pct < 100, `Cancelled progress must be < 100, got ${last.pct}`);
+    assert.ok(last.label.startsWith("Cancelled"), `Expected Cancelled message, got "${last.label}"`);
   } finally {
     if (origCaches) Object.defineProperty(globalThis, "caches", origCaches);
     else delete (globalThis as { caches?: unknown }).caches;
@@ -180,10 +174,10 @@ test("assetCache: forceRedownload never overwrites a valid pinned entry with mis
 
   try {
     const summary = await precacheAssets(["pdf-docs"], { forceRedownload: true });
-    assert(summary.failed > 0, "Tampered responses must be counted as failed");
-    assertEquals(summary.succeeded, 0);
+    assert.ok(summary.failed > 0, "Tampered responses must be counted as failed");
+    assert.deepStrictEqual(summary.succeeded, 0);
     const stored = fake.ensure(ENGINE_CACHE_NAME).get(pinnedEntry.url)!;
-    assertEquals(new TextDecoder().decode(stored.bytes), "known-good-cached-bytes");
+    assert.deepStrictEqual(new TextDecoder().decode(stored.bytes), "known-good-cached-bytes");
   } finally {
     if (origCaches) Object.defineProperty(globalThis, "caches", origCaches);
     else delete (globalThis as { caches?: unknown }).caches;
@@ -207,17 +201,17 @@ test("assetCache: clearAllEngineCaches only clears ENGINE_CACHE_NAME and reports
 
   try {
     const cleared = await clearAllEngineCaches();
-    assertEquals(cleared.ok, true);
-    assertEquals(cleared.removedCaches, [ENGINE_CACHE_NAME]);
-    assertEquals(cleared.failedCaches, []);
-    assertEquals(fake.buckets.has(AI_MODEL_CACHE_NAME), true);
-    assertEquals(fake.buckets.has("transformers-cache"), true);
+    assert.deepStrictEqual(cleared.ok, true);
+    assert.deepStrictEqual(cleared.removedCaches, [ENGINE_CACHE_NAME]);
+    assert.deepStrictEqual(cleared.failedCaches, []);
+    assert.deepStrictEqual(fake.buckets.has(AI_MODEL_CACHE_NAME), true);
+    assert.deepStrictEqual(fake.buckets.has("transformers-cache"), true);
 
     // Already-absent bucket is a successful no-op
     const absent = await clearAllEngineCaches();
-    assertEquals(absent.ok, true);
-    assertEquals(absent.removedCaches, []);
-    assertEquals(absent.failedCaches, []);
+    assert.deepStrictEqual(absent.ok, true);
+    assert.deepStrictEqual(absent.removedCaches, []);
+    assert.deepStrictEqual(absent.failedCaches, []);
 
     // Delete error returns ok: false
     const failing = createFakeCacheStorage({ throwOnDelete: true });
@@ -228,8 +222,8 @@ test("assetCache: clearAllEngineCaches only clears ENGINE_CACHE_NAME and reports
       writable: true,
     });
     const failedRes = await clearAllEngineCaches();
-    assertEquals(failedRes.ok, false);
-    assertEquals(failedRes.failedCaches, [ENGINE_CACHE_NAME]);
+    assert.deepStrictEqual(failedRes.ok, false);
+    assert.deepStrictEqual(failedRes.failedCaches, [ENGINE_CACHE_NAME]);
   } finally {
     if (origCaches) Object.defineProperty(globalThis, "caches", origCaches);
     else delete (globalThis as { caches?: unknown }).caches;
@@ -296,11 +290,8 @@ test("assetCache: clearAllEngineCaches broadcasts clear event and peer tabs refr
     const peer = new FakeBroadcastChannel("compressz-engine-cache");
     peer.postMessage({ type: "cleared" });
     peer.close();
-    assert(seenVersions[seenVersions.length - 1] > startVer, "Remote clear must bump inventoryVersion");
-    assert(
-      seenMsgs[seenMsgs.length - 1].includes("another tab"),
-      `Expected cross-tab clear status message, got "${seenMsgs[seenMsgs.length - 1]}"`,
-    );
+    assert.ok(seenVersions[seenVersions.length - 1] > startVer, "Remote clear must bump inventoryVersion");
+    assert.ok(seenMsgs[seenMsgs.length - 1].includes("another tab"), `Expected cross-tab clear status message, got "${seenMsgs[seenMsgs.length - 1]}"`);
 
     // Local clear bumps inventoryVersion and notifies peer channel
     const receivedByPeer: unknown[] = [];
@@ -308,8 +299,8 @@ test("assetCache: clearAllEngineCaches broadcasts clear event and peer tabs refr
     listenerPeer.addEventListener("message", (ev) => receivedByPeer.push(ev.data));
     const beforeLocal = seenVersions[seenVersions.length - 1];
     await clearAllEngineCaches();
-    assert(seenVersions[seenVersions.length - 1] > beforeLocal, "Local clear must bump inventoryVersion");
-    assertEquals(receivedByPeer, [{ type: "cleared" }]);
+    assert.ok(seenVersions[seenVersions.length - 1] > beforeLocal, "Local clear must bump inventoryVersion");
+    assert.deepStrictEqual(receivedByPeer, [{ type: "cleared" }]);
     listenerPeer.close();
   } finally {
     unsub();

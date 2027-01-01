@@ -2,7 +2,7 @@
  * opfsAndStreaming.test.ts — Unit tests for OPFS scratch streaming, wake lock, and wasm64 probe.
  */
 import { test } from "node:test";
-import { assertEquals } from "./assert.ts";
+import assert from "node:assert/strict";
 import {
   isOpfsSupported,
   saveStreamOrBlob,
@@ -22,14 +22,14 @@ import {
 
 test("wakeLock: acquireWakeLock returns idempotent no-op release when unsupported", async () => {
   const release = await acquireWakeLock();
-  assertEquals(typeof release, "function");
+  assert.deepStrictEqual(typeof release, "function");
   await release();
   await release();
 });
 
 test("opfsStream: isOpfsSupported returns false safely in headless environments", async () => {
   const supported = await isOpfsSupported();
-  assertEquals(typeof supported, "boolean");
+  assert.deepStrictEqual(typeof supported, "boolean");
 });
 
 test("opfsStream: saveStreamOrBlob falls back to blob callback when picker is unavailable", async () => {
@@ -49,13 +49,13 @@ test("opfsStream: saveStreamOrBlob falls back to blob callback when picker is un
     },
   );
 
-  assertEquals(res.method, "blob");
-  assertEquals(res.bytes, 11);
-  assertEquals(received.name, "archive.zip");
+  assert.deepStrictEqual(res.method, "blob");
+  assert.deepStrictEqual(res.bytes, 11);
+  assert.deepStrictEqual(received.name, "archive.zip");
   if (!received.blob) {
     throw new Error("Expected fallback callback to receive a Blob");
   }
-  assertEquals(await received.blob.text(), "hello world");
+  assert.deepStrictEqual(await received.blob.text(), "hello world");
 });
 
 test("opfsStream: saveStreamOrBlob aborts picker stream instead of committing on producer error", async () => {
@@ -96,8 +96,8 @@ test("opfsStream: saveStreamOrBlob aborts picker stream instead of committing on
     }
   }
 
-  assertEquals(caught, true);
-  assertEquals(events, ["write", "abort"]);
+  assert.deepStrictEqual(caught, true);
+  assert.deepStrictEqual(events, ["write", "abort"]);
 });
 
 test("opfsStream: saveStreamOrBlob retains OPFS entry so lazy Blob remains readable for download", async () => {
@@ -189,15 +189,15 @@ test("opfsStream: saveStreamOrBlob retains OPFS entry so lazy Blob remains reada
         received.blob = blob;
       },
     );
-    assertEquals(res.method, "blob");
-    assertEquals(res.bytes, 12);
+    assert.deepStrictEqual(res.method, "blob");
+    assert.deepStrictEqual(res.bytes, 12);
     if (!received.blob) {
       throw new Error("Expected fallback callback to receive an OPFS-backed Blob");
     }
-    assertEquals(await received.blob.text(), "opfs payload");
-    assertEquals(typeof res.cleanup, "function");
+    assert.deepStrictEqual(await received.blob.text(), "opfs payload");
+    assert.deepStrictEqual(typeof res.cleanup, "function");
     await res.cleanup?.();
-    assertEquals(opfsFiles.size, 0);
+    assert.deepStrictEqual(opfsFiles.size, 0);
   } finally {
     if (prevWindowDesc) {
       Object.defineProperty(globalThis, "window", prevWindowDesc);
@@ -263,8 +263,8 @@ test("opfsStream: stale sweep skips active locked OPFS entries and removes aband
     await isOpfsSupported();
     // Allow microtasks from non-blocking sweepStaleOpfsFiles to settle
     await new Promise((r) => setTimeout(r, 20));
-    assertEquals(opfsFiles.has(activeName), true);
-    assertEquals(opfsFiles.has(abandonedName), false);
+    assert.deepStrictEqual(opfsFiles.has(activeName), true);
+    assert.deepStrictEqual(opfsFiles.has(abandonedName), false);
   } finally {
     if (prevNavDesc) {
       Object.defineProperty(globalThis, "navigator", prevNavDesc);
@@ -275,11 +275,11 @@ test("opfsStream: stale sweep skips active locked OPFS entries and removes aband
 });
 
 test("browserProfile: desktop and mobile profiles define safe 7-Zip dictionary ceilings", () => {
-  assertEquals(BROWSER_PROFILES["chromium-desktop"].wasm.maxSevenZipDictMB, 32);
-  assertEquals(BROWSER_PROFILES["chromium-mobile"].wasm.maxSevenZipDictMB, 16);
-  assertEquals(BROWSER_PROFILES["webkit-mobile"].wasm.maxSevenZipDictMB, 16);
-  assertEquals(BROWSER_PROFILES["gecko-mobile"].wasm.maxSevenZipDictMB, 16);
-  assertEquals(typeof supportsWasm64(), "boolean");
+  assert.deepStrictEqual(BROWSER_PROFILES["chromium-desktop"].wasm.maxSevenZipDictMB, 32);
+  assert.deepStrictEqual(BROWSER_PROFILES["chromium-mobile"].wasm.maxSevenZipDictMB, 16);
+  assert.deepStrictEqual(BROWSER_PROFILES["webkit-mobile"].wasm.maxSevenZipDictMB, 16);
+  assert.deepStrictEqual(BROWSER_PROFILES["gecko-mobile"].wasm.maxSevenZipDictMB, 16);
+  assert.deepStrictEqual(typeof supportsWasm64(), "boolean");
 });
 
 test("browserProfile: supportsWasm64 detects Memory64 address:'i64' support and rejects unsupported engines", () => {
@@ -303,10 +303,10 @@ test("browserProfile: supportsWasm64 detects Memory64 address:'i64' support and 
         }
       }
     };
-    assertEquals(supportsWasm64(), true);
-    assertEquals(seenAddress, "i64");
-    assertEquals(seenInitialType, "bigint");
-    assertEquals(seenMaximumType, "bigint");
+    assert.deepStrictEqual(supportsWasm64(), true);
+    assert.deepStrictEqual(seenAddress, "i64");
+    assert.deepStrictEqual(seenInitialType, "bigint");
+    assert.deepStrictEqual(seenMaximumType, "bigint");
 
     resetWasm64SupportForTesting();
     (WebAssembly as unknown as { Memory: unknown }).Memory = class MockNoMemory64 {
@@ -314,7 +314,7 @@ test("browserProfile: supportsWasm64 detects Memory64 address:'i64' support and 
         throw new TypeError("Cannot convert a BigInt value to a number");
       }
     };
-    assertEquals(supportsWasm64(), false);
+    assert.deepStrictEqual(supportsWasm64(), false);
   } finally {
     (WebAssembly as unknown as { Memory: typeof prevMemory }).Memory = prevMemory;
     resetWasm64SupportForTesting();
@@ -333,10 +333,10 @@ test("ffmpeg: ffMountInput prefers WORKERFS mount and falls back to writeFile cl
     writeFile: async () => { throw new Error("should not writeFile when WORKERFS works"); },
   };
   const mounted = await ffMountInput(mockMt, fakeFile);
-  assertEquals(mounted.inputPath.endsWith("/clip.mp4"), true);
+  assert.deepStrictEqual(mounted.inputPath.endsWith("/clip.mp4"), true);
   await mounted.cleanup();
-  assertEquals(calls.some((c) => c.startsWith("mount:WORKERFS:")), true);
-  assertEquals(calls.some((c) => c.startsWith("unmount:")), true);
+  assert.deepStrictEqual(calls.some((c) => c.startsWith("mount:WORKERFS:")), true);
+  assert.deepStrictEqual(calls.some((c) => c.startsWith("unmount:")), true);
 
   let written = "";
   let deleted = "";
@@ -345,11 +345,11 @@ test("ffmpeg: ffMountInput prefers WORKERFS mount and falls back to writeFile cl
     deleteFile: async (name: string) => { deleted = name; },
   };
   const fb = await ffMountInput(mockFallback, fakeFile, "vin");
-  assertEquals(fb.inputPath, "vin.mp4");
-  assertEquals(written, "vin.mp4");
+  assert.deepStrictEqual(fb.inputPath, "vin.mp4");
+  assert.deepStrictEqual(written, "vin.mp4");
   await fb.cleanup();
-  assertEquals(deleted, "vin.mp4");
-  assertEquals(typeof ffHasMT(), "boolean");
+  assert.deepStrictEqual(deleted, "vin.mp4");
+  assert.deepStrictEqual(typeof ffHasMT(), "boolean");
 });
 
 test("qpdfWasm: runQpdfCommand uses injected instance and cleans up virtual files", async () => {
@@ -373,10 +373,10 @@ test("qpdfWasm: runQpdfCommand uses injected instance and cleans up virtual file
       ["in.pdf", "out.pdf"],
       [{ name: "in.pdf", data: new Uint8Array([1, 2, 3]) }],
     );
-    assertEquals(res.exitCode, 0);
-    assertEquals(res.outputFiles.length, 1);
-    assertEquals(res.outputFiles[0].name, "out.pdf");
-    assertEquals(fsMap.size, 0);
+    assert.deepStrictEqual(res.exitCode, 0);
+    assert.deepStrictEqual(res.outputFiles.length, 1);
+    assert.deepStrictEqual(res.outputFiles[0].name, "out.pdf");
+    assert.deepStrictEqual(fsMap.size, 0);
   } finally {
     resetQpdfForTesting();
   }

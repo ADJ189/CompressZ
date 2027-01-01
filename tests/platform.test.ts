@@ -1,5 +1,5 @@
 import { test } from "node:test";
-import { assert, assertEquals } from "./assert.ts";
+import assert from "node:assert/strict";
 import {
   classifyDeviceClass,
   detectPlatform,
@@ -9,20 +9,20 @@ import {
 
 test("platform: detects platform snapshot safely", () => {
   const p = detectPlatform();
-  assert(p.tier === "efficient" || p.tier === "balanced" || p.tier === "powerful");
-  assert(typeof p.cores === "number");
-  assert(typeof p.webgl2 === "boolean");
+  assert.ok(p.tier === "efficient" || p.tier === "balanced" || p.tier === "powerful");
+  assert.ok(typeof p.cores === "number");
+  assert.ok(typeof p.webgl2 === "boolean");
 });
 
 test("platform: classifyDeviceClass distinguishes phones, tablets, iPadOS desktop UA, and desktops", () => {
-  assertEquals(
+  assert.deepStrictEqual(
     classifyDeviceClass("iOS", "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)", {
       platform: "iPhone",
       maxTouchPoints: 5,
     }),
     "mobile",
   );
-  assertEquals(
+  assert.deepStrictEqual(
     classifyDeviceClass("iOS", "Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X)", {
       platform: "iPad",
       maxTouchPoints: 5,
@@ -30,26 +30,26 @@ test("platform: classifyDeviceClass distinguishes phones, tablets, iPadOS deskto
     "tablet",
   );
   // iPadOS 13+ desktop mode reports Macintosh / MacIntel with multi-touch
-  assertEquals(
+  assert.deepStrictEqual(
     classifyDeviceClass("iOS", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", {
       platform: "MacIntel",
       maxTouchPoints: 5,
     }),
     "tablet",
   );
-  assertEquals(
+  assert.deepStrictEqual(
     classifyDeviceClass("Android", "Mozilla/5.0 (Linux; Android 14; Pixel 8) Mobile", {
       uaMobile: true,
     }),
     "mobile",
   );
-  assertEquals(
+  assert.deepStrictEqual(
     classifyDeviceClass("Android", "Mozilla/5.0 (Linux; Android 14; Pixel Tablet)", {
       uaMobile: false,
     }),
     "tablet",
   );
-  assertEquals(
+  assert.deepStrictEqual(
     classifyDeviceClass("macOS", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", {
       platform: "MacIntel",
       maxTouchPoints: 0,
@@ -79,9 +79,9 @@ test("platform: recommend maps performance tiers accurately", () => {
   };
 
   const recEff = recommend(mockEfficient);
-  assertEquals(recEff.aiModelTier, "efficient");
-  assertEquals(recEff.batchConcurrency, 1);
-  assertEquals(recEff.videoPreset, "ultrafast");
+  assert.deepStrictEqual(recEff.aiModelTier, "efficient");
+  assert.deepStrictEqual(recEff.batchConcurrency, 1);
+  assert.deepStrictEqual(recEff.videoPreset, "ultrafast");
 
   const mockPowerful: PlatformInfo = {
     ...mockEfficient,
@@ -94,7 +94,7 @@ test("platform: recommend maps performance tiers accurately", () => {
   };
 
   const recPow = recommend(mockPowerful);
-  assertEquals(recPow.aiModelTier, "powerful");
-  assertEquals(recPow.batchConcurrency, 4);
-  assertEquals(recPow.videoPreset, "medium");
+  assert.deepStrictEqual(recPow.aiModelTier, "powerful");
+  assert.deepStrictEqual(recPow.batchConcurrency, 4);
+  assert.deepStrictEqual(recPow.videoPreset, "medium");
 });

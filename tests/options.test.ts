@@ -1,5 +1,5 @@
 import { test } from "node:test";
-import { assert, assertEquals, assertThrows } from "./assert.ts";
+import assert from "node:assert/strict";
 import {
   PDF_PAGE_SIZES,
   audioOptions,
@@ -25,10 +25,10 @@ import { ffExec } from "../src/lib/ffmpeg.ts";
 import { normalizeSvgForRasterization } from "../src/lib/imageDecode.ts";
 
 test("options: quality percentages map to the engines' 0–1 range", () => {
-  assertEquals(qualityToUnit(82), 0.82);
-  assertEquals(qualityToUnit(100), 0.99);
-  assertEquals(qualityToUnit(1), 0.01);
-  assertEquals(qualityToUnit(Number.NaN), 0.82);
+  assert.deepStrictEqual(qualityToUnit(82), 0.82);
+  assert.deepStrictEqual(qualityToUnit(100), 0.99);
+  assert.deepStrictEqual(qualityToUnit(1), 0.01);
+  assert.deepStrictEqual(qualityToUnit(Number.NaN), 0.82);
 });
 
 test("options: image quality, maxDim and target-size mode", () => {
@@ -37,10 +37,10 @@ test("options: image quality, maxDim and target-size mode", () => {
     format: "image/webp",
     maxDim: 1600,
   });
-  assertEquals(quality.quality, 0.82);
-  assertEquals(quality.maxWidth, 1600);
-  assertEquals(quality.maxHeight, 1600);
-  assertEquals(quality.format, "image/webp");
+  assert.deepStrictEqual(quality.quality, 0.82);
+  assert.deepStrictEqual(quality.maxWidth, 1600);
+  assert.deepStrictEqual(quality.maxHeight, 1600);
+  assert.deepStrictEqual(quality.format, "image/webp");
 
   const targeted = imageOptions({
     quality: 82,
@@ -48,8 +48,8 @@ test("options: image quality, maxDim and target-size mode", () => {
     mode: "targetSize",
     targetSizeKB: 240,
   });
-  assertEquals(targeted.targetSizeKB, 240);
-  assertEquals(targeted.quality, undefined);
+  assert.deepStrictEqual(targeted.targetSizeKB, 240);
+  assert.deepStrictEqual(targeted.quality, undefined);
 });
 
 test("options: audio uses engine keys, not UI keys", () => {
@@ -60,13 +60,13 @@ test("options: audio uses engine keys, not UI keys", () => {
     stripMeta: true,
     passthrough: true,
   });
-  assertEquals(actual.audioFormat, "flac");
-  assertEquals(actual.audioBitrate, 320);
-  assertEquals(actual.audioSampleRate, 44100);
-  assertEquals(actual.stripMetadata, true);
-  assertEquals(actual.audioPassthrough, true);
-  assertEquals((actual as Record<string, unknown>).format, undefined);
-  assertEquals((actual as Record<string, unknown>).bitrate, undefined);
+  assert.deepStrictEqual(actual.audioFormat, "flac");
+  assert.deepStrictEqual(actual.audioBitrate, 320);
+  assert.deepStrictEqual(actual.audioSampleRate, 44100);
+  assert.deepStrictEqual(actual.stripMetadata, true);
+  assert.deepStrictEqual(actual.audioPassthrough, true);
+  assert.deepStrictEqual((actual as Record<string, unknown>).format, undefined);
+  assert.deepStrictEqual((actual as Record<string, unknown>).bitrate, undefined);
 });
 
 test("options: video mode selects one rate control and keeps codec/preset", () => {
@@ -80,13 +80,13 @@ test("options: video mode selects one rate control and keeps codec/preset", () =
     maxWidth: 1280,
     fps: 30,
   });
-  assertEquals(crf.quality, 0.75);
-  assertEquals(crf.videoCodec, "h264");
-  assertEquals(crf.videoPreset, "fast");
-  assertEquals(crf.videoBitrate, undefined);
-  assertEquals(crf.targetSizeKB, undefined);
-  assertEquals(crf.maxWidth, 1280);
-  assertEquals(crf.fps, 30);
+  assert.deepStrictEqual(crf.quality, 0.75);
+  assert.deepStrictEqual(crf.videoCodec, "h264");
+  assert.deepStrictEqual(crf.videoPreset, "fast");
+  assert.deepStrictEqual(crf.videoBitrate, undefined);
+  assert.deepStrictEqual(crf.targetSizeKB, undefined);
+  assert.deepStrictEqual(crf.maxWidth, 1280);
+  assert.deepStrictEqual(crf.fps, 30);
 
   const bitrate = videoOptions({
     mode: "bitrate",
@@ -96,8 +96,8 @@ test("options: video mode selects one rate control and keeps codec/preset", () =
     codec: "vp9",
     preset: "medium",
   });
-  assertEquals(bitrate.videoBitrate, 2_000_000);
-  assertEquals(bitrate.quality, undefined);
+  assert.deepStrictEqual(bitrate.videoBitrate, 2_000_000);
+  assert.deepStrictEqual(bitrate.quality, undefined);
 
   const target = videoOptions({
     mode: "targetSize",
@@ -112,12 +112,12 @@ test("options: video mode selects one rate control and keeps codec/preset", () =
     audioTrackMode: "all",
     subtitleMode: "all",
   });
-  assertEquals(target.targetSizeKB, 8192);
-  assertEquals(target.videoTenBit, true);
-  assertEquals(target.audioPassthrough, true);
-  assertEquals(target.audioDownmixStereo, undefined);
-  assertEquals(target.audioTrackMode, "all");
-  assertEquals(target.subtitleMode, "all");
+  assert.deepStrictEqual(target.targetSizeKB, 8192);
+  assert.deepStrictEqual(target.videoTenBit, true);
+  assert.deepStrictEqual(target.audioPassthrough, true);
+  assert.deepStrictEqual(target.audioDownmixStereo, undefined);
+  assert.deepStrictEqual(target.audioTrackMode, "all");
+  assert.deepStrictEqual(target.subtitleMode, "all");
 });
 
 test("options: 10-bit is only offered to h265/av1", () => {
@@ -130,7 +130,7 @@ test("options: 10-bit is only offered to h265/av1", () => {
     preset: "fast",
     tenBit: true,
   });
-  assertEquals(h264.videoTenBit, undefined);
+  assert.deepStrictEqual(h264.videoTenBit, undefined);
 
   const autoPreset = videoOptions({
     mode: "crf",
@@ -140,7 +140,7 @@ test("options: 10-bit is only offered to h265/av1", () => {
     codec: "h264",
     preset: "auto",
   });
-  assertEquals(autoPreset.videoPreset, undefined);
+  assert.deepStrictEqual(autoPreset.videoPreset, undefined);
 
   const trimmedMuted = videoOptions({
     mode: "crf",
@@ -153,9 +153,9 @@ test("options: 10-bit is only offered to h265/av1", () => {
     trimStartSec: 1.5,
     trimEndSec: 12.25,
   });
-  assertEquals(trimmedMuted.muteAudio, true);
-  assertEquals(trimmedMuted.trimStartSec, 1.5);
-  assertEquals(trimmedMuted.trimEndSec, 12.3);
+  assert.deepStrictEqual(trimmedMuted.muteAudio, true);
+  assert.deepStrictEqual(trimmedMuted.trimStartSec, 1.5);
+  assert.deepStrictEqual(trimmedMuted.trimEndSec, 12.3);
 
   const shortTrim = videoOptions({
     mode: "crf",
@@ -167,10 +167,10 @@ test("options: 10-bit is only offered to h265/av1", () => {
     trimStartSec: 1.0,
     trimEndSec: 1.2,
   });
-  assertEquals(shortTrim.trimStartSec, 1.0);
-  assertEquals(shortTrim.trimEndSec, 1.2);
+  assert.deepStrictEqual(shortTrim.trimStartSec, 1.0);
+  assert.deepStrictEqual(shortTrim.trimEndSec, 1.2);
 
-  assertThrows(() =>
+  assert.throws(() =>
     videoOptions({
       mode: "crf",
       crfQuality: 80,
@@ -180,23 +180,22 @@ test("options: 10-bit is only offered to h265/av1", () => {
       preset: "fast",
       trimStartSec: 1.06,
       trimEndSec: 1.09,
-    }),
-  );
+    }));
 });
 
 test("options: PDF level and metadata intent", () => {
-  assertEquals(pdfOptions({ level: "extreme" }), {
+  assert.deepStrictEqual(pdfOptions({ level: "extreme" }), {
     pdfCompressionLevel: "extreme",
   });
-  assertEquals(pdfOptions({ level: "low", stripMeta: "on" }), {
+  assert.deepStrictEqual(pdfOptions({ level: "low", stripMeta: "on" }), {
     pdfCompressionLevel: "low",
     stripMetadata: true,
   });
-  assertEquals(pdfOptions({ level: "recommended", stripMeta: "off" }), {
+  assert.deepStrictEqual(pdfOptions({ level: "recommended", stripMeta: "off" }), {
     pdfCompressionLevel: "recommended",
     stripMetadata: false,
   });
-  assertEquals(pdfOptions({ level: "recommended", stripMeta: "auto" }), {
+  assert.deepStrictEqual(pdfOptions({ level: "recommended", stripMeta: "auto" }), {
     pdfCompressionLevel: "recommended",
   });
 });
@@ -208,51 +207,51 @@ test("options: GIF quality feeds a valid palette size", () => {
     maxWidth: 720,
     fps: 15,
   });
-  assertEquals(gif.quality, 0.82);
-  assertEquals(gif.gifToVideo, true);
-  assertEquals(gif.maxWidth, 720);
-  assertEquals(gif.fps, 15);
+  assert.deepStrictEqual(gif.quality, 0.82);
+  assert.deepStrictEqual(gif.gifToVideo, true);
+  assert.deepStrictEqual(gif.maxWidth, 720);
+  assert.deepStrictEqual(gif.fps, 15);
 
   // compressGif.ts turns quality into palettegen's max_colors.
   const colors = Math.round(16 + (gif.quality ?? 0) * 240);
-  assert(
+  assert.ok(
     colors > 1 && colors <= 256,
     `palette colours must stay within FFmpeg's 256 limit, got ${colors}`,
   );
 });
 
 test("options: Images → PDF page-size id becomes PDF points", () => {
-  assertEquals(pdfPageSize("auto"), undefined);
-  assertEquals(pdfPageSize("a4"), PDF_PAGE_SIZES.a4);
-  assertEquals(pdfPageSize("letter"), { w: 612, h: 792 });
+  assert.deepStrictEqual(pdfPageSize("auto"), undefined);
+  assert.deepStrictEqual(pdfPageSize("a4"), PDF_PAGE_SIZES.a4);
+  assert.deepStrictEqual(pdfPageSize("letter"), { w: 612, h: 792 });
 
   const auto = imagesToPdfOptions({
     pageSize: "auto",
     quality: 82,
     maxDim: 0,
   });
-  assertEquals(auto, { quality: 0.82 });
+  assert.deepStrictEqual(auto, { quality: 0.82 });
 
   const fixed = imagesToPdfOptions({
     pageSize: "a4",
     quality: 82,
     maxDim: 2400,
   });
-  assertEquals(fixed.quality, 0.82);
-  assertEquals(fixed.pageSize, { w: 595.28, h: 841.89 });
-  assertEquals(fixed.maxDim, 2400);
+  assert.deepStrictEqual(fixed.quality, 0.82);
+  assert.deepStrictEqual(fixed.pageSize, { w: 595.28, h: 841.89 });
+  assert.deepStrictEqual(fixed.maxDim, 2400);
 });
 
 test("types: extension follows the actual blob MIME type", () => {
-  assertEquals(extensionForMime("image/webp"), "webp");
-  assertEquals(extensionForMime("audio/ogg; codecs=opus"), "ogg");
-  assertEquals(extensionForMime("video/webm;codecs=vp9"), "webm");
-  assertEquals(extensionForMime("audio/mp4"), "m4a");
-  assertEquals(extensionForMime("application/zip"), "zip");
-  assertEquals(extensionForMime(""), null);
+  assert.deepStrictEqual(extensionForMime("image/webp"), "webp");
+  assert.deepStrictEqual(extensionForMime("audio/ogg; codecs=opus"), "ogg");
+  assert.deepStrictEqual(extensionForMime("video/webm;codecs=vp9"), "webm");
+  assert.deepStrictEqual(extensionForMime("audio/mp4"), "m4a");
+  assert.deepStrictEqual(extensionForMime("application/zip"), "zip");
+  assert.deepStrictEqual(extensionForMime(""), null);
 
   const avifFallback = new Blob([], { type: "image/webp" });
-  assertEquals(
+  assert.deepStrictEqual(
     getOutputExtension({
       blob: avifFallback,
       originalSize: 1,
@@ -266,16 +265,16 @@ test("types: extension follows the actual blob MIME type", () => {
 
 test("types: download names never mislabel the output", () => {
   const webm = new Blob([], { type: "video/webm" });
-  assertEquals(outputFilename("loop.gif", webm, { suffix: "-compressed" }), "loop-compressed.webm");
+  assert.deepStrictEqual(outputFilename("loop.gif", webm, { suffix: "-compressed" }), "loop-compressed.webm");
 
   const zip = new Blob([], { type: "application/zip" });
-  assertEquals(outputFilename("report.pdf", zip, { suffix: "-images" }), "report-images.zip");
+  assert.deepStrictEqual(outputFilename("report.pdf", zip, { suffix: "-images" }), "report-images.zip");
 
   const m4a = new Blob([], { type: "audio/mp4" });
-  assertEquals(outputFilename("song.wav", m4a, { suffix: "-compressed" }), "song-compressed.m4a");
+  assert.deepStrictEqual(outputFilename("song.wav", m4a, { suffix: "-compressed" }), "song-compressed.m4a");
 
   const opaque = new Blob([], { type: "" });
-  assertEquals(
+  assert.deepStrictEqual(
     outputFilename("doc.docx", opaque, { suffix: "-converted", fallbackExt: "html" }),
     "doc-converted.html",
   );
@@ -286,18 +285,18 @@ test("options: video CRF slider endpoints preserve quality direction and default
     mode: "crf", crfQuality, bitrate: 2000, targetSizeMB: 8,
     codec: "h264", preset: "fast",
   });
-  assertEquals(options(videoQualityFromCrf(16)).quality, 0.99);
-  assertEquals(options(videoQualityFromCrf(38)).quality, 0.01);
-  assertEquals(options(75).quality, 0.75);
-  assertEquals(videoCrfFromQuality(75), 22);
+  assert.deepStrictEqual(options(videoQualityFromCrf(16)).quality, 0.99);
+  assert.deepStrictEqual(options(videoQualityFromCrf(38)).quality, 0.01);
+  assert.deepStrictEqual(options(75).quality, 0.75);
+  assert.deepStrictEqual(videoCrfFromQuality(75), 22);
 });
 
 test("options: resolvedAiModelTier resolves auto to concrete efficient or powerful tier", () => {
   const s = defaultSettings();
   s.ai.modelTier = "auto";
   const tier = resolvedAiModelTier(s);
-  assert(tier === "efficient" || tier === "powerful");
-  assert(tier !== ("auto" as any));
+  assert.ok(tier === "efficient" || tier === "powerful");
+  assert.ok(tier !== ("auto" as any));
 });
 
 test("options: imagesToPdf queue reconciliation preserves added files and removes deleted files", () => {
@@ -317,11 +316,11 @@ test("options: imagesToPdf queue reconciliation preserves added files and remove
   const newlyAdded = currentFiles.filter((f) => !rawFiles.includes(f));
   const reconciled = [...remainingSorted, ...newlyAdded];
 
-  assertEquals(reconciled.length, 3);
-  assertEquals(reconciled[0], fileC);
-  assertEquals(reconciled[1], fileA);
-  assertEquals(reconciled[2], fileD);
-  assert(!reconciled.includes(fileB));
+  assert.deepStrictEqual(reconciled.length, 3);
+  assert.deepStrictEqual(reconciled[0], fileC);
+  assert.deepStrictEqual(reconciled[1], fileA);
+  assert.deepStrictEqual(reconciled[2], fileD);
+  assert.ok(!reconciled.includes(fileB));
 });
 
 test("convertMedia: convertVideo rejects unsupported container and codec pairs", async () => {
@@ -332,7 +331,7 @@ test("convertMedia: convertVideo rejects unsupported container and codec pairs",
   } catch (err) {
     errMsg = String((err as Error).message);
   }
-  assert(/not supported/i.test(errMsg), `Expected unsupported pair error, got: ${errMsg}`);
+  assert.ok(/not supported/i.test(errMsg), `Expected unsupported pair error, got: ${errMsg}`);
 });
 
 test("convertMedia: convertVideo aborts immediately when passed an aborted signal", async () => {
@@ -345,7 +344,7 @@ test("convertMedia: convertVideo aborts immediately when passed an aborted signa
   } catch (err) {
     aborted = (err as { name?: string })?.name === "AbortError";
   }
-  assertEquals(aborted, true);
+  assert.deepStrictEqual(aborted, true);
 });
 
 test("ffmpeg: ffExec terminates worker and throws AbortError when signal aborts in-flight", async () => {
@@ -374,9 +373,9 @@ test("ffmpeg: ffExec terminates worker and throws AbortError when signal aborts 
   } catch (err) {
     aborted = (err as { name?: string })?.name === "AbortError";
   }
-  assertEquals(aborted, true);
-  assertEquals(terminated, 1);
-  assertEquals(detachedLog, 1);
+  assert.deepStrictEqual(aborted, true);
+  assert.deepStrictEqual(terminated, 1);
+  assert.deepStrictEqual(detachedLog, 1);
 });
 
 test("options: imageOptions forwards encoder engine, resample kernel, linear scaling, and icoSizes", () => {
@@ -388,27 +387,27 @@ test("options: imageOptions forwards encoder engine, resample kernel, linear sca
     linearScaling: true,
     icoSizes: [16, 32, 48, 256],
   });
-  assertEquals(opts.format, "image/x-icon");
-  assertEquals(opts.quality, 0.85);
-  assertEquals(opts.imageEncoder, "oxipng");
-  assertEquals(opts.resampleKernel, "lanczos3");
-  assertEquals(opts.linearScaling, true);
-  assertEquals(opts.icoSizes, [16, 32, 48, 256]);
+  assert.deepStrictEqual(opts.format, "image/x-icon");
+  assert.deepStrictEqual(opts.quality, 0.85);
+  assert.deepStrictEqual(opts.imageEncoder, "oxipng");
+  assert.deepStrictEqual(opts.resampleKernel, "lanczos3");
+  assert.deepStrictEqual(opts.linearScaling, true);
+  assert.deepStrictEqual(opts.icoSizes, [16, 32, 48, 256]);
 });
 
 test("options: types map jxl, qoi, tiff, bmp, and ico formats cleanly", () => {
-  assertEquals(extensionForMime("image/jxl"), "jxl");
-  assertEquals(extensionForMime("image/qoi"), "qoi");
-  assertEquals(extensionForMime("image/tiff"), "tiff");
-  assertEquals(extensionForMime("image/bmp"), "bmp");
-  assertEquals(extensionForMime("image/x-icon"), "ico");
-  assertEquals(extensionForMime("image/vnd.microsoft.icon"), "ico");
+  assert.deepStrictEqual(extensionForMime("image/jxl"), "jxl");
+  assert.deepStrictEqual(extensionForMime("image/qoi"), "qoi");
+  assert.deepStrictEqual(extensionForMime("image/tiff"), "tiff");
+  assert.deepStrictEqual(extensionForMime("image/bmp"), "bmp");
+  assert.deepStrictEqual(extensionForMime("image/x-icon"), "ico");
+  assert.deepStrictEqual(extensionForMime("image/vnd.microsoft.icon"), "ico");
 
-  assertEquals(outputFilename("photo.png", new Blob([], { type: "image/jxl" })), "photo.jxl");
-  assertEquals(outputFilename("photo.png", new Blob([], { type: "image/qoi" })), "photo.qoi");
-  assertEquals(outputFilename("photo.png", new Blob([], { type: "image/x-icon" })), "photo.ico");
+  assert.deepStrictEqual(outputFilename("photo.png", new Blob([], { type: "image/jxl" })), "photo.jxl");
+  assert.deepStrictEqual(outputFilename("photo.png", new Blob([], { type: "image/qoi" })), "photo.qoi");
+  assert.deepStrictEqual(outputFilename("photo.png", new Blob([], { type: "image/x-icon" })), "photo.ico");
 
-  assertEquals(
+  assert.deepStrictEqual(
     getOutputExtension({
       blob: new Blob([], { type: "" }),
       originalSize: 10,
@@ -418,7 +417,7 @@ test("options: types map jxl, qoi, tiff, bmp, and ico formats cleanly", () => {
     }),
     "jxl",
   );
-  assertEquals(
+  assert.deepStrictEqual(
     getOutputExtension({
       blob: new Blob([], { type: "" }),
       originalSize: 10,
@@ -429,13 +428,12 @@ test("options: types map jxl, qoi, tiff, bmp, and ico formats cleanly", () => {
     "qoi",
   );
 
-  assertEquals(detectFileType(new File([new Uint8Array([1])], "pic.jxl")), "image");
-  assertEquals(detectFileType(new File([new Uint8Array([1])], "pic.qoi")), "image");
+  assert.deepStrictEqual(detectFileType(new File([new Uint8Array([1])], "pic.jxl")), "image");
+  assert.deepStrictEqual(detectFileType(new File([new Uint8Array([1])], "pic.qoi")), "image");
 });
 
 test("options: videoOptions rejects trimEndSec collapsing onto trimStartSec and imageOptions honors settings defaults", () => {
-  assertThrows(
-    () =>
+  assert.throws(() =>
       videoOptions({
         mode: "crf",
         crfQuality: 75,
@@ -445,42 +443,40 @@ test("options: videoOptions rejects trimEndSec collapsing onto trimStartSec and 
         preset: "fast",
         trimStartSec: 1.0,
         trimEndSec: 1.04,
-      }),
-    "Invalid trim interval",
-  );
+      }), /Invalid trim interval/);
 
   const fromDefaults = imageOptions(
     { quality: 82, format: "image/png", imageEncoder: "auto", resampleKernel: "auto" },
     { defaultEncoder: "rust-wasm", defaultKernel: "catmullrom" },
   );
-  assertEquals(fromDefaults.imageEncoder, "oxipng");
-  assertEquals(fromDefaults.resampleKernel, "catmull-rom");
+  assert.deepStrictEqual(fromDefaults.imageEncoder, "oxipng");
+  assert.deepStrictEqual(fromDefaults.resampleKernel, "catmull-rom");
 
   const withOverride = imageOptions(
     { quality: 82, format: "image/png", imageEncoder: "imagequant", resampleKernel: "mitchell" },
     { defaultEncoder: "rust-wasm", defaultKernel: "catmullrom" },
   );
-  assertEquals(withOverride.imageEncoder, "imagequant");
-  assertEquals(withOverride.resampleKernel, "mitchell");
+  assert.deepStrictEqual(withOverride.imageEncoder, "imagequant");
+  assert.deepStrictEqual(withOverride.resampleKernel, "mitchell");
 });
 
 test("imageDecode: normalizeSvgForRasterization injects concrete pixel dimensions from viewBox", () => {
   const smallVb = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 120"><rect width="240" height="120"/></svg>';
   const upscaled = normalizeSvgForRasterization(smallVb);
-  assertEquals(upscaled.width, 512);
-  assertEquals(upscaled.height, 256);
-  assert(upscaled.svg.includes('width="512"'), "Expected width attribute injection");
-  assert(upscaled.svg.includes('height="256"'), "Expected height attribute injection");
+  assert.deepStrictEqual(upscaled.width, 512);
+  assert.deepStrictEqual(upscaled.height, 256);
+  assert.ok(upscaled.svg.includes('width="512"'), "Expected width attribute injection");
+  assert.ok(upscaled.svg.includes('height="256"'), "Expected height attribute injection");
 
   const largeVb = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 320"><rect width="640" height="320"/></svg>';
   const normalized = normalizeSvgForRasterization(largeVb);
-  assertEquals(normalized.width, 640);
-  assertEquals(normalized.height, 320);
+  assert.deepStrictEqual(normalized.width, 640);
+  assert.deepStrictEqual(normalized.height, 320);
 
   const alreadySized = '<svg xmlns="http://www.w3.org/2000/svg" width="80px" height="40px"><circle cx="20" cy="20" r="10"/></svg>';
   const kept = normalizeSvgForRasterization(alreadySized);
-  assertEquals(kept.width, 80);
-  assertEquals(kept.height, 40);
+  assert.deepStrictEqual(kept.width, 80);
+  assert.deepStrictEqual(kept.height, 40);
 });
 
 

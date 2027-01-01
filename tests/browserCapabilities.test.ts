@@ -1,5 +1,5 @@
 import { test } from "node:test";
-import { assert, assertEquals } from "./assert.ts";
+import assert from "node:assert/strict";
 import {
   getToolCapabilityNotices,
   probeRuntimeCapabilities,
@@ -18,13 +18,13 @@ test("browserCapabilities: generates honest non-blocking notices per browser eng
   };
 
   const imgNotices = getToolCapabilityNotices("images", webkitCaps);
-  assert(imgNotices.some((n) => n.id === "webkit-canvas-cap"));
+  assert.ok(imgNotices.some((n) => n.id === "webkit-canvas-cap"));
 
   const barcodeNotices = getToolCapabilityNotices("barcodes", webkitCaps);
-  assert(barcodeNotices.some((n) => n.id === "zxing-barcode-fallback"));
+  assert.ok(barcodeNotices.some((n) => n.id === "zxing-barcode-fallback"));
 
   const aiNotices = getToolCapabilityNotices("ai", webkitCaps);
-  assert(aiNotices.some((n) => n.id === "ai-wasm-fallback"));
+  assert.ok(aiNotices.some((n) => n.id === "ai-wasm-fallback"));
 
   const geckoCaps = {
     ...probeRuntimeCapabilities("gecko-desktop", { engine: "Gecko", deviceClass: "desktop", os: "Windows" }),
@@ -37,8 +37,5 @@ test("browserCapabilities: generates honest non-blocking notices per browser eng
     webpEncode: true,
   };
   const videoNotices = getToolCapabilityNotices("video", geckoCaps);
-  assertEquals(
-    videoNotices.some((n) => n.id === "gecko-video-profile"),
-    true,
-  );
+  assert.deepStrictEqual(videoNotices.some((n) => n.id === "gecko-video-profile"), true);
 });

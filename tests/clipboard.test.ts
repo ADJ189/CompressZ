@@ -1,5 +1,5 @@
 import { test } from "node:test";
-import { assertEquals } from "./assert.ts";
+import assert from "node:assert/strict";
 import { copyText } from "../src/lib/clipboard.ts";
 
 test("clipboard: copyText returns unavailable without throwing when navigator is undefined", async () => {
@@ -11,7 +11,7 @@ test("clipboard: copyText returns unavailable without throwing when navigator is
       writable: true,
     });
     const res = await copyText("hello");
-    assertEquals(res, { ok: false, reason: "unavailable" });
+    assert.deepStrictEqual(res, { ok: false, reason: "unavailable" });
   } finally {
     if (originalDesc) {
       Object.defineProperty(globalThis, "navigator", originalDesc);
@@ -28,7 +28,7 @@ test("clipboard: copyText returns unavailable without throwing when navigator.cl
       writable: true,
     });
     const res = await copyText("hello");
-    assertEquals(res, { ok: false, reason: "unavailable" });
+    assert.deepStrictEqual(res, { ok: false, reason: "unavailable" });
   } finally {
     if (originalDesc) {
       Object.defineProperty(globalThis, "navigator", originalDesc);
@@ -51,7 +51,7 @@ test("clipboard: copyText returns failed when writeText rejects", async () => {
       writable: true,
     });
     const res = await copyText("secret");
-    assertEquals(res, { ok: false, reason: "failed" });
+    assert.deepStrictEqual(res, { ok: false, reason: "failed" });
   } finally {
     if (originalDesc) {
       Object.defineProperty(globalThis, "navigator", originalDesc);
@@ -75,8 +75,8 @@ test("clipboard: copyText returns ok when writeText resolves", async () => {
       writable: true,
     });
     const res = await copyText("compressz");
-    assertEquals(res, { ok: true });
-    assertEquals(copied, "compressz");
+    assert.deepStrictEqual(res, { ok: true });
+    assert.deepStrictEqual(copied, "compressz");
   } finally {
     if (originalDesc) {
       Object.defineProperty(globalThis, "navigator", originalDesc);

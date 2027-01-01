@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import { readFile } from "node:fs/promises";
-import { assertEquals } from "./assert.ts";
+import assert from "node:assert/strict";
 import {
   resolveThemePreference,
   getColorScheme,
@@ -16,14 +16,14 @@ import {
 } from "../src/lib/theme.ts";
 
 test("theme: resolves explicit light and dark preferences", () => {
-  assertEquals(resolveThemePreference("light"), "light");
-  assertEquals(resolveThemePreference("dark"), "dark");
+  assert.deepStrictEqual(resolveThemePreference("light"), "light");
+  assert.deepStrictEqual(resolveThemePreference("dark"), "dark");
 });
 
 test("theme: defaults system preference gracefully in headless runtime", () => {
   const resolved = resolveThemePreference("system");
   // In headless without matchMedia matching dark, it should resolve to light
-  assertEquals(resolved === "light" || resolved === "dark", true);
+  assert.deepStrictEqual(resolved === "light" || resolved === "dark", true);
 });
 
 test("theme: color schemes persist and default to polished", () => {
@@ -42,50 +42,50 @@ test("theme: color schemes persist and default to polished", () => {
   try {
     // Test default is polished
     localStorage.removeItem(COLOR_SCHEME_KEY);
-    assertEquals(getColorScheme(), "polished");
+    assert.deepStrictEqual(getColorScheme(), "polished");
 
     // Test setting origin
-    assertEquals(setColorScheme("origin"), "origin");
-    assertEquals(getColorScheme(), "origin");
+    assert.deepStrictEqual(setColorScheme("origin"), "origin");
+    assert.deepStrictEqual(getColorScheme(), "origin");
 
     // Test setting lime
-    assertEquals(setColorScheme("lime"), "lime");
-    assertEquals(getColorScheme(), "lime");
+    assert.deepStrictEqual(setColorScheme("lime"), "lime");
+    assert.deepStrictEqual(getColorScheme(), "lime");
 
     // Test setting soft-rose
-    assertEquals(setColorScheme("soft-rose"), "soft-rose");
-    assertEquals(getColorScheme(), "soft-rose");
+    assert.deepStrictEqual(setColorScheme("soft-rose"), "soft-rose");
+    assert.deepStrictEqual(getColorScheme(), "soft-rose");
 
     // Test new schemes: christmas, retro, arcade
-    assertEquals(setColorScheme("christmas"), "christmas");
-    assertEquals(getColorScheme(), "christmas");
-    assertEquals(isSeasonalScheme("christmas"), true);
-    assertEquals(schemeHasEffects("christmas"), true);
+    assert.deepStrictEqual(setColorScheme("christmas"), "christmas");
+    assert.deepStrictEqual(getColorScheme(), "christmas");
+    assert.deepStrictEqual(isSeasonalScheme("christmas"), true);
+    assert.deepStrictEqual(schemeHasEffects("christmas"), true);
 
-    assertEquals(setColorScheme("retro"), "retro");
-    assertEquals(getColorScheme(), "retro");
-    assertEquals(isSeasonalScheme("retro"), false);
-    assertEquals(schemeHasEffects("retro"), true);
+    assert.deepStrictEqual(setColorScheme("retro"), "retro");
+    assert.deepStrictEqual(getColorScheme(), "retro");
+    assert.deepStrictEqual(isSeasonalScheme("retro"), false);
+    assert.deepStrictEqual(schemeHasEffects("retro"), true);
 
-    assertEquals(setColorScheme("arcade"), "arcade");
-    assertEquals(getColorScheme(), "arcade");
-    assertEquals(schemeHasEffects("arcade"), true);
-    assertEquals(schemeHasEffects("polished"), false);
+    assert.deepStrictEqual(setColorScheme("arcade"), "arcade");
+    assert.deepStrictEqual(getColorScheme(), "arcade");
+    assert.deepStrictEqual(schemeHasEffects("arcade"), true);
+    assert.deepStrictEqual(schemeHasEffects("polished"), false);
 
     // Every metadata entry maps cleanly to SCHEME_LABELS
-    assertEquals(COLOR_SCHEME_META.length, Object.keys(SCHEME_LABELS).length);
+    assert.deepStrictEqual(COLOR_SCHEME_META.length, Object.keys(SCHEME_LABELS).length);
     for (const meta of COLOR_SCHEME_META) {
-      assertEquals(SCHEME_LABELS[meta.id], meta.label);
+      assert.deepStrictEqual(SCHEME_LABELS[meta.id], meta.label);
     }
 
     // Test legacy blood-moon migrates cleanly to soft-rose
     localStorage.setItem(COLOR_SCHEME_KEY, "blood-moon");
-    assertEquals(getColorScheme(), "soft-rose");
-    assertEquals(localStorage.getItem(COLOR_SCHEME_KEY), "soft-rose");
+    assert.deepStrictEqual(getColorScheme(), "soft-rose");
+    assert.deepStrictEqual(localStorage.getItem(COLOR_SCHEME_KEY), "soft-rose");
 
     // Test invalid scheme resets to polished
-    assertEquals(setColorScheme("invalid" as any), "polished");
-    assertEquals(getColorScheme(), "polished");
+    assert.deepStrictEqual(setColorScheme("invalid" as any), "polished");
+    assert.deepStrictEqual(getColorScheme(), "polished");
   } finally {
     if (origDesc) {
       Object.defineProperty(globalThis, "localStorage", origDesc);
@@ -135,39 +135,39 @@ test("theme: meta theme-color reflects applied scheme/theme regardless of order 
     // Order 1: setColorScheme first, then applyThemePreference
     setColorScheme("lime");
     applyThemePreference("dark");
-    assertEquals(attrs["data-color-scheme"], "lime");
-    assertEquals(attrs["data-theme"], "dark");
-    assertEquals(metaAttrs["content"], "#0a0e07");
+    assert.deepStrictEqual(attrs["data-color-scheme"], "lime");
+    assert.deepStrictEqual(attrs["data-theme"], "dark");
+    assert.deepStrictEqual(metaAttrs["content"], "#0a0e07");
 
     // Order 2: applyThemePreference first, then setColorScheme
     applyThemePreference("light");
     setColorScheme("soft-rose");
-    assertEquals(attrs["data-theme"], "light");
-    assertEquals(attrs["data-color-scheme"], "soft-rose");
-    assertEquals(metaAttrs["content"], "#be185d");
+    assert.deepStrictEqual(attrs["data-theme"], "light");
+    assert.deepStrictEqual(attrs["data-color-scheme"], "soft-rose");
+    assert.deepStrictEqual(metaAttrs["content"], "#be185d");
 
     // Switching back to dark preserves applied soft-rose even with disabled storage
     applyThemePreference("dark");
-    assertEquals(metaAttrs["content"], "#130d11");
+    assert.deepStrictEqual(metaAttrs["content"], "#130d11");
 
     // New schemes update meta theme-color in both light and dark
     setColorScheme("christmas");
     applyThemePreference("light");
-    assertEquals(metaAttrs["content"], "#b91c1c");
+    assert.deepStrictEqual(metaAttrs["content"], "#b91c1c");
     applyThemePreference("dark");
-    assertEquals(metaAttrs["content"], "#08120e");
+    assert.deepStrictEqual(metaAttrs["content"], "#08120e");
 
     setColorScheme("retro");
     applyThemePreference("light");
-    assertEquals(metaAttrs["content"], "#000080");
+    assert.deepStrictEqual(metaAttrs["content"], "#000080");
     applyThemePreference("dark");
-    assertEquals(metaAttrs["content"], "#08100a");
+    assert.deepStrictEqual(metaAttrs["content"], "#08100a");
 
     setColorScheme("arcade");
     applyThemePreference("light");
-    assertEquals(metaAttrs["content"], "#1d4ed8");
+    assert.deepStrictEqual(metaAttrs["content"], "#1d4ed8");
     applyThemePreference("dark");
-    assertEquals(metaAttrs["content"], "#0d0b1a");
+    assert.deepStrictEqual(metaAttrs["content"], "#0d0b1a");
   } finally {
     if (origStorageDesc) {
       Object.defineProperty(globalThis, "localStorage", origStorageDesc);
@@ -211,18 +211,18 @@ test("theme: initTheme display fallback does not overwrite unsupported future sc
   try {
     initTheme();
     // DOM falls back to polished, while storage retains the newer saved value
-    assertEquals(attrs["data-color-scheme"], "polished");
-    assertEquals(store[COLOR_SCHEME_KEY], "future-neon");
+    assert.deepStrictEqual(attrs["data-color-scheme"], "polished");
+    assert.deepStrictEqual(store[COLOR_SCHEME_KEY], "future-neon");
 
     // applyColorScheme updates DOM without persisting
     applyColorScheme("retro");
-    assertEquals(attrs["data-color-scheme"], "retro");
-    assertEquals(store[COLOR_SCHEME_KEY], "future-neon");
+    assert.deepStrictEqual(attrs["data-color-scheme"], "retro");
+    assert.deepStrictEqual(store[COLOR_SCHEME_KEY], "future-neon");
 
     // Explicit user selection persists
     setColorScheme("arcade");
-    assertEquals(attrs["data-color-scheme"], "arcade");
-    assertEquals(store[COLOR_SCHEME_KEY], "arcade");
+    assert.deepStrictEqual(attrs["data-color-scheme"], "arcade");
+    assert.deepStrictEqual(store[COLOR_SCHEME_KEY], "arcade");
   } finally {
     if (origStorageDesc) {
       Object.defineProperty(globalThis, "localStorage", origStorageDesc);
@@ -239,6 +239,6 @@ test("theme: initTheme display fallback does not overwrite unsupported future sc
 
 test("theme: head startup module src/init.ts uses non-persisting applyColorScheme", async () => {
   const initSrc = await readFile(new URL("../src/init.ts", import.meta.url), "utf-8");
-  assertEquals(initSrc.includes("applyColorScheme(getColorScheme())"), true);
-  assertEquals(initSrc.includes("setColorScheme("), false);
+  assert.deepStrictEqual(initSrc.includes("applyColorScheme(getColorScheme())"), true);
+  assert.deepStrictEqual(initSrc.includes("setColorScheme("), false);
 });

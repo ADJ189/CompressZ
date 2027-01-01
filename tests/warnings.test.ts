@@ -1,5 +1,5 @@
 import { test } from "node:test";
-import { assert, assertEquals } from "./assert.ts";
+import assert from "node:assert/strict";
 import { deduplicateWarnings, mergeWarnings } from "../src/lib/warnings.ts";
 import { runPrintedOcr, terminateOcrWorkers } from "../src/lib/ocrEngines.ts";
 import {
@@ -36,21 +36,21 @@ test("warnings: deduplicateWarnings aggregates identical warnings with counts an
   ];
 
   const deduped = deduplicateWarnings(input);
-  assertEquals(deduped.length, 2);
-  assertEquals(deduped[0].code, "avif-wasm-fallback");
-  assertEquals(deduped[0].count, 2);
-  assertEquals(deduped[0].severity, "warn");
-  assertEquals(deduped[1].code, "low-ssim");
-  assertEquals(deduped[1].count, 1);
+  assert.deepStrictEqual(deduped.length, 2);
+  assert.deepStrictEqual(deduped[0].code, "avif-wasm-fallback");
+  assert.deepStrictEqual(deduped[0].count, 2);
+  assert.deepStrictEqual(deduped[0].severity, "warn");
+  assert.deepStrictEqual(deduped[1].code, "low-ssim");
+  assert.deepStrictEqual(deduped[1].count, 1);
 });
 
 test("warnings: mergeWarnings returns undefined when all groups are empty", () => {
-  assertEquals(mergeWarnings(undefined, []), undefined);
+  assert.deepStrictEqual(mergeWarnings(undefined, []), undefined);
   const merged = mergeWarnings(undefined, [
     { code: "a", engine: "video", message: "one" },
   ]);
-  assertEquals(merged?.length, 1);
-  assertEquals(merged?.[0].code, "a");
+  assert.deepStrictEqual(merged?.length, 1);
+  assert.deepStrictEqual(merged?.[0].code, "a");
 });
 
 test("warnings: runPrintedOcr emits paddle-fallback-tesseract and ocr-low-confidence EngineWarnings", async () => {
@@ -84,10 +84,10 @@ test("warnings: runPrintedOcr emits paddle-fallback-tesseract and ocr-low-confid
       preferredEngine: "paddle",
     });
 
-    assertEquals(res.engineId, "tesseract");
+    assert.deepStrictEqual(res.engineId, "tesseract");
     const codes = (res.engineWarnings ?? []).map((w) => w.code);
-    assert(codes.includes("paddle-fallback-tesseract"), "Expected paddle fallback warning");
-    assert(codes.includes("ocr-low-confidence"), "Expected low confidence warning");
+    assert.ok(codes.includes("paddle-fallback-tesseract"), "Expected paddle fallback warning");
+    assert.ok(codes.includes("ocr-low-confidence"), "Expected low confidence warning");
   } finally {
     await terminateOcrWorkers();
     globalObj.window = origWindow;
@@ -99,23 +99,23 @@ test("warnings: deduplicateWarnings treats omitted severity as warn regardless o
     { code: "x", engine: "ocr", severity: "info", message: "msg" },
     { code: "x", engine: "ocr", message: "msg" },
   ]);
-  assertEquals(infoThenOmitted.length, 1);
-  assertEquals(infoThenOmitted[0].severity, "warn");
-  assertEquals(infoThenOmitted[0].count, 2);
+  assert.deepStrictEqual(infoThenOmitted.length, 1);
+  assert.deepStrictEqual(infoThenOmitted[0].severity, "warn");
+  assert.deepStrictEqual(infoThenOmitted[0].count, 2);
 
   const omittedThenInfo = deduplicateWarnings([
     { code: "x", engine: "ocr", message: "msg" },
     { code: "x", engine: "ocr", severity: "info", message: "msg" },
   ]);
-  assertEquals(omittedThenInfo.length, 1);
-  assertEquals(omittedThenInfo[0].severity, "warn");
+  assert.deepStrictEqual(omittedThenInfo.length, 1);
+  assert.deepStrictEqual(omittedThenInfo[0].severity, "warn");
 
   const infoOnly = deduplicateWarnings([
     { code: "x", engine: "ocr", severity: "info", message: "msg" },
     { code: "x", engine: "ocr", severity: "info", message: "msg" },
   ]);
-  assertEquals(infoOnly.length, 1);
-  assertEquals(infoOnly[0].severity, "info");
+  assert.deepStrictEqual(infoOnly.length, 1);
+  assert.deepStrictEqual(infoOnly[0].severity, "info");
 });
 
 test("aiEngine: explicit webgpu request warns on probe failure, wasm stays clean, and cache hits restore tier runtime info", async () => {
@@ -165,11 +165,11 @@ test("aiEngine: explicit webgpu request warns on probe failure, wasm stays clean
     });
 
     const tag1 = await classifyImage(file, "efficient");
-    assertEquals(tag1?.label, "Tabby Cat");
+    assert.deepStrictEqual(tag1?.label, "Tabby Cat");
     const info1 = getAiRuntimeInfo();
-    assertEquals(info1?.tier, "efficient");
-    assertEquals(info1?.backend, "wasm");
-    assertEquals(info1?.lastFallbackWarning?.code, "ai-webgpu-wasm-fallback");
+    assert.deepStrictEqual(info1?.tier, "efficient");
+    assert.deepStrictEqual(info1?.backend, "wasm");
+    assert.deepStrictEqual(info1?.lastFallbackWarning?.code, "ai-webgpu-wasm-fallback");
 
     // Explicit wasm selection must remain warning-free
     unloadModels();
@@ -177,10 +177,10 @@ test("aiEngine: explicit webgpu request warns on probe failure, wasm stays clean
       s.ai.backend = "wasm";
     });
     const tagWasm = await classifyImage(file, "efficient");
-    assertEquals(tagWasm?.label, "Tabby Cat");
+    assert.deepStrictEqual(tagWasm?.label, "Tabby Cat");
     const infoWasm = getAiRuntimeInfo();
-    assertEquals(infoWasm?.backend, "wasm");
-    assertEquals(infoWasm?.lastFallbackWarning, undefined);
+    assert.deepStrictEqual(infoWasm?.backend, "wasm");
+    assert.deepStrictEqual(infoWasm?.lastFallbackWarning, undefined);
 
     // Load 'efficient' with WebGPU fallback warning, then load 'powerful' on WebGPU (warning-free),
     // then hit 'efficient' cache and verify getAiRuntimeInfo() restores efficient's backend and warning.
@@ -206,19 +206,19 @@ test("aiEngine: explicit webgpu request warns on probe failure, wasm stays clean
     });
 
     await classifyImage(file, "efficient");
-    assertEquals(getAiRuntimeInfo()?.tier, "efficient");
-    assertEquals(getAiRuntimeInfo()?.backend, "wasm");
-    assertEquals(getAiRuntimeInfo()?.lastFallbackWarning?.code, "ai-webgpu-wasm-fallback");
+    assert.deepStrictEqual(getAiRuntimeInfo()?.tier, "efficient");
+    assert.deepStrictEqual(getAiRuntimeInfo()?.backend, "wasm");
+    assert.deepStrictEqual(getAiRuntimeInfo()?.lastFallbackWarning?.code, "ai-webgpu-wasm-fallback");
 
     await classifyImage(file, "powerful");
-    assertEquals(getAiRuntimeInfo()?.tier, "powerful");
-    assertEquals(getAiRuntimeInfo()?.backend, "webgpu");
-    assertEquals(getAiRuntimeInfo()?.lastFallbackWarning, undefined);
+    assert.deepStrictEqual(getAiRuntimeInfo()?.tier, "powerful");
+    assert.deepStrictEqual(getAiRuntimeInfo()?.backend, "webgpu");
+    assert.deepStrictEqual(getAiRuntimeInfo()?.lastFallbackWarning, undefined);
 
     await classifyImage(file, "efficient");
-    assertEquals(getAiRuntimeInfo()?.tier, "efficient");
-    assertEquals(getAiRuntimeInfo()?.backend, "wasm");
-    assertEquals(getAiRuntimeInfo()?.lastFallbackWarning?.code, "ai-webgpu-wasm-fallback");
+    assert.deepStrictEqual(getAiRuntimeInfo()?.tier, "efficient");
+    assert.deepStrictEqual(getAiRuntimeInfo()?.backend, "wasm");
+    assert.deepStrictEqual(getAiRuntimeInfo()?.lastFallbackWarning?.code, "ai-webgpu-wasm-fallback");
   } finally {
     unloadModels();
     setAiPipelineForTesting(null);

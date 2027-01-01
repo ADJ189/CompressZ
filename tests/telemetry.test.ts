@@ -1,5 +1,5 @@
 import { test } from "node:test";
-import { assertEquals } from "./assert.ts";
+import assert from "node:assert/strict";
 import {
   isTelemetryOptedOut,
   isTelemetryActive,
@@ -60,7 +60,7 @@ function assertScrubbedCases(
   cases: ReadonlyArray<readonly [input: string, expected: string]>,
 ): void {
   for (const [input, expected] of cases) {
-    assertEquals(scrubDiagnosticText(input), expected);
+    assert.deepStrictEqual(scrubDiagnosticText(input), expected);
   }
 }
 
@@ -75,9 +75,9 @@ function assertSanitizedEventCases(
         values: exceptionCases.map(([value]) => ({ value })),
       },
     });
-    assertEquals(clean?.message, messageCase[1]);
+    assert.deepStrictEqual(clean?.message, messageCase[1]);
     for (const [index, [, expected]] of exceptionCases.entries()) {
-      assertEquals(clean?.exception?.values?.[index]?.value, expected);
+      assert.deepStrictEqual(clean?.exception?.values?.[index]?.value, expected);
     }
   });
 }
@@ -85,16 +85,16 @@ function assertSanitizedEventCases(
 test("telemetry: isTelemetryOptedOut and setTelemetryOptOut safely handle localStorage", () => {
   withMockStorage((_store) => {
     // Defaults to false (telemetry enabled)
-    assertEquals(isTelemetryOptedOut(), false);
+    assert.deepStrictEqual(isTelemetryOptedOut(), false);
 
     // Persist opt-out
     const written = setTelemetryOptOut(true);
-    assertEquals(written, true);
-    assertEquals(isTelemetryOptedOut(), true);
+    assert.deepStrictEqual(written, true);
+    assert.deepStrictEqual(isTelemetryOptedOut(), true);
 
     // Reset opt-out
     setTelemetryOptOut(false);
-    assertEquals(isTelemetryOptedOut(), false);
+    assert.deepStrictEqual(isTelemetryOptedOut(), false);
 
     // 2. Storage throws SecurityError (restricted browser environment)
     setStorageMock({
@@ -105,62 +105,62 @@ test("telemetry: isTelemetryOptedOut and setTelemetryOptOut safely handle localS
     });
 
     // When storage throws, runtimeOptOut was set to false above, so it remains false
-    assertEquals(isTelemetryOptedOut(), false);
+    assert.deepStrictEqual(isTelemetryOptedOut(), false);
     // Setting opt out updates runtime preference, but storage persistence returns false
-    assertEquals(setTelemetryOptOut(true), false);
-    assertEquals(isTelemetryOptedOut(), true);
+    assert.deepStrictEqual(setTelemetryOptOut(true), false);
+    assert.deepStrictEqual(isTelemetryOptedOut(), true);
   });
 });
 
 test("telemetry: scrubDiagnosticText redacts paths, unfamiliar extensions, spaces, and Unicode", () => {
   // 1. Windows path and file with spaces
   const win = scrubDiagnosticText("Error reading C:\\Users\\Administrator\\Documents\\My Tax 2024.pdf: corrupt");
-  assertEquals(win.includes("C:\\Users"), false);
-  assertEquals(win.includes("Administrator"), false);
-  assertEquals(win.includes("Documents"), false);
-  assertEquals(win.includes("My Tax 2024.pdf"), false);
-  assertEquals(win.includes("My Tax"), false);
-  assertEquals(win.includes("[path]"), true);
+  assert.deepStrictEqual(win.includes("C:\\Users"), false);
+  assert.deepStrictEqual(win.includes("Administrator"), false);
+  assert.deepStrictEqual(win.includes("Documents"), false);
+  assert.deepStrictEqual(win.includes("My Tax 2024.pdf"), false);
+  assert.deepStrictEqual(win.includes("My Tax"), false);
+  assert.deepStrictEqual(win.includes("[path]"), true);
 
   // Spaced Unix path with directory and file names containing spaces
   const unix = scrubDiagnosticText("Error in /Users/jane doe/personal finances/Confidential Tax 2024.pdf: corrupt stream");
-  assertEquals(unix.includes("jane"), false);
-  assertEquals(unix.includes("doe"), false);
-  assertEquals(unix.includes("personal"), false);
-  assertEquals(unix.includes("finances"), false);
-  assertEquals(unix.includes("Confidential"), false);
-  assertEquals(unix.includes("Tax"), false);
-  assertEquals(unix.includes("2024"), false);
-  assertEquals(unix.includes("[path]"), true);
+  assert.deepStrictEqual(unix.includes("jane"), false);
+  assert.deepStrictEqual(unix.includes("doe"), false);
+  assert.deepStrictEqual(unix.includes("personal"), false);
+  assert.deepStrictEqual(unix.includes("finances"), false);
+  assert.deepStrictEqual(unix.includes("Confidential"), false);
+  assert.deepStrictEqual(unix.includes("Tax"), false);
+  assert.deepStrictEqual(unix.includes("2024"), false);
+  assert.deepStrictEqual(unix.includes("[path]"), true);
 
   const fileSpaces = scrubDiagnosticText("Failed to process My Tax 2024.pdf");
-  assertEquals(fileSpaces.includes("My Tax 2024.pdf"), false);
-  assertEquals(fileSpaces.includes("My Tax"), false);
-  assertEquals(fileSpaces.includes("2024"), false);
-  assertEquals(fileSpaces.includes("[filename]"), true);
+  assert.deepStrictEqual(fileSpaces.includes("My Tax 2024.pdf"), false);
+  assert.deepStrictEqual(fileSpaces.includes("My Tax"), false);
+  assert.deepStrictEqual(fileSpaces.includes("2024"), false);
+  assert.deepStrictEqual(fileSpaces.includes("[filename]"), true);
 
   // 2. Unfamiliar extensions (HEIC, HEIF, MOV, FLAC)
   const standaloneHeic = scrubDiagnosticText("Failed decoding vacation_photo.heic (unsupported)");
-  assertEquals(standaloneHeic.includes("vacation_photo.heic"), false);
-  assertEquals(standaloneHeic.includes("[filename]"), true);
+  assert.deepStrictEqual(standaloneHeic.includes("vacation_photo.heic"), false);
+  assert.deepStrictEqual(standaloneHeic.includes("[filename]"), true);
 
   const mov = scrubDiagnosticText("Demuxer failed on sample_video.mov");
-  assertEquals(mov.includes("sample_video.mov"), false);
-  assertEquals(mov.includes("[filename]"), true);
+  assert.deepStrictEqual(mov.includes("sample_video.mov"), false);
+  assert.deepStrictEqual(mov.includes("[filename]"), true);
 
   // 3. Quoted strings (common container for user filenames in errors)
   const quoted = scrubDiagnosticText('Failed to process "Confidential Report.docx"');
-  assertEquals(quoted.includes("Confidential Report"), false);
-  assertEquals(quoted.includes('"[redacted]"'), true);
+  assert.deepStrictEqual(quoted.includes("Confidential Report"), false);
+  assert.deepStrictEqual(quoted.includes('"[redacted]"'), true);
 
   // 4. Non-ASCII and Unicode filenames
   const unicodeJpg = scrubDiagnosticText("Cannot read image 写真_2026.jpg");
-  assertEquals(unicodeJpg.includes("写真_2026.jpg"), false);
-  assertEquals(unicodeJpg.includes("[filename]"), true);
+  assert.deepStrictEqual(unicodeJpg.includes("写真_2026.jpg"), false);
+  assert.deepStrictEqual(unicodeJpg.includes("[filename]"), true);
 
   const unicodePdf = scrubDiagnosticText("Parser error in résumé_final.pdf");
-  assertEquals(unicodePdf.includes("résumé_final.pdf"), false);
-  assertEquals(unicodePdf.includes("[filename]"), true);
+  assert.deepStrictEqual(unicodePdf.includes("résumé_final.pdf"), false);
+  assert.deepStrictEqual(unicodePdf.includes("[filename]"), true);
 });
 
 test("telemetry: sanitizeSentryEvent strips user, headers, URLs, and drops when opted out", () => {
@@ -183,28 +183,28 @@ test("telemetry: sanitizeSentryEvent strips user, headers, URLs, and drops when 
 
     // When telemetry is enabled, event is sanitized and returned
     const sanitized = sanitizeSentryEvent(mockEvent);
-    assertEquals(sanitized !== null, true);
-    assertEquals(sanitized?.user, undefined);
-    assertEquals(sanitized?.request?.headers, undefined);
-    assertEquals(sanitized?.request?.url, "https://compressz.pages.dev/");
-    assertEquals(sanitized?.extra, {});
-    assertEquals(sanitized?.tags, {});
-    assertEquals(sanitized?.message?.includes("financial_data.xlsx"), false);
+    assert.deepStrictEqual(sanitized !== null, true);
+    assert.deepStrictEqual(sanitized?.user, undefined);
+    assert.deepStrictEqual(sanitized?.request?.headers, undefined);
+    assert.deepStrictEqual(sanitized?.request?.url, "https://compressz.pages.dev/");
+    assert.deepStrictEqual(sanitized?.extra, {});
+    assert.deepStrictEqual(sanitized?.tags, {});
+    assert.deepStrictEqual(sanitized?.message?.includes("financial_data.xlsx"), false);
     const excVal = sanitized?.exception?.values?.[0]?.value ?? "";
-    assertEquals(excVal.includes("jane"), false);
-    assertEquals(excVal.includes("doe"), false);
-    assertEquals(excVal.includes("personal"), false);
-    assertEquals(excVal.includes("finances"), false);
-    assertEquals(excVal.includes("Confidential"), false);
-    assertEquals(excVal.includes("Tax"), false);
-    assertEquals(excVal.includes("2024"), false);
-    assertEquals(excVal.includes("[path]"), true);
-    assertEquals(sanitized?.exception?.values?.[0]?.value?.includes("notes.txt"), false);
+    assert.deepStrictEqual(excVal.includes("jane"), false);
+    assert.deepStrictEqual(excVal.includes("doe"), false);
+    assert.deepStrictEqual(excVal.includes("personal"), false);
+    assert.deepStrictEqual(excVal.includes("finances"), false);
+    assert.deepStrictEqual(excVal.includes("Confidential"), false);
+    assert.deepStrictEqual(excVal.includes("Tax"), false);
+    assert.deepStrictEqual(excVal.includes("2024"), false);
+    assert.deepStrictEqual(excVal.includes("[path]"), true);
+    assert.deepStrictEqual(sanitized?.exception?.values?.[0]?.value?.includes("notes.txt"), false);
 
     // When opted out, sanitizeSentryEvent immediately drops the event (returns null)
     setTelemetryOptOut(true);
     const dropped = sanitizeSentryEvent(mockEvent);
-    assertEquals(dropped, null);
+    assert.deepStrictEqual(dropped, null);
   });
 });
 
@@ -216,50 +216,50 @@ test("telemetry: clearStoragePreservingTelemetry preserves opt-out across clear 
     store["cz-recommendations-v1"] = JSON.stringify(["dismiss1"]);
     store["other-cached-key"] = "123";
 
-    assertEquals(isTelemetryOptedOut(), true);
+    assert.deepStrictEqual(isTelemetryOptedOut(), true);
     clearStoragePreservingTelemetry(mockStorage as unknown as Storage);
 
     // Other keys deleted, telemetry opt-out preserved
-    assertEquals(store["cz-recent-tools"], undefined);
-    assertEquals(store["cz-recommendations-v1"], undefined);
-    assertEquals(store["other-cached-key"], undefined);
-    assertEquals(store[TELEMETRY_STORAGE_KEY], "true");
-    assertEquals(isTelemetryOptedOut(), true);
+    assert.deepStrictEqual(store["cz-recent-tools"], undefined);
+    assert.deepStrictEqual(store["cz-recommendations-v1"], undefined);
+    assert.deepStrictEqual(store["other-cached-key"], undefined);
+    assert.deepStrictEqual(store[TELEMETRY_STORAGE_KEY], "true");
+    assert.deepStrictEqual(isTelemetryOptedOut(), true);
 
     // 2. User did not opt out -> Clear data -> no spurious opt-out added
     setTelemetryOptOut(false);
     store["cz-recent-tools"] = JSON.stringify(["video"]);
-    assertEquals(isTelemetryOptedOut(), false);
+    assert.deepStrictEqual(isTelemetryOptedOut(), false);
 
     clearStoragePreservingTelemetry(mockStorage as unknown as Storage);
-    assertEquals(store["cz-recent-tools"], undefined);
-    assertEquals(store[TELEMETRY_STORAGE_KEY], undefined);
-    assertEquals(isTelemetryOptedOut(), false);
+    assert.deepStrictEqual(store["cz-recent-tools"], undefined);
+    assert.deepStrictEqual(store[TELEMETRY_STORAGE_KEY], undefined);
+    assert.deepStrictEqual(isTelemetryOptedOut(), false);
   });
 });
 
 test("telemetry: isLocalPreviewOrigin detects loopback hosts and initTelemetry skips default DSN on localhost", () => {
-  assertEquals(isLocalPreviewOrigin("127.0.0.1"), true);
-  assertEquals(isLocalPreviewOrigin("127.0.0.2"), true);
-  assertEquals(isLocalPreviewOrigin("127.255.255.254"), true);
-  assertEquals(isLocalPreviewOrigin("127.0.0.256"), false);
-  assertEquals(isLocalPreviewOrigin("localhost"), true);
-  assertEquals(isLocalPreviewOrigin("::1"), true);
-  assertEquals(isLocalPreviewOrigin("[::1]"), true);
-  assertEquals(isLocalPreviewOrigin("preview.localhost"), true);
-  assertEquals(isLocalPreviewOrigin("compressz.pages.dev"), false);
+  assert.deepStrictEqual(isLocalPreviewOrigin("127.0.0.1"), true);
+  assert.deepStrictEqual(isLocalPreviewOrigin("127.0.0.2"), true);
+  assert.deepStrictEqual(isLocalPreviewOrigin("127.255.255.254"), true);
+  assert.deepStrictEqual(isLocalPreviewOrigin("127.0.0.256"), false);
+  assert.deepStrictEqual(isLocalPreviewOrigin("localhost"), true);
+  assert.deepStrictEqual(isLocalPreviewOrigin("::1"), true);
+  assert.deepStrictEqual(isLocalPreviewOrigin("[::1]"), true);
+  assert.deepStrictEqual(isLocalPreviewOrigin("preview.localhost"), true);
+  assert.deepStrictEqual(isLocalPreviewOrigin("compressz.pages.dev"), false);
 
   const origWindow = (globalThis as Record<string, unknown>).window;
   try {
     (globalThis as Record<string, unknown>).window = {
       location: { hostname: "127.0.0.2" },
     };
-    assertEquals(initTelemetry(), false);
-    assertEquals(isTelemetryLocallySuppressed(), true);
-    assertEquals(isTelemetryActive(), false);
-    assertEquals(enableTelemetry(), false);
-    assertEquals(isTelemetryLocallySuppressed(), true);
-    assertEquals(isTelemetryActive(), false);
+    assert.deepStrictEqual(initTelemetry(), false);
+    assert.deepStrictEqual(isTelemetryLocallySuppressed(), true);
+    assert.deepStrictEqual(isTelemetryActive(), false);
+    assert.deepStrictEqual(enableTelemetry(), false);
+    assert.deepStrictEqual(isTelemetryLocallySuppressed(), true);
+    assert.deepStrictEqual(isTelemetryActive(), false);
   } finally {
     if (origWindow === undefined) delete (globalThis as Record<string, unknown>).window;
     else (globalThis as Record<string, unknown>).window = origWindow;
@@ -321,110 +321,110 @@ test("telemetry: sanitizeSentryEvent allowlists fields and scrubs stack frames, 
     } as unknown as NonNullable<Parameters<typeof sanitizeSentryEvent>[0]>;
 
     const clean = sanitizeSentryEvent(dirtyEvent) as Record<string, unknown> | null;
-    assertEquals(clean !== null, true);
-    assertEquals(clean?.event_id, "abc123");
-    assertEquals(clean?.server_name, undefined);
-    assertEquals(clean?.transaction, undefined);
-    assertEquals(clean?.fingerprint, undefined);
-    assertEquals(clean?.logentry, undefined);
-    assertEquals(clean?.modules, undefined);
-    assertEquals(clean?.breadcrumbs, undefined);
-    assertEquals(clean?.contexts, undefined);
-    assertEquals(clean?.unknownSecretProp, undefined);
+    assert.deepStrictEqual(clean !== null, true);
+    assert.deepStrictEqual(clean?.event_id, "abc123");
+    assert.deepStrictEqual(clean?.server_name, undefined);
+    assert.deepStrictEqual(clean?.transaction, undefined);
+    assert.deepStrictEqual(clean?.fingerprint, undefined);
+    assert.deepStrictEqual(clean?.logentry, undefined);
+    assert.deepStrictEqual(clean?.modules, undefined);
+    assert.deepStrictEqual(clean?.breadcrumbs, undefined);
+    assert.deepStrictEqual(clean?.contexts, undefined);
+    assert.deepStrictEqual(clean?.unknownSecretProp, undefined);
 
     const req = clean?.request as Record<string, unknown>;
-    assertEquals(req?.url, "https://compressz.pages.dev/");
-    assertEquals(req?.data, undefined);
-    assertEquals(req?.cookies, undefined);
-    assertEquals(req?.query_string, undefined);
-    assertEquals(req?.env, undefined);
-    assertEquals(req?.headers, undefined);
+    assert.deepStrictEqual(req?.url, "https://compressz.pages.dev/");
+    assert.deepStrictEqual(req?.data, undefined);
+    assert.deepStrictEqual(req?.cookies, undefined);
+    assert.deepStrictEqual(req?.query_string, undefined);
+    assert.deepStrictEqual(req?.env, undefined);
+    assert.deepStrictEqual(req?.headers, undefined);
 
     const exc = (clean?.exception as { values: Array<Record<string, unknown>> }).values[0];
     const excVal = String(exc.value ?? "");
-    assertEquals(excVal.includes("token=secret"), false);
-    assertEquals(excVal.includes("tax.pdf"), false);
-    assertEquals(excVal.includes("[url]"), true);
+    assert.deepStrictEqual(excVal.includes("token=secret"), false);
+    assert.deepStrictEqual(excVal.includes("tax.pdf"), false);
+    assert.deepStrictEqual(excVal.includes("[url]"), true);
 
     const frame = ((exc.stacktrace as { frames: Array<Record<string, unknown>> }).frames)[0];
-    assertEquals(frame.filename, "[app]");
-    assertEquals(frame.abs_path, "[app]");
-    assertEquals(frame.module, undefined);
-    assertEquals(frame.package, undefined);
-    assertEquals(frame.context_line, undefined);
-    assertEquals(frame.pre_context, undefined);
-    assertEquals(frame.post_context, undefined);
-    assertEquals(frame.vars, undefined);
-    assertEquals(String(frame.function ?? "").includes("My Taxes"), false);
-    assertEquals(frame.lineno, 42);
-    assertEquals(frame.colno, 7);
-    assertEquals(frame.in_app, true);
+    assert.deepStrictEqual(frame.filename, "[app]");
+    assert.deepStrictEqual(frame.abs_path, "[app]");
+    assert.deepStrictEqual(frame.module, undefined);
+    assert.deepStrictEqual(frame.package, undefined);
+    assert.deepStrictEqual(frame.context_line, undefined);
+    assert.deepStrictEqual(frame.pre_context, undefined);
+    assert.deepStrictEqual(frame.post_context, undefined);
+    assert.deepStrictEqual(frame.vars, undefined);
+    assert.deepStrictEqual(String(frame.function ?? "").includes("My Taxes"), false);
+    assert.deepStrictEqual(frame.lineno, 42);
+    assert.deepStrictEqual(frame.colno, 7);
+    assert.deepStrictEqual(frame.in_app, true);
   });
 });
 
 test("telemetry: scrubDiagnosticText scrubs parenthesized URLs and queries while preserving prose parens", () => {
   const inPath = scrubDiagnosticText("Failed at https://example.com/wiki/Foo_(bar)?token=secret#frag");
-  assertEquals(inPath.includes("token=secret"), false);
-  assertEquals(inPath.includes("Foo_"), false);
-  assertEquals(inPath.includes("(bar)"), false);
-  assertEquals(inPath, "Failed at [url]");
+  assert.deepStrictEqual(inPath.includes("token=secret"), false);
+  assert.deepStrictEqual(inPath.includes("Foo_"), false);
+  assert.deepStrictEqual(inPath.includes("(bar)"), false);
+  assert.deepStrictEqual(inPath, "Failed at [url]");
 
   const wrappedProse = scrubDiagnosticText("Error (see https://example.com/wiki/Foo_(bar)?token=secret#frag)");
-  assertEquals(wrappedProse.includes("token=secret"), false);
-  assertEquals(wrappedProse, "Error (see [url])");
+  assert.deepStrictEqual(wrappedProse.includes("token=secret"), false);
+  assert.deepStrictEqual(wrappedProse, "Error (see [url])");
 
   const simpleWrapped = scrubDiagnosticText("(https://example.com/api/v1?secret=xyz)");
-  assertEquals(simpleWrapped.includes("secret=xyz"), false);
-  assertEquals(simpleWrapped, "([url])");
+  assert.deepStrictEqual(simpleWrapped.includes("secret=xyz"), false);
+  assert.deepStrictEqual(simpleWrapped, "([url])");
 
   const queryParens = scrubDiagnosticText("Ref (https://example.com/search?q=(a+b)&token=secret)");
-  assertEquals(queryParens.includes("token=secret"), false);
-  assertEquals(queryParens, "Ref ([url])");
+  assert.deepStrictEqual(queryParens.includes("token=secret"), false);
+  assert.deepStrictEqual(queryParens, "Ref ([url])");
 });
 
 test("telemetry: scrubDiagnosticText and sanitizeSentryEvent redact emails with trailing sentence punctuation", () => {
   const scrubbed = scrubDiagnosticText("Failed to contact alice@example.technology.");
-  assertEquals(scrubbed.includes("alice@example.technology"), false);
-  assertEquals(scrubbed, "Failed to contact [email].");
+  assert.deepStrictEqual(scrubbed.includes("alice@example.technology"), false);
+  assert.deepStrictEqual(scrubbed, "Failed to contact [email].");
 
   const multiDot = scrubDiagnosticText("Addresses: bob@sub.example.co.uk... and carol@example.org-");
-  assertEquals(multiDot.includes("bob@sub.example.co.uk"), false);
-  assertEquals(multiDot.includes("carol@example.org"), false);
-  assertEquals(multiDot, "Addresses: [email]... and [email]-");
+  assert.deepStrictEqual(multiDot.includes("bob@sub.example.co.uk"), false);
+  assert.deepStrictEqual(multiDot.includes("carol@example.org"), false);
+  assert.deepStrictEqual(multiDot, "Addresses: [email]... and [email]-");
 
   const invalid = scrubDiagnosticText("Malformed alice@example. left alone");
-  assertEquals(invalid, "Malformed alice@example. left alone");
+  assert.deepStrictEqual(invalid, "Malformed alice@example. left alone");
 
   withMockStorage(() => {
     const clean = sanitizeSentryEvent({
       message: "Failed to contact alice@example.technology.",
     });
-    assertEquals(clean !== null, true);
-    assertEquals(clean?.message, "Failed to contact [email].");
+    assert.deepStrictEqual(clean !== null, true);
+    assert.deepStrictEqual(clean?.message, "Failed to contact [email].");
   });
 });
 
 test("telemetry: scrubDiagnosticText redacts single-quoted values containing apostrophes", () => {
   const msg = scrubDiagnosticText("Cannot open 'O'Brien' alongside 'Private Customer Record'");
-  assertEquals(msg.includes("Brien"), false);
-  assertEquals(msg.includes("Private Customer Record"), false);
-  assertEquals(msg, "Cannot open '[redacted]' alongside '[redacted]'");
+  assert.deepStrictEqual(msg.includes("Brien"), false);
+  assert.deepStrictEqual(msg.includes("Private Customer Record"), false);
+  assert.deepStrictEqual(msg, "Cannot open '[redacted]' alongside '[redacted]'");
 
   const possessive = scrubDiagnosticText("It's broken on 'user's report.pdf'");
-  assertEquals(possessive.includes("report.pdf"), false);
-  assertEquals(possessive, "It's broken on '[redacted]'");
+  assert.deepStrictEqual(possessive.includes("report.pdf"), false);
+  assert.deepStrictEqual(possessive, "It's broken on '[redacted]'");
 });
 
 test("telemetry: scrubDiagnosticText and sanitizeSentryEvent redact single-quoted values starting with emails as a unit", () => {
   const msg = "Failed on 'alice@example.com private notes' and o'brien@example.com";
   const scrubbed = scrubDiagnosticText(msg);
-  assertEquals(scrubbed.includes("alice@example.com"), false);
-  assertEquals(scrubbed.includes("private notes"), false);
-  assertEquals(scrubbed.includes("o'brien@example.com"), false);
-  assertEquals(scrubbed, "Failed on '[redacted]' and [email]");
+  assert.deepStrictEqual(scrubbed.includes("alice@example.com"), false);
+  assert.deepStrictEqual(scrubbed.includes("private notes"), false);
+  assert.deepStrictEqual(scrubbed.includes("o'brien@example.com"), false);
+  assert.deepStrictEqual(scrubbed, "Failed on '[redacted]' and [email]");
 
   const apostropheEmail = "Failed on 'o'brien@example.com private notes'";
-  assertEquals(scrubDiagnosticText(apostropheEmail), "Failed on '[redacted]'");
+  assert.deepStrictEqual(scrubDiagnosticText(apostropheEmail), "Failed on '[redacted]'");
 
   withMockStorage(() => {
     const clean = sanitizeSentryEvent({
@@ -433,54 +433,54 @@ test("telemetry: scrubDiagnosticText and sanitizeSentryEvent redact single-quote
         values: [{ value: apostropheEmail }],
       },
     });
-    assertEquals(clean !== null, true);
-    assertEquals(clean?.message, "Failed on '[redacted]' and [email]");
-    assertEquals(clean?.exception?.values?.[0]?.value, "Failed on '[redacted]'");
+    assert.deepStrictEqual(clean !== null, true);
+    assert.deepStrictEqual(clean?.message, "Failed on '[redacted]' and [email]");
+    assert.deepStrictEqual(clean?.exception?.values?.[0]?.value, "Failed on '[redacted]'");
   });
 });
 
 test("telemetry: scrubDiagnosticText redacts quoted values immediately followed by a word character", () => {
-  assertEquals(scrubDiagnosticText("tag='secret'suffix"), "tag='[redacted]'suffix");
-  assertEquals(scrubDiagnosticText("'secret'suffix and 'another'"), "'[redacted]'");
-  assertEquals(scrubDiagnosticText("O'Brien saw 'secret'suffix"), "O'Brien saw '[redacted]'suffix");
-  assertEquals(scrubDiagnosticText("O'Brien and D'Angelo"), "O'Brien and D'Angelo");
+  assert.deepStrictEqual(scrubDiagnosticText("tag='secret'suffix"), "tag='[redacted]'suffix");
+  assert.deepStrictEqual(scrubDiagnosticText("'secret'suffix and 'another'"), "'[redacted]'");
+  assert.deepStrictEqual(scrubDiagnosticText("O'Brien saw 'secret'suffix"), "O'Brien saw '[redacted]'suffix");
+  assert.deepStrictEqual(scrubDiagnosticText("O'Brien and D'Angelo"), "O'Brien and D'Angelo");
 });
 
 test("telemetry: scrubDiagnosticText preserves whole single-quoted spans with interior apostrophes and decade abbreviations", () => {
   const decade = scrubDiagnosticText("Cannot open 'O'Brien project '24 budget'");
-  assertEquals(decade.includes("Brien"), false);
-  assertEquals(decade.includes("budget"), false);
-  assertEquals(decade, "Cannot open '[redacted]'");
+  assert.deepStrictEqual(decade.includes("Brien"), false);
+  assert.deepStrictEqual(decade.includes("budget"), false);
+  assert.deepStrictEqual(decade, "Cannot open '[redacted]'");
 
   const nestedQuotes = scrubDiagnosticText("Cannot open 'secret 'inner' trailing'");
-  assertEquals(nestedQuotes.includes("trailing"), false);
-  assertEquals(nestedQuotes, "Cannot open '[redacted]'");
+  assert.deepStrictEqual(nestedQuotes.includes("trailing"), false);
+  assert.deepStrictEqual(nestedQuotes, "Cannot open '[redacted]'");
 
   const doubleOpenDecade = scrubDiagnosticText("Cannot open 'O'Brien ''24' budget'");
-  assertEquals(doubleOpenDecade.includes("Brien"), false);
-  assertEquals(doubleOpenDecade.includes("budget"), false);
-  assertEquals(doubleOpenDecade, "Cannot open '[redacted]'");
+  assert.deepStrictEqual(doubleOpenDecade.includes("Brien"), false);
+  assert.deepStrictEqual(doubleOpenDecade.includes("budget"), false);
+  assert.deepStrictEqual(doubleOpenDecade, "Cannot open '[redacted]'");
 
   const separateWithDecade = scrubDiagnosticText(
     "Cannot open 'secret' and 'O'Brien project '24 budget'",
   );
-  assertEquals(separateWithDecade, "Cannot open '[redacted]' and '[redacted]'");
+  assert.deepStrictEqual(separateWithDecade, "Cannot open '[redacted]' and '[redacted]'");
 
   const nestedOuterTail = scrubDiagnosticText("Cannot open 'a 'b' c' d");
-  assertEquals(nestedOuterTail, "Cannot open '[redacted]' d");
+  assert.deepStrictEqual(nestedOuterTail, "Cannot open '[redacted]' d");
 
   const doubleWithApostrophe = scrubDiagnosticText(
     `Failed to load "Private Customer Record O'Brien" (users' files)`,
   );
-  assertEquals(doubleWithApostrophe.includes("Private Customer Record"), false);
-  assertEquals(doubleWithApostrophe.includes("O'Brien"), false);
-  assertEquals(doubleWithApostrophe, `Failed to load "[redacted]" (users' files)`);
+  assert.deepStrictEqual(doubleWithApostrophe.includes("Private Customer Record"), false);
+  assert.deepStrictEqual(doubleWithApostrophe.includes("O'Brien"), false);
+  assert.deepStrictEqual(doubleWithApostrophe, `Failed to load "[redacted]" (users' files)`);
 
   const apostropheEmailTrailingQuote = scrubDiagnosticText(
     "Failed for bob.o'conn@example.org' during export",
   );
-  assertEquals(apostropheEmailTrailingQuote.includes("bob.o"), false);
-  assertEquals(apostropheEmailTrailingQuote, "Failed for [email]' during export");
+  assert.deepStrictEqual(apostropheEmailTrailingQuote.includes("bob.o"), false);
+  assert.deepStrictEqual(apostropheEmailTrailingQuote, "Failed for [email]' during export");
 
   assertSanitizedEventCases(
     [
@@ -498,30 +498,30 @@ test("telemetry: scrubDiagnosticText preserves whole single-quoted spans with in
 
 test("telemetry: scrubDiagnosticText handles non-word delimiters, word-adjacent quotes, apostrophes, and unclosed runs", () => {
   // Non-word delimiter boundaries (-, >, /)
-  assertEquals(scrubDiagnosticText("flag-'my secret'-end"), "flag-'[redacted]'-end");
-  assertEquals(scrubDiagnosticText("<tag>'my secret'</tag>"), "<tag>'[redacted]'</tag>");
-  assertEquals(scrubDiagnosticText("dir/'private file'/next"), "dir/'[redacted]'/next");
+  assert.deepStrictEqual(scrubDiagnosticText("flag-'my secret'-end"), "flag-'[redacted]'-end");
+  assert.deepStrictEqual(scrubDiagnosticText("<tag>'my secret'</tag>"), "<tag>'[redacted]'</tag>");
+  assert.deepStrictEqual(scrubDiagnosticText("dir/'private file'/next"), "dir/'[redacted]'/next");
 
   // Word-adjacent quoted values
-  assertEquals(scrubDiagnosticText("key'my secret value'"), "key'[redacted]'");
-  assertEquals(scrubDiagnosticText("key'O'Brien'"), "key'[redacted]'");
-  assertEquals(scrubDiagnosticText("don't leak key'my secret value'"), "don't leak key'[redacted]'");
-  assertEquals(scrubDiagnosticText("key'my secret value' and 'another'"), "key'[redacted]' and '[redacted]'");
+  assert.deepStrictEqual(scrubDiagnosticText("key'my secret value'"), "key'[redacted]'");
+  assert.deepStrictEqual(scrubDiagnosticText("key'O'Brien'"), "key'[redacted]'");
+  assert.deepStrictEqual(scrubDiagnosticText("don't leak key'my secret value'"), "don't leak key'[redacted]'");
+  assert.deepStrictEqual(scrubDiagnosticText("key'my secret value' and 'another'"), "key'[redacted]' and '[redacted]'");
 
   // Interior apostrophes remain intact
-  assertEquals(scrubDiagnosticText("O'Brien"), "O'Brien");
-  assertEquals(scrubDiagnosticText("O'Brien's file"), "O'Brien's file");
-  assertEquals(scrubDiagnosticText("O'Brien saw 'secret'"), "O'Brien saw '[redacted]'");
+  assert.deepStrictEqual(scrubDiagnosticText("O'Brien"), "O'Brien");
+  assert.deepStrictEqual(scrubDiagnosticText("O'Brien's file"), "O'Brien's file");
+  assert.deepStrictEqual(scrubDiagnosticText("O'Brien saw 'secret'"), "O'Brien saw '[redacted]'");
 
   // Empty quoted pairs must not swallow intervening diagnostics before later quotes
-  assertEquals(scrubDiagnosticText("value='' err='secret'"), "value='' err='[redacted]'");
-  assertEquals(scrubDiagnosticText("value=''"), "value=''");
-  assertEquals(scrubDiagnosticText("value='''secret'''"), "value='''[redacted]'''");
-  assertEquals(scrubDiagnosticText("value=''hello''"), "value='[redacted]''");
+  assert.deepStrictEqual(scrubDiagnosticText("value='' err='secret'"), "value='' err='[redacted]'");
+  assert.deepStrictEqual(scrubDiagnosticText("value=''"), "value=''");
+  assert.deepStrictEqual(scrubDiagnosticText("value='''secret'''"), "value='''[redacted]'''");
+  assert.deepStrictEqual(scrubDiagnosticText("value=''hello''"), "value='[redacted]''");
 
   // Adversarial unclosed quotes terminate cleanly and leave output unchanged
   const manyUnclosed = "'a ".repeat(20000);
-  assertEquals(scrubDiagnosticText(manyUnclosed), manyUnclosed.trim());
+  assert.deepStrictEqual(scrubDiagnosticText(manyUnclosed), manyUnclosed.trim());
 });
 
 test("telemetry: scrubDiagnosticText preserves C++ scope names while redacting IPv6 literals", () => {
@@ -569,44 +569,44 @@ test("telemetry: sanitizeSentryEvent masks hex-only IPv6 in messages while prese
         ],
       },
     });
-    assertEquals(clean?.message, "Endpoint [ip](disconnected)");
+    assert.deepStrictEqual(clean?.message, "Endpoint [ip](disconnected)");
     const exc = clean?.exception?.values?.[0];
-    assertEquals(exc?.value, "Endpoint [ip](disconnected)");
+    assert.deepStrictEqual(exc?.value, "Endpoint [ip](disconnected)");
     const frames = exc?.stacktrace?.frames ?? [];
-    assertEquals(frames[0]?.function, "dead::beef()");
-    assertEquals(frames[1]?.function, "cafe::babe(int)");
-    assertEquals(frames[2]?.function, "[ip](disconnected)");
+    assert.deepStrictEqual(frames[0]?.function, "dead::beef()");
+    assert.deepStrictEqual(frames[1]?.function, "cafe::babe(int)");
+    assert.deepStrictEqual(frames[2]?.function, "[ip](disconnected)");
   });
 });
 
 test("telemetry: scrubDiagnosticText handles IPv4-embedded IPv6, empty double quotes, UNC paths, ws/wss/ftp URLs, and compound extensions", () => {
   // IPv4-mapped / IPv4-embedded IPv6 addresses
-  assertEquals(scrubDiagnosticText("Error from ::ffff:192.0.2.1"), "Error from [ip]");
-  assertEquals(scrubDiagnosticText("Error from ::ffff:192.168.1.50 failed"), "Error from [ip] failed");
-  assertEquals(scrubDiagnosticText("Error from 0:0:0:0:0:ffff:192.168.1.50"), "Error from [ip]");
-  assertEquals(scrubDiagnosticText("Error from ::192.168.1.50"), "Error from [ip]");
-  assertEquals(scrubDiagnosticText("IPv4 with port 192.168.1.50:8080"), "IPv4 with port [ip]:8080");
+  assert.deepStrictEqual(scrubDiagnosticText("Error from ::ffff:192.0.2.1"), "Error from [ip]");
+  assert.deepStrictEqual(scrubDiagnosticText("Error from ::ffff:192.168.1.50 failed"), "Error from [ip] failed");
+  assert.deepStrictEqual(scrubDiagnosticText("Error from 0:0:0:0:0:ffff:192.168.1.50"), "Error from [ip]");
+  assert.deepStrictEqual(scrubDiagnosticText("Error from ::192.168.1.50"), "Error from [ip]");
+  assert.deepStrictEqual(scrubDiagnosticText("IPv4 with port 192.168.1.50:8080"), "IPv4 with port [ip]:8080");
 
   // Empty double quotes must not mispair with subsequent quoted strings
   const emptyDq = scrubDiagnosticText('name="" secret="My Tax 2024"');
-  assertEquals(emptyDq.includes("My Tax 2024"), false);
-  assertEquals(emptyDq, 'name="" secret="[redacted]"');
+  assert.deepStrictEqual(emptyDq.includes("My Tax 2024"), false);
+  assert.deepStrictEqual(emptyDq, 'name="" secret="[redacted]"');
 
   // UNC Windows paths
   const unc = scrubDiagnosticText("Error: failed to read \\\\server\\share\\Jane\\Tax.pdf");
-  assertEquals(unc.includes("server"), false);
-  assertEquals(unc.includes("Jane"), false);
-  assertEquals(unc, "Error: failed to read [path]");
+  assert.deepStrictEqual(unc.includes("server"), false);
+  assert.deepStrictEqual(unc.includes("Jane"), false);
+  assert.deepStrictEqual(unc, "Error: failed to read [path]");
 
   // Additional URL schemes
-  assertEquals(scrubDiagnosticText("ws://192.168.1.1:8080/secret?token=abc"), "[url]");
-  assertEquals(scrubDiagnosticText("wss://example.com/secret?token=abc"), "[url]");
-  assertEquals(scrubDiagnosticText("ftp://user:pass@example.com/secret.pdf"), "[url]");
+  assert.deepStrictEqual(scrubDiagnosticText("ws://192.168.1.1:8080/secret?token=abc"), "[url]");
+  assert.deepStrictEqual(scrubDiagnosticText("wss://example.com/secret?token=abc"), "[url]");
+  assert.deepStrictEqual(scrubDiagnosticText("ftp://user:pass@example.com/secret.pdf"), "[url]");
 
   // Compound extensions and placeholder protection
-  assertEquals(scrubDiagnosticText("Filename with double ext archive.tar.gz"), "Filename with [filename]");
-  assertEquals(scrubDiagnosticText("Key foo=secret.tar.gz"), "[filename]");
-  assertEquals(scrubDiagnosticText('Error: "x" [filename].gz').includes("[[filename]"), false);
+  assert.deepStrictEqual(scrubDiagnosticText("Filename with double ext archive.tar.gz"), "Filename with [filename]");
+  assert.deepStrictEqual(scrubDiagnosticText("Key foo=secret.tar.gz"), "[filename]");
+  assert.deepStrictEqual(scrubDiagnosticText('Error: "x" [filename].gz').includes("[[filename]"), false);
 });
 
 test("telemetry: clearStoragePreservingTelemetry honors opt-out stored directly in target storage", () => {
@@ -623,41 +623,41 @@ test("telemetry: clearStoragePreservingTelemetry honors opt-out stored directly 
         for (const k of Object.keys(customStore)) delete customStore[k];
       },
     };
-    assertEquals(isTelemetryOptedOut(), false);
+    assert.deepStrictEqual(isTelemetryOptedOut(), false);
     clearStoragePreservingTelemetry(customStorage as unknown as Storage);
-    assertEquals(customStore["other-key"], undefined);
-    assertEquals(customStore[TELEMETRY_STORAGE_KEY], "true");
+    assert.deepStrictEqual(customStore["other-key"], undefined);
+    assert.deepStrictEqual(customStore[TELEMETRY_STORAGE_KEY], "true");
   });
 });
 
 test("telemetry: scrubDiagnosticText keeps doubled opening apostrophes with emails and interior apostrophes before IPv6 intact", () => {
   const doubledEmail = scrubDiagnosticText("Failed: ''alice@example.com secret tail''");
-  assertEquals(doubledEmail.includes("alice@example.com"), false);
-  assertEquals(doubledEmail.includes("secret tail"), false);
-  assertEquals(doubledEmail, "Failed: '[redacted]''");
+  assert.deepStrictEqual(doubledEmail.includes("alice@example.com"), false);
+  assert.deepStrictEqual(doubledEmail.includes("secret tail"), false);
+  assert.deepStrictEqual(doubledEmail, "Failed: '[redacted]''");
 
   const doubledEmailAssign = scrubDiagnosticText("value=''alice@example.com secret tail''");
-  assertEquals(doubledEmailAssign.includes("secret tail"), false);
-  assertEquals(doubledEmailAssign, "value='[redacted]''");
+  assert.deepStrictEqual(doubledEmailAssign.includes("secret tail"), false);
+  assert.deepStrictEqual(doubledEmailAssign, "value='[redacted]''");
 
   const interiorIpv6 = scrubDiagnosticText("Cannot open 'O'Brien addr '2001:db8::1 private tail'");
-  assertEquals(interiorIpv6.includes("private tail"), false);
-  assertEquals(interiorIpv6.includes("2001:db8::1"), false);
-  assertEquals(interiorIpv6, "Cannot open '[redacted]'");
+  assert.deepStrictEqual(interiorIpv6.includes("private tail"), false);
+  assert.deepStrictEqual(interiorIpv6.includes("2001:db8::1"), false);
+  assert.deepStrictEqual(interiorIpv6, "Cannot open '[redacted]'");
 
   // Windows path masking and URL masking must not break enclosing single-quote pairing
   const nestedWinPath = scrubDiagnosticText("Cannot open 'prefix 'C:\\Users\\O'Brien' private tail'");
-  assertEquals(nestedWinPath.includes("private tail"), false);
-  assertEquals(nestedWinPath.includes("Brien"), false);
-  assertEquals(nestedWinPath, "Cannot open '[redacted]'");
+  assert.deepStrictEqual(nestedWinPath.includes("private tail"), false);
+  assert.deepStrictEqual(nestedWinPath.includes("Brien"), false);
+  assert.deepStrictEqual(nestedWinPath, "Cannot open '[redacted]'");
 
   const doubledWinPath = scrubDiagnosticText("Cannot open ''C:\\Users\\Alice: private tail''");
-  assertEquals(doubledWinPath.includes("private tail"), false);
-  assertEquals(doubledWinPath, "Cannot open '[redacted]''");
+  assert.deepStrictEqual(doubledWinPath.includes("private tail"), false);
+  assert.deepStrictEqual(doubledWinPath, "Cannot open '[redacted]''");
 
   const doubledUrl = scrubDiagnosticText("Cannot open ''https://example.com private tail''");
-  assertEquals(doubledUrl.includes("private tail"), false);
-  assertEquals(doubledUrl, "Cannot open '[redacted]''");
+  assert.deepStrictEqual(doubledUrl.includes("private tail"), false);
+  assert.deepStrictEqual(doubledUrl, "Cannot open '[redacted]''");
 
   assertSanitizedEventCases(
     ["Failed: ''alice@example.com secret tail''", "Failed: '[redacted]''"],
@@ -671,27 +671,27 @@ test("telemetry: scrubDiagnosticText keeps doubled opening apostrophes with emai
 test("telemetry: scrubDiagnosticText redacts double-quoted values wrapped in outer double quotes", () => {
   // Real error templates from zip.ts, archives.ts, ocrPipeline.ts, pageNumbersPdf.ts
   const zipErr = scrubDiagnosticText('""secret name"" Zip64 extra field is truncated');
-  assertEquals(zipErr.includes("secret name"), false);
-  assertEquals(zipErr, '"[redacted]" Zip64 extra field is truncated');
+  assert.deepStrictEqual(zipErr.includes("secret name"), false);
+  assert.deepStrictEqual(zipErr, '"[redacted]" Zip64 extra field is truncated');
 
   const archiveErr = scrubDiagnosticText(
     'Unsupported archive format for file ""private archive"". Expected .zip, .tar.gz, .tar, .gz, or .7z.',
   );
-  assertEquals(archiveErr.includes("private archive"), false);
-  assertEquals(
+  assert.deepStrictEqual(archiveErr.includes("private archive"), false);
+  assert.deepStrictEqual(
     archiveErr,
     'Unsupported archive format for file "[redacted]". Expected .zip, .[filename] , .tar, .gz, or .7z.',
   );
 
   const ocrErr = scrubDiagnosticText('Invalid page range ""my secret token"".');
-  assertEquals(ocrErr.includes("my secret token"), false);
-  assertEquals(ocrErr, 'Invalid page range "[redacted]".');
+  assert.deepStrictEqual(ocrErr.includes("my secret token"), false);
+  assert.deepStrictEqual(ocrErr, 'Invalid page range "[redacted]".');
 
   const pageNumErr = scrubDiagnosticText(
     'Invalid page range ""confidential"": start page cannot exceed end page.',
   );
-  assertEquals(pageNumErr.includes("confidential"), false);
-  assertEquals(pageNumErr, 'Invalid page range "[redacted]": start page cannot exceed end page.');
+  assert.deepStrictEqual(pageNumErr.includes("confidential"), false);
+  assert.deepStrictEqual(pageNumErr, 'Invalid page range "[redacted]": start page cannot exceed end page.');
 
   // Dot-prefixed, nested, triple-wrapped, and mixed empty/non-empty cases
   assertScrubbedCases([
@@ -709,7 +709,7 @@ test("telemetry: scrubDiagnosticText redacts double-quoted values wrapped in out
 
   // Ensure adversarial unclosed double quotes terminate cleanly in linear time
   const manyUnclosedDq = '"a '.repeat(20000);
-  assertEquals(scrubDiagnosticText(manyUnclosedDq), manyUnclosedDq.trim());
+  assert.deepStrictEqual(scrubDiagnosticText(manyUnclosedDq), manyUnclosedDq.trim());
 
   assertSanitizedEventCases(
     ['""private entry"" Zip64 extra field is truncated', '"[redacted]" Zip64 extra field is truncated'],
@@ -746,108 +746,108 @@ test("telemetry: scrubDiagnosticText redacts separate single quotes touching [ur
 
 test("telemetry: scrubDiagnosticText redacts UNC paths after = and other error delimiters", () => {
   const eq = scrubDiagnosticText("path=\\\\server\\share\\Jane Doe\\Tax 2024.pdf");
-  assertEquals(eq.includes("server"), false);
-  assertEquals(eq.includes("share"), false);
-  assertEquals(eq.includes("Jane Doe"), false);
-  assertEquals(eq, "path=[path]");
+  assert.deepStrictEqual(eq.includes("server"), false);
+  assert.deepStrictEqual(eq.includes("share"), false);
+  assert.deepStrictEqual(eq.includes("Jane Doe"), false);
+  assert.deepStrictEqual(eq, "path=[path]");
 
   const cliFlag = scrubDiagnosticText("open failed --input=\\\\fileserver\\private\\docs\\report.pdf");
-  assertEquals(cliFlag.includes("fileserver"), false);
-  assertEquals(cliFlag.includes("private"), false);
-  assertEquals(cliFlag, "open failed --input=[path]");
+  assert.deepStrictEqual(cliFlag.includes("fileserver"), false);
+  assert.deepStrictEqual(cliFlag.includes("private"), false);
+  assert.deepStrictEqual(cliFlag, "open failed --input=[path]");
 
   for (const delim of [";", "[", "{", "<", "-", "–", "—", "'", '"', ">"]) {
     const input = `err${delim}\\\\srv\\shr\\dir\\file.bin`;
     const scrubbed = scrubDiagnosticText(input);
-    assertEquals(scrubbed.includes("srv"), false);
-    assertEquals(scrubbed.includes("shr"), false);
-    assertEquals(scrubbed.includes("dir"), false);
-    assertEquals(scrubbed.includes("[path]"), true);
+    assert.deepStrictEqual(scrubbed.includes("srv"), false);
+    assert.deepStrictEqual(scrubbed.includes("shr"), false);
+    assert.deepStrictEqual(scrubbed.includes("dir"), false);
+    assert.deepStrictEqual(scrubbed.includes("[path]"), true);
   }
 
   withMockStorage(() => {
     const clean = sanitizeSentryEvent({
       message: "src=\\\\corp\\team\\Alice\\secret.pdf",
     });
-    assertEquals(clean?.message, "src=[path]");
+    assert.deepStrictEqual(clean?.message, "src=[path]");
   });
 });
 
 test("telemetry: scrubDiagnosticText handles nested punctuation prefixes, escaped quotes, and hyphen-ending filenames before periods", () => {
   // Violation 1: > before nested opening quote
   const gtNested = scrubDiagnosticText('"outer >"secret" tail"');
-  assertEquals(gtNested.includes("secret"), false);
-  assertEquals(gtNested, '"[redacted]"');
+  assert.deepStrictEqual(gtNested.includes("secret"), false);
+  assert.deepStrictEqual(gtNested, '"[redacted]"');
 
   const tagNested = scrubDiagnosticText('err "<tag>"private" tail"');
-  assertEquals(tagNested.includes("private"), false);
-  assertEquals(tagNested, 'err "[redacted]"');
+  assert.deepStrictEqual(tagNested.includes("private"), false);
+  assert.deepStrictEqual(tagNested, 'err "[redacted]"');
 
   // Violation 2: . and other punctuation before nested opening quote
   const dotNested = scrubDiagnosticText('""secret."inner" tail""');
-  assertEquals(dotNested.includes("secret"), false);
-  assertEquals(dotNested.includes("inner"), false);
-  assertEquals(dotNested.includes("tail"), false);
-  assertEquals(dotNested, '"[redacted]"');
+  assert.deepStrictEqual(dotNested.includes("secret"), false);
+  assert.deepStrictEqual(dotNested.includes("inner"), false);
+  assert.deepStrictEqual(dotNested.includes("tail"), false);
+  assert.deepStrictEqual(dotNested, '"[redacted]"');
 
   const punctNested = scrubDiagnosticText('""a/"b" c"" and ""d!"e" f"" and ""g()"h" i""');
-  assertEquals(punctNested, '"[redacted]" and "[redacted]" and "[redacted]"');
+  assert.deepStrictEqual(punctNested, '"[redacted]" and "[redacted]" and "[redacted]"');
 
   // Violation 3: escaped double quotes (odd vs even backslash runs)
   const escaped = scrubDiagnosticText('Failed: "outer \\"private token\\" tail"');
-  assertEquals(escaped.includes("private token"), false);
-  assertEquals(escaped.includes("tail"), false);
-  assertEquals(escaped, 'Failed: "[redacted]"');
+  assert.deepStrictEqual(escaped.includes("private token"), false);
+  assert.deepStrictEqual(escaped.includes("tail"), false);
+  assert.deepStrictEqual(escaped, 'Failed: "[redacted]"');
 
   const escapedTriple = scrubDiagnosticText('Failed: "a \\\\\\"secret\\\\\\" b"');
-  assertEquals(escapedTriple.includes("secret"), false);
-  assertEquals(escapedTriple, 'Failed: "[redacted]"');
+  assert.deepStrictEqual(escapedTriple.includes("secret"), false);
+  assert.deepStrictEqual(escapedTriple, 'Failed: "[redacted]"');
 
   const evenBackslash = scrubDiagnosticText('"dir\\\\" "secret"');
-  assertEquals(evenBackslash, '"[redacted]" "[redacted]"');
+  assert.deepStrictEqual(evenBackslash, '"[redacted]" "[redacted]"');
 
   const wrappedEscaped = scrubDiagnosticText('""\\"secret\\""" and "other"');
-  assertEquals(wrappedEscaped.includes("secret"), false);
-  assertEquals(wrappedEscaped, '"[redacted]" and "[redacted]"');
+  assert.deepStrictEqual(wrappedEscaped.includes("secret"), false);
+  assert.deepStrictEqual(wrappedEscaped, '"[redacted]" and "[redacted]"');
 
   // Adversarial backslash/quote input remains linear and safe
   const manyEscaped = '\\"'.repeat(20000);
-  assertEquals(scrubDiagnosticText(manyEscaped), manyEscaped);
+  assert.deepStrictEqual(scrubDiagnosticText(manyEscaped), manyEscaped);
 
   // Violation 4: closing quote after hyphen (and other prefix punctuation) followed by terminal period(s)
   const hyphenPeriod = scrubDiagnosticText('Invalid archive "my-secret-".');
-  assertEquals(hyphenPeriod.includes("my-secret-"), false);
-  assertEquals(hyphenPeriod, 'Invalid archive "[redacted]".');
+  assert.deepStrictEqual(hyphenPeriod.includes("my-secret-"), false);
+  assert.deepStrictEqual(hyphenPeriod, 'Invalid archive "[redacted]".');
 
   const archiveErr = scrubDiagnosticText(
     'Unsupported archive format for file "my-secret-". Expected .zip, .tar.gz, .tar, .gz, or .7z.',
   );
-  assertEquals(archiveErr.includes("my-secret-"), false);
-  assertEquals(archiveErr.includes('file "[redacted]". Expected'), true);
+  assert.deepStrictEqual(archiveErr.includes("my-secret-"), false);
+  assert.deepStrictEqual(archiveErr.includes('file "[redacted]". Expected'), true);
 
   const hyphenEllipsis = scrubDiagnosticText('Invalid archive "my-secret-"...');
-  assertEquals(hyphenEllipsis.includes("my-secret-"), false);
-  assertEquals(hyphenEllipsis, 'Invalid archive "[redacted]"...');
+  assert.deepStrictEqual(hyphenEllipsis.includes("my-secret-"), false);
+  assert.deepStrictEqual(hyphenEllipsis, 'Invalid archive "[redacted]"...');
 
   const wrappedHyphenPeriod = scrubDiagnosticText('Invalid archive ""my-secret-"". Expected "other"');
-  assertEquals(wrappedHyphenPeriod.includes("my-secret-"), false);
-  assertEquals(wrappedHyphenPeriod, 'Invalid archive "[redacted]". Expected "[redacted]"');
+  assert.deepStrictEqual(wrappedHyphenPeriod.includes("my-secret-"), false);
+  assert.deepStrictEqual(wrappedHyphenPeriod, 'Invalid archive "[redacted]". Expected "[redacted]"');
 
   const wrappedDotAndGt = scrubDiagnosticText('""file."" and ""<tag>""');
-  assertEquals(wrappedDotAndGt.includes("file."), false);
-  assertEquals(wrappedDotAndGt.includes("<tag>"), false);
-  assertEquals(wrappedDotAndGt, '"[redacted]" and "[redacted]"');
+  assert.deepStrictEqual(wrappedDotAndGt.includes("file."), false);
+  assert.deepStrictEqual(wrappedDotAndGt.includes("<tag>"), false);
+  assert.deepStrictEqual(wrappedDotAndGt, '"[redacted]" and "[redacted]"');
 
   const wrappedInnerEmpty = scrubDiagnosticText('""outer name="" secret""');
-  assertEquals(wrappedInnerEmpty.includes("secret"), false);
-  assertEquals(wrappedInnerEmpty, '"[redacted]"');
+  assert.deepStrictEqual(wrappedInnerEmpty.includes("secret"), false);
+  assert.deepStrictEqual(wrappedInnerEmpty, '"[redacted]"');
 
   const wrappedTrailingEmpty = scrubDiagnosticText('""outer name=""');
-  assertEquals(wrappedTrailingEmpty.includes("outer"), false);
-  assertEquals(wrappedTrailingEmpty, '"[redacted]"');
+  assert.deepStrictEqual(wrappedTrailingEmpty.includes("outer"), false);
+  assert.deepStrictEqual(wrappedTrailingEmpty, '"[redacted]"');
 
   const dotPrefixedStillRedacted = scrubDiagnosticText('file "".env""');
-  assertEquals(dotPrefixedStillRedacted, 'file "[redacted]"');
+  assert.deepStrictEqual(dotPrefixedStillRedacted, 'file "[redacted]"');
 
   assertSanitizedEventCases(
     ['Invalid archive "my-secret-".', 'Invalid archive "[redacted]".'],

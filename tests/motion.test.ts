@@ -1,22 +1,22 @@
 import { test } from "node:test";
-import { assert, assertEquals } from "./assert.ts";
+import assert from "node:assert/strict";
 import { revealStagger, popIn, pulse, progressTo } from "../src/lib/motion.ts";
 
 test("motion: handles empty array and headless calls safely", () => {
   revealStagger([]);
-  assertEquals(true, true);
+  assert.deepStrictEqual(true, true);
 });
 
 test("motion: progressTo updates element width", () => {
   const el = { style: { width: "0%" } } as unknown as HTMLElement;
   progressTo(el, 55);
-  assertEquals(el.style.width, "55%");
+  assert.deepStrictEqual(el.style.width, "55%");
 
   // Clamping
   progressTo(el, 150);
-  assertEquals(el.style.width, "100%");
+  assert.deepStrictEqual(el.style.width, "100%");
   progressTo(el, -20);
-  assertEquals(el.style.width, "0%");
+  assert.deepStrictEqual(el.style.width, "0%");
 });
 
 test("motion: WAAPI animations trigger safely when mock animate provided", () => {
@@ -26,7 +26,7 @@ test("motion: WAAPI animations trigger safely when mock animate provided", () =>
   const mockEl = {
     style: {},
     animate: (_keyframes: unknown, options: unknown) => {
-      assert(typeof options === "object");
+      assert.ok(typeof options === "object");
       return {} as Animation;
     },
   } as unknown as HTMLElement;
@@ -47,6 +47,6 @@ test("motion: WAAPI animations trigger safely when mock animate provided", () =>
     },
   } as unknown as HTMLElement);
 
-  assert(popAnimated, "popIn should call animate");
-  assert(pulseAnimated, "pulse should call animate");
+  assert.ok(popAnimated, "popIn should call animate");
+  assert.ok(pulseAnimated, "pulse should call animate");
 });
