@@ -8,9 +8,8 @@ saveTextLockfile = true
 
 [test]
 root = "tests"
-# Argon2id work-budget verification can take >5s under CPU load.
-timeout = 15000
 # Match Node/non-DOM unit environment explicitly.
 environment = "node"
-# Isolate globals per test file to prevent cross-suite state leaks.
-isolate = true
+# Bun 1.5 ignores `[test] timeout` and `[test] isolate` in bunfig.toml.
+# Use `--timeout=15000` (or per-test `{ timeout: 15000 }`, as in securityAndRepair.test.ts)
+# and `--parallel` (which implies `--isolate`) or `--isolate=global` on the CLI.

@@ -276,7 +276,7 @@ compressz/
 ├── vite.config.ts            # Vite 8 + Svelte plugin, esnext, COOP/COEP
 ├── playwright.config.ts
 ├── bun.lock                  # Bun text lockfile (parity enforced by tests/hallmark.test.ts)
-├── bunfig.toml               # Bun config (test timeout, isolate, text lockfile)
+├── bunfig.toml               # Bun config (test root, node env, text lockfile)
 ├── lighthouserc.json         # Lighthouse CI config
 ├── tsconfig.json
 ├── package.json              # Canonical npm scripts (CI + Cloudflare Pages)
