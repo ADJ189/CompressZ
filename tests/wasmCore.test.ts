@@ -1,7 +1,8 @@
+import { test } from "node:test";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { argon2idAsync } from "@noble/hashes/argon2.js";
-import { assert, assertEquals } from "./assert.ts";
+import assert from "node:assert/strict";
 import {
   initCoreWasmFromBytes,
   crc32CoreWasmSync,
@@ -48,31 +49,31 @@ import {
   splitApngFrames,
 } from "../src/lib/codecs/tiffApngCodec.ts";
 
-Deno.test("wasmCore: compressz_core (baseline + SIMD) CRC-32, MD5, GF(2^8)/GF(2^16) RS, and PDF salvage", async () => {
+test("wasmCore: compressz_core (baseline + SIMD) CRC-32, MD5, GF(2^8)/GF(2^16) RS, and PDF salvage", async () => {
   for (const filename of ["compressz_core.wasm", "compressz_core_simd.wasm"]) {
     const wasmBytes = await readFile(join(process.cwd(), "public", "wasm", filename));
     const exp = await initCoreWasmFromBytes(wasmBytes);
-    assert(exp !== null, `Expected ${filename} to instantiate`);
+    assert.ok(exp !== null, `Expected ${filename} to instantiate`);
 
     // 1. CRC-32 vector
     const check = new TextEncoder().encode("123456789");
-    assertEquals(crc32CoreWasmSync(check), 0xcbf43926);
-    assertEquals(computeCrc32(check), 0xcbf43926);
+    assert.deepStrictEqual(crc32CoreWasmSync(check), 0xcbf43926);
+    assert.deepStrictEqual(computeCrc32(check), 0xcbf43926);
 
     // 2. MD5 vector
     const abc = new TextEncoder().encode("abc");
     const md5Hex = Array.from(md5CoreWasmSync(abc) ?? [])
       .map((b) => b.toString(16).padStart(2, "0"))
       .join("");
-    assertEquals(md5Hex, "900150983cd24fb0d6963f7d28e17f72");
-    assertEquals(Array.from(md5(abc)), Array.from(md5CoreWasmSync(abc)!));
+    assert.deepStrictEqual(md5Hex, "900150983cd24fb0d6963f7d28e17f72");
+    assert.deepStrictEqual(Array.from(md5(abc)), Array.from(md5CoreWasmSync(abc)!));
 
     // 3. GF(2^8) Reed-Solomon FEC round-trip
     const s0 = new Uint8Array(64).fill(0xaa);
     const s1 = new Uint8Array(64).fill(0x55);
     const parity = rsEncodeGf8([s0, s1], 2);
     const recovered8 = rsDecodeGf8([new Uint8Array(64), s1, parity[0], parity[1]], [false, true, true, true], 2);
-    assertEquals(Array.from(recovered8[0]), Array.from(s0));
+    assert.deepStrictEqual(Array.from(recovered8[0]), Array.from(s0));
 
     // 4. PAR2 GF(2^16) create -> damage -> verify -> repair
     const payload = new Uint8Array(2048);
@@ -84,9 +85,9 @@ Deno.test("wasmCore: compressz_core (baseline + SIMD) CRC-32, MD5, GF(2^8)/GF(2^
     const damaged = new Uint8Array(payload);
     damaged.fill(0, 512, 1024);
     const report = await verifyPar2([par.combinedPar2], [{ name: "test.bin", data: damaged }]);
-    assert(report.canRepair && report.missingOrDamagedSlices === 1);
+    assert.ok(report.canRepair && report.missingOrDamagedSlices === 1);
     const repaired = await repairWithPar2([par.combinedPar2], [{ name: "test.bin", data: damaged }]);
-    assertEquals(Array.from(repaired[0].data), Array.from(payload));
+    assert.deepStrictEqual(Array.from(repaired[0].data), Array.from(payload));
 
     // 5. PDF XRef Salvage parity
     const pdfBytes = new TextEncoder().encode(
@@ -94,60 +95,60 @@ Deno.test("wasmCore: compressz_core (baseline + SIMD) CRC-32, MD5, GF(2^8)/GF(2^
     );
     const wasmSalvage = await salvagePdfObjectsWasm(pdfBytes, MAX_RECOVERABLE_OBJECTS);
     const tsSalvage = salvagePdfObjects(pdfBytes);
-    assert(wasmSalvage !== null);
-    assertEquals(wasmSalvage.hasHeader, tsSalvage.hasHeader);
-    assertEquals(wasmSalvage.hasEof, tsSalvage.hasEof);
-    assertEquals(wasmSalvage.rootObject, tsSalvage.rootObject);
-    assertEquals(wasmSalvage.objectOffsets.get(1), tsSalvage.objectOffsets.get(1));
-    assertEquals(wasmSalvage.objectOffsets.get(2), tsSalvage.objectOffsets.get(2));
-    assertEquals(wasmSalvage.objectOffsets.has(99), false);
+    assert.ok(wasmSalvage !== null);
+    assert.deepStrictEqual(wasmSalvage.hasHeader, tsSalvage.hasHeader);
+    assert.deepStrictEqual(wasmSalvage.hasEof, tsSalvage.hasEof);
+    assert.deepStrictEqual(wasmSalvage.rootObject, tsSalvage.rootObject);
+    assert.deepStrictEqual(wasmSalvage.objectOffsets.get(1), tsSalvage.objectOffsets.get(1));
+    assert.deepStrictEqual(wasmSalvage.objectOffsets.get(2), tsSalvage.objectOffsets.get(2));
+    assert.deepStrictEqual(wasmSalvage.objectOffsets.has(99), false);
 
     // 6. SVG compaction, PDF pre-scanner, and Myers/LCS line diff
     const compactedSvg = await optimizeSvgCoreWasm(
       `<svg width="10" height="10"><!-- strip --><g> </g><path d="M 10.0001 20.3004 L 30.2501 40.0000"/></svg>`,
     );
-    assert(compactedSvg !== null && compactedSvg.includes('d="M10 20.3L30.25 40"'));
-    assert(!compactedSvg.includes("<!-- strip -->"));
+    assert.ok(compactedSvg !== null && compactedSvg.includes('d="M10 20.3L30.25 40"'));
+    assert.ok(!compactedSvg.includes("<!-- strip -->"));
 
     const summary = await inspectPdfSummaryWasm(pdfBytes);
-    assert(summary !== null && summary.version === "1.7");
+    assert.ok(summary !== null && summary.version === "1.7");
 
     const ops = await diffLinesCoreWasm("alpha\nbeta\ngamma", "alpha\nBETA\ngamma\ndelta");
-    assert(ops !== null && ops.some((o) => o.op === "del") && ops.some((o) => o.op === "add"));
+    assert.ok(ops !== null && ops.some((o) => o.op === "del") && ops.some((o) => o.op === "add"));
 
     // 7. Magic sniffer, lossless JPEG strip, and TAR scanner parity
-    assertEquals(detectMagicCategoryCoreWasmSync(pdfBytes), "pdf");
+    assert.deepStrictEqual(detectMagicCategoryCoreWasmSync(pdfBytes), "pdf");
     const jpegProbe = new Uint8Array([0xff, 0xd8, 0xff, 0xe1, 0x00, 0x08, 0x45, 0x78, 0x69, 0x66, 0x00, 0x00, 0xff, 0xda, 0x00, 0x02, 0xff, 0xd9]);
     const stripped = stripContainerMetadataCoreWasmSync(jpegProbe, false);
-    assert(stripped !== null && stripped.strippedSegments.includes("APP1 (EXIF)") && stripped.bytes.length === 8);
+    assert.ok(stripped !== null && stripped.strippedSegments.includes("APP1 (EXIF)") && stripped.bytes.length === 8);
     const badTar = new Uint8Array(1024);
     badTar[0] = 0x61;
     badTar[148] = 0x39;
     const tarScan = scanTarEntriesCoreWasmSync(badTar, 100, 1024 * 1024);
-    assert(tarScan !== null && !tarScan.ok);
+    assert.ok(tarScan !== null && !tarScan.ok);
   }
 });
 
-Deno.test("wasmCrypto: compressz_crypto Argon2id matches @noble/hashes RFC 9106", async () => {
+test("wasmCrypto: compressz_crypto Argon2id matches @noble/hashes RFC 9106", async () => {
   for (const filename of ["compressz_crypto.wasm", "compressz_crypto_simd.wasm"]) {
     const wasmBytes = await readFile(join(process.cwd(), "public", "wasm", filename));
     const exp = await initCryptoWasmFromBytes(wasmBytes);
-    assert(exp !== null, `Expected ${filename} to instantiate`);
+    assert.ok(exp !== null, `Expected ${filename} to instantiate`);
 
     const pwd = new TextEncoder().encode("correct-horse-battery-staple");
     const salt = new TextEncoder().encode("0123456789abcdef0123456789abcdef");
     const wasmKey = await argon2idWasm(pwd, salt, 2, 1024, 1, 32);
     const jsKey = await argon2idAsync(pwd, salt, { t: 2, m: 1024, p: 1, dkLen: 32 });
-    assert(wasmKey !== null);
-    assertEquals(Array.from(wasmKey), Array.from(jsKey));
+    assert.ok(wasmKey !== null);
+    assert.deepStrictEqual(Array.from(wasmKey), Array.from(jsKey));
   }
 });
 
-Deno.test("wasmCodecs: compressz_codecs PNG optimizer, quantized PNG/APNG, and TIFF round-trip", async () => {
+test("wasmCodecs: compressz_codecs PNG optimizer, quantized PNG/APNG, and TIFF round-trip", async () => {
   for (const filename of ["compressz_codecs.wasm", "compressz_codecs_simd.wasm"]) {
     const wasmBytes = await readFile(join(process.cwd(), "public", "wasm", filename));
     const exp = await initCodecsWasmFromBytes(wasmBytes);
-    assert(exp !== null, `Expected ${filename} to instantiate`);
+    assert.ok(exp !== null, `Expected ${filename} to instantiate`);
 
     const w = 16;
     const h = 16;
@@ -163,28 +164,28 @@ Deno.test("wasmCodecs: compressz_codecs PNG optimizer, quantized PNG/APNG, and T
     }
 
     const qPng = await encodeQuantizedPng(rgba, w, h, 0.5);
-    assert(qPng.length > 8 && qPng[0] === 0x89 && qPng[1] === 0x50);
+    assert.ok(qPng.length > 8 && qPng[0] === 0x89 && qPng[1] === 0x50);
     const optPng = await optimizePngWasm(qPng, 3);
-    assert(optPng.length <= qPng.length && optPng[0] === 0x89);
+    assert.ok(optPng.length <= qPng.length && optPng[0] === 0x89);
 
     const apng = await encodeApngFrames([rgba, rgba], w, h, [40, 40], 64);
     const split = await splitApngFrames(apng);
-    assertEquals(split.width, w);
-    assertEquals(split.height, h);
-    assertEquals(split.frames.length, 2);
+    assert.deepStrictEqual(split.width, w);
+    assert.deepStrictEqual(split.height, h);
+    assert.deepStrictEqual(split.frames.length, 2);
 
     const tif = await encodeTiffBytes(rgba, w, h);
     const decTif = await decodeTiffBytes(tif);
-    assertEquals(decTif.width, w);
-    assertEquals(decTif.height, h);
-    assertEquals(Array.from(decTif.data), Array.from(rgba));
+    assert.deepStrictEqual(decTif.width, w);
+    assert.deepStrictEqual(decTif.height, h);
+    assert.deepStrictEqual(Array.from(decTif.data), Array.from(rgba));
 
     // Regression: 17x2 RGB8 TIFF with 16x16 tiles and 1 unspecified extra sample (no right-edge tile bleed)
     const { tifBytes: tiledTif, expectedRgba: tiledExpected } = buildTiledRgb8ExtraSampleTiff17x2();
     const decTiled = await decodeTiffBytes(tiledTif);
-    assertEquals(decTiled.width, 17);
-    assertEquals(decTiled.height, 2);
-    assertEquals(Array.from(decTiled.data), Array.from(tiledExpected));
+    assert.deepStrictEqual(decTiled.width, 17);
+    assert.deepStrictEqual(decTiled.height, 2);
+    assert.deepStrictEqual(Array.from(decTiled.data), Array.from(tiledExpected));
   }
 });
 
@@ -277,18 +278,18 @@ function buildTiledRgb8ExtraSampleTiff17x2(): { tifBytes: Uint8Array; expectedRg
   return { tifBytes: bytes, expectedRgba };
 }
 
-Deno.test("verifiedWasm: rejects tampered or untrusted WASM bytes before instantiation", async () => {
+test("verifiedWasm: rejects tampered or untrusted WASM bytes before instantiation", async () => {
   const validBytes = await readFile(join(process.cwd(), "public", "wasm", "compressz_core.wasm"));
   const tampered = new Uint8Array(validBytes);
   tampered[tampered.length - 1] ^= 0xff;
   const res = await initCoreWasmFromBytes(tampered);
-  assertEquals(res, null);
+  assert.deepStrictEqual(res, null);
 
   const garbage = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0xff]);
-  assertEquals(await initCoreWasmFromBytes(garbage), null);
+  assert.deepStrictEqual(await initCoreWasmFromBytes(garbage), null);
 });
 
-Deno.test("verifiedWasm: handles both gzipped and HTTP-decompressed .wasm.gz streams securely", async () => {
+test("verifiedWasm: handles both gzipped and HTTP-decompressed .wasm.gz streams securely", async () => {
   const gzBytes = await readFile(join(process.cwd(), "public", "wasm", "compressz_office.wasm.gz"));
   const rawWasm = await gunzipBytes(new Uint8Array(gzBytes));
   const origFetch = globalThis.fetch;
@@ -301,7 +302,7 @@ Deno.test("verifiedWasm: handles both gzipped and HTTP-decompressed .wasm.gz str
       maxBytes: 64 * 1024 * 1024,
       imports: createOfficeWasmImports,
     });
-    assert(expGz !== null, "Expected gzipped compressz_office.wasm.gz to instantiate");
+    assert.ok(expGz !== null, "Expected gzipped compressz_office.wasm.gz to instantiate");
 
     // 2. HTTP-decompressed response (server sent Content-Encoding: gzip so fetch returns 0x00 0x61 0x73 0x6d)
     globalThis.fetch = (async () => new Response(new Uint8Array(rawWasm), { status: 200 })) as typeof fetch;
@@ -310,7 +311,7 @@ Deno.test("verifiedWasm: handles both gzipped and HTTP-decompressed .wasm.gz str
       maxBytes: 64 * 1024 * 1024,
       imports: createOfficeWasmImports,
     });
-    assert(expRaw !== null, "Expected transparently decompressed compressz_office.wasm.gz to instantiate");
+    assert.ok(expRaw !== null, "Expected transparently decompressed compressz_office.wasm.gz to instantiate");
 
     // 3. Tampered decompressed payload must still fail raw SHA-256 verification
     const tampered = new Uint8Array(rawWasm);
@@ -321,13 +322,13 @@ Deno.test("verifiedWasm: handles both gzipped and HTTP-decompressed .wasm.gz str
       maxBytes: 64 * 1024 * 1024,
       imports: createOfficeWasmImports,
     });
-    assertEquals(expBad, null);
+    assert.deepStrictEqual(expBad, null);
   } finally {
     globalThis.fetch = origFetch;
   }
 });
 
-Deno.test("verifiedWasm: versions fetch URLs with digest and retries mismatches with cache reload", async () => {
+test("verifiedWasm: versions fetch URLs with digest and retries mismatches with cache reload", async () => {
   const validBytes = await readFile(join(process.cwd(), "public", "wasm", "compressz_core.wasm"));
   const staleBytes = new Uint8Array(validBytes);
   staleBytes[staleBytes.length - 1] ^= 0xff;
@@ -346,12 +347,12 @@ Deno.test("verifiedWasm: versions fetch URLs with digest and retries mismatches 
     }) as typeof fetch;
 
     const exp = await fetchAndInstantiateTrusted("/wasm/compressz_core.wasm");
-    assert(exp !== null, "Expected revalidated fetch to instantiate valid WASM");
-    assertEquals(seen.length, 2);
-    assertEquals(seen[0].url, `/wasm/compressz_core.wasm?v=${expectedPrefix}`);
-    assertEquals(seen[0].cache, undefined);
-    assertEquals(seen[1].url, `/wasm/compressz_core.wasm?v=${expectedPrefix}`);
-    assertEquals(seen[1].cache, "reload");
+    assert.ok(exp !== null, "Expected revalidated fetch to instantiate valid WASM");
+    assert.deepStrictEqual(seen.length, 2);
+    assert.deepStrictEqual(seen[0].url, `/wasm/compressz_core.wasm?v=${expectedPrefix}`);
+    assert.deepStrictEqual(seen[0].cache, undefined);
+    assert.deepStrictEqual(seen[1].url, `/wasm/compressz_core.wasm?v=${expectedPrefix}`);
+    assert.deepStrictEqual(seen[1].cache, "reload");
 
     // Repeated mismatch after cache reload must still fail closed.
     const failSeen: Array<RequestCache | undefined> = [];
@@ -360,19 +361,19 @@ Deno.test("verifiedWasm: versions fetch URLs with digest and retries mismatches 
       return new Response(staleBytes, { status: 200 });
     }) as typeof fetch;
     const failed = await fetchAndInstantiateTrusted("/wasm/compressz_core.wasm");
-    assertEquals(failed, null);
-    assertEquals(failSeen.length, 2);
-    assertEquals(failSeen[1], "reload");
+    assert.deepStrictEqual(failed, null);
+    assert.deepStrictEqual(failSeen.length, 2);
+    assert.deepStrictEqual(failSeen[1], "reload");
   } finally {
     globalThis.fetch = origFetch;
   }
 });
 
-Deno.test("wasmCore: compressz_codecs (baseline + SIMD) WebP lossless roundtrip & GIF/JPEG ABI", async () => {
+test("wasmCore: compressz_codecs (baseline + SIMD) WebP lossless roundtrip & GIF/JPEG ABI", async () => {
   for (const filename of ["compressz_codecs.wasm", "compressz_codecs_simd.wasm"]) {
     const wasmBytes = await readFile(join(process.cwd(), "public", "wasm", filename));
     const exp = await initCodecsWasmFromBytes(wasmBytes);
-    assert(exp !== null, `Expected ${filename} to instantiate`);
+    assert.ok(exp !== null, `Expected ${filename} to instantiate`);
 
     const rgba = new Uint8ClampedArray([
       255, 0, 0, 255,
@@ -381,15 +382,15 @@ Deno.test("wasmCore: compressz_codecs (baseline + SIMD) WebP lossless roundtrip 
       255, 255, 0, 255,
     ]);
     const webp = await encodeWebpLosslessRustWasm(rgba, 2, 2);
-    assert(webp !== null && webp.length > 12, `${filename} failed WebP lossless encode`);
-    assertEquals(String.fromCharCode(...webp.slice(0, 4)), "RIFF");
-    assertEquals(String.fromCharCode(...webp.slice(8, 12)), "WEBP");
+    assert.ok(webp !== null && webp.length > 12, `${filename} failed WebP lossless encode`);
+    assert.deepStrictEqual(String.fromCharCode(...webp.slice(0, 4)), "RIFF");
+    assert.deepStrictEqual(String.fromCharCode(...webp.slice(8, 12)), "WEBP");
 
     const decodedWebp = await decodeWebpRustWasm(webp);
-    assert(decodedWebp !== null, `${filename} failed WebP decode`);
-    assertEquals(decodedWebp.width, 2);
-    assertEquals(decodedWebp.height, 2);
-    assertEquals(Array.from(decodedWebp.data), Array.from(rgba));
+    assert.ok(decodedWebp !== null, `${filename} failed WebP decode`);
+    assert.deepStrictEqual(decodedWebp.width, 2);
+    assert.deepStrictEqual(decodedWebp.height, 2);
+    assert.deepStrictEqual(Array.from(decodedWebp.data), Array.from(rgba));
 
     // Minimal 1x1 GIF89a (red pixel #ff0000)
     const gif1x1 = new Uint8Array([
@@ -403,41 +404,41 @@ Deno.test("wasmCore: compressz_codecs (baseline + SIMD) WebP lossless roundtrip 
       0x3b, // trailer
     ]);
     const decodedGif = await decodeGifRustWasm(gif1x1);
-    assert(decodedGif !== null && decodedGif.frames.length === 1, `${filename} failed GIF decode`);
-    assertEquals(decodedGif.width, 1);
-    assertEquals(decodedGif.height, 1);
-    assertEquals(Array.from(decodedGif.frames[0]), [255, 0, 0, 255]);
+    assert.ok(decodedGif !== null && decodedGif.frames.length === 1, `${filename} failed GIF decode`);
+    assert.deepStrictEqual(decodedGif.width, 1);
+    assert.deepStrictEqual(decodedGif.height, 1);
+    assert.deepStrictEqual(Array.from(decodedGif.frames[0]), [255, 0, 0, 255]);
 
     const firstFrame = await decodeGifFirstFrameRustWasm(gif1x1);
-    assert(firstFrame !== null, "Expected first-frame GIF decode to succeed");
-    assertEquals(firstFrame.width, 1);
-    assertEquals(firstFrame.height, 1);
-    assertEquals(Array.from(firstFrame.data), [255, 0, 0, 255]);
+    assert.ok(firstFrame !== null, "Expected first-frame GIF decode to succeed");
+    assert.deepStrictEqual(firstFrame.width, 1);
+    assert.deepStrictEqual(firstFrame.height, 1);
+    assert.deepStrictEqual(Array.from(firstFrame.data), [255, 0, 0, 255]);
 
     const oversizedGif = new Uint8Array(gif1x1);
     oversizedGif[6] = 5000 & 0xff;
     oversizedGif[7] = (5000 >> 8) & 0xff;
     oversizedGif[8] = 5000 & 0xff;
     oversizedGif[9] = (5000 >> 8) & 0xff;
-    assertEquals(await decodeGifRustWasm(oversizedGif), null);
-    assertEquals(await decodeGifFirstFrameRustWasm(oversizedGif), null);
+    assert.deepStrictEqual(await decodeGifRustWasm(oversizedGif), null);
+    assert.deepStrictEqual(await decodeGifFirstFrameRustWasm(oversizedGif), null);
 
     // Minimal valid 1x1 red RGB JPEG fixture (#fe0000 after YCbCr quantization)
     const jpeg1x1Base64 =
       "/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAARCAABAAEDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD50ooor8MP9Uz/2Q==";
     const jpeg1x1 = Uint8Array.from(atob(jpeg1x1Base64), (c) => c.charCodeAt(0));
     const decodedJpeg = await decodeJpegRustWasm(jpeg1x1);
-    assert(decodedJpeg !== null, "Expected valid 1x1 JPEG fixture to decode");
-    assertEquals(decodedJpeg.width, 1);
-    assertEquals(decodedJpeg.height, 1);
-    assertEquals(decodedJpeg.data.length, 4);
-    assert(decodedJpeg.data[0] > 200 && decodedJpeg.data[1] < 30 && decodedJpeg.data[2] < 30 && decodedJpeg.data[3] === 255);
+    assert.ok(decodedJpeg !== null, "Expected valid 1x1 JPEG fixture to decode");
+    assert.deepStrictEqual(decodedJpeg.width, 1);
+    assert.deepStrictEqual(decodedJpeg.height, 1);
+    assert.deepStrictEqual(decodedJpeg.data.length, 4);
+    assert.ok(decodedJpeg.data[0] > 200 && decodedJpeg.data[1] < 30 && decodedJpeg.data[2] < 30 && decodedJpeg.data[3] === 255);
 
-    assertEquals(await decodeJpegRustWasm(new Uint8Array([1, 2, 3, 4])), null);
+    assert.deepStrictEqual(await decodeJpegRustWasm(new Uint8Array([1, 2, 3, 4])), null);
   }
 });
 
-Deno.test("wasmCore: getCodecsWasm applies brief retry cooldown after persistent failure", async () => {
+test("wasmCore: getCodecsWasm applies brief retry cooldown after persistent failure", async () => {
   const origFetch = globalThis.fetch;
   let fetchCount = 0;
   try {
@@ -448,27 +449,27 @@ Deno.test("wasmCore: getCodecsWasm applies brief retry cooldown after persistent
     }) as typeof fetch;
 
     const first = await getCodecsWasm();
-    assertEquals(first, null);
+    assert.deepStrictEqual(first, null);
     const afterFirstFailure = fetchCount;
-    assert(afterFirstFailure >= 1, "Expected initial failed fetch attempt");
+    assert.ok(afterFirstFailure >= 1, "Expected initial failed fetch attempt");
 
     // Subsequent immediate call during cooldown must not repeat fetch requests
     const second = await getCodecsWasm();
-    assertEquals(second, null);
-    assertEquals(fetchCount, afterFirstFailure);
+    assert.deepStrictEqual(second, null);
+    assert.deepStrictEqual(fetchCount, afterFirstFailure);
 
     // Explicit reset/re-init still recovers cleanly
     const wasmBytes = await readFile(join(process.cwd(), "public", "wasm", "compressz_codecs.wasm"));
-    assert((await initCodecsWasmFromBytes(wasmBytes)) !== null);
+    assert.ok((await initCodecsWasmFromBytes(wasmBytes)) !== null);
   } finally {
     globalThis.fetch = origFetch;
   }
 });
 
-Deno.test("wasmCore: compressz_office converts ODT, ODS, ODP, RTF, and EPUB to PDF", async () => {
+test("wasmCore: compressz_office converts ODT, ODS, ODP, RTF, and EPUB to PDF", async () => {
   const gzBytes = await readFile(join(process.cwd(), "public", "wasm", "compressz_office.wasm.gz"));
   const exp = await initOfficeWasmFromBytes(new Uint8Array(gzBytes), true);
-  assert(exp !== null, "Expected compressz_office.wasm.gz to instantiate");
+  assert.ok(exp !== null, "Expected compressz_office.wasm.gz to instantiate");
 
   const odt = await encodeOdtFromBlocks([[
     { type: "heading", level: 1, text: "ODT WASM Test" },
@@ -492,8 +493,8 @@ Deno.test("wasmCore: compressz_office converts ODT, ODS, ODP, RTF, and EPUB to P
     ] as const) {
       const file = new File([new Uint8Array(bytes)], `sample.${ext}`);
       const out = await convertWithOfficeWasmDetailed(file, ext, "pdf");
-      assert(out.pdf.length > 200, `Expected non-empty PDF for .${ext}`);
-      assertEquals(String.fromCharCode(...out.pdf.slice(0, 5)), "%PDF-");
+      assert.ok(out.pdf.length > 200, `Expected non-empty PDF for .${ext}`);
+      assert.deepStrictEqual(String.fromCharCode(...out.pdf.slice(0, 5)), "%PDF-");
     }
   } finally {
     g.Worker = prevWorker;

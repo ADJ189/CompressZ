@@ -4,13 +4,15 @@ import { execSync } from "node:child_process";
 const PORT = Number(process.env.PORT || process.env.PW_PORT || 4173);
 const BASE_URL = process.env.BASE_URL || `http://127.0.0.1:${PORT}`;
 
-let hasNpm = false;
+let hasNode = false;
 try {
-  execSync(process.platform === "win32" ? "where npm" : "which npm", { stdio: "ignore" });
-  hasNpm = true;
+  execSync(process.platform === "win32" ? "where node" : "which node", { stdio: "ignore" });
+  hasNode = true;
 } catch {
-  hasNpm = false;
+  hasNode = false;
 }
+
+const runtimeBin = hasNode ? "node" : "bun";
 
 // Optional: point at a pre-installed Chromium (e.g. offline CI / sandboxes
 // where `npx --no-install playwright install chromium` can't download a
@@ -18,11 +20,8 @@ try {
 const executablePath = process.env.PW_CHROMIUM_PATH || undefined;
 const chromiumLaunch = executablePath ? { executablePath } : {};
 
-// Node/npm is the default runtime for CI and Cloudflare Pages.
-// When npm is absent (e.g. running under Deno), fallback to Deno running Vite directly.
-const buildAndPreview = hasNpm
-  ? `node node_modules/vite/bin/vite.js build && node scripts/strip-oversized-assets.mjs && node node_modules/vite/bin/vite.js preview --host 127.0.0.1 --port ${PORT} --strictPort`
-  : `deno run -A node_modules/vite/bin/vite.js preview --host 127.0.0.1 --port ${PORT} --strictPort`;
+// Node/npm is canonical for CI and Cloudflare Pages; falls back to Bun locally if Node is absent.
+const buildAndPreview = `${runtimeBin} node_modules/vite/bin/vite.js build && ${runtimeBin} scripts/strip-oversized-assets.mjs && ${runtimeBin} node_modules/vite/bin/vite.js preview --host 127.0.0.1 --port ${PORT} --strictPort`;
 
 // Two opt-in suites import the real TypeScript engine modules, so they need
 // Vite's dev server instead of the production preview build:
@@ -34,7 +33,7 @@ const isBench = !!process.env.BENCH;
 const isWebCodecsE2E = !!process.env.WEBCODECS_E2E;
 const usesDevServer = isBench || isWebCodecsE2E;
 const webServerCommand = process.env.PW_WEB_SERVER_CMD || (usesDevServer
-  ? (hasNpm ? `node node_modules/vite/bin/vite.js --host 127.0.0.1 --port ${PORT} --strictPort` : `deno run -A node_modules/vite/bin/vite.js --host 127.0.0.1 --port ${PORT} --strictPort`)
+  ? `${runtimeBin} node_modules/vite/bin/vite.js --host 127.0.0.1 --port ${PORT} --strictPort`
   : buildAndPreview);
 
 const ignored = [

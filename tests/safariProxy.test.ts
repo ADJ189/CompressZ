@@ -1,10 +1,11 @@
+import { test } from "node:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { deflateSync } from "node:zlib";
-import { assert, assertEquals } from "./assert.ts";
+import assert from "node:assert/strict";
 import { createStagedFileQueue, type UniversalStagedItem } from "../src/lib/stagedQueue.ts";
 
 interface CreateSessionOptions {
@@ -151,7 +152,7 @@ function assertThrowsSync(fn: () => void, message: string): void {
   } catch {
     threw = true;
   }
-  assert(threw, message);
+  assert.ok(threw, message);
 }
 
 async function withHttpServer(
@@ -216,7 +217,7 @@ async function expectCreateSessionThrows(
   } catch (err) {
     caughtErr = err;
   }
-  assert(caughtErr !== null, "Expected createSession to throw");
+  assert.ok(caughtErr !== null, "Expected createSession to throw");
   verify(caughtErr instanceof Error ? caughtErr.message : String(caughtErr), caughtErr);
 }
 
@@ -233,7 +234,7 @@ function installMockHttpPost(
   };
 }
 
-Deno.test("safari-e2e proxy: supports root & subpath deployments and discovers bare and base-prefixed assets", async () => {
+test("safari-e2e proxy: supports root & subpath deployments and discovers bare and base-prefixed assets", async () => {
   const { startExternalBootstrapProxy } = await loadScript("scripts/safari-e2e.mjs");
   await withHttpServer(
     (req, res) => {
@@ -265,15 +266,15 @@ Deno.test("safari-e2e proxy: supports root & subpath deployments and discovers b
       const rootProxy = await startExternalBootstrapProxy(upUrl, 0);
       try {
         const htmlRes = await fetch(`${rootProxy.url}/`);
-        assertEquals(htmlRes.status, 200);
+        assert.deepStrictEqual(htmlRes.status, 200);
         const html = await htmlRes.text();
-        assert(html.includes("/__cz_test_hooks.js"), "Injects bootstrap hooks on root");
+        assert.ok(html.includes("/__cz_test_hooks.js"), "Injects bootstrap hooks on root");
         const srcMatch = html.match(/src="(assets\/app-123\.js)"/);
-        assert(srcMatch !== null, "Expected bare asset script src in root HTML");
+        assert.ok(srcMatch !== null, "Expected bare asset script src in root HTML");
 
         const assetRes = await fetch(new URL(srcMatch[1], htmlRes.url));
-        assertEquals(assetRes.status, 200);
-        assert((await assetRes.text()).includes('console.log("ok")'));
+        assert.deepStrictEqual(assetRes.status, 200);
+        assert.ok((await assetRes.text()).includes('console.log("ok")'));
       } finally {
         await rootProxy.close();
       }
@@ -281,22 +282,22 @@ Deno.test("safari-e2e proxy: supports root & subpath deployments and discovers b
       // 2) Subpath deployment
       const subProxy = await startExternalBootstrapProxy(`${upUrl}/sub/`, 0);
       try {
-        assertEquals(subProxy.url.endsWith("/sub"), true);
+        assert.deepStrictEqual(subProxy.url.endsWith("/sub"), true);
         const htmlRes = await fetch(`${subProxy.url}/compress/images`);
-        assertEquals(htmlRes.status, 200);
+        assert.deepStrictEqual(htmlRes.status, 200);
         const html = await htmlRes.text();
-        assert(html.includes("/__cz_test_hooks.js"), "Injects bootstrap hooks on subpath");
+        assert.ok(html.includes("/__cz_test_hooks.js"), "Injects bootstrap hooks on subpath");
         const srcMatch = html.match(/src="(\/sub\/assets\/app-123\.js)"/);
-        assert(srcMatch !== null, "Expected base-prefixed asset script src in nested-route HTML");
+        assert.ok(srcMatch !== null, "Expected base-prefixed asset script src in nested-route HTML");
 
         const assetRes = await fetch(new URL(srcMatch[1], htmlRes.url));
-        assertEquals(assetRes.status, 200);
-        assert((await assetRes.text()).includes('console.log("ok")'));
+        assert.deepStrictEqual(assetRes.status, 200);
+        assert.ok((await assetRes.text()).includes('console.log("ok")'));
 
         const outsideRes = await fetch(`http://127.0.0.1:${new URL(subProxy.url).port}/assets/app-123.js`);
-        assertEquals(outsideRes.status, 404);
+        assert.deepStrictEqual(outsideRes.status, 404);
         const outsideDiscoveredRes = await fetch(`${subProxy.url}/assets/outside-999.js`);
-        assertEquals(outsideDiscoveredRes.status, 404);
+        assert.deepStrictEqual(outsideDiscoveredRes.status, 404);
       } finally {
         await subProxy.close();
       }
@@ -304,15 +305,15 @@ Deno.test("safari-e2e proxy: supports root & subpath deployments and discovers b
   );
 });
 
-Deno.test("safari pdf-inspect: extractPdfPageTexts preserves PDF page-tree /Kids order", async () => {
+test("safari pdf-inspect: extractPdfPageTexts preserves PDF page-tree /Kids order", async () => {
   const { buildNodeFixtures } = await loadScript("scripts/safari-e2e.mjs");
   const { extractPdfPageTexts, extractPdfStreamText } = await loadScript("scripts/safari/pdf-inspect.mjs");
   const fixtures = buildNodeFixtures();
   const pageTexts = extractPdfPageTexts(fixtures.threePagePdf);
-  assertEquals(pageTexts.length, 3);
-  assert(pageTexts[0].includes("Keep Alpha Page 1"));
-  assert(pageTexts[1].includes("Delete Secret Page 2"));
-  assert(pageTexts[2].includes("Keep Omega Page 3"));
+  assert.deepStrictEqual(pageTexts.length, 3);
+  assert.ok(pageTexts[0].includes("Keep Alpha Page 1"));
+  assert.ok(pageTexts[1].includes("Delete Secret Page 2"));
+  assert.ok(pageTexts[2].includes("Keep Omega Page 3"));
 
   // Verify /Contents [...] array refs and linear scanning with long digit runs
   const digits = "0".repeat(20_000);
@@ -331,10 +332,10 @@ Deno.test("safari pdf-inspect: extractPdfPageTexts preserves PDF page-tree /Kids
     "latin1",
   );
   const synPages = extractPdfPageTexts(syntheticPdf);
-  assertEquals(synPages.length, 2);
-  assert(synPages[0].includes("FirstHalf") && synPages[0].includes("SecondHalf"));
-  assert(synPages[1].includes("PageTwoOnly"));
-  assert(extractPdfStreamText(syntheticPdf).includes("PageTwoOnly"));
+  assert.deepStrictEqual(synPages.length, 2);
+  assert.ok(synPages[0].includes("FirstHalf") && synPages[0].includes("SecondHalf"));
+  assert.ok(synPages[1].includes("PageTwoOnly"));
+  assert.ok(extractPdfStreamText(syntheticPdf).includes("PageTwoOnly"));
 
   // Verify PDF 1.5+ /Type /ObjStm compressed page trees with /Kids in reverse object order
   const objStmEntries = [
@@ -367,9 +368,9 @@ Deno.test("safari pdf-inspect: extractPdfPageTexts preserves PDF page-tree /Kids
     ),
   ]);
   const objStmPages = extractPdfPageTexts(objStmPdf);
-  assertEquals(objStmPages.length, 2);
-  assert(objStmPages[0].includes("Keep Omega Page 3"));
-  assert(objStmPages[1].includes("Keep Alpha Page 1"));
+  assert.deepStrictEqual(objStmPages.length, 2);
+  assert.ok(objStmPages[0].includes("Keep Omega Page 3"));
+  assert.ok(objStmPages[1].includes("Keep Alpha Page 1"));
 
   // Odd-length UTF-16 BOM hex candidate (<FEFF004100>) must not abort inspection
   const oddUtf16Pdf = Buffer.from(
@@ -381,11 +382,11 @@ Deno.test("safari pdf-inspect: extractPdfPageTexts preserves PDF page-tree /Kids
     "latin1",
   );
   const oddPages = extractPdfPageTexts(oddUtf16Pdf);
-  assertEquals(oddPages.length, 1);
-  assert(oddPages[0].includes("AfterOddHex"));
+  assert.deepStrictEqual(oddPages.length, 1);
+  assert.ok(oddPages[0].includes("AfterOddHex"));
 });
 
-Deno.test("stagedQueue: queues multiple selections in FIFO order per route", () => {
+test("stagedQueue: queues multiple selections in FIFO order per route", () => {
   let value: UniversalStagedItem | null = null;
   const subs = new Set<(v: UniversalStagedItem | null) => void>();
   const { store, consume } = createStagedFileQueue({
@@ -413,17 +414,17 @@ Deno.test("stagedQueue: queues multiple selections in FIFO order per route", () 
   store.set({ file: f2, targetRoute: "compress/audio" });
 
   const firstAudio = consume("compress/audio");
-  assertEquals(firstAudio?.file.name, "one.mp3");
+  assert.deepStrictEqual(firstAudio?.file.name, "one.mp3");
 
   const secondAudio = consume("compress/audio");
-  assertEquals(secondAudio?.file.name, "two.mp3");
+  assert.deepStrictEqual(secondAudio?.file.name, "two.mp3");
 
   const noneLeftAudio = consume("compress/audio");
-  assertEquals(noneLeftAudio, null);
+  assert.deepStrictEqual(noneLeftAudio, null);
 
   const img = consume("compress/images");
-  assertEquals(img?.file.name, "pic.png");
-  assertEquals(store.get(), null);
+  assert.deepStrictEqual(img?.file.name, "pic.png");
+  assert.deepStrictEqual(store.get(), null);
 
   // Targeted items must match only their exact normalized consumer route
   const convFile = new File(["d"], "doc.pdf", { type: "application/pdf" });
@@ -437,15 +438,15 @@ Deno.test("stagedQueue: queues multiple selections in FIFO order per route", () 
   store.set({ file: untargetedFile });
 
   // PdfMarkdown must not steal "convert"; Convert must not steal "convert/pdf-markdown"
-  assertEquals(consume("convert/pdf-markdown")?.file.name, "md.pdf");
-  assertEquals(consume("convert")?.file.name, "doc.pdf");
+  assert.deepStrictEqual(consume("convert/pdf-markdown")?.file.name, "md.pdf");
+  assert.deepStrictEqual(consume("convert")?.file.name, "doc.pdf");
   // Images must not steal "compress/images-to-pdf" (matches only untargeted item)
-  assertEquals(consume("compress/images")?.file.name, "any.bin");
-  assertEquals(consume("compress/images-to-pdf")?.file.name, "p.png");
-  assertEquals(store.get(), null);
+  assert.deepStrictEqual(consume("compress/images")?.file.name, "any.bin");
+  assert.deepStrictEqual(consume("compress/images-to-pdf")?.file.name, "p.png");
+  assert.deepStrictEqual(store.get(), null);
 });
 
-Deno.test("safari-e2e simulator capabilities: preinstalled WDA, headless flag, and safe timeout margin", async () => {
+test("safari-e2e simulator capabilities: preinstalled WDA, headless flag, and safe timeout margin", async () => {
   const {
     WebDriverClient,
     buildSimulatorCapabilities,
@@ -467,14 +468,14 @@ Deno.test("safari-e2e simulator capabilities: preinstalled WDA, headless flag, a
     wdaLaunchTimeout: 180_000,
     wdaStartupRetries: 1,
   });
-  assertEquals(preinstalled["appium:isHeadless"], true);
-  assertEquals(preinstalled["appium:usePreinstalledWDA"], true);
-  assertEquals(preinstalled["appium:prebuiltWDAPath"], "/tmp/WebDriverAgentRunner-Runner.app");
-  assertEquals(preinstalled["appium:derivedDataPath"], undefined);
-  assertEquals(preinstalled["appium:wdaLocalPort"], 8100);
-  assertEquals(preinstalled["appium:reduceMotion"], true);
-  assertEquals(preinstalled["appium:usePrebuiltWDA"], undefined);
-  assertEquals(preinstalled["appium:includeSafariInWebviews"], true);
+  assert.deepStrictEqual(preinstalled["appium:isHeadless"], true);
+  assert.deepStrictEqual(preinstalled["appium:usePreinstalledWDA"], true);
+  assert.deepStrictEqual(preinstalled["appium:prebuiltWDAPath"], "/tmp/WebDriverAgentRunner-Runner.app");
+  assert.deepStrictEqual(preinstalled["appium:derivedDataPath"], undefined);
+  assert.deepStrictEqual(preinstalled["appium:wdaLocalPort"], 8100);
+  assert.deepStrictEqual(preinstalled["appium:reduceMotion"], true);
+  assert.deepStrictEqual(preinstalled["appium:usePrebuiltWDA"], undefined);
+  assert.deepStrictEqual(preinstalled["appium:includeSafariInWebviews"], true);
 
   const prebuilt = buildSimulatorCapabilities({
     target: "tablet",
@@ -484,28 +485,28 @@ Deno.test("safari-e2e simulator capabilities: preinstalled WDA, headless flag, a
     headless: false,
     usePrebuiltWda: true,
   });
-  assertEquals(prebuilt["appium:deviceName"], "iPad");
-  assertEquals(prebuilt["appium:isHeadless"], undefined);
-  assertEquals(prebuilt["appium:usePrebuiltWDA"], true);
-  assertEquals(prebuilt["appium:derivedDataPath"], "/tmp/wda-dd");
-  assertEquals(prebuilt["appium:wdaLocalPort"], 8101);
-  assertEquals(prebuilt["appium:reduceMotion"], true);
-  assertEquals(prebuilt["appium:usePreinstalledWDA"], undefined);
-  assertEquals(prebuilt["appium:prebuiltWDAPath"], undefined);
+  assert.deepStrictEqual(prebuilt["appium:deviceName"], "iPad");
+  assert.deepStrictEqual(prebuilt["appium:isHeadless"], undefined);
+  assert.deepStrictEqual(prebuilt["appium:usePrebuiltWDA"], true);
+  assert.deepStrictEqual(prebuilt["appium:derivedDataPath"], "/tmp/wda-dd");
+  assert.deepStrictEqual(prebuilt["appium:wdaLocalPort"], 8101);
+  assert.deepStrictEqual(prebuilt["appium:reduceMotion"], true);
+  assert.deepStrictEqual(prebuilt["appium:usePreinstalledWDA"], undefined);
+  assert.deepStrictEqual(prebuilt["appium:prebuiltWDAPath"], undefined);
 
   // Client POST /session timeout must strictly exceed Appium's WDA retry budget + startup overhead
   const fastTimeout = computeSimulatorSessionTimeoutMs(180_000, 1, 5_000);
-  assert(fastTimeout >= 300_000, "Preinstalled WDA timeout must allow cold simulator startup overhead");
+  assert.ok(fastTimeout >= 300_000, "Preinstalled WDA timeout must allow cold simulator startup overhead");
   const fallbackTimeout = computeSimulatorSessionTimeoutMs(180_000, 2, 5_000);
-  assert(fallbackTimeout > 180_000 * 2 + 5_000 + 120_000, "Fallback timeout must exceed WDA retry window + overhead");
+  assert.ok(fallbackTimeout > 180_000 * 2 + 5_000 + 120_000, "Fallback timeout must exceed WDA retry window + overhead");
 
   // formatDiagnosticError preserves nested cause chain
   const rootCause = Object.assign(new Error("Headers Timeout Error"), { code: "UND_ERR_HEADERS_TIMEOUT" });
   const topErr = new TypeError("fetch failed", { cause: rootCause });
   const formatted = formatDiagnosticError(topErr);
-  assert(formatted.includes("fetch failed"), "Includes outer error message");
-  assert(formatted.includes("Headers Timeout Error"), "Includes nested cause message");
-  assert(formatted.includes("UND_ERR_HEADERS_TIMEOUT"), "Includes nested cause code");
+  assert.ok(formatted.includes("fetch failed"), "Includes outer error message");
+  assert.ok(formatted.includes("Headers Timeout Error"), "Includes nested cause message");
+  assert.ok(formatted.includes("UND_ERR_HEADERS_TIMEOUT"), "Includes nested cause code");
 
   // WebDriverClient uses node:http so timeouts produce explicit TimeoutError messages and only clean owned sessions
   const deletedIds: string[] = [];
@@ -525,11 +526,11 @@ Deno.test("safari-e2e simulator capabilities: preinstalled WDA, headless flag, a
     async (baseUrl) => {
       const client = new WebDriverClient(baseUrl, "mobile");
       await client.cleanupOrphanedSessions("SIM-1");
-      assertEquals(deletedIds, []);
+      assert.deepStrictEqual(deletedIds, []);
 
       client.trackOwnedSession("orphan-1");
       await client.cleanupOrphanedSessions("SIM-1");
-      assertEquals(deletedIds, ["orphan-1"]);
+      assert.deepStrictEqual(deletedIds, ["orphan-1"]);
 
       let timeoutMsg = "";
       try {
@@ -537,12 +538,12 @@ Deno.test("safari-e2e simulator capabilities: preinstalled WDA, headless flag, a
       } catch (err) {
         timeoutMsg = err instanceof Error ? err.message : String(err);
       }
-      assert(timeoutMsg.includes("timed out after 80ms"), `Unexpected timeout message: ${timeoutMsg}`);
+      assert.ok(timeoutMsg.includes("timed out after 80ms"), `Unexpected timeout message: ${timeoutMsg}`);
     },
   );
 });
 
-Deno.test("safari sanitize helpers: validates PNG screenshots, strips control chars, and bounds capabilities", async () => {
+test("safari sanitize helpers: validates PNG screenshots, strips control chars, and bounds capabilities", async () => {
   const { decodeValidatedPngBase64, sanitizeCapabilities, sanitizeDiagnosticText } = await loadScript(
     "scripts/safari/sanitize.mjs",
   );
@@ -551,10 +552,10 @@ Deno.test("safari sanitize helpers: validates PNG screenshots, strips control ch
   const pngB64 =
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB\nCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
   const decoded = decodeValidatedPngBase64(pngB64);
-  assertEquals(decoded[0], 0x89);
-  assertEquals(decoded[1], 0x50);
-  assertEquals(decoded[2], 0x4e);
-  assertEquals(decoded[3], 0x47);
+  assert.deepStrictEqual(decoded[0], 0x89);
+  assert.deepStrictEqual(decoded[1], 0x50);
+  assert.deepStrictEqual(decoded[2], 0x4e);
+  assert.deepStrictEqual(decoded[3], 0x47);
 
   // Reject non-PNG base64 and malformed inputs
   assertThrowsSync(
@@ -567,8 +568,8 @@ Deno.test("safari sanitize helpers: validates PNG screenshots, strips control ch
   );
 
   // Diagnostic text sanitization strips ANSI / control chars
-  assertEquals(sanitizeDiagnosticText("ok\x1b[31mred\nline\x00", 64, false), "ok?[31mred?line?");
-  assertEquals(sanitizeDiagnosticText("err\n\ttrace\x1b", 64, true), "err\n\ttrace?");
+  assert.deepStrictEqual(sanitizeDiagnosticText("ok\x1b[31mred\nline\x00", 64, false), "ok?[31mred?line?");
+  assert.deepStrictEqual(sanitizeDiagnosticText("err\n\ttrace\x1b", 64, true), "err\n\ttrace?");
 
   // Capability schema sanitization clamps numbers, allowlists enums, and coerces booleans
   const caps = sanitizeCapabilities({
@@ -587,17 +588,17 @@ Deno.test("safari sanitize helpers: validates PNG screenshots, strips control ch
     getImageDataError: null,
     toBlobError: "Encoding\x07failed",
   });
-  assertEquals(caps.userAgent, "Safari/605.1.15?[2J");
-  assertEquals(caps.cores, 0);
-  assertEquals(caps.browserProfile, "webkit-desktop");
-  assertEquals(caps.browserEngine, "unknown");
-  assertEquals(caps.canvas2d, false);
-  assertEquals(caps.getImageDataOk, true);
-  assertEquals(caps.getImageDataError, null);
-  assertEquals(caps.toBlobError, "Encoding?failed");
+  assert.deepStrictEqual(caps.userAgent, "Safari/605.1.15?[2J");
+  assert.deepStrictEqual(caps.cores, 0);
+  assert.deepStrictEqual(caps.browserProfile, "webkit-desktop");
+  assert.deepStrictEqual(caps.browserEngine, "unknown");
+  assert.deepStrictEqual(caps.canvas2d, false);
+  assert.deepStrictEqual(caps.getImageDataOk, true);
+  assert.deepStrictEqual(caps.getImageDataError, null);
+  assert.deepStrictEqual(caps.toBlobError, "Encoding?failed");
 });
 
-Deno.test("safari-e2e desktop createSession: preserves other clients' sessions and retries transient RWIApplication timeout", async () => {
+test("safari-e2e desktop createSession: preserves other clients' sessions and retries transient RWIApplication timeout", async () => {
   const { WebDriverClient } = await loadScript("scripts/safari-e2e.mjs");
   let sessionPosts = 0;
   const deletedIds: string[] = [];
@@ -627,19 +628,19 @@ Deno.test("safari-e2e desktop createSession: preserves other clients' sessions a
     async (baseUrl) => {
       const client = new WebDriverClient(baseUrl, "desktop");
       await client.createSession({ retryDelayMs: 10 });
-      assertEquals(client.sessionId, "desktop-ok-2");
-      assertEquals(sessionPosts, 2);
-      assertEquals(deletedIds, []);
-      assert(activeSessions.has("other-client-session"), "Other client's session must remain active");
+      assert.deepStrictEqual(client.sessionId, "desktop-ok-2");
+      assert.deepStrictEqual(sessionPosts, 2);
+      assert.deepStrictEqual(deletedIds, []);
+      assert.ok(activeSessions.has("other-client-session"), "Other client's session must remain active");
 
       await client.deleteSession();
-      assertEquals(deletedIds, ["desktop-ok-2"]);
-      assert(activeSessions.has("other-client-session"), "deleteSession must only clean up E2E-owned session");
+      assert.deepStrictEqual(deletedIds, ["desktop-ok-2"]);
+      assert.ok(activeSessions.has("other-client-session"), "deleteSession must only clean up E2E-owned session");
     },
   );
 });
 
-Deno.test("safari-e2e SAFARI-02: slow/hung session creation never issues duplicate POST /session and recovers or cleans up created sessions", async () => {
+test("safari-e2e SAFARI-02: slow/hung session creation never issues duplicate POST /session and recovers or cleans up created sessions", async () => {
   const { WebDriverClient } = await loadScript("scripts/safari-e2e.mjs");
 
   // 1) Slow response finishing within grace window recovers session without sending a second POST /session
@@ -659,8 +660,8 @@ Deno.test("safari-e2e SAFARI-02: slow/hung session creation never issues duplica
       async (baseUrl) => {
         const client = new WebDriverClient(baseUrl, "desktop");
         await client.createSession({ desktopRetries: 3, retryDelayMs: 5, desktopTimeoutMs: 35, timeoutGraceMs: 150 });
-        assertEquals(client.sessionId, "slow-1");
-        assertEquals(sessionPosts, 1);
+        assert.deepStrictEqual(client.sessionId, "slow-1");
+        assert.deepStrictEqual(sessionPosts, 1);
       },
     );
   }
@@ -680,9 +681,9 @@ Deno.test("safari-e2e SAFARI-02: slow/hung session creation never issues duplica
         await expectCreateSessionThrows(
           client,
           { desktopRetries: 3, retryDelayMs: 5, desktopTimeoutMs: 30, timeoutGraceMs: 10, recoveryPollMs: 40 },
-          (msg) => assert(msg.includes("refusing to retry"), `Expected refusal to retry on ambiguous timeout, got: ${msg}`),
+          (msg) => assert.ok(msg.includes("refusing to retry"), `Expected refusal to retry on ambiguous timeout, got: ${msg}`),
         );
-        assertEquals(sessionPosts, 1);
+        assert.deepStrictEqual(sessionPosts, 1);
       },
     );
   }
@@ -715,14 +716,14 @@ Deno.test("safari-e2e SAFARI-02: slow/hung session creation never issues duplica
       async (baseUrl) => {
         const client = new WebDriverClient(baseUrl, "desktop", { exclusiveEndpoint: true });
         await client.createSession({ desktopRetries: 3, retryDelayMs: 5, desktopTimeoutMs: 120, timeoutGraceMs: 0, recoveryPollMs: 400 });
-        assertEquals(client.sessionId, "desktop-ok-2");
-        assertEquals(events, ["POST:1", "DELETE:late-orphan-1", "POST:2"]);
+        assert.deepStrictEqual(client.sessionId, "desktop-ok-2");
+        assert.deepStrictEqual(events, ["POST:1", "DELETE:late-orphan-1", "POST:2"]);
       },
     );
   }
 });
 
-Deno.test("safari-e2e SAFARI-03: cleanup failures during ambiguous timeout recovery block retry and surface errors", async () => {
+test("safari-e2e SAFARI-03: cleanup failures during ambiguous timeout recovery block retry and surface errors", async () => {
   const { WebDriverClient } = await loadScript("scripts/safari-e2e.mjs");
 
   // 1) Listing failure during timeout recovery prevents duplicate session creation
@@ -746,9 +747,9 @@ Deno.test("safari-e2e SAFARI-03: cleanup failures during ambiguous timeout recov
         await expectCreateSessionThrows(
           client,
           { desktopRetries: 3, retryDelayMs: 5, desktopTimeoutMs: 30, timeoutGraceMs: 0, recoveryPollMs: 40 },
-          (msg) => assert(msg.includes("GET /sessions failed during recovery"), `Unexpected error: ${msg}`),
+          (msg) => assert.ok(msg.includes("GET /sessions failed during recovery"), `Unexpected error: ${msg}`),
         );
-        assertEquals(sessionPosts, 1);
+        assert.deepStrictEqual(sessionPosts, 1);
       },
     );
   }
@@ -777,29 +778,29 @@ Deno.test("safari-e2e SAFARI-03: cleanup failures during ambiguous timeout recov
         await expectCreateSessionThrows(
           client,
           { desktopRetries: 3, retryDelayMs: 5, desktopTimeoutMs: 30, timeoutGraceMs: 0, recoveryPollMs: 40 },
-          (msg) => assert(msg.includes('Recovered timed-out session "leaked-1" could not be deleted'), `Unexpected error: ${msg}`),
+          (msg) => assert.ok(msg.includes('Recovered timed-out session "leaked-1" could not be deleted'), `Unexpected error: ${msg}`),
         );
-        assertEquals(sessionPosts, 1);
-        assert(client.ownedSessionIds.has("leaked-1"), "Leaked session ID must stay tracked for explicit cleanup");
+        assert.deepStrictEqual(sessionPosts, 1);
+        assert.ok(client.ownedSessionIds.has("leaked-1"), "Leaked session ID must stay tracked for explicit cleanup");
       },
     );
   }
 });
 
-Deno.test("safari-e2e SAFARI-04: retries ETIMEDOUT connection errors per desktopRetries and fails immediately on non-retryable errors", async () => {
+test("safari-e2e SAFARI-04: retries ETIMEDOUT connection errors per desktopRetries and fails immediately on non-retryable errors", async () => {
   const { WebDriverClient, classifySessionCreateError } = await loadScript("scripts/safari-e2e.mjs");
 
-  assertEquals(
+  assert.deepStrictEqual(
     classifySessionCreateError(Object.assign(new Error("connect ETIMEDOUT 127.0.0.1:4444"), { code: "ETIMEDOUT" })).kind,
     "retryable-transient",
   );
-  assertEquals(
+  assert.deepStrictEqual(
     classifySessionCreateError(
       new AggregateError([Object.assign(new Error("connect failed"), { code: "ETIMEDOUT" })], "All promises were rejected"),
     ).kind,
     "retryable-transient",
   );
-  assertEquals(
+  assert.deepStrictEqual(
     classifySessionCreateError(new Error("WebDriver POST /session failed [invalid argument]: bad cap")).kind,
     "fatal",
   );
@@ -814,8 +815,8 @@ Deno.test("safari-e2e SAFARI-04: retries ETIMEDOUT connection errors per desktop
       return { status: 200, text: JSON.stringify({ value: { sessionId: "etimedout-ok-3" } }) };
     });
     await client.createSession({ desktopRetries: 3, retryDelayMs: 5 });
-    assertEquals(postAttempts, 3);
-    assertEquals(client.sessionId, "etimedout-ok-3");
+    assert.deepStrictEqual(postAttempts, 3);
+    assert.deepStrictEqual(client.sessionId, "etimedout-ok-3");
   }
 
   // Exhausts desktopRetries on persistent ETIMEDOUT
@@ -829,9 +830,9 @@ Deno.test("safari-e2e SAFARI-04: retries ETIMEDOUT connection errors per desktop
     await expectCreateSessionThrows(
       client,
       { desktopRetries: 3, retryDelayMs: 5 },
-      (_msg, err) => assert((err as { code?: string })?.code === "ETIMEDOUT", "Expected ETIMEDOUT to throw after exhausting retries"),
+      (_msg, err) => assert.ok((err as { code?: string })?.code === "ETIMEDOUT", "Expected ETIMEDOUT to throw after exhausting retries"),
     );
-    assertEquals(postAttempts, 3);
+    assert.deepStrictEqual(postAttempts, 3);
   }
 
   // Non-retryable error fails immediately without retries
@@ -847,23 +848,23 @@ Deno.test("safari-e2e SAFARI-04: retries ETIMEDOUT connection errors per desktop
       { desktopRetries: 3, retryDelayMs: 5 },
       () => {},
     );
-    assertEquals(postAttempts, 1);
+    assert.deepStrictEqual(postAttempts, 1);
   }
 });
 
-Deno.test("safari-e2e SAFARI-05: requestSent gating, post-dispatch ETIMEDOUT/reset recovery, ownership isolation, Appium discovery & executeWithTimeout", async () => {
+test("safari-e2e SAFARI-05: requestSent gating, post-dispatch ETIMEDOUT/reset recovery, ownership isolation, Appium discovery & executeWithTimeout", async () => {
   const { WebDriverClient, classifySessionCreateError } = await loadScript("scripts/safari-e2e.mjs");
 
   // 1) isClientTimeout distinguishes explicit requestSent=false (retryable) from true/missing (ambiguous)
-  assertEquals(
+  assert.deepStrictEqual(
     classifySessionCreateError(Object.assign(new Error("timed out"), { name: "TimeoutError", isClientTimeout: true, requestSent: false })).kind,
     "retryable-transient",
   );
-  assertEquals(
+  assert.deepStrictEqual(
     classifySessionCreateError(Object.assign(new Error("timed out"), { name: "TimeoutError", isClientTimeout: true, requestSent: true })).kind,
     "ambiguous",
   );
-  assertEquals(
+  assert.deepStrictEqual(
     classifySessionCreateError(Object.assign(new Error("timed out"), { name: "TimeoutError", isClientTimeout: true })).kind,
     "ambiguous",
   );
@@ -884,16 +885,16 @@ Deno.test("safari-e2e SAFARI-05: requestSent gating, post-dispatch ETIMEDOUT/res
       return { status: 200, text: JSON.stringify({ value: { sessionId: "pre-send-timeout-ok" } }) };
     });
     await client.createSession({ desktopRetries: 2, retryDelayMs: 5 });
-    assertEquals(postAttempts, 2);
-    assertEquals(client.sessionId, "pre-send-timeout-ok");
+    assert.deepStrictEqual(postAttempts, 2);
+    assert.deepStrictEqual(client.sessionId, "pre-send-timeout-ok");
   }
 
   // 2) ETIMEDOUT after requestSent=true is ambiguous (post-send-timeout), while connect-phase ETIMEDOUT stays retryable
-  assertEquals(
+  assert.deepStrictEqual(
     classifySessionCreateError(Object.assign(new Error("read ETIMEDOUT"), { code: "ETIMEDOUT", requestSent: true })).kind,
     "ambiguous",
   );
-  assertEquals(
+  assert.deepStrictEqual(
     classifySessionCreateError(Object.assign(new Error("connect ETIMEDOUT"), { code: "ETIMEDOUT", requestSent: false })).kind,
     "retryable-transient",
   );
@@ -931,8 +932,8 @@ Deno.test("safari-e2e SAFARI-05: requestSent gating, post-dispatch ETIMEDOUT/res
           return origHttp(method, path, body, timeoutMs, httpOptions);
         };
         await client.createSession({ desktopRetries: 3, retryDelayMs: 5, recoveryPollMs: 40 });
-        assertEquals(client.sessionId, "desktop-ok-post-etimedout");
-        assertEquals(events, ["DELETE:post-etimedout-orphan", "POST"]);
+        assert.deepStrictEqual(client.sessionId, "desktop-ok-post-etimedout");
+        assert.deepStrictEqual(events, ["DELETE:post-etimedout-orphan", "POST"]);
       },
     );
   }
@@ -960,9 +961,9 @@ Deno.test("safari-e2e SAFARI-05: requestSent gating, post-dispatch ETIMEDOUT/res
         await expectCreateSessionThrows(
           client,
           { desktopRetries: 3, retryDelayMs: 5, recoveryPollMs: 10 },
-          (msg) => assert(msg.includes("refusing to retry POST /session"), `Expected refusal to retry, got: ${msg}`),
+          (msg) => assert.ok(msg.includes("refusing to retry POST /session"), `Expected refusal to retry, got: ${msg}`),
         );
-        assertEquals(postCalls, 1);
+        assert.deepStrictEqual(postCalls, 1);
       },
     );
   }
@@ -1009,11 +1010,11 @@ Deno.test("safari-e2e SAFARI-05: requestSent gating, post-dispatch ETIMEDOUT/res
         async (baseUrl) => {
           const client = new WebDriverClient(baseUrl, "mobile");
           await client.createSession({ udid: "SIM-1", correlationId: "corr-1" });
-          assert(listedPaths.every((p) => p === "/appium/sessions"), `Expected /appium/sessions, got: ${listedPaths.join(",")}`);
+          assert.ok(listedPaths.every((p) => p === "/appium/sessions"), `Expected /appium/sessions, got: ${listedPaths.join(",")}`);
           includeForeign = true;
           const cleaned = await client.cleanupOrphanedSessions("SIM-1", { settleDelayMs: 0 });
-          assertEquals(cleaned.sort(), ["correlated-session", "direct-owned-1"]);
-          assertEquals(deletedIds.sort(), ["correlated-session", "direct-owned-1"]);
+          assert.deepStrictEqual(cleaned.sort(), ["correlated-session", "direct-owned-1"]);
+          assert.deepStrictEqual(deletedIds.sort(), ["correlated-session", "direct-owned-1"]);
         },
       );
 
@@ -1035,9 +1036,9 @@ Deno.test("safari-e2e SAFARI-05: requestSent gating, post-dispatch ETIMEDOUT/res
           await expectCreateSessionThrows(
             client,
             { desktopRetries: 2, retryDelayMs: 5, desktopTimeoutMs: 25, timeoutGraceMs: 0, recoveryPollMs: 25 },
-            (msg) => assert(msg.includes("refusing to retry POST /session"), `Expected refusal to retry, got: ${msg}`),
+            (msg) => assert.ok(msg.includes("refusing to retry POST /session"), `Expected refusal to retry, got: ${msg}`),
           );
-          assertEquals(foreignDeleted, []);
+          assert.deepStrictEqual(foreignDeleted, []);
         },
       );
     } finally {
@@ -1073,7 +1074,7 @@ Deno.test("safari-e2e SAFARI-05: requestSent gating, post-dispatch ETIMEDOUT/res
         const client = new WebDriverClient(baseUrl, "desktop");
         client.sessionId = "s1";
         const fastRes = await client.executeWithTimeout(500, "return { ok: true }");
-        assertEquals(fastRes, { ok: true });
+        assert.deepStrictEqual(fastRes, { ok: true });
 
         let timedOutMsg = "";
         const t0 = Date.now();
@@ -1082,8 +1083,8 @@ Deno.test("safari-e2e SAFARI-05: requestSent gating, post-dispatch ETIMEDOUT/res
         } catch (err) {
           timedOutMsg = err instanceof Error ? err.message : String(err);
         }
-        assert(timedOutMsg.includes("timed out after 50ms"), `Expected short deadline timeout, got: ${timedOutMsg}`);
-        assert(Date.now() - t0 < 2_000, "Diagnostic timeout should abort quickly without waiting 150s");
+        assert.ok(timedOutMsg.includes("timed out after 50ms"), `Expected short deadline timeout, got: ${timedOutMsg}`);
+        assert.ok(Date.now() - t0 < 2_000, "Diagnostic timeout should abort quickly without waiting 150s");
       },
     );
   }

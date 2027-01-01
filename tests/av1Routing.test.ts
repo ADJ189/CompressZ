@@ -1,37 +1,38 @@
-import { assert, assertEquals } from "./assert.ts";
+import { test } from "node:test";
+import assert from "node:assert/strict";
 import { VIDEO_CODECS_BY_CONTAINER, isSupportedVideoCodec } from "../src/lib/convertMedia.ts";
 import { parseFfmpegEncoders } from "../src/lib/ffmpeg.ts";
 import { webCodecsRouteFor, webCodecsRouteLabel } from "../src/lib/webcodecsVideo.ts";
 import { rav1eKeyintFor } from "../src/lib/av1WasmVideo.ts";
 import { videoOptions } from "../src/lib/options.ts";
 
-Deno.test("av1Routing: convertMedia supports AV1 across MP4, WebM, and MKV", () => {
-  assert(isSupportedVideoCodec("mp4", "av1"));
-  assert(isSupportedVideoCodec("webm", "av1"));
-  assert(isSupportedVideoCodec("mkv", "av1"));
-  assert(isSupportedVideoCodec("webm", "vp8"));
-  assertEquals(isSupportedVideoCodec("mov", "av1"), false);
-  assert(VIDEO_CODECS_BY_CONTAINER.mp4.includes("av1"));
-  assert(VIDEO_CODECS_BY_CONTAINER.webm.includes("av1"));
-  assert(VIDEO_CODECS_BY_CONTAINER.mkv.includes("av1"));
+test("av1Routing: convertMedia supports AV1 across MP4, WebM, and MKV", () => {
+  assert.ok(isSupportedVideoCodec("mp4", "av1"));
+  assert.ok(isSupportedVideoCodec("webm", "av1"));
+  assert.ok(isSupportedVideoCodec("mkv", "av1"));
+  assert.ok(isSupportedVideoCodec("webm", "vp8"));
+  assert.deepStrictEqual(isSupportedVideoCodec("mov", "av1"), false);
+  assert.ok(VIDEO_CODECS_BY_CONTAINER.mp4.includes("av1"));
+  assert.ok(VIDEO_CODECS_BY_CONTAINER.webm.includes("av1"));
+  assert.ok(VIDEO_CODECS_BY_CONTAINER.mkv.includes("av1"));
 });
 
-Deno.test("av1Routing: webCodecsRouteFor routes AV1 to MP4 by default and WebM when requested", () => {
+test("av1Routing: webCodecsRouteFor routes AV1 to MP4 by default and WebM when requested", () => {
   const mp4Route = webCodecsRouteFor({ videoCodec: "av1" });
-  assertEquals(mp4Route?.container, "mp4");
-  assertEquals(mp4Route?.audioCodec, "aac");
-  assertEquals(mp4Route?.videoCodec, "av1");
+  assert.deepStrictEqual(mp4Route?.container, "mp4");
+  assert.deepStrictEqual(mp4Route?.audioCodec, "aac");
+  assert.deepStrictEqual(mp4Route?.videoCodec, "av1");
 
   const webmRoute = webCodecsRouteFor({ videoCodec: "av1", videoContainer: "webm" });
-  assertEquals(webmRoute?.container, "webm");
-  assertEquals(webmRoute?.audioCodec, "opus");
-  assertEquals(webmRoute?.videoCodec, "av1");
+  assert.deepStrictEqual(webmRoute?.container, "webm");
+  assert.deepStrictEqual(webmRoute?.audioCodec, "opus");
+  assert.deepStrictEqual(webmRoute?.videoCodec, "av1");
 
-  assertEquals(webCodecsRouteLabel(mp4Route!, "hardware"), "video/mp4 · WebCodecs (HW pref) / Mediabunny");
-  assertEquals(webCodecsRouteLabel(webmRoute!, "software"), "video/webm · WebCodecs (SW pref) / Mediabunny");
+  assert.deepStrictEqual(webCodecsRouteLabel(mp4Route!, "hardware"), "video/mp4 · WebCodecs (HW pref) / Mediabunny");
+  assert.deepStrictEqual(webCodecsRouteLabel(webmRoute!, "software"), "video/webm · WebCodecs (SW pref) / Mediabunny");
 });
 
-Deno.test("av1Routing: options.videoOptions passes videoContainer and hardwareAcceleration", () => {
+test("av1Routing: options.videoOptions passes videoContainer and hardwareAcceleration", () => {
   const opts = videoOptions({
     mode: "crf",
     crfQuality: 75,
@@ -42,12 +43,12 @@ Deno.test("av1Routing: options.videoOptions passes videoContainer and hardwareAc
     hardwareAcceleration: "prefer-hardware",
     preset: "auto",
   });
-  assertEquals(opts.videoCodec, "av1");
-  assertEquals(opts.videoContainer, "webm");
-  assertEquals(opts.hardwareAcceleration, "prefer-hardware");
+  assert.deepStrictEqual(opts.videoCodec, "av1");
+  assert.deepStrictEqual(opts.videoContainer, "webm");
+  assert.deepStrictEqual(opts.hardwareAcceleration, "prefer-hardware");
 });
 
-Deno.test("av1Routing: parseFfmpegEncoders extracts compiled encoders accurately", () => {
+test("av1Routing: parseFfmpegEncoders extracts compiled encoders accurately", () => {
   const sample = [
     "Encoders:",
     " V..... = Video",
@@ -58,16 +59,16 @@ Deno.test("av1Routing: parseFfmpegEncoders extracts compiled encoders accurately
     " A....D libopus              libopus Opus",
   ];
   const parsed = parseFfmpegEncoders(sample);
-  assert(parsed.has("libx264"));
-  assert(parsed.has("libvpx-vp9"));
-  assert(parsed.has("libsvtav1"));
-  assert(parsed.has("libopus"));
-  assertEquals(parsed.has("libaom-av1"), false);
+  assert.ok(parsed.has("libx264"));
+  assert.ok(parsed.has("libvpx-vp9"));
+  assert.ok(parsed.has("libsvtav1"));
+  assert.ok(parsed.has("libopus"));
+  assert.deepStrictEqual(parsed.has("libaom-av1"), false);
 });
 
-Deno.test("av1Routing: rav1eKeyintFor forces all-intra keyframes for edit proxies", () => {
-  assertEquals(rav1eKeyintFor(30, true), 1);
-  assertEquals(rav1eKeyintFor(24, true), 1);
-  assertEquals(rav1eKeyintFor(30, false), 60);
-  assertEquals(rav1eKeyintFor(24), 48);
+test("av1Routing: rav1eKeyintFor forces all-intra keyframes for edit proxies", () => {
+  assert.deepStrictEqual(rav1eKeyintFor(30, true), 1);
+  assert.deepStrictEqual(rav1eKeyintFor(24, true), 1);
+  assert.deepStrictEqual(rav1eKeyintFor(30, false), 60);
+  assert.deepStrictEqual(rav1eKeyintFor(24), 48);
 });

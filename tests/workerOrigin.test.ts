@@ -3,8 +3,8 @@
  * allow DedicatedWorker empty origin (`""`) and matching same-origin messages,
  * while dropping opaque (`"null"`) and cross-origin messages before processing.
  */
-import { assert, assertEquals } from "./assert.ts";
-
+import { test } from "node:test";
+import assert from "node:assert/strict";
 interface MockMessageEvent {
   origin: string;
   data: unknown;
@@ -48,7 +48,7 @@ async function withMockedWorkerSelf(
   try {
     const resolved = new URL(`${workerRelPath.replace(/\.ts$/, ".js")}?origin-test=${Date.now()}-${Math.random()}`, import.meta.url).href;
     await import(resolved);
-    assert(typeof mockSelf.onmessage === "function", `${workerRelPath} must register self.onmessage`);
+    assert.ok(typeof mockSelf.onmessage === "function", `${workerRelPath} must register self.onmessage`);
     await fn(mockSelf, posted);
   } finally {
     if (hadSelf) {
@@ -59,7 +59,7 @@ async function withMockedWorkerSelf(
   }
 }
 
-Deno.test("workers: all dedicated worker onmessage handlers reject cross-origin and opaque 'null' origins", async () => {
+test("workers: all dedicated worker onmessage handlers reject cross-origin and opaque 'null' origins", async () => {
   for (const workerPath of WORKER_PATHS) {
     await withMockedWorkerSelf(workerPath, async (mockSelf, posted) => {
       const handler = mockSelf.onmessage!;
@@ -75,12 +75,12 @@ Deno.test("workers: all dedicated worker onmessage handlers reject cross-origin 
       await handler({ origin: "null", data: payload });
       mockSelf.location.origin = "https://compressz.pages.dev";
 
-      assertEquals(posted.length, 0, `${workerPath} must ignore untrusted origins`);
+      assert.deepStrictEqual(posted.length, 0, `${workerPath} must ignore untrusted origins`);
     });
   }
 });
 
-Deno.test("recoveryWorker: processes empty DedicatedWorker origin ('') and same-origin messages, rejects cross-origin", async () => {
+test("recoveryWorker: processes empty DedicatedWorker origin ('') and same-origin messages, rejects cross-origin", async () => {
   await withMockedWorkerSelf("../src/lib/recoveryWorker.ts", async (mockSelf, posted) => {
     const handler = mockSelf.onmessage!;
 
@@ -94,32 +94,32 @@ Deno.test("recoveryWorker: processes empty DedicatedWorker origin ('') and same-
       data: { id: 2, op: "verify", par2Buffers: [], targetFiles: [] },
     });
     mockSelf.location.origin = "https://compressz.pages.dev";
-    assertEquals(posted.length, 0, "Untrusted origins must not reach recoveryWorker handler");
+    assert.deepStrictEqual(posted.length, 0, "Untrusted origins must not reach recoveryWorker handler");
 
     // DedicatedWorker parent messages have event.origin === ""
     await handler({
       origin: "",
       data: { id: 3, op: "verify", par2Buffers: [], targetFiles: [] },
     });
-    assertEquals(posted.length, 1, "DedicatedWorker empty origin must be accepted");
-    assertEquals((posted[0] as { id: number }).id, 3);
+    assert.deepStrictEqual(posted.length, 1, "DedicatedWorker empty origin must be accepted");
+    assert.deepStrictEqual((posted[0] as { id: number }).id, 3);
 
     // Same-origin messages must also be accepted
     await handler({
       origin: "https://compressz.pages.dev",
       data: { id: 4, op: "verify", par2Buffers: [], targetFiles: [] },
     });
-    assertEquals(posted.length, 2, "Same-origin message must be accepted");
-    assertEquals((posted[1] as { id: number }).id, 4);
+    assert.deepStrictEqual(posted.length, 2, "Same-origin message must be accepted");
+    assert.deepStrictEqual((posted[1] as { id: number }).id, 4);
 
     // Unknown/prototype ops and invalid shapes must be ignored; invalid payloads return clean error
     await handler({ origin: "", data: { id: 5, op: "toString" } });
     await handler({ origin: "", data: { id: "bad", op: "verify" } });
-    assertEquals(posted.length, 2, "Unknown or prototype ops must be ignored");
+    assert.deepStrictEqual(posted.length, 2, "Unknown or prototype ops must be ignored");
 
     await handler({ origin: "", data: { id: 6, op: "verify", par2Buffers: "invalid", targetFiles: [] } });
-    assertEquals(posted.length, 3, "Invalid payload must post structured error response");
-    assertEquals((posted[2] as { id: number; ok: boolean }).id, 6);
-    assertEquals((posted[2] as { ok: boolean }).ok, false);
+    assert.deepStrictEqual(posted.length, 3, "Invalid payload must post structured error response");
+    assert.deepStrictEqual((posted[2] as { id: number; ok: boolean }).id, 6);
+    assert.deepStrictEqual((posted[2] as { ok: boolean }).ok, false);
   });
 });

@@ -12,7 +12,7 @@
  *     `crypto.subtle`, WASM SIMD, WASM Memory64, and `crossOriginIsolated`.
  *   - Runtime cache of loaded FFmpeg.wasm encoders populated by `ffmpeg.ts`.
  *
- * Pure TypeScript, zero Svelte imports, safe in headless Node/Bun/Deno tests.
+ * Pure TypeScript, zero Svelte imports, safe in headless Node/Bun tests.
  */
 
 import {

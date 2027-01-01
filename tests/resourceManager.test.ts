@@ -1,4 +1,5 @@
-import { assert, assertEquals } from "./assert.ts";
+import { test } from "node:test";
+import assert from "node:assert/strict";
 import {
   estimateJob,
   getResourcePolicy,
@@ -12,51 +13,51 @@ import { runBatch } from "../src/lib/batch.ts";
 import { createWorkerBridge } from "../src/lib/codecs/workerBridge.ts";
 import { resetSettings, updateSettings } from "../src/lib/settings.ts";
 
-Deno.test("resourceManager: estimates weight properly for image jobs", () => {
+test("resourceManager: estimates weight properly for image jobs", () => {
   const job = estimateJob({
     kind: "image",
     label: "test.png",
     bytes: 2 * 1024 * 1024,
     pixels: 1920 * 1080,
   });
-  assertEquals(job.workload, "light");
-  assert(job.level !== undefined);
+  assert.deepStrictEqual(job.workload, "light");
+  assert.ok(job.level !== undefined);
 });
 
-Deno.test("resourceManager: routes heavy jobs (video/ocr) to heavy workload", () => {
+test("resourceManager: routes heavy jobs (video/ocr) to heavy workload", () => {
   const vidJob = estimateJob({
     kind: "video",
     label: "test.mp4",
     bytes: 50 * 1024 * 1024,
   });
-  assertEquals(vidJob.workload, "heavy");
+  assert.deepStrictEqual(vidJob.workload, "heavy");
 
   const ocrJobMedium = estimateJob({
     kind: "ocr",
     label: "doc.pdf",
     pages: 5,
   });
-  assertEquals(ocrJobMedium.workload, "medium");
+  assert.deepStrictEqual(ocrJobMedium.workload, "medium");
 
   const ocrJobHeavy = estimateJob({
     kind: "ocr",
     label: "large-doc.pdf",
     pages: 30,
   });
-  assertEquals(ocrJobHeavy.workload, "heavy");
+  assert.deepStrictEqual(ocrJobHeavy.workload, "heavy");
 });
 
-Deno.test("resourceManager: allocation failure detection recognizes OOM and quota errors", () => {
-  assertEquals(isAllocationFailure(new Error("Out of memory")), true);
-  assertEquals(isAllocationFailure(new Error("Array buffer allocation failed")), true);
-  assertEquals(isAllocationFailure(new RangeError("invalid array length")), true);
-  assertEquals(isAllocationFailure(new Error("SyntaxError in code")), false);
+test("resourceManager: allocation failure detection recognizes OOM and quota errors", () => {
+  assert.deepStrictEqual(isAllocationFailure(new Error("Out of memory")), true);
+  assert.deepStrictEqual(isAllocationFailure(new Error("Array buffer allocation failed")), true);
+  assert.deepStrictEqual(isAllocationFailure(new RangeError("invalid array length")), true);
+  assert.deepStrictEqual(isAllocationFailure(new Error("SyntaxError in code")), false);
 });
 
-Deno.test("resourceManager: temporary capacity decrease does not permanently downgrade queued requests", async () => {
+test("resourceManager: temporary capacity decrease does not permanently downgrade queued requests", async () => {
   const sem = new WeightedSemaphore(4);
   const release1 = await sem.acquire(4); // full capacity used
-  assertEquals(sem.load, 4);
+  assert.deepStrictEqual(sem.load, 4);
 
   // Queue a request for weight 2 while capacity is full
   let acquiredWeight2 = false;
@@ -77,15 +78,15 @@ Deno.test("resourceManager: temporary capacity decrease does not permanently dow
   await p2;
 
   // The queued job must have acquired its original weight 2, not permanently downgraded to 1
-  assertEquals(acquiredWeight2, true);
-  assertEquals(sem.load, 2);
+  assert.deepStrictEqual(acquiredWeight2, true);
+  assert.deepStrictEqual(sem.load, 2);
 
   // Clean up
   release2!();
-  assertEquals(sem.load, 0);
+  assert.deepStrictEqual(sem.load, 0);
 });
 
-Deno.test("resourceManager: explicit manual concurrency overrides Balanced ceiling and allows non-deadlocking nested runBatch", async () => {
+test("resourceManager: explicit manual concurrency overrides Balanced ceiling and allows non-deadlocking nested runBatch", async () => {
   resetSettings();
   resetAdaptiveState();
   try {
@@ -96,7 +97,7 @@ Deno.test("resourceManager: explicit manual concurrency overrides Balanced ceili
     invalidateResourcePolicy();
 
     const policy = getResourcePolicy();
-    assertEquals(policy.lightCapacity, 6);
+    assert.deepStrictEqual(policy.lightCapacity, 6);
 
     const medImg = estimateJob({
       kind: "image",
@@ -104,7 +105,7 @@ Deno.test("resourceManager: explicit manual concurrency overrides Balanced ceili
       bytes: 12 * 1024 * 1024,
       pixels: 12_000_000,
     });
-    assertEquals(medImg.workload, "medium");
+    assert.deepStrictEqual(medImg.workload, "medium");
 
     let active = 0;
     let peak = 0;
@@ -121,14 +122,14 @@ Deno.test("resourceManager: explicit manual concurrency overrides Balanced ceili
       6,
       { schedule: false },
     );
-    assertEquals(peak, 6);
+    assert.deepStrictEqual(peak, 6);
   } finally {
     resetSettings();
     resetAdaptiveState();
   }
 });
 
-Deno.test("workerBridge: dispatches across multi-worker pool concurrently and isolates slot failures", async () => {
+test("workerBridge: dispatches across multi-worker pool concurrently and isolates slot failures", async () => {
   const g = globalThis as unknown as { Worker?: unknown };
   const origWorker = g.Worker;
   let spawned = 0;
@@ -177,12 +178,12 @@ Deno.test("workerBridge: dispatches across multi-worker pool concurrently and is
       run({ tag: 4 }, []),
     ]);
     const elapsed = Date.now() - start;
-    assertEquals(outcomes[0].status, "fulfilled");
-    assertEquals(outcomes[1].status, "rejected");
-    assertEquals(outcomes[2].status, "fulfilled");
-    assertEquals(outcomes[3].status, "fulfilled");
-    assertEquals(spawned, 3);
-    assert(elapsed < 120, `Expected pooled dispatch <120ms, got ${elapsed}ms`);
+    assert.deepStrictEqual(outcomes[0].status, "fulfilled");
+    assert.deepStrictEqual(outcomes[1].status, "rejected");
+    assert.deepStrictEqual(outcomes[2].status, "fulfilled");
+    assert.deepStrictEqual(outcomes[3].status, "fulfilled");
+    assert.deepStrictEqual(spawned, 3);
+    assert.ok(elapsed < 120, `Expected pooled dispatch <120ms, got ${elapsed}ms`);
   } finally {
     run.terminateAll();
     g.Worker = origWorker;

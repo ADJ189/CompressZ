@@ -1,4 +1,5 @@
-import { assert, assertEquals } from "./assert.ts";
+import { test } from "node:test";
+import assert from "node:assert/strict";
 import {
   estimateJpegExifApp1Bytes,
   inspectImageMetadata,
@@ -129,31 +130,31 @@ function makePngChunk(type: string, data: Uint8Array): Uint8Array {
   return out;
 }
 
-Deno.test("exif: JPEG inspect detects Make/Artist/GPS and lossless strip preserves scan bytes", () => {
+test("exif: JPEG inspect detects Make/Artist/GPS and lossless strip preserves scan bytes", () => {
   const app1 = buildMinimalExifApp1({ make: "Nikon", artist: "Bob", withGps: true });
   const { jpeg, scanTail } = buildSyntheticJpeg(app1);
 
   const report = inspectImageMetadata(jpeg, "image/jpeg");
-  assertEquals(report.format, "jpeg");
-  assertEquals(report.hasExif, true);
-  assertEquals(report.hasGps, true);
-  assertEquals(report.tags.Make, "Nikon");
-  assertEquals(report.tags.Artist, "Bob");
+  assert.deepStrictEqual(report.format, "jpeg");
+  assert.deepStrictEqual(report.hasExif, true);
+  assert.deepStrictEqual(report.hasGps, true);
+  assert.deepStrictEqual(report.tags.Make, "Nikon");
+  assert.deepStrictEqual(report.tags.Artist, "Bob");
 
   const stripped = stripImageMetadataLossless(jpeg, "image/jpeg");
-  assert(stripped.strippedSegments.includes("APP1 (EXIF)"), "Expected APP1 EXIF stripped");
-  assertEquals(stripped.bytes.length, 2 + scanTail.length);
+  assert.ok(stripped.strippedSegments.includes("APP1 (EXIF)"), "Expected APP1 EXIF stripped");
+  assert.deepStrictEqual(stripped.bytes.length, 2 + scanTail.length);
   // Scan payload must be byte-identical
   for (let i = 0; i < scanTail.length; i++) {
-    assertEquals(stripped.bytes[2 + i], scanTail[i]);
+    assert.deepStrictEqual(stripped.bytes[2 + i], scanTail[i]);
   }
 
   const after = inspectImageMetadata(stripped.bytes, "image/jpeg");
-  assertEquals(after.hasExif, false);
-  assertEquals(after.hasGps, false);
+  assert.deepStrictEqual(after.hasExif, false);
+  assert.deepStrictEqual(after.hasGps, false);
 });
 
-Deno.test("exif: updateJpegExifTags injects/updates Artist & Copyright without altering scan bytes", () => {
+test("exif: updateJpegExifTags injects/updates Artist & Copyright without altering scan bytes", () => {
   const app1 = buildMinimalExifApp1({ make: "Canon", artist: "Old", withGps: false });
   const { jpeg, scanTail } = buildSyntheticJpeg(app1);
 
@@ -163,15 +164,15 @@ Deno.test("exif: updateJpegExifTags injects/updates Artist & Copyright without a
     description: "Edited Tag",
   });
   const report = inspectImageMetadata(updated, "image/jpeg");
-  assertEquals(report.hasExif, true);
-  assertEquals(report.tags.Artist, "NewAuthor");
-  assertEquals(report.tags.Copyright, "2026 CompressZ");
-  assertEquals(report.tags.ImageDescription, "Edited Tag");
+  assert.deepStrictEqual(report.hasExif, true);
+  assert.deepStrictEqual(report.tags.Artist, "NewAuthor");
+  assert.deepStrictEqual(report.tags.Copyright, "2026 CompressZ");
+  assert.deepStrictEqual(report.tags.ImageDescription, "Edited Tag");
 
   // Tail scan bytes preserved verbatim
   const tailOffset = updated.length - scanTail.length;
   for (let i = 0; i < scanTail.length; i++) {
-    assertEquals(updated[tailOffset + i], scanTail[i]);
+    assert.deepStrictEqual(updated[tailOffset + i], scanTail[i]);
   }
 });
 
@@ -209,22 +210,22 @@ function buildPngWithExifDescription(description: string): Uint8Array {
   return buildPngWithChunks([makePngChunk("eXIf", tiff)]);
 }
 
-Deno.test("exif: PNG strips eXIf/tEXt chunks while keeping IHDR/IDAT/IEND intact", () => {
+test("exif: PNG strips eXIf/tEXt chunks while keeping IHDR/IDAT/IEND intact", () => {
   const text = makePngChunk("tEXt", new TextEncoder().encode("Author\0Secret"));
   const idat = makePngChunk("IDAT", new Uint8Array([1, 2, 3, 4]));
   const png = buildPngWithChunks([text, idat]);
 
   const report = inspectImageMetadata(png, "image/png");
-  assertEquals(report.format, "png");
-  assertEquals(report.tags["tEXt:Author"], "Secret");
+  assert.deepStrictEqual(report.format, "png");
+  assert.deepStrictEqual(report.tags["tEXt:Author"], "Secret");
 
   const stripped = stripImageMetadataLossless(png, "image/png");
-  assertEquals(stripped.strippedSegments.length, 1);
+  assert.deepStrictEqual(stripped.strippedSegments.length, 1);
   const after = inspectImageMetadata(stripped.bytes, "image/png");
-  assertEquals(Object.keys(after.tags).length, 0);
+  assert.deepStrictEqual(Object.keys(after.tags).length, 0);
 });
 
-Deno.test("exif: WebP strips RIFF EXIF and XMP chunks cleanly", () => {
+test("exif: WebP strips RIFF EXIF and XMP chunks cleanly", () => {
   const vp8Payload = new Uint8Array([1, 2, 3, 4]);
   const exifPayload = new Uint8Array([0x49, 0x49, 0x2a, 0x00, 0x08, 0x00, 0x00, 0x00]);
   const bodySize = 4 + (8 + vp8Payload.length) + (8 + exifPayload.length);
@@ -241,12 +242,12 @@ Deno.test("exif: WebP strips RIFF EXIF and XMP chunks cleanly", () => {
   webp.set(exifPayload, 32);
 
   const report = inspectImageMetadata(webp, "image/webp");
-  assertEquals(report.hasExif, true);
+  assert.deepStrictEqual(report.hasExif, true);
   const stripped = stripImageMetadataLossless(webp, "image/webp");
-  assertEquals(inspectImageMetadata(stripped.bytes, "image/webp").hasExif, false);
+  assert.deepStrictEqual(inspectImageMetadata(stripped.bytes, "image/webp").hasExif, false);
 });
 
-Deno.test("exif: rejects malformed JPEG segment length without crashing", () => {
+test("exif: rejects malformed JPEG segment length without crashing", () => {
   const bad = new Uint8Array([0xff, 0xd8, 0xff, 0xe1, 0x00, 0x01, 0xff, 0xd9]);
   let threw = false;
   try {
@@ -254,10 +255,10 @@ Deno.test("exif: rejects malformed JPEG segment length without crashing", () => 
   } catch {
     threw = true;
   }
-  assert(threw, "Truncated/invalid JPEG segment length (<2) must throw");
+  assert.ok(threw, "Truncated/invalid JPEG segment length (<2) must throw");
 });
 
-Deno.test("exif: updateJpegExifTags rejects metadata exceeding 65,535-byte APP1 limit", () => {
+test("exif: updateJpegExifTags rejects metadata exceeding 65,535-byte APP1 limit", () => {
   const { jpeg } = buildSyntheticJpeg(buildMinimalExifApp1({ artist: "Alice" }));
   let threw = false;
   let message = "";
@@ -267,11 +268,11 @@ Deno.test("exif: updateJpegExifTags rejects metadata exceeding 65,535-byte APP1 
     threw = true;
     message = err instanceof Error ? err.message : String(err);
   }
-  assert(threw, "Oversized EXIF APP1 payload must throw instead of truncating 16-bit length");
-  assert(/APP1|65,535/i.test(message), `Unexpected error message: ${message}`);
+  assert.ok(threw, "Oversized EXIF APP1 payload must throw instead of truncating 16-bit length");
+  assert.ok(/APP1|65,535/i.test(message), `Unexpected error message: ${message}`);
 });
 
-Deno.test("exif: updateJpegExifTags and inspectImageMetadata round-trip tags longer than 4096 bytes", () => {
+test("exif: updateJpegExifTags and inspectImageMetadata round-trip tags longer than 4096 bytes", () => {
   const { jpeg } = buildSyntheticJpeg(buildMinimalExifApp1({ artist: "Alice" }));
   const longArtist = "A".repeat(5000);
   const longCopyright = "C".repeat(5000);
@@ -282,37 +283,37 @@ Deno.test("exif: updateJpegExifTags and inspectImageMetadata round-trip tags lon
     software: longSoftware,
   });
   const report = inspectImageMetadata(updated, "image/jpeg");
-  assertEquals(report.tags.Artist, longArtist);
-  assertEquals(report.tags.Copyright, longCopyright);
-  assertEquals(report.tags.Software, longSoftware);
+  assert.deepStrictEqual(report.tags.Artist, longArtist);
+  assert.deepStrictEqual(report.tags.Copyright, longCopyright);
+  assert.deepStrictEqual(report.tags.Software, longSoftware);
 
   const estimated = estimateJpegExifApp1Bytes(report.tags, {
     artist: "A".repeat(40_000),
     copyright: "C".repeat(30_000),
   });
-  assert(
+  assert.ok(
     estimated > MAX_JPEG_EXIF_APP1_BYTES,
     `Expected combined estimate > ${MAX_JPEG_EXIF_APP1_BYTES}, got ${estimated}`,
   );
 });
 
-Deno.test("exif: PNG eXIf reader preserves ASCII tags longer than 65,535 bytes", () => {
+test("exif: PNG eXIf reader preserves ASCII tags longer than 65,535 bytes", () => {
   const png = buildPngWithExifDescription("D".repeat(70_000));
   const report = inspectImageMetadata(png, "image/png");
-  assertEquals(report.format, "png");
-  assertEquals(report.hasExif, true);
-  assertEquals(report.tags.ImageDescription?.length, 70_000);
+  assert.deepStrictEqual(report.format, "png");
+  assert.deepStrictEqual(report.hasExif, true);
+  assert.deepStrictEqual(report.tags.ImageDescription?.length, 70_000);
 });
 
-Deno.test("exif: readAscii caps oversized PNG eXIf ASCII tags at MAX_EXIF_TEXT_CHARS", () => {
+test("exif: readAscii caps oversized PNG eXIf ASCII tags at MAX_EXIF_TEXT_CHARS", () => {
   const png = buildPngWithExifDescription("X".repeat(MAX_EXIF_TEXT_CHARS + 5_000));
   const report = inspectImageMetadata(png, "image/png");
-  assertEquals(report.format, "png");
-  assertEquals(report.hasExif, true);
-  assertEquals(report.tags.ImageDescription?.length, MAX_EXIF_TEXT_CHARS);
+  assert.deepStrictEqual(report.format, "png");
+  assert.deepStrictEqual(report.hasExif, true);
+  assert.deepStrictEqual(report.tags.ImageDescription?.length, MAX_EXIF_TEXT_CHARS);
 });
 
-Deno.test("exif: PNG inspection enforces aggregate tag count and total character budgets", () => {
+test("exif: PNG inspection enforces aggregate tag count and total character budgets", () => {
   const enc = new TextEncoder();
 
   // 1. Many large tEXt chunks hit MAX_EXIF_TOTAL_TEXT_CHARS before allocating megabytes
@@ -327,20 +328,20 @@ Deno.test("exif: PNG inspection enforces aggregate tag count and total character
     (sum, [k, v]) => sum + k.length + v.length,
     0,
   );
-  assert(
+  assert.ok(
     Object.keys(largeReport.tags).length >= 3,
     `Expected multiple large tEXt tags retained, got ${Object.keys(largeReport.tags).length}`,
   );
-  assertEquals(largeReport.tags["tEXt:Key0"], bigVal);
-  assert(
+  assert.deepStrictEqual(largeReport.tags["tEXt:Key0"], bigVal);
+  assert.ok(
     totalChars > MAX_EXIF_TEXT_CHARS * 2,
     `Expected substantial retained total (> ${MAX_EXIF_TEXT_CHARS * 2}), got ${totalChars}`,
   );
-  assert(
+  assert.ok(
     totalChars <= MAX_EXIF_TOTAL_TEXT_CHARS,
     `Expected total chars <= ${MAX_EXIF_TOTAL_TEXT_CHARS}, got ${totalChars}`,
   );
-  assert(Object.keys(largeReport.tags).length < 10, "Expected excess tEXt chunks to be skipped");
+  assert.ok(Object.keys(largeReport.tags).length < 10, "Expected excess tEXt chunks to be skipped");
 
   // 2. Near the total budget, a longer keyword (Author2) must NOT truncate into and overwrite Author
   const authorVal = "Alice";
@@ -367,8 +368,8 @@ Deno.test("exif: PNG inspection enforces aggregate tag count and total character
     makePngChunk("tEXt", enc.encode("Author2\0Mallory")),
   ]);
   const collisionReport = inspectImageMetadata(collisionPng, "image/png");
-  assertEquals(collisionReport.tags["tEXt:Author"], authorVal);
-  assertEquals(collisionReport.tags["tEXt:Author2"], undefined);
+  assert.deepStrictEqual(collisionReport.tags["tEXt:Author"], authorVal);
+  assert.deepStrictEqual(collisionReport.tags["tEXt:Author2"], undefined);
 
   // 3. Many tiny tEXt chunks hit MAX_EXIF_TAG_COUNT
   const manyPng = buildPngWithChunks(
@@ -377,11 +378,11 @@ Deno.test("exif: PNG inspection enforces aggregate tag count and total character
     ),
   );
   const manyReport = inspectImageMetadata(manyPng, "image/png");
-  assertEquals(Object.keys(manyReport.tags).length, MAX_EXIF_TAG_COUNT);
-  assertEquals(manyReport.segments.length, MAX_EXIF_TAG_COUNT);
+  assert.deepStrictEqual(Object.keys(manyReport.tags).length, MAX_EXIF_TAG_COUNT);
+  assert.deepStrictEqual(manyReport.segments.length, MAX_EXIF_TAG_COUNT);
 });
 
-Deno.test("exif: PNG tEXt and JPEG Comment replace existing keys at count and total text limits", () => {
+test("exif: PNG tEXt and JPEG Comment replace existing keys at count and total text limits", () => {
   const enc = new TextEncoder();
 
   // 1. PNG tEXt replacement at MAX_EXIF_TAG_COUNT succeeds without growing tag count
@@ -392,8 +393,8 @@ Deno.test("exif: PNG tEXt and JPEG Comment replace existing keys at count and to
     makePngChunk("tEXt", enc.encode("K0\0updated")),
   ]);
   const atLimitReport = inspectImageMetadata(atLimitPng, "image/png");
-  assertEquals(Object.keys(atLimitReport.tags).length, MAX_EXIF_TAG_COUNT);
-  assertEquals(atLimitReport.tags["tEXt:K0"], "updated");
+  assert.deepStrictEqual(Object.keys(atLimitReport.tags).length, MAX_EXIF_TAG_COUNT);
+  assert.deepStrictEqual(atLimitReport.tags["tEXt:K0"], "updated");
 
   // 2. PNG tEXt replacement at MAX_EXIF_TOTAL_TEXT_CHARS credits existing value length
   const fullChunks: Uint8Array[] = [];
@@ -410,7 +411,7 @@ Deno.test("exif: PNG tEXt and JPEG Comment replace existing keys at count and to
   fullChunks.push(makePngChunk("tEXt", enc.encode(`F0\0${"B".repeat(MAX_EXIF_TEXT_CHARS)}`)));
   const fullPng = buildPngWithChunks(fullChunks);
   const fullReport = inspectImageMetadata(fullPng, "image/png");
-  assertEquals(fullReport.tags["tEXt:F0"], "B".repeat(MAX_EXIF_TEXT_CHARS));
+  assert.deepStrictEqual(fullReport.tags["tEXt:F0"], "B".repeat(MAX_EXIF_TEXT_CHARS));
 
   // 3. JPEG COM replacement at MAX_EXIF_TOTAL_TEXT_CHARS credits existing Comment value length
   //    and preserves last-value-wins without increasing tag count.
@@ -499,7 +500,7 @@ Deno.test("exif: PNG tEXt and JPEG Comment replace existing keys at count and to
     jpegParts.push(seg);
     remJpeg = 0;
   }
-  assertEquals(remJpeg, 0);
+  assert.deepStrictEqual(remJpeg, 0);
   jpegParts.push(makeCom(comVal2));
   const scan = new Uint8Array([0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00, 0x11, 0xff, 0xd9]);
   jpegParts.push(scan);
@@ -510,6 +511,6 @@ Deno.test("exif: PNG tEXt and JPEG Comment replace existing keys at count and to
     jp += part.length;
   }
   const jpegReport = inspectImageMetadata(jpeg, "image/jpeg");
-  assertEquals(jpegReport.tags.Comment, comVal2);
-  assertEquals(Object.keys(jpegReport.tags).length, 2 + fillTags.length);
+  assert.deepStrictEqual(jpegReport.tags.Comment, comVal2);
+  assert.deepStrictEqual(Object.keys(jpegReport.tags).length, 2 + fillTags.length);
 });

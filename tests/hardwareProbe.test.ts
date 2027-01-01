@@ -1,4 +1,5 @@
-import { assert, assertEquals } from "./assert.ts";
+import { test } from "node:test";
+import assert from "node:assert/strict";
 import {
   clearDetectedFfmpegEncoders,
   findVideoCodecProbe,
@@ -8,21 +9,21 @@ import {
   setDetectedFfmpegEncoders,
 } from "../src/lib/hardwareProbe.ts";
 
-Deno.test("hardwareProbe: reports unavailable cleanly in headless env", async () => {
+test("hardwareProbe: reports unavailable cleanly in headless env", async () => {
   resetHardwareProbeCache();
   clearDetectedFfmpegEncoders();
   const report = await probeHardwareCapabilities(true);
-  assertEquals(report.videoCodecs.length, 5);
+  assert.deepStrictEqual(report.videoCodecs.length, 5);
   const av1 = findVideoCodecProbe(report, "av1");
-  assert(av1 !== null, "AV1 probe entry should exist");
-  assertEquals(av1.encodeTier, "unavailable");
-  assertEquals(formatCodecAccelBadge(av1), "FFmpeg / Rust AV1");
-  assertEquals(formatCodecAccelBadge(av1, ["libsvtav1"]), "FFmpeg AV1 WASM");
-  assertEquals(formatCodecAccelBadge(av1, ["libx264"]), "Rust WASM rav1e");
-  assertEquals(formatCodecAccelBadge(findVideoCodecProbe(report, "h264")), "FFmpeg WASM");
+  assert.ok(av1 !== null, "AV1 probe entry should exist");
+  assert.deepStrictEqual(av1.encodeTier, "unavailable");
+  assert.deepStrictEqual(formatCodecAccelBadge(av1), "FFmpeg / Rust AV1");
+  assert.deepStrictEqual(formatCodecAccelBadge(av1, ["libsvtav1"]), "FFmpeg AV1 WASM");
+  assert.deepStrictEqual(formatCodecAccelBadge(av1, ["libx264"]), "Rust WASM rav1e");
+  assert.deepStrictEqual(formatCodecAccelBadge(findVideoCodecProbe(report, "h264")), "FFmpeg WASM");
 });
 
-Deno.test("hardwareProbe: detects HW/SW video codecs and ffmpeg encoders", async () => {
+test("hardwareProbe: detects HW/SW video codecs and ffmpeg encoders", async () => {
   resetHardwareProbeCache();
   const origVE = (globalThis as Record<string, unknown>).VideoEncoder;
   (globalThis as Record<string, unknown>).VideoEncoder = {
@@ -37,16 +38,16 @@ Deno.test("hardwareProbe: detects HW/SW video codecs and ffmpeg encoders", async
     const report = await probeHardwareCapabilities(true);
     const av1 = findVideoCodecProbe(report, "av1");
     const vp9 = findVideoCodecProbe(report, "vp9");
-    assertEquals(av1?.hwEncode, true);
-    assertEquals(av1?.encodeTier, "hardware");
-    assertEquals(formatCodecAccelBadge(av1), "WebCodecs (HW pref)");
-    assertEquals(vp9?.swEncode, true);
-    assertEquals(vp9?.encodeTier, "software");
-    assertEquals(formatCodecAccelBadge(vp9), "WebCodecs (SW pref)");
+    assert.deepStrictEqual(av1?.hwEncode, true);
+    assert.deepStrictEqual(av1?.encodeTier, "hardware");
+    assert.deepStrictEqual(formatCodecAccelBadge(av1), "WebCodecs (HW pref)");
+    assert.deepStrictEqual(vp9?.swEncode, true);
+    assert.deepStrictEqual(vp9?.encodeTier, "software");
+    assert.deepStrictEqual(formatCodecAccelBadge(vp9), "WebCodecs (SW pref)");
 
     setDetectedFfmpegEncoders(["libsvtav1", "libx264"]);
     const updated = await probeHardwareCapabilities(false);
-    assertEquals(updated.ffmpegEncoders, ["libsvtav1", "libx264"]);
+    assert.deepStrictEqual(updated.ffmpegEncoders, ["libsvtav1", "libx264"]);
   } finally {
     (globalThis as Record<string, unknown>).VideoEncoder = origVE;
     clearDetectedFfmpegEncoders();
@@ -54,7 +55,7 @@ Deno.test("hardwareProbe: detects HW/SW video codecs and ffmpeg encoders", async
   }
 });
 
-Deno.test("hardwareProbe: caches result and flags fallback WebGPU adapters", async () => {
+test("hardwareProbe: caches result and flags fallback WebGPU adapters", async () => {
   resetHardwareProbeCache();
   const origNavDesc = Object.getOwnPropertyDescriptor(globalThis, "navigator");
   let adapterCalls = 0;
@@ -75,16 +76,16 @@ Deno.test("hardwareProbe: caches result and flags fallback WebGPU adapters", asy
   });
   try {
     const report = await probeHardwareCapabilities(true);
-    assertEquals(report.webgpu.apiPresent, true);
-    assertEquals(report.webgpu.adapterAvailable, true);
-    assertEquals(report.webgpu.isFallbackAdapter, true);
-    assertEquals(report.webgpu.shaderF16, true);
-    assertEquals(report.webgpu.maxStorageBufferBytes, 67108864);
-    assertEquals(adapterCalls, 1);
+    assert.deepStrictEqual(report.webgpu.apiPresent, true);
+    assert.deepStrictEqual(report.webgpu.adapterAvailable, true);
+    assert.deepStrictEqual(report.webgpu.isFallbackAdapter, true);
+    assert.deepStrictEqual(report.webgpu.shaderF16, true);
+    assert.deepStrictEqual(report.webgpu.maxStorageBufferBytes, 67108864);
+    assert.deepStrictEqual(adapterCalls, 1);
 
     const cached = await probeHardwareCapabilities(false);
-    assertEquals(cached, report);
-    assertEquals(adapterCalls, 1);
+    assert.deepStrictEqual(cached, report);
+    assert.deepStrictEqual(adapterCalls, 1);
   } finally {
     if (origNavDesc) {
       Object.defineProperty(globalThis, "navigator", origNavDesc);

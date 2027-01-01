@@ -83,16 +83,25 @@ if (typeof window !== "undefined") {
     if (splash && !splash.classList.contains("done")) {
       const inner = splash.querySelector(".sp-inner");
       if (inner) {
-        inner.innerHTML = `
-          <div class="sp-fail" style="text-align: center; color: var(--text, #fff); font-family: system-ui, sans-serif;">
-            <p style="margin-bottom: 12px; font-weight: 500;">CompressZ failed to start.</p>
-            <button type="button" class="sp-reload-btn" style="padding: 8px 18px; border-radius: 99px; background: var(--sp-reload-bg, #364fc7); color: var(--sp-reload-fg, #ffffff); border: 1px solid rgba(255, 255, 255, 0.22); cursor: pointer; font-weight: 600;">Reload Application</button>
-          </div>
-        `;
-        const btn = inner.querySelector<HTMLButtonElement>(".sp-reload-btn");
-        btn?.addEventListener("click", () => {
+        const wrap = document.createElement("div");
+        wrap.className = "sp-fail";
+        wrap.style.cssText = "text-align: center; color: var(--text, #fff); font-family: system-ui, sans-serif;";
+
+        const msg = document.createElement("p");
+        msg.style.cssText = "margin-bottom: 12px; font-weight: 500;";
+        msg.textContent = "CompressZ failed to start.";
+
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "sp-reload-btn";
+        btn.style.cssText = "padding: 8px 18px; border-radius: 99px; background: var(--sp-reload-bg, #364fc7); color: var(--sp-reload-fg, #ffffff); border: 1px solid rgba(255, 255, 255, 0.22); cursor: pointer; font-weight: 600;";
+        btn.textContent = "Reload Application";
+        btn.addEventListener("click", () => {
           window.location.reload();
         });
+
+        wrap.append(msg, btn);
+        inner.replaceChildren(wrap);
       }
     }
   }, 10_000);

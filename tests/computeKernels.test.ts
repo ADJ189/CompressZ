@@ -1,4 +1,5 @@
-import { assertEquals } from "./assert.ts";
+import { test } from "node:test";
+import assert from "node:assert/strict";
 import {
   acquireWebGpuDevice,
   applyAlphaMaskViaWebGpu,
@@ -27,21 +28,21 @@ function withStubbedNavigator<T>(value: unknown, fn: () => Promise<T>): Promise<
   });
 }
 
-Deno.test("computeKernels: all WGSL helpers return null cleanly without WebGPU", async () => {
+test("computeKernels: all WGSL helpers return null cleanly without WebGPU", async () => {
   await withStubbedNavigator({}, async () => {
     disposeWebGpuCompute();
     const rgba = new Uint8ClampedArray(16 * 16 * 4);
     const mask = new Uint8Array(16 * 16).fill(128);
-    assertEquals(await applyAlphaMaskViaWebGpu(rgba, mask, 16, 16), null);
-    assertEquals(await resampleRgbaViaWebGpu(rgba, 16, 16, 8, 8, "lanczos3", true), null);
-    assertEquals(await gaussianBlurViaWebGpu(rgba, 16, 16, 2), null);
-    assertEquals(await sobelEdgeViaWebGpu(rgba, 16, 16, 1), null);
-    assertEquals(await applyCubeLutAndHistogramViaWebGpu(rgba, 16, 16), null);
-    assertEquals(await depthBokehViaWebGpu(rgba, mask, 16, 16, 180, 4), null);
+    assert.deepStrictEqual(await applyAlphaMaskViaWebGpu(rgba, mask, 16, 16), null);
+    assert.deepStrictEqual(await resampleRgbaViaWebGpu(rgba, 16, 16, 8, 8, "lanczos3", true), null);
+    assert.deepStrictEqual(await gaussianBlurViaWebGpu(rgba, 16, 16, 2), null);
+    assert.deepStrictEqual(await sobelEdgeViaWebGpu(rgba, 16, 16, 1), null);
+    assert.deepStrictEqual(await applyCubeLutAndHistogramViaWebGpu(rgba, 16, 16), null);
+    assert.deepStrictEqual(await depthBokehViaWebGpu(rgba, mask, 16, 16, 180, 4), null);
   });
 });
 
-Deno.test("computeKernels: rejects software fallback adapters by default and allows explicit opt-in", async () => {
+test("computeKernels: rejects software fallback adapters by default and allows explicit opt-in", async () => {
   await withStubbedNavigator(
     {
       gpu: {
@@ -67,24 +68,24 @@ Deno.test("computeKernels: rejects software fallback adapters by default and all
     async () => {
       disposeWebGpuCompute();
       const devDefault = await acquireWebGpuDevice();
-      assertEquals(devDefault, null);
+      assert.deepStrictEqual(devDefault, null);
       const dev = await acquireWebGpuDevice({ allowFallbackAdapter: false });
-      assertEquals(dev, null);
+      assert.deepStrictEqual(dev, null);
       const devAllowed = await acquireWebGpuDevice({ allowFallbackAdapter: true });
-      assertEquals(devAllowed !== null, true);
+      assert.deepStrictEqual(devAllowed !== null, true);
     },
   );
 });
 
-Deno.test("aiVision: applyAlphaMaskRgbaAsync falls back to accurate CPU alpha compositing", async () => {
+test("aiVision: applyAlphaMaskRgbaAsync falls back to accurate CPU alpha compositing", async () => {
   await withStubbedNavigator({}, async () => {
     disposeWebGpuCompute();
     const src = new Uint8ClampedArray([255, 100, 50, 200, 0, 20, 30, 255]);
     const mask = new Uint8Array([128, 0]);
     const res = await applyAlphaMaskRgbaAsync(src, mask, 2, 1);
-    assertEquals(res.postProcessBackend, "cpu");
-    assertEquals(res.rgba[0], 255);
-    assertEquals(res.rgba[3], Math.round((200 * 128) / 255));
-    assertEquals(res.rgba[7], 0);
+    assert.deepStrictEqual(res.postProcessBackend, "cpu");
+    assert.deepStrictEqual(res.rgba[0], 255);
+    assert.deepStrictEqual(res.rgba[3], Math.round((200 * 128) / 255));
+    assert.deepStrictEqual(res.rgba[7], 0);
   });
 });

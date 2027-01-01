@@ -1,4 +1,5 @@
-import { assert, assertEquals } from "./assert.ts";
+import { test } from "node:test";
+import assert from "node:assert/strict";
 import {
   estimateRemainingMs,
   evaluateNativePageText,
@@ -6,11 +7,11 @@ import {
   parsePageRange,
 } from "../src/lib/ocrPipeline.ts";
 
-Deno.test("ocrPipeline: parsePageRange handles ranges, singles, blanks & rejects invalid input", () => {
-  assertEquals(parsePageRange("", 4), [1, 2, 3, 4]);
-  assertEquals(parsePageRange("1-3, 5, 8-9", 10), [1, 2, 3, 5, 8, 9]);
-  assertEquals(parsePageRange("5-3", 10), [3, 4, 5]);
-  assertEquals(parsePageRange("8-20", 10), [8, 9, 10]);
+test("ocrPipeline: parsePageRange handles ranges, singles, blanks & rejects invalid input", () => {
+  assert.deepStrictEqual(parsePageRange("", 4), [1, 2, 3, 4]);
+  assert.deepStrictEqual(parsePageRange("1-3, 5, 8-9", 10), [1, 2, 3, 5, 8, 9]);
+  assert.deepStrictEqual(parsePageRange("5-3", 10), [3, 4, 5]);
+  assert.deepStrictEqual(parsePageRange("8-20", 10), [8, 9, 10]);
 
   let threw = false;
   try {
@@ -18,7 +19,7 @@ Deno.test("ocrPipeline: parsePageRange handles ranges, singles, blanks & rejects
   } catch {
     threw = true;
   }
-  assert(threw, "Invalid token must throw");
+  assert.ok(threw, "Invalid token must throw");
 
   threw = false;
   try {
@@ -26,21 +27,21 @@ Deno.test("ocrPipeline: parsePageRange handles ranges, singles, blanks & rejects
   } catch {
     threw = true;
   }
-  assert(threw, "Out-of-range page must throw");
+  assert.ok(threw, "Out-of-range page must throw");
 });
 
-Deno.test("ocrPipeline: evaluateNativePageText detects digital vs scanned pages", () => {
+test("ocrPipeline: evaluateNativePageText detects digital vs scanned pages", () => {
   const digital = evaluateNativePageText([
     { str: "This is a native digital PDF page with plenty of selectable text content." },
   ]);
-  assertEquals(digital.isNative, true);
-  assert(digital.nonWsChars >= 40);
+  assert.deepStrictEqual(digital.isNative, true);
+  assert.ok(digital.nonWsChars >= 40);
 
   const scanned = evaluateNativePageText([{ str: "  12  " }]);
-  assertEquals(scanned.isNative, false);
+  assert.deepStrictEqual(scanned.isNative, false);
 });
 
-Deno.test("ocrPipeline: orderOcrBatchQueue groups by preferred lang and small-first", () => {
+test("ocrPipeline: orderOcrBatchQueue groups by preferred lang and small-first", () => {
   const ordered = orderOcrBatchQueue(
     [
       { id: "big-eng", originalSize: 5000, lang: "eng" },
@@ -49,11 +50,11 @@ Deno.test("ocrPipeline: orderOcrBatchQueue groups by preferred lang and small-fi
     ],
     "eng",
   );
-  assertEquals(ordered.map((x) => x.id), ["small-eng", "big-eng", "fra"]);
+  assert.deepStrictEqual(ordered.map((x) => x.id), ["small-eng", "big-eng", "fra"]);
 });
 
-Deno.test("ocrPipeline: estimateRemainingMs returns sensible ETA", () => {
-  assertEquals(estimateRemainingMs(0, 1, 5), undefined);
-  assertEquals(estimateRemainingMs(1000, 5, 5), undefined);
-  assertEquals(estimateRemainingMs(1000, 1, 5), 4000);
+test("ocrPipeline: estimateRemainingMs returns sensible ETA", () => {
+  assert.deepStrictEqual(estimateRemainingMs(0, 1, 5), undefined);
+  assert.deepStrictEqual(estimateRemainingMs(1000, 5, 5), undefined);
+  assert.deepStrictEqual(estimateRemainingMs(1000, 1, 5), 4000);
 });

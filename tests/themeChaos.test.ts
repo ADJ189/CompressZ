@@ -1,4 +1,6 @@
-import { assert, assertEquals } from "./assert.ts";
+import { test } from "node:test";
+import { readFile } from "node:fs/promises";
+import assert from "node:assert/strict";
 import { COLOR_SCHEME_META, normalizeColorScheme } from "../src/lib/theme.ts";
 
 function parseHex(hex: string): [number, number, number] | null {
@@ -25,7 +27,7 @@ function relLum([r, g, b]: [number, number, number]): number {
 function contrastRatio(a: string, b: string): number {
   const ca = parseHex(a);
   const cb = parseHex(b);
-  assert(ca !== null && cb !== null, `Expected hex colors, got "${a}" and "${b}"`);
+  assert.ok(ca !== null && cb !== null, `Expected hex colors, got "${a}" and "${b}"`);
   const la = relLum(ca!);
   const lb = relLum(cb!);
   return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
@@ -39,8 +41,8 @@ function extractVars(block: string): Record<string, string> {
   return out;
 }
 
-Deno.test("themeChaos: all 7 schemes x light/dark meet WCAG 2.1 AA contrast", async () => {
-  const css = await Deno.readTextFile(new URL("../src/styles/themes.css", import.meta.url));
+test("themeChaos: all 7 schemes x light/dark meet WCAG 2.1 AA contrast", async () => {
+  const css = await readFile(new URL("../src/styles/themes.css", import.meta.url), "utf-8");
   const schemes = COLOR_SCHEME_META.map((m) => m.id);
   const required = [
     "--bg", "--surface", "--text", "--text-2", "--text-3",
@@ -53,15 +55,15 @@ Deno.test("themeChaos: all 7 schemes x light/dark meet WCAG 2.1 AA contrast", as
     const darkRe = new RegExp(`\\[data-theme="dark"\\]\\[data-color-scheme="${id}"\\][^\\{]*\\{([^}]+)\\}`);
     const lightMatch = css.match(lightRe);
     const darkMatch = css.match(darkRe);
-    assert(Boolean(lightMatch), `Missing light block for ${id}`);
-    assert(Boolean(darkMatch), `Missing dark block for ${id}`);
+    assert.ok(Boolean(lightMatch), `Missing light block for ${id}`);
+    assert.ok(Boolean(darkMatch), `Missing dark block for ${id}`);
 
     const lightVars = extractVars(lightMatch![1]);
     const darkVars = { ...lightVars, ...extractVars(darkMatch![1]) };
 
     for (const tok of required) {
-      assert(Boolean(lightVars[tok]), `Missing ${tok} on ${id} light`);
-      assert(Boolean(darkVars[tok]), `Missing ${tok} on ${id} dark`);
+      assert.ok(Boolean(lightVars[tok]), `Missing ${tok} on ${id} light`);
+      assert.ok(Boolean(darkVars[tok]), `Missing ${tok} on ${id} dark`);
     }
 
     for (const [mode, v] of [["light", lightVars], ["dark", darkVars]] as const) {
@@ -71,39 +73,39 @@ Deno.test("themeChaos: all 7 schemes x light/dark meet WCAG 2.1 AA contrast", as
       const btn = contrastRatio(v["--btn-primary-fg"], v["--btn-primary-bg"]);
       const accSurf = contrastRatio(v["--accent-ink"], v["--surface"]);
 
-      assert(textBg >= 7.0, `${id} ${mode} --text/--bg contrast ${textBg.toFixed(2)} < 7.0`);
-      assert(text2Surf >= 4.5, `${id} ${mode} --text-2/--surface contrast ${text2Surf.toFixed(2)} < 4.5`);
-      assert(text3Bg >= 4.5, `${id} ${mode} --text-3/--bg contrast ${text3Bg.toFixed(2)} < 4.5`);
-      assert(btn >= 4.5, `${id} ${mode} --btn-primary-fg/--btn-primary-bg contrast ${btn.toFixed(2)} < 4.5`);
-      assert(accSurf >= 4.5, `${id} ${mode} --accent-ink/--surface contrast ${accSurf.toFixed(2)} < 4.5`);
+      assert.ok(textBg >= 7.0, `${id} ${mode} --text/--bg contrast ${textBg.toFixed(2)} < 7.0`);
+      assert.ok(text2Surf >= 4.5, `${id} ${mode} --text-2/--surface contrast ${text2Surf.toFixed(2)} < 4.5`);
+      assert.ok(text3Bg >= 4.5, `${id} ${mode} --text-3/--bg contrast ${text3Bg.toFixed(2)} < 4.5`);
+      assert.ok(btn >= 4.5, `${id} ${mode} --btn-primary-fg/--btn-primary-bg contrast ${btn.toFixed(2)} < 4.5`);
+      assert.ok(accSurf >= 4.5, `${id} ${mode} --accent-ink/--surface contrast ${accSurf.toFixed(2)} < 4.5`);
     }
   }
 });
 
-Deno.test("themeChaos: anti-slop, layering, Seasonal label & zero hardcoded blue logo", async () => {
-  const styleCss = await Deno.readTextFile(new URL("../src/style.css", import.meta.url));
-  const header = await Deno.readTextFile(new URL("../src/app/Header.svelte", import.meta.url));
-  const fx = await Deno.readTextFile(new URL("../src/components/SeasonalEffects.svelte", import.meta.url));
-  const picker = await Deno.readTextFile(new URL("../src/components/ThemePickerPills.svelte", import.meta.url));
-  const early = await Deno.readTextFile(new URL("../public/earlyTheme.js", import.meta.url));
+test("themeChaos: anti-slop, layering, Seasonal label & zero hardcoded blue logo", async () => {
+  const styleCss = await readFile(new URL("../src/style.css", import.meta.url), "utf-8");
+  const header = await readFile(new URL("../src/app/Header.svelte", import.meta.url), "utf-8");
+  const fx = await readFile(new URL("../src/components/SeasonalEffects.svelte", import.meta.url), "utf-8");
+  const picker = await readFile(new URL("../src/components/ThemePickerPills.svelte", import.meta.url), "utf-8");
+  const early = await readFile(new URL("../public/earlyTheme.js", import.meta.url), "utf-8");
 
-  assert(!header.includes("#3b5bdb"), "Header.svelte must not hardcode blue #3b5bdb logo fill");
-  assert(!styleCss.includes("var(--accent) 0%, var(--violet) 45%, var(--sky) 100%"), "Must not force 3-stop rainbow gradient");
-  assert(picker.includes("Seasonal"), "ThemePickerPills must label Christmas as Seasonal");
-  assert(!picker.includes(">Temp<"), "ThemePickerPills must not use legacy Temp label");
+  assert.ok(!header.includes("#3b5bdb"), "Header.svelte must not hardcode blue #3b5bdb logo fill");
+  assert.ok(!styleCss.includes("var(--accent) 0%, var(--violet) 45%, var(--sky) 100%"), "Must not force 3-stop rainbow gradient");
+  assert.ok(picker.includes("Seasonal"), "ThemePickerPills must label Christmas as Seasonal");
+  assert.ok(!picker.includes(">Temp<"), "ThemePickerPills must not use legacy Temp label");
 
   const crtMatch = fx.match(/\.cz-fx-crt\s*\{[^}]*z-index:\s*(\d+)/);
-  assert(crtMatch !== null && Number(crtMatch[1]) < 50, ".cz-fx-crt z-index must stay strictly below chrome (< 50)");
+  assert.ok(crtMatch !== null && Number(crtMatch[1]) < 50, ".cz-fx-crt z-index must stay strictly below chrome (< 50)");
 
   for (const m of COLOR_SCHEME_META) {
-    assert(early.includes(m.id), `earlyTheme.js missing scheme ${m.id}`);
+    assert.ok(early.includes(m.id), `earlyTheme.js missing scheme ${m.id}`);
   }
 });
 
-Deno.test("themeChaos: malformed color schemes never crash normalizeColorScheme", () => {
-  assertEquals(normalizeColorScheme("__proto__"), "polished");
-  assertEquals(normalizeColorScheme("<script>alert(1)</script>"), "polished");
-  assertEquals(normalizeColorScheme("blood-moon"), "soft-rose");
-  assertEquals(normalizeColorScheme(null), "polished");
-  assertEquals(normalizeColorScheme(42), "polished");
+test("themeChaos: malformed color schemes never crash normalizeColorScheme", () => {
+  assert.deepStrictEqual(normalizeColorScheme("__proto__"), "polished");
+  assert.deepStrictEqual(normalizeColorScheme("<script>alert(1)</script>"), "polished");
+  assert.deepStrictEqual(normalizeColorScheme("blood-moon"), "soft-rose");
+  assert.deepStrictEqual(normalizeColorScheme(null), "polished");
+  assert.deepStrictEqual(normalizeColorScheme(42), "polished");
 });

@@ -4,7 +4,7 @@
  * Converts modern Office archives directly into searchable, selectable vector
  * PDFs using CompressZ's in-memory `zip.ts` + `pdf-lib` (+ `fontkit` / Noto Sans
  * when non-WinAnsi characters are present). Zero HTML rasterisation, zero server
- * uploads, and works in browsers, Web Workers, Node, and Deno.
+ * uploads, and works in browsers, Web Workers, Node, and Bun.
  */
 
 import { readZip, zipSupported } from "../zip";

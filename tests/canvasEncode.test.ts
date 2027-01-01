@@ -1,4 +1,5 @@
-import { assert, assertEquals } from "./assert.ts";
+import { test } from "node:test";
+import assert from "node:assert/strict";
 import {
   encodeCanvasBlob,
   setCanvasWasmEncodersForTesting,
@@ -53,9 +54,9 @@ const g = globalThis as unknown as {
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 
 async function assertPngBlob(blob: Blob): Promise<void> {
-  assertEquals(blob.type, "image/png");
+  assert.deepStrictEqual(blob.type, "image/png");
   const bytes = new Uint8Array(await blob.arrayBuffer());
-  assertEquals([...bytes.subarray(0, 8)], PNG_SIGNATURE);
+  assert.deepStrictEqual([...bytes.subarray(0, 8)], PNG_SIGNATURE);
 }
 
 async function withMockCanvasEnv(
@@ -90,17 +91,17 @@ async function withMockCanvasEnv(
   }
 }
 
-Deno.test("canvasEncode: uses native convertToBlob when available", async () => {
+test("canvasEncode: uses native convertToBlob when available", async () => {
   await withMockCanvasEnv({}, async () => {
     const canvas = new MockOffscreenCanvas(8, 8, false) as unknown as OffscreenCanvas;
     const res = await encodeCanvasBlob(canvas, "image/jpeg", 0.9);
-    assertEquals(res.usedWasmFallback, false);
-    assertEquals(res.blob.type, "image/jpeg");
-    assertEquals(res.blob.size, 4);
+    assert.deepStrictEqual(res.usedWasmFallback, false);
+    assert.deepStrictEqual(res.blob.type, "image/jpeg");
+    assert.deepStrictEqual(res.blob.size, 4);
   });
 });
 
-Deno.test("canvasEncode: falls back to HTMLCanvasElement.toBlob before WASM", async () => {
+test("canvasEncode: falls back to HTMLCanvasElement.toBlob before WASM", async () => {
   await withMockCanvasEnv(
     {
       toBlob: (cb, mime) => cb(new Blob([new Uint8Array([1, 2, 3, 4])], { type: mime })),
@@ -108,14 +109,14 @@ Deno.test("canvasEncode: falls back to HTMLCanvasElement.toBlob before WASM", as
     async () => {
       const canvas = new MockOffscreenCanvas(8, 8, true) as unknown as OffscreenCanvas;
       const res = await encodeCanvasBlob(canvas, "image/jpeg", 0.85);
-      assertEquals(res.usedWasmFallback, false);
-      assertEquals(res.blob.type, "image/jpeg");
-      assertEquals(res.blob.size, 4);
+      assert.deepStrictEqual(res.usedWasmFallback, false);
+      assert.deepStrictEqual(res.blob.type, "image/jpeg");
+      assert.deepStrictEqual(res.blob.size, 4);
     },
   );
 });
 
-Deno.test("canvasEncode: falls back to PNG deflate and WASM JPEG/WebP when native encoders fail", async () => {
+test("canvasEncode: falls back to PNG deflate and WASM JPEG/WebP when native encoders fail", async () => {
   let seenJpegQ = -1;
   let seenWebpQ = -1;
   setCanvasWasmEncodersForTesting({
@@ -132,29 +133,29 @@ Deno.test("canvasEncode: falls back to PNG deflate and WASM JPEG/WebP when nativ
     const canvas = new MockOffscreenCanvas(4, 4, true) as unknown as OffscreenCanvas;
 
     const pngRes = await encodeCanvasBlob(canvas, "image/png");
-    assertEquals(pngRes.usedWasmFallback, true);
+    assert.deepStrictEqual(pngRes.usedWasmFallback, true);
     await assertPngBlob(pngRes.blob);
 
     const jpgRes = await encodeCanvasBlob(canvas, "image/jpeg", 0.85);
-    assertEquals(jpgRes.usedWasmFallback, true);
-    assertEquals(jpgRes.blob.type, "image/jpeg");
-    assertEquals(seenJpegQ, 85);
+    assert.deepStrictEqual(jpgRes.usedWasmFallback, true);
+    assert.deepStrictEqual(jpgRes.blob.type, "image/jpeg");
+    assert.deepStrictEqual(seenJpegQ, 85);
 
     const webpRes = await encodeCanvasBlob(canvas, "image/webp", 0.82);
-    assertEquals(webpRes.usedWasmFallback, true);
-    assertEquals(webpRes.blob.type, "image/webp");
-    assertEquals(seenWebpQ, 82);
-    assert(webpRes.blob.size === 4);
+    assert.deepStrictEqual(webpRes.usedWasmFallback, true);
+    assert.deepStrictEqual(webpRes.blob.type, "image/webp");
+    assert.deepStrictEqual(seenWebpQ, 82);
+    assert.ok(webpRes.blob.size === 4);
 
     // Large PNG (>1 MiB raw RGBA) must not deadlock on CompressionStream backpressure
     const largeCanvas = new MockOffscreenCanvas(512, 512, true) as unknown as OffscreenCanvas;
     const largePng = await encodeCanvasBlob(largeCanvas, "image/png");
-    assertEquals(largePng.usedWasmFallback, true);
+    assert.deepStrictEqual(largePng.usedWasmFallback, true);
     await assertPngBlob(largePng.blob);
   });
 });
 
-Deno.test("canvasEncode: retries WASM JPEG/WebP with fresh initialization state after encode failure", async () => {
+test("canvasEncode: retries WASM JPEG/WebP with fresh initialization state after encode failure", async () => {
   const loadedUrls: string[] = [];
   const cachedByNonFragmentUrl = new Map<
     string,
@@ -206,13 +207,13 @@ Deno.test("canvasEncode: retries WASM JPEG/WebP with fresh initialization state 
     } catch (err) {
       firstFailed = String(err).includes("retained init failure");
     }
-    assertEquals(firstFailed, true);
+    assert.deepStrictEqual(firstFailed, true);
 
     nextAttemptSucceeds = true;
     const retryRes = await encodeCanvasBlob(canvas, "image/jpeg", 0.8);
-    assertEquals(retryRes.usedWasmFallback, true);
-    assertEquals(retryRes.blob.type, "image/jpeg");
-    assertEquals(loadedUrls.length, 2);
-    assertEquals(loadedUrls[0].split("#")[0] === loadedUrls[1].split("#")[0], false);
+    assert.deepStrictEqual(retryRes.usedWasmFallback, true);
+    assert.deepStrictEqual(retryRes.blob.type, "image/jpeg");
+    assert.deepStrictEqual(loadedUrls.length, 2);
+    assert.deepStrictEqual(loadedUrls[0].split("#")[0] === loadedUrls[1].split("#")[0], false);
   });
 });

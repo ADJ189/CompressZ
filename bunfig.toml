@@ -1,11 +1,15 @@
 # Bun configuration for CompressZ
-# npm / Node.js remain canonical for GitHub Actions CI and Cloudflare Pages.
-# Bun is used alongside Deno and Node.js where it excels: fast native TypeScript
-# unit tests (`bun test`), fast script execution (`bun run`), and lockfile parity.
+# Bun is used for local development: fast native TypeScript tests (`bun test`),
+# package auditing/updates (`bun outdated`, `bun audit`), and script execution (`bun run`).
+# Node.js / npm remain canonical for GitHub Actions CI and Cloudflare Pages.
 
 [install]
 saveTextLockfile = true
 
 [test]
 root = "tests"
-preload = ["./scripts/bun-preload.ts"]
+# Match Node/non-DOM unit environment explicitly.
+environment = "node"
+# Bun 1.5 ignores `[test] timeout` and `[test] isolate` in bunfig.toml.
+# Use `--timeout=15000` (or per-test `{ timeout: 15000 }`, as in securityAndRepair.test.ts)
+# and `--parallel` (which implies `--isolate`) or `--isolate=global` on the CLI.

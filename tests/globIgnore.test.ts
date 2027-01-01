@@ -1,10 +1,10 @@
+import { test } from "node:test";
 import { readFileSync, existsSync } from "node:fs";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { assert, assertEquals } from "./assert.ts";
-
+import assert from "node:assert/strict";
 function parseSemver(version: string): [number, number, number] {
   const clean = version.split("-")[0] ?? "0.0.0";
   const parts = clean.split(".").map((n) => Number.parseInt(n, 10) || 0);
@@ -27,8 +27,8 @@ function lockfileHasGlob(): boolean {
   );
 }
 
-Deno.test("security (GHSA-c6wh-w8c3-cv3g): package-lock.json contains no vulnerable glob <= 14.0.5", async () => {
-  const lockRaw = await Deno.readTextFile(new URL("../package-lock.json", import.meta.url));
+test("security (GHSA-c6wh-w8c3-cv3g): package-lock.json contains no vulnerable glob <= 14.0.5", async () => {
+  const lockRaw = await readFile(new URL("../package-lock.json", import.meta.url), "utf-8");
   const lock = JSON.parse(lockRaw) as {
     packages?: Record<string, { version?: string }>;
   };
@@ -39,7 +39,7 @@ Deno.test("security (GHSA-c6wh-w8c3-cv3g): package-lock.json contains no vulnera
 
   for (const [pkgPath, meta] of globEntries) {
     const version = meta.version ?? "0.0.0";
-    assert(
+    assert.ok(
       isAtLeast1406(version),
       `${pkgPath} resolved to vulnerable glob@${version}; expected >= 14.0.6`,
     );
@@ -48,14 +48,11 @@ Deno.test("security (GHSA-c6wh-w8c3-cv3g): package-lock.json contains no vulnera
 
 const globEntryPath = resolve(process.cwd(), "node_modules/glob/dist/esm/index.js");
 
-Deno.test({
-  name: "security (GHSA-c6wh-w8c3-cv3g): absolute ignore excludes files when root/cwd contains braces",
-  ignore: false,
-  fn: async () => {
+test("security (GHSA-c6wh-w8c3-cv3g): absolute ignore excludes files when root/cwd contains braces", async () => {
     if (!existsSync(globEntryPath)) {
       // Only permit absence when `glob` is genuinely not in package-lock.json;
       // if the lockfile declares `glob`, fail loudly instead of silently skipping.
-      assert(
+      assert.ok(
         !lockfileHasGlob(),
         "package-lock.json includes glob, but node_modules/glob/dist/esm/index.js is missing",
       );
@@ -95,7 +92,7 @@ Deno.test({
         .map((p) => p.replace(/\\/g, "/"))
         .sort((a, b) => a.localeCompare(b));
 
-      assertEquals(results, ["keep.txt", "nested/public.txt", "other.txt"]);
+      assert.deepStrictEqual(results, ["keep.txt", "nested/public.txt", "other.txt"]);
 
       // Verify normal brace pattern matching remains intact alongside absolute ignore.
       const bracePatternResults = globMod
@@ -108,9 +105,8 @@ Deno.test({
         .map((p) => p.replace(/\\/g, "/"))
         .sort((a, b) => a.localeCompare(b));
 
-      assertEquals(bracePatternResults, ["keep.txt"]);
+      assert.deepStrictEqual(bracePatternResults, ["keep.txt"]);
     } finally {
       await rm(braceRoot, { recursive: true, force: true });
     }
-  },
 });

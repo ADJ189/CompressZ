@@ -1,4 +1,5 @@
-import { assert, assertEquals } from "./assert.ts";
+import { test } from "node:test";
+import assert from "node:assert/strict";
 import {
   validatePdfBuffer,
   computeSha256,
@@ -10,26 +11,26 @@ import {
   type ExtractedBlock,
 } from "../src/lib/pdfToMarkdown.ts";
 
-Deno.test("pdfToMarkdown: validatePdfBuffer checks headers and size", () => {
+test("pdfToMarkdown: validatePdfBuffer checks headers and size", () => {
   const tooSmall = new Uint8Array([1, 2, 3]);
-  assertEquals(validatePdfBuffer(tooSmall).valid, false);
+  assert.deepStrictEqual(validatePdfBuffer(tooSmall).valid, false);
 
   const invalidHeader = new TextEncoder().encode("NOT_A_PDF_DOCUMENT_AT_ALL_HERE_TESTING_PADDING_1234567890");
-  assertEquals(validatePdfBuffer(invalidHeader).valid, false);
+  assert.deepStrictEqual(validatePdfBuffer(invalidHeader).valid, false);
 
   const validHeader = new TextEncoder().encode("%PDF-1.7\n%\u00e2\u00e3\u00cf\u00d3\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF");
-  assertEquals(validatePdfBuffer(validHeader).valid, true);
+  assert.deepStrictEqual(validatePdfBuffer(validHeader).valid, true);
 });
 
-Deno.test("pdfToMarkdown: computeSha256 computes deterministic 64-char hex string", async () => {
+test("pdfToMarkdown: computeSha256 computes deterministic 64-char hex string", async () => {
   const bytes = new TextEncoder().encode("CompressZ deterministic PDF test payload");
   const hash = await computeSha256(bytes);
-  assertEquals(hash.length, 64);
+  assert.deepStrictEqual(hash.length, 64);
   const hashAgain = await computeSha256(bytes);
-  assertEquals(hash, hashAgain);
+  assert.deepStrictEqual(hash, hashAgain);
 });
 
-Deno.test("pdfToMarkdown: reconstructReadingOrder extracts headings, paragraphs, and lists", () => {
+test("pdfToMarkdown: reconstructReadingOrder extracts headings, paragraphs, and lists", () => {
   const items = [
     { str: "Document Title", x: 50, y: 750, w: 200, h: 24, fontSize: 24, fontName: "Helvetica-Bold" },
     { str: "This is introductory text.", x: 50, y: 700, w: 180, h: 12, fontSize: 12, fontName: "Helvetica" },
@@ -38,18 +39,18 @@ Deno.test("pdfToMarkdown: reconstructReadingOrder extracts headings, paragraphs,
   ];
 
   const blocks = reconstructReadingOrder(items, 600, 800);
-  assert(blocks.length >= 3);
+  assert.ok(blocks.length >= 3);
 
   const headingBlock = blocks.find((b) => b.type === "heading");
-  assert(headingBlock !== undefined);
-  assertEquals(headingBlock?.text, "Document Title");
-  assertEquals(headingBlock?.level, 1);
+  assert.ok(headingBlock !== undefined);
+  assert.deepStrictEqual(headingBlock?.text, "Document Title");
+  assert.deepStrictEqual(headingBlock?.level, 1);
 
   const listBlocks = blocks.filter((b) => b.type === "list-item");
-  assertEquals(listBlocks.length, 2);
+  assert.deepStrictEqual(listBlocks.length, 2);
 });
 
-Deno.test("pdfToMarkdown: blocksToMarkdown generates clean Markdown with page anchors", () => {
+test("pdfToMarkdown: blocksToMarkdown generates clean Markdown with page anchors", () => {
   const blocks: ExtractedBlock[] = [
     {
       type: "heading",
@@ -80,13 +81,13 @@ Deno.test("pdfToMarkdown: blocksToMarkdown generates clean Markdown with page an
   ];
 
   const md = blocksToMarkdown(blocks, 1);
-  assert(md.includes("## Page 1"));
-  assert(md.includes("## Introduction"));
-  assert(md.includes("This is a paragraph of extracted text."));
-  assert(md.includes("![Figure on page 1](assets/pages/page-0001.png)"));
+  assert.ok(md.includes("## Page 1"));
+  assert.ok(md.includes("## Introduction"));
+  assert.ok(md.includes("This is a paragraph of extracted text."));
+  assert.ok(md.includes("![Figure on page 1](assets/pages/page-0001.png)"));
 });
 
-Deno.test("pdfToMarkdown: blocksToMarkdown formats standalone formulas into LaTeX without image dependencies", () => {
+test("pdfToMarkdown: blocksToMarkdown formats standalone formulas into LaTeX without image dependencies", () => {
   const blocks: ExtractedBlock[] = [
     {
       type: "formula",
@@ -114,22 +115,22 @@ Deno.test("pdfToMarkdown: blocksToMarkdown formats standalone formulas into LaTe
     stripHeadersFooters: true,
   });
 
-  assert(md.includes("$$"));
-  assert(md.includes("E = mc^2"));
-  assert(!md.includes("![Formula"));
+  assert.ok(md.includes("$$"));
+  assert.ok(md.includes("E = mc^2"));
+  assert.ok(!md.includes("![Formula"));
   // Page number was stripped
-  assert(!md.includes("Page 1 of 10"));
+  assert.ok(!md.includes("Page 1 of 10"));
 });
 
-Deno.test("pdfToMarkdown: formatGfmTable creates valid pipe table with separator row", () => {
+test("pdfToMarkdown: formatGfmTable creates valid pipe table with separator row", () => {
   const rawTable = "Name\tRole\tScore\nAlice\tEngineer\t98\nBob\tDesigner\t95";
   const gfm = formatGfmTable(rawTable);
-  assert(gfm.includes("| Name | Role | Score |"));
-  assert(gfm.includes("| --- | --- | --- |"));
-  assert(gfm.includes("| Alice | Engineer | 98 |"));
+  assert.ok(gfm.includes("| Name | Role | Score |"));
+  assert.ok(gfm.includes("| --- | --- | --- |"));
+  assert.ok(gfm.includes("| Alice | Engineer | 98 |"));
 });
 
-Deno.test("pdfToMarkdown: F1 pagebreak count equals pageCount - 1", () => {
+test("pdfToMarkdown: F1 pagebreak count equals pageCount - 1", () => {
   const pages = [1, 2, 3].map((pageNum) =>
     blocksToMarkdown(
       [
@@ -150,14 +151,14 @@ Deno.test("pdfToMarkdown: F1 pagebreak count equals pageCount - 1", () => {
   const delimiter = "\n\n<!-- pagebreak -->\n\n";
   const joined = pages.join(delimiter);
   const matches = joined.match(/<!-- pagebreak -->/g) || [];
-  assertEquals(matches.length, 2); // 3 pages -> exactly 2 pagebreaks
+  assert.deepStrictEqual(matches.length, 2); // 3 pages -> exactly 2 pagebreaks
   // Neither individual page contains a pagebreak
-  assert(!pages[0].includes("<!-- pagebreak -->"));
-  assert(!pages[1].includes("<!-- pagebreak -->"));
-  assert(!pages[2].includes("<!-- pagebreak -->"));
+  assert.ok(!pages[0].includes("<!-- pagebreak -->"));
+  assert.ok(!pages[1].includes("<!-- pagebreak -->"));
+  assert.ok(!pages[2].includes("<!-- pagebreak -->"));
 });
 
-Deno.test("pdfToMarkdown: F2 detects and strips repeated headers and footers across pages", () => {
+test("pdfToMarkdown: F2 detects and strips repeated headers and footers across pages", () => {
   const page1: ExtractedBlock[] = [
     { type: "paragraph", pageNumber: 1, readingOrder: 0, text: "ACME Quarterly Report", source: "native", confidence: 100 },
     { type: "heading", pageNumber: 1, readingOrder: 1, text: "Section 1", source: "native", confidence: 100 },
@@ -172,45 +173,45 @@ Deno.test("pdfToMarkdown: F2 detects and strips repeated headers and footers acr
   ];
 
   const repeated = detectRepeatedHeadersFooters([page1, page2]);
-  assert(repeated.has("acme quarterly report"));
-  assert(repeated.has("confidential & proprietary"));
+  assert.ok(repeated.has("acme quarterly report"));
+  assert.ok(repeated.has("confidential & proprietary"));
 
   const md1 = blocksToMarkdown(page1, 1, { stripHeadersFooters: true, repeatedHeadersFooters: repeated });
-  assert(!md1.includes("ACME Quarterly Report"));
-  assert(!md1.includes("Confidential & Proprietary"));
-  assert(md1.includes("Section 1"));
-  assert(md1.includes("Page content"));
+  assert.ok(!md1.includes("ACME Quarterly Report"));
+  assert.ok(!md1.includes("Confidential & Proprietary"));
+  assert.ok(md1.includes("Section 1"));
+  assert.ok(md1.includes("Page content"));
 });
 
-Deno.test("pdfToMarkdown: F3 formats HTML tables and HTML math tags", () => {
+test("pdfToMarkdown: F3 formats HTML tables and HTML math tags", () => {
   const tableText = "A\tB\n1\t2";
   const htmlTable = formatHtmlTable(tableText);
-  assert(htmlTable.includes("<table>"));
-  assert(htmlTable.includes("<th>A</th>"));
-  assert(htmlTable.includes("<td>1</td>"));
+  assert.ok(htmlTable.includes("<table>"));
+  assert.ok(htmlTable.includes("<th>A</th>"));
+  assert.ok(htmlTable.includes("<td>1</td>"));
 
   const blocks: ExtractedBlock[] = [
     { type: "table", pageNumber: 1, readingOrder: 0, text: tableText, source: "native", confidence: 100 },
     { type: "formula", pageNumber: 1, readingOrder: 1, text: "a^2 + b^2 = c^2", source: "native", confidence: 100 },
   ];
   const md = blocksToMarkdown(blocks, 1, { tableFormat: "html", formulaFormat: "html" });
-  assert(md.includes("<table>"));
-  assert(md.includes('<math display="block"><mrow><mtext>a^2 + b^2 = c^2</mtext></mrow></math>'));
+  assert.ok(md.includes("<table>"));
+  assert.ok(md.includes('<math display="block"><mrow><mtext>a^2 + b^2 = c^2</mtext></mrow></math>'));
 });
 
-Deno.test("pdfToMarkdown: F13 formatGfmTable pads short rows and escapes pipes", () => {
+test("pdfToMarkdown: F13 formatGfmTable pads short rows and escapes pipes", () => {
   // Ragged pipe-delimited table with unescaped pipes inside cells
   const ragged = "| Col 1 | Col 2 | Col 3 |\n| Val A | Val B |\n| Single |";
   const formatted = formatGfmTable(ragged);
   const rows = formatted.split("\n");
-  assertEquals(rows.length, 4); // header + sep + 2 data rows
+  assert.deepStrictEqual(rows.length, 4); // header + sep + 2 data rows
   for (const r of rows) {
     const colCount = r.split(/(?<!\\)\|/).length - 2;
-    assertEquals(colCount, 3);
+    assert.deepStrictEqual(colCount, 3);
   }
 
   // Cell with pipe character
   const withPipe = "Key\tValue\nChoice\tA | B";
   const gfmWithPipe = formatGfmTable(withPipe);
-  assert(gfmWithPipe.includes("A \\| B"));
+  assert.ok(gfmWithPipe.includes("A \\| B"));
 });

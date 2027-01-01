@@ -118,6 +118,15 @@ async function sweepStaleOpfsFiles(dir: DirectoryHandleLike): Promise<void> {
   }
 }
 
+let _pendingSweepPromise: Promise<void> | null = null;
+
+/** Awaits any in-flight background stale-file sweep triggered by `getOpfsTmpDir()`. */
+export async function waitForPendingOpfsSweepForTesting(): Promise<void> {
+  if (_pendingSweepPromise) {
+    await _pendingSweepPromise;
+  }
+}
+
 async function getOpfsTmpDir(): Promise<DirectoryHandleLike | null> {
   if (typeof navigator === "undefined") return null;
   const storage = navigator.storage as
@@ -127,7 +136,11 @@ async function getOpfsTmpDir(): Promise<DirectoryHandleLike | null> {
   try {
     const root = await storage.getDirectory();
     const dir = await root.getDirectoryHandle(TMP_DIR_NAME, { create: true });
-    void sweepStaleOpfsFiles(dir);
+    const sweep = sweepStaleOpfsFiles(dir);
+    _pendingSweepPromise = sweep;
+    void sweep.finally(() => {
+      if (_pendingSweepPromise === sweep) _pendingSweepPromise = null;
+    });
     return dir;
   } catch {
     return null;

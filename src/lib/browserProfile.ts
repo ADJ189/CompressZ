@@ -7,10 +7,10 @@
  *   - WebGL2 context lifecycle & Canvas2D `desynchronized` gating
  *   - WebP canvas encoding & WASM SIMD capability probes
  *   - WebCodecs strategy, preferred codecs, and MediaRecorder MIME order
- *   - ONNX/WASM thread limits and OCR/PDF render budgets
+ *   - WASM thread limits and OCR/PDF render budgets
  *   - UI vibrancy blur intensity, hover mode, and thumbnail batch budgets
  *
- * Pure TypeScript, zero Svelte imports, safe in headless Node/Deno unit tests.
+ * Pure TypeScript, zero Svelte imports, safe in headless Node/Bun unit tests.
  */
 
 import type { BrowserEngine, DeviceClass, PlatformInfo } from "./platform";
@@ -95,7 +95,7 @@ export const BROWSER_PROFILES: Record<BrowserProfileId, BrowserProfile> = {
     engine: "Blink",
     formFactor: "desktop",
     summary:
-      "Full WebCodecs + WebGPU acceleration, OffscreenCanvas 2D desynchronized compositing, and up to 4 ONNX WASM threads.",
+      "Full WebCodecs + WebGPU acceleration, OffscreenCanvas 2D desynchronized compositing, and up to 4 WASM threads.",
     canvas: {
       maxCanvasDim: 16384,
       maxCanvasPixels: 268_435_456,
@@ -506,21 +506,24 @@ export function clampCanvasDimensions(
   height: number,
   profile: { canvas: Pick<BrowserProfile["canvas"], "maxCanvasDim" | "maxCanvasPixels"> },
 ): { width: number; height: number; clamped: boolean } {
-  const w0 = Math.max(1, Math.round(width));
-  const h0 = Math.max(1, Math.round(height));
+  const validW = Number.isFinite(width) && width > 0;
+  const validH = Number.isFinite(height) && height > 0;
+  const invalidInput = !validW || !validH;
+  const w0 = Math.max(1, Math.round(validW ? width : 1));
+  const h0 = Math.max(1, Math.round(validH ? height : 1));
   let scale = 1;
 
   const { maxCanvasDim, maxCanvasPixels } = profile.canvas;
-  if (maxCanvasDim > 0 && (w0 > maxCanvasDim || h0 > maxCanvasDim)) {
+  if (Number.isFinite(maxCanvasDim) && maxCanvasDim > 0 && (w0 > maxCanvasDim || h0 > maxCanvasDim)) {
     scale = Math.min(scale, maxCanvasDim / w0, maxCanvasDim / h0);
   }
   const scaledPixels = w0 * scale * (h0 * scale);
-  if (maxCanvasPixels > 0 && scaledPixels > maxCanvasPixels) {
+  if (Number.isFinite(maxCanvasPixels) && maxCanvasPixels > 0 && scaledPixels > maxCanvasPixels) {
     scale *= Math.sqrt(maxCanvasPixels / scaledPixels);
   }
 
   if (scale >= 1) {
-    return { width: w0, height: h0, clamped: false };
+    return { width: w0, height: h0, clamped: invalidInput };
   }
   return {
     width: Math.max(1, Math.floor(w0 * scale)),

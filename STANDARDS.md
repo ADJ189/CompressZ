@@ -10,9 +10,9 @@ This document specifies the technical standards, toolchain invariants, and deplo
    - `package.json` and `package-lock.json` are the sole canonical manifestations for GitHub Actions CI and Cloudflare Pages.
    - Zero mentions of `deno` are permitted inside `package.json` scripts or dependencies (enforced by `tests/hallmark.test.ts`).
    - `.gitignore` must strictly isolate local Deno developer tooling (`deno.json`, `deno.lock`, `.deno/`).
-   - `bun.lock` and `bunfig.toml` are committed for Bun workflows (`bun test`, `bun test --aot`, `bun test --check`, `bun run`, fast local script execution) alongside Node.js. Parity between `bun.lock`, `package.json`, and `package-lock.json` is enforced automatically by `tests/hallmark.test.ts` on every `npm test` CI run (resync by removing `bun.lock` first so Bun re-imports `package-lock.json`: `rm -f bun.lock && bun install --lockfile-only --save-text-lockfile --offline`).
+   - `bun.lock` and `bunfig.toml` are committed for fast local Bun workflows (`bun test --parallel`, `bun test --aot`, `bun test --check`, `bun outdated`, `bun audit`, `bun run`). Parity between `bun.lock`, `package.json`, and `package-lock.json` is enforced automatically by `tests/hallmark.test.ts` on every `npm test` CI run (resync by removing `bun.lock` first so Bun re-imports `package-lock.json`: `rm -f bun.lock && bun install --lockfile-only --save-text-lockfile --offline`).
    - Because `bun.lock` is committed, GitHub Actions workflows explicitly run `npm ci --ignore-scripts`, and Cloudflare Pages **must** configure an explicit `npm ci` install step (for example, `SKIP_DEPENDENCY_INSTALL=1` with build command `npm ci && npm run build`, or an explicit install command `npm ci`). Pinning Node 26 / `.node-version` alone does **not** prevent Cloudflare Pages from auto-detecting `bun.lock` and selecting Bun.
-   - Local Deno (`deno.json`, `deno.lock`, `.deno/`, gitignored) remains supported temporarily and is slated for removal after a few months once workflows standardize on Node.js and Bun.
+   - Deno has been fully removed from the repository; `.gitignore` keeps ignoring stale local `deno.json` / `deno.lock` files so they can never accidentally leak into commits.
 2. **Runtime Engine Versions**:
    - Pinned `.node-version` (`26`) and `.nvmrc` (`26`) are required for CI workflows and Cloudflare Pages build compatibility.
    - Node engine constraint: `>=26.0.0` (Node 26 LTS or higher).
@@ -49,7 +49,7 @@ This document specifies the technical standards, toolchain invariants, and deplo
 
 ## 4. Pre-Upload Manual Re-Review Checklist
 
-- [ ] Run canonical unit & compliance suite: `npm test` (or `bun test` / `deno test --parallel --allow-read --allow-env tests/`).
+- [ ] Run unit & compliance suite: `bun test --parallel` locally and `npm test` for Node 26 CI parity.
 - [ ] Run strict typecheck (TS + Svelte + Pages Functions): `npm run typecheck`.
 - [ ] Run ESLint (0 errors): `npm run lint`.
 - [ ] Run Playwright E2E matrix: `npm run test:e2e`.

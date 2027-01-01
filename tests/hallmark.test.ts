@@ -1,32 +1,33 @@
-import { assert, assertEquals } from "./assert.ts";
-
-Deno.test("hallmark & anti-slop rules: CSS floor compliance", async () => {
-  const css = await Deno.readTextFile(new URL("../src/style.css", import.meta.url));
+import { test } from "node:test";
+import { readdir, readFile } from "node:fs/promises";
+import assert from "node:assert/strict";
+test("hallmark & anti-slop rules: CSS floor compliance", async () => {
+  const css = await readFile(new URL("../src/style.css", import.meta.url), "utf-8");
 
   // Rule 4: overflow-x: clip on html and body
-  assert(css.includes("overflow-x: clip"), "Must have overflow-x: clip");
+  assert.ok(css.includes("overflow-x: clip"), "Must have overflow-x: clip");
 
   // Rule 6: focus-visible ring
-  assert(css.includes(":focus-visible"), "Must have focus-visible styling");
+  assert.ok(css.includes(":focus-visible"), "Must have focus-visible styling");
 
   // Rule 7: prefers-reduced-motion fallback
-  assert(
+  assert.ok(
     css.includes("prefers-reduced-motion: reduce"),
     "Must have prefers-reduced-motion query",
   );
 
   // Rule 5: overflow-wrap on headings
-  assert(
+  assert.ok(
     css.includes("overflow-wrap: break-word"),
     "Headings must carry overflow-wrap: break-word",
   );
 
   // Rule 2: never transition: all
-  assert(!css.includes("transition: all"), "Must never use transition: all");
+  assert.ok(!css.includes("transition: all"), "Must never use transition: all");
 });
 
-Deno.test("anti-slop & architecture: React and animejs removal verified", async () => {
-  const pkgStr = await Deno.readTextFile(new URL("../package.json", import.meta.url));
+test("anti-slop & architecture: React and animejs removal verified", async () => {
+  const pkgStr = await readFile(new URL("../package.json", import.meta.url), "utf-8");
   const pkg = JSON.parse(pkgStr);
 
   const allDeps = {
@@ -35,52 +36,52 @@ Deno.test("anti-slop & architecture: React and animejs removal verified", async 
   };
 
   // React completely removed
-  assertEquals(allDeps["react"], undefined);
-  assertEquals(allDeps["react-dom"], undefined);
-  assertEquals(allDeps["@types/react"], undefined);
-  assertEquals(allDeps["@types/react-dom"], undefined);
+  assert.deepStrictEqual(allDeps["react"], undefined);
+  assert.deepStrictEqual(allDeps["react-dom"], undefined);
+  assert.deepStrictEqual(allDeps["@types/react"], undefined);
+  assert.deepStrictEqual(allDeps["@types/react-dom"], undefined);
 
   // animejs replaced with WAAPI / Svelte transitions
-  assertEquals(allDeps["animejs"], undefined);
+  assert.deepStrictEqual(allDeps["animejs"], undefined);
 
   // Svelte added
-  assert(allDeps["svelte"] !== undefined, "Svelte must be present in dependencies");
+  assert.ok(allDeps["svelte"] !== undefined, "Svelte must be present in dependencies");
 
   // tsconfig.json has no react-jsx
-  const tsconfigStr = await Deno.readTextFile(new URL("../tsconfig.json", import.meta.url));
-  assert(!tsconfigStr.includes("react-jsx"), "tsconfig.json must not specify react-jsx");
+  const tsconfigStr = await readFile(new URL("../tsconfig.json", import.meta.url), "utf-8");
+  assert.ok(!tsconfigStr.includes("react-jsx"), "tsconfig.json must not specify react-jsx");
 });
 
-Deno.test("anti-slop & architecture: no TSX files in src/components", async () => {
-  for await (const entry of Deno.readDir(new URL("../src/components", import.meta.url))) {
-    assert(
+test("anti-slop & architecture: no TSX files in src/components", async () => {
+  for (const entry of await readdir(new URL("../src/components", import.meta.url), { withFileTypes: true })) {
+    assert.ok(
       !entry.name.endsWith(".tsx"),
       `Found residual React TSX file: ${entry.name}`,
     );
-    assert(
+    assert.ok(
       entry.name.endsWith(".svelte") || entry.name.endsWith(".ts"),
       `Unexpected non-Svelte file in components: ${entry.name}`,
     );
   }
 });
 
-Deno.test("package standards: package.json has zero deno mentions in scripts & gitignore isolates local deno", async () => {
-  const pkgStr = await Deno.readTextFile(new URL("../package.json", import.meta.url));
+test("package standards: package.json has zero deno mentions in scripts & gitignore isolates local deno", async () => {
+  const pkgStr = await readFile(new URL("../package.json", import.meta.url), "utf-8");
   const pkg = JSON.parse(pkgStr);
 
   for (const [scriptName, scriptCmd] of Object.entries(pkg.scripts || {})) {
-    assert(
+    assert.ok(
       !String(scriptCmd).includes("deno"),
       `package.json script "${scriptName}" must not call deno directly (found: "${scriptCmd}")`,
     );
   }
 
-  const gitignoreStr = await Deno.readTextFile(new URL("../.gitignore", import.meta.url));
-  assert(gitignoreStr.includes("deno.json"), ".gitignore must exclude deno.json to protect Cloudflare Pages & CI");
-  assert(gitignoreStr.includes("deno.lock"), ".gitignore must exclude deno.lock to protect Cloudflare Pages & CI");
+  const gitignoreStr = await readFile(new URL("../.gitignore", import.meta.url), "utf-8");
+  assert.ok(gitignoreStr.includes("deno.json"), ".gitignore must exclude deno.json to protect Cloudflare Pages & CI");
+  assert.ok(gitignoreStr.includes("deno.lock"), ".gitignore must exclude deno.lock to protect Cloudflare Pages & CI");
 
-  const nodeVersionStr = await Deno.readTextFile(new URL("../.node-version", import.meta.url));
-  assert(nodeVersionStr.trim().length > 0, ".node-version must exist to pin Node runtime for Cloudflare Pages");
+  const nodeVersionStr = await readFile(new URL("../.node-version", import.meta.url), "utf-8");
+  assert.ok(nodeVersionStr.trim().length > 0, ".node-version must exist to pin Node runtime for Cloudflare Pages");
 });
 
 function stripJsoncTrailingCommas(jsonc: string): string {
@@ -118,13 +119,13 @@ function recordSpecIntegrity(
   sourceLabel: string,
   syncHint: string,
 ): void {
-  assert(
+  assert.ok(
     integrity.length > 0,
     `Missing integrity for ${spec} in ${sourceLabel}. ${syncHint}`,
   );
   const existing = map.get(spec);
   if (existing !== undefined) {
-    assertEquals(
+    assert.deepStrictEqual(
       integrity,
       existing,
       `Conflicting integrity values for ${spec} in ${sourceLabel}. ${syncHint}`,
@@ -204,9 +205,9 @@ const EXPLICIT_NESTED_EDGE_EXCEPTIONS = [
   },
 ] as const;
 
-Deno.test("package standards: bun.lock stays in parity with package.json and package-lock.json", async () => {
+test("package standards: bun.lock stays in parity with package.json and package-lock.json", async () => {
   const pkg = JSON.parse(
-    await Deno.readTextFile(new URL("../package.json", import.meta.url)),
+    await readFile(new URL("../package.json", import.meta.url), "utf-8"),
   ) as {
     dependencies?: Record<string, string>;
     devDependencies?: Record<string, string>;
@@ -215,11 +216,11 @@ Deno.test("package standards: bun.lock stays in parity with package.json and pac
     overrides?: Record<string, string>;
   };
   const npmLock = JSON.parse(
-    await Deno.readTextFile(new URL("../package-lock.json", import.meta.url)),
+    await readFile(new URL("../package-lock.json", import.meta.url), "utf-8"),
   ) as {
     packages?: Record<string, { version?: string; integrity?: string; dependencies?: Record<string, string> }>;
   };
-  const bunLockRaw = await Deno.readTextFile(new URL("../bun.lock", import.meta.url));
+  const bunLockRaw = await readFile(new URL("../bun.lock", import.meta.url), "utf-8");
   const bunLock = JSON.parse(stripJsoncTrailingCommas(bunLockRaw)) as {
     workspaces?: Record<
       string,
@@ -248,7 +249,7 @@ Deno.test("package standards: bun.lock stays in parity with package.json and pac
   for (const section of depSections) {
     const expected = Object.entries(pkg[section] ?? {}).sort(([a], [b]) => a.localeCompare(b));
     const actual = Object.entries(bunRoot[section] ?? {}).sort(([a], [b]) => a.localeCompare(b));
-    assertEquals(
+    assert.deepStrictEqual(
       actual,
       expected,
       `bun.lock root ${section} drifted from package.json. ${syncHint}`,
@@ -258,7 +259,7 @@ Deno.test("package standards: bun.lock stays in parity with package.json and pac
   // 2. Overrides must match package.json exactly.
   const expectedOverrides = Object.entries(pkg.overrides ?? {}).sort(([a], [b]) => a.localeCompare(b));
   const actualOverrides = Object.entries(bunLock.overrides ?? {}).sort(([a], [b]) => a.localeCompare(b));
-  assertEquals(
+  assert.deepStrictEqual(
     actualOverrides,
     expectedOverrides,
     `bun.lock overrides drifted from package.json. ${syncHint}`,
@@ -303,16 +304,16 @@ Deno.test("package standards: bun.lock stays in parity with package.json and pac
     if (!npmTop?.version || !npmTop?.integrity) continue;
     const expectedSpec = `${name}@${npmTop.version}`;
     const bunTop = bunPackages[name];
-    assert(
+    assert.ok(
       Array.isArray(bunTop) && bunTop.length >= 4,
       `Top-level entry bun.lock packages["${name}"] is missing or malformed for ${expectedSpec}. ${syncHint}`,
     );
-    assertEquals(
+    assert.deepStrictEqual(
       String(bunTop[0]),
       expectedSpec,
       `Top-level spec mismatch for ${name} between package-lock.json and bun.lock. ${syncHint}`,
     );
-    assertEquals(
+    assert.deepStrictEqual(
       typeof bunTop[3] === "string" ? bunTop[3] : "",
       npmTop.integrity,
       `Top-level integrity mismatch for ${expectedSpec} between package-lock.json and bun.lock. ${syncHint}`,
@@ -322,11 +323,11 @@ Deno.test("package standards: bun.lock stays in parity with package.json and pac
   // 4. Every package in bun.lock must exist in package-lock.json with identical integrity.
   for (const [spec, bunIntegrity] of bunBySpec.entries()) {
     const npmIntegrity = npmBySpec.get(spec);
-    assert(
+    assert.ok(
       npmIntegrity !== undefined,
       `bun.lock contains ${spec} which is absent from package-lock.json. ${syncHint}`,
     );
-    assertEquals(
+    assert.deepStrictEqual(
       bunIntegrity,
       npmIntegrity,
       `Integrity mismatch for ${spec} between bun.lock and package-lock.json. ${syncHint}`,
@@ -343,7 +344,7 @@ Deno.test("package standards: bun.lock stays in parity with package.json and pac
     const spec = `${name}@${meta.version}`;
     const bunIntegrity = bunBySpec.get(spec);
     if (bunIntegrity !== undefined) {
-      assertEquals(
+      assert.deepStrictEqual(
         bunIntegrity,
         meta.integrity,
         `Integrity mismatch for ${spec} (${pathKey}) between package-lock.json and bun.lock. ${syncHint}`,
@@ -357,7 +358,7 @@ Deno.test("package standards: bun.lock stays in parity with package.json and pac
         e.npmIntegrity === meta.integrity &&
         bunBySpec.get(e.bunSpec) === e.bunIntegrity,
     );
-    assert(
+    assert.ok(
       exc !== undefined,
       `package-lock.json entry ${spec} (${pathKey}) is missing from bun.lock. ${syncHint}`,
     );
@@ -399,7 +400,7 @@ Deno.test("package standards: bun.lock stays in parity with package.json and pac
           e.bunSpec === bunSpec &&
           e.bunIntegrity === bunIntegrity,
       );
-      assert(
+      assert.ok(
         exc !== undefined,
         `Dependency edge ${fromBunKey} -> ${depName} drifted: npm=${npmSpec} (${npmRes.pathKey}) vs bun=${bunSpec} (${bunRes.key}). ${syncHint}`,
       );
@@ -421,7 +422,7 @@ Deno.test("package standards: bun.lock stays in parity with package.json and pac
   }
 
   for (const exc of EXPLICIT_NESTED_EDGE_EXCEPTIONS) {
-    assert(
+    assert.ok(
       matchedPathExceptions.has(exc.npmPathKey) &&
         matchedEdgeExceptions.has(`${exc.fromBunKey}->${exc.depName}`),
       `Stale EXPLICIT_NESTED_EDGE_EXCEPTIONS entry for ${exc.fromBunKey} -> ${exc.depName}; remove it from tests/hallmark.test.ts.`,
@@ -429,21 +430,21 @@ Deno.test("package standards: bun.lock stays in parity with package.json and pac
   }
 });
 
-Deno.test("ci standards: GitHub Actions workflows are resource-efficient and non-redundant", async () => {
-  const ciYml = await Deno.readTextFile(new URL("../.github/workflows/ci.yml", import.meta.url));
-  const e2eYml = await Deno.readTextFile(new URL("../.github/workflows/e2e.yml", import.meta.url));
-  const lhYml = await Deno.readTextFile(new URL("../.github/workflows/lighthouse.yml", import.meta.url));
-  const safariYml = await Deno.readTextFile(new URL("../.github/workflows/safari.yml", import.meta.url));
+test("ci standards: GitHub Actions workflows are resource-efficient and non-redundant", async () => {
+  const ciYml = await readFile(new URL("../.github/workflows/ci.yml", import.meta.url), "utf-8");
+  const e2eYml = await readFile(new URL("../.github/workflows/e2e.yml", import.meta.url), "utf-8");
+  const lhYml = await readFile(new URL("../.github/workflows/lighthouse.yml", import.meta.url), "utf-8");
+  const safariYml = await readFile(new URL("../.github/workflows/safari.yml", import.meta.url), "utf-8");
 
   // Concurrency cancel-in-progress to avoid burning runner minutes on outdated pushes
-  assert(ciYml.includes("cancel-in-progress: true"), "ci.yml must cancel in-progress runs");
-  assert(e2eYml.includes("cancel-in-progress: true"), "e2e.yml must cancel in-progress runs");
-  assert(lhYml.includes("cancel-in-progress: true"), "lighthouse.yml must cancel in-progress runs");
-  assert(
+  assert.ok(ciYml.includes("cancel-in-progress: true"), "ci.yml must cancel in-progress runs");
+  assert.ok(e2eYml.includes("cancel-in-progress: true"), "e2e.yml must cancel in-progress runs");
+  assert.ok(lhYml.includes("cancel-in-progress: true"), "lighthouse.yml must cancel in-progress runs");
+  assert.ok(
     lhYml.includes("npm run lighthouse") && !lhYml.includes("lhci autorun"),
     "lighthouse.yml must run npm run lighthouse so both mobile and desktop profiles are audited"
   );
-  assert(safariYml.includes("cancel-in-progress: true"), "safari.yml must cancel in-progress runs");
+  assert.ok(safariYml.includes("cancel-in-progress: true"), "safari.yml must cancel in-progress runs");
 
   // Valid Node 24/26-compatible official action pins (Node 20 @v4 actions are EOL/sunset)
   for (const [name, yml] of [
@@ -452,57 +453,57 @@ Deno.test("ci standards: GitHub Actions workflows are resource-efficient and non
     ["lighthouse.yml", lhYml],
     ["safari.yml", safariYml],
   ]) {
-    assert(yml.includes("actions/checkout@v7"), `${name} must use actions/checkout@v7`);
-    assert(yml.includes("actions/setup-node@v7"), `${name} must use actions/setup-node@v7`);
-    assert(yml.includes("persist-credentials: false"), `${name} must disable checkout credential persistence`);
-    assert(!yml.includes("actions/checkout@v4"), `${name} must not use EOL Node 20 actions/checkout@v4`);
-    assert(!yml.includes("actions/setup-node@v4"), `${name} must not use EOL Node 20 actions/setup-node@v4`);
-    assert(!yml.includes("actions/cache@v4"), `${name} must not use EOL Node 20 actions/cache@v4`);
-    assert(!yml.includes("actions/upload-artifact@v4"), `${name} must not use EOL Node 20 actions/upload-artifact@v4`);
+    assert.ok(yml.includes("actions/checkout@v7"), `${name} must use actions/checkout@v7`);
+    assert.ok(yml.includes("actions/setup-node@v7"), `${name} must use actions/setup-node@v7`);
+    assert.ok(yml.includes("persist-credentials: false"), `${name} must disable checkout credential persistence`);
+    assert.ok(!yml.includes("actions/checkout@v4"), `${name} must not use EOL Node 20 actions/checkout@v4`);
+    assert.ok(!yml.includes("actions/setup-node@v4"), `${name} must not use EOL Node 20 actions/setup-node@v4`);
+    assert.ok(!yml.includes("actions/cache@v4"), `${name} must not use EOL Node 20 actions/cache@v4`);
+    assert.ok(!yml.includes("actions/upload-artifact@v4"), `${name} must not use EOL Node 20 actions/upload-artifact@v4`);
   }
-  const codeqlYml = await Deno.readTextFile(new URL("../.github/workflows/codeql.yml", import.meta.url));
-  assert(codeqlYml.includes("actions/checkout@v7"), "codeql.yml must use actions/checkout@v7");
-  assert(codeqlYml.includes("persist-credentials: false"), "codeql.yml must disable checkout credential persistence");
-  assert(codeqlYml.includes("javascript-typescript"), "codeql.yml must scan javascript-typescript");
-  assert(codeqlYml.includes("rust"), "codeql.yml must scan rust");
-  assert(codeqlYml.includes("build-mode: none"), "codeql.yml must configure build-mode: none");
-  assert(codeqlYml.includes("github/codeql-action/init@"), "codeql.yml must initialize CodeQL");
-  assert(codeqlYml.includes("github/codeql-action/analyze@"), "codeql.yml must run CodeQL analysis");
-  assert(ciYml.includes("actions/cache@v6"), "ci.yml must use actions/cache@v6");
-  assert(e2eYml.includes("actions/cache@v6"), "e2e.yml must use actions/cache@v6");
-  assert(e2eYml.includes("actions/upload-artifact@v7"), "e2e.yml must use actions/upload-artifact@v7");
+  const codeqlYml = await readFile(new URL("../.github/workflows/codeql.yml", import.meta.url), "utf-8");
+  assert.ok(codeqlYml.includes("actions/checkout@v7"), "codeql.yml must use actions/checkout@v7");
+  assert.ok(codeqlYml.includes("persist-credentials: false"), "codeql.yml must disable checkout credential persistence");
+  assert.ok(codeqlYml.includes("javascript-typescript"), "codeql.yml must scan javascript-typescript");
+  assert.ok(codeqlYml.includes("rust"), "codeql.yml must scan rust");
+  assert.ok(codeqlYml.includes("build-mode: none"), "codeql.yml must configure build-mode: none");
+  assert.ok(codeqlYml.includes("github/codeql-action/init@"), "codeql.yml must initialize CodeQL");
+  assert.ok(codeqlYml.includes("github/codeql-action/analyze@"), "codeql.yml must run CodeQL analysis");
+  assert.ok(ciYml.includes("actions/cache@v6"), "ci.yml must use actions/cache@v6");
+  assert.ok(e2eYml.includes("actions/cache@v6"), "e2e.yml must use actions/cache@v6");
+  assert.ok(e2eYml.includes("actions/upload-artifact@v7"), "e2e.yml must use actions/upload-artifact@v7");
 
   // Playwright matrix efficiency: scoped browser downloads rather than installing all 3 per job
-  assert(
+  assert.ok(
     e2eYml.includes("${{ matrix.browser }}"),
     "e2e.yml must only install the scoped browser required for each matrix project"
   );
-  assert(
+  assert.ok(
     e2eYml.includes("playwright-cache"),
     "e2e.yml must cache Playwright browsers across runs"
   );
-  assert(
+  assert.ok(
     ciYml.includes("package\\.json$"),
     "ci.yml must trigger Rust checks when package.json changes"
   );
-  assert(
+  assert.ok(
     /name:\s*e2e-dist[\s\S]*?retention-days:\s*30/.test(e2eYml),
     "e2e.yml must retain e2e-dist for 30 days to support failed job reruns"
   );
-  assert(
+  assert.ok(
     /name:\s*safari-dist[\s\S]*?retention-days:\s*30/.test(safariYml),
     "safari.yml must retain safari-dist for 30 days to support failed job reruns"
   );
-  assert(
+  assert.ok(
     /pull_request:\s*\r?\n\s*branches:\s*\[main\]\s*\r?\n\s*types:\s*\[[^\]]*\bedited\b[^\]]*\]/.test(safariYml),
     "safari.yml must trigger on pull_request edited events"
   );
-  assert(
+  assert.ok(
     safariYml.includes("GITHUB_GRAPHQL_URL") && safariYml.includes("hasNextPage"),
     "safari.yml must paginate PR commits via GraphQL beyond the 250-commit REST cap"
   );
-  const ciSafariSh = await Deno.readTextFile(new URL("../scripts/ci-safari.sh", import.meta.url));
-  assert(
+  const ciSafariSh = await readFile(new URL("../scripts/ci-safari.sh", import.meta.url), "utf-8");
+  assert.ok(
     ciSafariSh.includes("json.loads") && !ciSafariSh.includes("tr '[:upper:],' '[:lower:] '"),
     "ci-safari.sh must parse PR_LABELS as JSON instead of splitting labels into words"
   );

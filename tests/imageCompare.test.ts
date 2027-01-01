@@ -1,7 +1,8 @@
-import { assert, assertEquals } from "./assert.ts";
+import { test } from "node:test";
+import assert from "node:assert/strict";
 import { computeComparisonMetrics, renderPixelDiffRgba } from "../src/lib/imageCompare.ts";
 
-Deno.test("imageCompare: identical images yield SSIM 1, MAE 0, RMSE 0, AE 0", () => {
+test("imageCompare: identical images yield SSIM 1, MAE 0, RMSE 0, AE 0", () => {
   const w = 16;
   const h = 16;
   const rgba = new Uint8ClampedArray(w * h * 4);
@@ -13,14 +14,14 @@ Deno.test("imageCompare: identical images yield SSIM 1, MAE 0, RMSE 0, AE 0", ()
   }
 
   const m = computeComparisonMetrics(rgba, rgba, w, h);
-  assert(Math.abs(m.ssim - 1) < 1e-6, `Expected SSIM=1, got ${m.ssim}`);
-  assertEquals(m.mae, 0);
-  assertEquals(m.rmse, 0);
-  assertEquals(m.aePercent, 0);
-  assertEquals(m.psnr, Infinity);
+  assert.ok(Math.abs(m.ssim - 1) < 1e-6, `Expected SSIM=1, got ${m.ssim}`);
+  assert.deepStrictEqual(m.mae, 0);
+  assert.deepStrictEqual(m.rmse, 0);
+  assert.deepStrictEqual(m.aePercent, 0);
+  assert.deepStrictEqual(m.psnr, Infinity);
 });
 
-Deno.test("imageCompare: analytical MAE, RMSE, PSNR, AE and heatmap on known delta", () => {
+test("imageCompare: analytical MAE, RMSE, PSNR, AE and heatmap on known delta", () => {
   const w = 8;
   const h = 8;
   const a = new Uint8ClampedArray(w * h * 4);
@@ -38,14 +39,14 @@ Deno.test("imageCompare: analytical MAE, RMSE, PSNR, AE and heatmap on known del
   }
 
   const m = computeComparisonMetrics(a, b, w, h);
-  assert(Math.abs(m.mae - 10) < 1e-6, `Expected MAE=10, got ${m.mae}`);
-  assert(Math.abs(m.rmse - 10) < 1e-6, `Expected RMSE=10, got ${m.rmse}`);
-  assertEquals(m.aePercent, 100);
+  assert.ok(Math.abs(m.mae - 10) < 1e-6, `Expected MAE=10, got ${m.mae}`);
+  assert.ok(Math.abs(m.rmse - 10) < 1e-6, `Expected RMSE=10, got ${m.rmse}`);
+  assert.deepStrictEqual(m.aePercent, 100);
   // PSNR = 20 * log10(255 / 10) ≈ 28.1308 dB
-  assert(Math.abs(m.psnr - 20 * Math.log10(255 / 10)) < 0.01);
+  assert.ok(Math.abs(m.psnr - 20 * Math.log10(255 / 10)) < 0.01);
 
   const diff = renderPixelDiffRgba(a, b, w, h, 4);
-  assertEquals(diff.length, a.length);
-  assertEquals(diff[3], 255);
-  assert(diff[0] > 0 || diff[1] > 0 || diff[2] > 0, "Diff heatmap must highlight changed pixels");
+  assert.deepStrictEqual(diff.length, a.length);
+  assert.deepStrictEqual(diff[3], 255);
+  assert.ok(diff[0] > 0 || diff[1] > 0 || diff[2] > 0, "Diff heatmap must highlight changed pixels");
 });

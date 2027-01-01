@@ -3,7 +3,8 @@
  * and PAR2 (Parity Archive 2.0) create, verify, and repair engines.
  */
 
-import { assertEquals } from "./assert.ts";
+import { test } from "node:test";
+import assert from "node:assert/strict";
 import {
   rsEncodeGf8,
   rsDecodeGf8,
@@ -21,7 +22,7 @@ import {
 } from "../src/lib/par2.ts";
 import { createPar2Async, verifyPar2Async } from "../src/lib/recoveryWorker.ts";
 
-Deno.test("reedSolomon: GF(2^8) encode and decode recovers missing data and parity shards", () => {
+test("reedSolomon: GF(2^8) encode and decode recovers missing data and parity shards", () => {
   const dataCount = 10;
   const parityCount = 3;
   const shardLen = 128;
@@ -36,7 +37,7 @@ Deno.test("reedSolomon: GF(2^8) encode and decode recovers missing data and pari
   }
 
   const parityShards = rsEncodeGf8(dataShards, parityCount);
-  assertEquals(parityShards.length, parityCount);
+  assert.deepStrictEqual(parityShards.length, parityCount);
 
   // Drop 3 data shards (maximum recoverable for parityCount=3)
   const allShards = [...dataShards.map((s) => new Uint8Array(s)), ...parityShards.map((p) => new Uint8Array(p))];
@@ -47,13 +48,13 @@ Deno.test("reedSolomon: GF(2^8) encode and decode recovers missing data and pari
   }
 
   const recovered = rsDecodeGf8(allShards, present, dataCount);
-  assertEquals(recovered.length, dataCount);
+  assert.deepStrictEqual(recovered.length, dataCount);
   for (let i = 0; i < dataCount; i++) {
-    assertEquals(recovered[i], dataShards[i]);
+    assert.deepStrictEqual(recovered[i], dataShards[i]);
   }
 });
 
-Deno.test("reedSolomon: GF(2^8) throws when fewer than dataCount shards remain", () => {
+test("reedSolomon: GF(2^8) throws when fewer than dataCount shards remain", () => {
   const dataShards = [new Uint8Array([1, 2, 3, 4]), new Uint8Array([5, 6, 7, 8])];
   const parityShards = rsEncodeGf8(dataShards, 1);
   const all = [...dataShards, ...parityShards];
@@ -63,15 +64,15 @@ Deno.test("reedSolomon: GF(2^8) throws when fewer than dataCount shards remain",
   } catch (err) {
     threw = /insufficient|cannot recover/i.test(String((err as Error).message));
   }
-  assertEquals(threw, true);
+  assert.deepStrictEqual(threw, true);
 });
 
-Deno.test("reedSolomon: GF(2^16) field arithmetic and erasure recovery over 0x1100B", () => {
-  assertEquals(gf16Mul(0, 12345), 0);
-  assertEquals(gf16Mul(1, 54321), 54321);
+test("reedSolomon: GF(2^16) field arithmetic and erasure recovery over 0x1100B", () => {
+  assert.deepStrictEqual(gf16Mul(0, 12345), 0);
+  assert.deepStrictEqual(gf16Mul(1, 54321), 54321);
   const a = 0xabcd;
   const invA = gf16Inv(a);
-  assertEquals(gf16Mul(a, invA), 1);
+  assert.deepStrictEqual(gf16Mul(a, invA), 1);
 
   const dataCount = 6;
   const sliceLen = 64; // multiple of 2 bytes
@@ -116,11 +117,11 @@ Deno.test("reedSolomon: GF(2^16) field arithmetic and erasure recovery over 0x11
     [rec0, rec1],
     exponents,
   );
-  assertEquals(repaired[1], dataSlices[1]);
-  assertEquals(repaired[4], dataSlices[4]);
+  assert.deepStrictEqual(repaired[1], dataSlices[1]);
+  assert.deepStrictEqual(repaired[4], dataSlices[4]);
 });
 
-Deno.test("par2: createPar2, verifyPar2, and repairWithPar2 restore multi-slice file corruption", async () => {
+test("par2: createPar2, verifyPar2, and repairWithPar2 restore multi-slice file corruption", async () => {
   const original = new Uint8Array(12_345);
   for (let i = 0; i < original.length; i++) {
     original[i] = (i * 29 + (i >>> 5) * 11) & 0xff;
@@ -131,20 +132,20 @@ Deno.test("par2: createPar2, verifyPar2, and repairWithPar2 restore multi-slice 
     { redundancyPct: 20 },
   );
 
-  assertEquals(new TextDecoder().decode(created.combinedPar2.subarray(0, 8)), "PAR2\0PKT");
-  assertEquals(created.dataSliceCount >= 4, true);
-  assertEquals(created.recoverySliceCount >= 1, true);
+  assert.deepStrictEqual(new TextDecoder().decode(created.combinedPar2.subarray(0, 8)), "PAR2\0PKT");
+  assert.deepStrictEqual(created.dataSliceCount >= 4, true);
+  assert.deepStrictEqual(created.recoverySliceCount >= 1, true);
 
   const packets = parsePar2Packets(created.combinedPar2);
-  assertEquals(packets.some((p) => p.type === "Main"), true);
-  assertEquals(packets.some((p) => p.type === "FileDesc"), true);
-  assertEquals(packets.some((p) => p.type === "IFSC"), true);
-  assertEquals(packets.some((p) => p.type === "RecvSlic"), true);
+  assert.deepStrictEqual(packets.some((p) => p.type === "Main"), true);
+  assert.deepStrictEqual(packets.some((p) => p.type === "FileDesc"), true);
+  assert.deepStrictEqual(packets.some((p) => p.type === "IFSC"), true);
+  assert.deepStrictEqual(packets.some((p) => p.type === "RecvSlic"), true);
 
   const cleanReport = await verifyPar2([created.combinedPar2], [{ name: "payload.bin", data: original }]);
-  assertEquals(cleanReport.files.length, 1);
-  assertEquals(cleanReport.files[0].status, "intact");
-  assertEquals(cleanReport.canRepair, true);
+  assert.deepStrictEqual(cleanReport.files.length, 1);
+  assert.deepStrictEqual(cleanReport.files[0].status, "intact");
+  assert.deepStrictEqual(cleanReport.canRepair, true);
 
   // Flip bytes in slice 0 and slice 2
   const damaged = new Uint8Array(original);
@@ -155,24 +156,24 @@ Deno.test("par2: createPar2, verifyPar2, and repairWithPar2 restore multi-slice 
   }
 
   const damagedReport = await verifyPar2([created.combinedPar2], [{ name: "payload.bin", data: damaged }]);
-  assertEquals(damagedReport.files[0].status, "damaged");
-  assertEquals(damagedReport.files[0].damagedSlices.length >= 1, true);
-  assertEquals(damagedReport.canRepair, true);
+  assert.deepStrictEqual(damagedReport.files[0].status, "damaged");
+  assert.deepStrictEqual(damagedReport.files[0].damagedSlices.length >= 1, true);
+  assert.deepStrictEqual(damagedReport.canRepair, true);
 
   const repaired = await repairWithPar2([created.combinedPar2], [{ name: "payload.bin", data: damaged }]);
-  assertEquals(repaired.length, 1);
-  assertEquals(repaired[0].data, original);
-  assertEquals(repaired[0].repairedSlices >= 1, true);
+  assert.deepStrictEqual(repaired.length, 1);
+  assert.deepStrictEqual(repaired[0].data, original);
+  assert.deepStrictEqual(repaired[0].repairedSlices >= 1, true);
 });
 
-Deno.test("par2: rejects corrupt/oversized packets and unrecoverable excessive damage", async () => {
+test("par2: rejects corrupt/oversized packets and unrecoverable excessive damage", async () => {
   const original = new Uint8Array(4096).fill(0x42);
   const created = await createPar2([{ name: "small.bin", data: original }], { redundancyPct: 10 });
 
   // Corrupt every byte of the file so damaged slices exceed recovery slice count
   const destroyed = new Uint8Array(4096).fill(0x99);
   const report = await verifyPar2([created.combinedPar2], [{ name: "small.bin", data: destroyed }]);
-  assertEquals(report.canRepair, false);
+  assert.deepStrictEqual(report.canRepair, false);
 
   let repairFailed = false;
   try {
@@ -180,7 +181,7 @@ Deno.test("par2: rejects corrupt/oversized packets and unrecoverable excessive d
   } catch (err) {
     repairFailed = /insufficient|cannot repair|recovery slices/i.test(String((err as Error).message));
   }
-  assertEquals(repairFailed, true);
+  assert.deepStrictEqual(repairFailed, true);
 
   // 10-byte truncated input must fail with header-size error, never RangeError
   let truncErr: unknown = null;
@@ -189,8 +190,8 @@ Deno.test("par2: rejects corrupt/oversized packets and unrecoverable excessive d
   } catch (err) {
     truncErr = err;
   }
-  assertEquals(truncErr instanceof RangeError, false);
-  assertEquals(
+  assert.deepStrictEqual(truncErr instanceof RangeError, false);
+  assert.deepStrictEqual(
     /smaller than 64-byte packet header/i.test(String((truncErr as Error)?.message)),
     true,
   );
@@ -205,8 +206,8 @@ Deno.test("par2: rejects corrupt/oversized packets and unrecoverable excessive d
   } catch (err) {
     magicErr = err;
   }
-  assertEquals(magicErr instanceof RangeError, false);
-  assertEquals(
+  assert.deepStrictEqual(magicErr instanceof RangeError, false);
+  assert.deepStrictEqual(
     /Invalid PAR2 packet magic bytes/i.test(String((magicErr as Error)?.message)),
     true,
   );
@@ -221,14 +222,14 @@ Deno.test("par2: rejects corrupt/oversized packets and unrecoverable excessive d
   } catch (err) {
     lenErr = err;
   }
-  assertEquals(lenErr instanceof RangeError, false);
-  assertEquals(
+  assert.deepStrictEqual(lenErr instanceof RangeError, false);
+  assert.deepStrictEqual(
     /Invalid or truncated PAR2 packet length/i.test(String((lenErr as Error)?.message)),
     true,
   );
 });
 
-Deno.test("reedSolomon: rsRecoverGf16 selects multiple spare rows when initial rows are dependent", () => {
+test("reedSolomon: rsRecoverGf16 selects multiple spare rows when initial rows are dependent", () => {
   const dataCount = 4;
   const sliceLen = 32;
   const dataSlices: Uint8Array[] = [];
@@ -267,12 +268,12 @@ Deno.test("reedSolomon: rsRecoverGf16 selects multiple spare rows when initial r
     recSlices,
     exponents,
   );
-  assertEquals(repaired[0], dataSlices[0]);
-  assertEquals(repaired[2], dataSlices[2]);
-  assertEquals(repaired[3], dataSlices[3]);
+  assert.deepStrictEqual(repaired[0], dataSlices[0]);
+  assert.deepStrictEqual(repaired[2], dataSlices[2]);
+  assert.deepStrictEqual(repaired[3], dataSlices[3]);
 });
 
-Deno.test("par2: multi-file order, standalone volumePar2, mixed-set rejection, and damaged-packet skipping", async () => {
+test("par2: multi-file order, standalone volumePar2, mixed-set rejection, and damaged-packet skipping", async () => {
   const fileA = new Uint8Array(3000).map((_, i) => (i * 13 + 1) & 0xff);
   const fileB = new Uint8Array(2500).map((_, i) => (i * 29 + 7) & 0xff);
   const fileC = new Uint8Array(1800).map((_, i) => (i * 7 + 3) & 0xff);
@@ -300,7 +301,7 @@ Deno.test("par2: multi-file order, standalone volumePar2, mixed-set rejection, a
     )!;
     return new TextDecoder().decode(fd.body.subarray(56));
   });
-  assertEquals(
+  assert.deepStrictEqual(
     descNamesInMainOrder.join(",") !== inputs.map((f) => f.name).join(","),
     true,
     "Test fixture should have Main order differing from input order",
@@ -319,9 +320,9 @@ Deno.test("par2: multi-file order, standalone volumePar2, mixed-set rejection, a
       { name: "mid.bin", data: fileC },
     ],
   );
-  assertEquals(volRepaired.find((f) => f.name === "zeta.bin")?.data, fileA);
-  assertEquals(volRepaired.find((f) => f.name === "alpha.bin")?.data, fileB);
-  assertEquals(volRepaired.find((f) => f.name === "mid.bin")?.data, fileC);
+  assert.deepStrictEqual(volRepaired.find((f) => f.name === "zeta.bin")?.data, fileA);
+  assert.deepStrictEqual(volRepaired.find((f) => f.name === "alpha.bin")?.data, fileB);
+  assert.deepStrictEqual(volRepaired.find((f) => f.name === "mid.bin")?.data, fileC);
 
   // Mixed set IDs must reject cleanly
   const otherSet = await createPar2([{ name: "other.bin", data: new Uint8Array(1024).fill(3) }], {
@@ -333,7 +334,7 @@ Deno.test("par2: multi-file order, standalone volumePar2, mixed-set rejection, a
   } catch (err) {
     mixedErr = String((err as Error).message);
   }
-  assertEquals(/Mixed PAR2 recovery sets/i.test(mixedErr), true);
+  assert.deepStrictEqual(/Mixed PAR2 recovery sets/i.test(mixedErr), true);
 
   // Corrupting 1 RecvSlic packet's body MD5 must skip that packet while keeping remaining recovery slices
   const volCopy = new Uint8Array(created.volumePar2);
@@ -342,16 +343,16 @@ Deno.test("par2: multi-file order, standalone volumePar2, mixed-set rejection, a
   volCopy[firstLen - 1] ^= 0xff;
   const parsedAfterCorrupt = parsePar2Packets(volCopy);
   const intactRecvCount = parsedAfterCorrupt.filter((p) => p.type === "RecvSlic").length;
-  assertEquals(intactRecvCount, created.recoverySliceCount - 1);
+  assert.deepStrictEqual(intactRecvCount, created.recoverySliceCount - 1);
   const rep = await verifyPar2([created.indexPar2, volCopy], [
     { name: "zeta.bin", data: damagedA },
     { name: "alpha.bin", data: damagedB },
     { name: "mid.bin", data: fileC },
   ]);
-  assertEquals(rep.availableRecoverySlices, created.recoverySliceCount - 1);
+  assert.deepStrictEqual(rep.availableRecoverySlices, created.recoverySliceCount - 1);
 });
 
-Deno.test("par2: duplicate name rejection, trailing-byte truncation, empty-file hash check, and matrix workspace limit", async () => {
+test("par2: duplicate name rejection, trailing-byte truncation, empty-file hash check, and matrix workspace limit", async () => {
   // Duplicate sanitized protected filenames (case-sensitive) must be rejected before packet creation
   let dupErr = "";
   try {
@@ -362,7 +363,7 @@ Deno.test("par2: duplicate name rejection, trailing-byte truncation, empty-file 
   } catch (err) {
     dupErr = String((err as Error).message);
   }
-  assertEquals(/Duplicate PAR2 protected filename/i.test(dupErr), true);
+  assert.deepStrictEqual(/Duplicate PAR2 protected filename/i.test(dupErr), true);
 
   // Oversized target whose prefix matches md5Full must repair by truncating without needing parity
   const orig = new Uint8Array(600).map((_, i) => (i * 19 + 3) & 0xff);
@@ -372,14 +373,14 @@ Deno.test("par2: duplicate name rejection, trailing-byte truncation, empty-file 
   extended.fill(0xee, orig.length);
 
   const truncReport = await verifyPar2([par2.indexPar2], [{ name: "prefix.bin", data: extended }]);
-  assertEquals(truncReport.missingOrDamagedSlices, 0);
-  assertEquals(truncReport.availableRecoverySlices, 0);
-  assertEquals(truncReport.canRepair, true);
-  assertEquals(truncReport.files[0].needsTruncation, true);
+  assert.deepStrictEqual(truncReport.missingOrDamagedSlices, 0);
+  assert.deepStrictEqual(truncReport.availableRecoverySlices, 0);
+  assert.deepStrictEqual(truncReport.canRepair, true);
+  assert.deepStrictEqual(truncReport.files[0].needsTruncation, true);
 
   const truncated = await repairWithPar2([par2.indexPar2], [{ name: "prefix.bin", data: extended }]);
-  assertEquals(truncated[0].data, orig);
-  assertEquals(truncated[0].action, "truncated");
+  assert.deepStrictEqual(truncated[0].data, orig);
+  assert.deepStrictEqual(truncated[0].action, "truncated");
 
   // Empty-file FileDesc with invalid md5Full must be rejected cleanly
   const mix = await createPar2(
@@ -396,8 +397,8 @@ Deno.test("par2: duplicate name rejection, trailing-byte truncation, empty-file 
       { name: "empty.bin", data: new Uint8Array([1, 2, 3]) },
     ],
   );
-  assertEquals(cleanEmptyRep.files.find((f) => f.name === "empty.bin")?.needsTruncation, true);
-  assertEquals(cleanEmptyRep.missingOrDamagedSlices, 0);
+  assert.deepStrictEqual(cleanEmptyRep.files.find((f) => f.name === "empty.bin")?.needsTruncation, true);
+  assert.deepStrictEqual(cleanEmptyRep.missingOrDamagedSlices, 0);
 
   // Corrupting empty.bin FileDesc md5Full (with recomputed packet MD5) must reject inconsistent empty metadata
   const mixPackets = parsePar2Packets(mix.indexPar2);
@@ -434,7 +435,7 @@ Deno.test("par2: duplicate name rejection, trailing-byte truncation, empty-file 
   } catch (err) {
     emptyHashErr = String((err as Error).message);
   }
-  assertEquals(/invalid MD5 checksum for empty file/i.test(emptyHashErr), true);
+  assert.deepStrictEqual(/invalid MD5 checksum for empty file/i.test(emptyHashErr), true);
 
   // Matrix workspace limit check runs before row selection when missingCount <= recoveryCount exceeds 64 MiB
   const missingSliceCount = 2600; // 2600^2 * 10 = 67.6 MB > 64 MiB
@@ -490,10 +491,10 @@ Deno.test("par2: duplicate name rejection, trailing-byte truncation, empty-file 
   } catch (err) {
     wsErr = String((err as Error).message);
   }
-  assertEquals(/matrix workspace.*exceeds/i.test(wsErr), true);
+  assert.deepStrictEqual(/matrix workspace.*exceeds/i.test(wsErr), true);
 });
 
-Deno.test("par2: pre-allocation budget limits and case-distinct target matching", async () => {
+test("par2: pre-allocation budget limits and case-distinct target matching", async () => {
   // 17 tiny files * 16 MiB explicit blockSize = 272 MiB > 256 MiB budget -> rejected before sliceFile
   const manyTiny = Array.from({ length: 17 }, (_, i) => ({
     name: `tiny-${i}.bin`,
@@ -505,7 +506,7 @@ Deno.test("par2: pre-allocation budget limits and case-distinct target matching"
   } catch (err) {
     budgetErr = String((err as Error).message);
   }
-  assertEquals(/padded allocation|exceeds/i.test(budgetErr), true);
+  assert.deepStrictEqual(/padded allocation|exceeds/i.test(budgetErr), true);
 
   // Case-distinct files: providing only lowercase "file.txt" must not match "File.txt" too
   const upperData = new Uint8Array(512).fill(0x11);
@@ -520,11 +521,11 @@ Deno.test("par2: pre-allocation budget limits and case-distinct target matching"
   const report = await verifyPar2([set.combinedPar2], [{ name: "file.txt", data: lowerData }]);
   const upperRow = report.files.find((f) => f.name === "File.txt");
   const lowerRow = report.files.find((f) => f.name === "file.txt");
-  assertEquals(lowerRow?.status, "intact");
-  assertEquals(upperRow?.status, "missing");
+  assert.deepStrictEqual(lowerRow?.status, "intact");
+  assert.deepStrictEqual(upperRow?.status, "missing");
 });
 
-Deno.test("recoveryWorker: aborting a cancellable createPar2Async job does not terminate shared worker jobs", async () => {
+test("recoveryWorker: aborting a cancellable createPar2Async job does not terminate shared worker jobs", async () => {
   const origWorker = (globalThis as { Worker?: unknown }).Worker;
   const created: Array<{
     terminated: boolean;
@@ -569,7 +570,7 @@ Deno.test("recoveryWorker: aborting a cancellable createPar2Async job does not t
     const createPromise = createPar2Async([{ name: "a.bin", data: new Uint8Array([1, 2, 3]) }], {
       signal: ac.signal,
     });
-    assertEquals(created.length, 2, "cancellable createPar2Async must use an isolated worker");
+    assert.deepStrictEqual(created.length, 2, "cancellable createPar2Async must use an isolated worker");
 
     ac.abort();
     let aborted = false;
@@ -578,12 +579,12 @@ Deno.test("recoveryWorker: aborting a cancellable createPar2Async job does not t
     } catch (err) {
       aborted = err instanceof Error && err.name === "AbortError";
     }
-    assertEquals(aborted, true);
-    assertEquals(created[0].terminated, false, "shared worker must NOT be terminated");
-    assertEquals(created[1].terminated, true, "isolated worker must be terminated on abort");
+    assert.deepStrictEqual(aborted, true);
+    assert.deepStrictEqual(created[0].terminated, false, "shared worker must NOT be terminated");
+    assert.deepStrictEqual(created[1].terminated, true, "isolated worker must be terminated on abort");
 
     const verifyRes = await verifyPromise;
-    assertEquals(verifyRes.canRepair, true);
+    assert.deepStrictEqual(verifyRes.canRepair, true);
   } finally {
     created[0]?.onerror?.({ message: "teardown" });
     if (origWorker === undefined) {
@@ -594,7 +595,7 @@ Deno.test("recoveryWorker: aborting a cancellable createPar2Async job does not t
   }
 });
 
-Deno.test("recoveryWorker: cleans up isolated worker and shared pending state when postMessage throws", async () => {
+test("recoveryWorker: cleans up isolated worker and shared pending state when postMessage throws", async () => {
   const origWorker = (globalThis as { Worker?: unknown }).Worker;
   let shouldThrow = true;
   const created: Array<{
@@ -653,9 +654,9 @@ Deno.test("recoveryWorker: cleans up isolated worker and shared pending state wh
     } catch (err) {
       isolatedErr = err instanceof Error ? err.message : String(err);
     }
-    assertEquals(/DataCloneError/.test(isolatedErr), true);
-    assertEquals(created[0].terminated, true, "isolated worker must be terminated on postMessage throw");
-    assertEquals(removedAbortListener, true, "abort listener must be removed on postMessage throw");
+    assert.deepStrictEqual(/DataCloneError/.test(isolatedErr), true);
+    assert.deepStrictEqual(created[0].terminated, true, "isolated worker must be terminated on postMessage throw");
+    assert.deepStrictEqual(removedAbortListener, true, "abort listener must be removed on postMessage throw");
 
     // 2. Shared worker verifyPar2Async: must reject cleanly and allow subsequent jobs.
     let sharedErr = "";
@@ -664,11 +665,11 @@ Deno.test("recoveryWorker: cleans up isolated worker and shared pending state wh
     } catch (err) {
       sharedErr = err instanceof Error ? err.message : String(err);
     }
-    assertEquals(/DataCloneError/.test(sharedErr), true);
+    assert.deepStrictEqual(/DataCloneError/.test(sharedErr), true);
 
     shouldThrow = false;
     const retryRes = await verifyPar2Async([], []);
-    assertEquals(retryRes.canRepair, false);
+    assert.deepStrictEqual(retryRes.canRepair, false);
   } finally {
     for (const w of created) {
       if (!w.terminated) w.onerror?.({ message: "teardown" });
@@ -681,7 +682,7 @@ Deno.test("recoveryWorker: cleans up isolated worker and shared pending state wh
   }
 });
 
-Deno.test("recoveryWorker: cancellable createPar2Async does not spawn worker if input copy throws", async () => {
+test("recoveryWorker: cancellable createPar2Async does not spawn worker if input copy throws", async () => {
   const origWorker = (globalThis as { Worker?: unknown }).Worker;
   let spawnCount = 0;
   class CountingWorker {
@@ -709,8 +710,8 @@ Deno.test("recoveryWorker: cancellable createPar2Async does not spawn worker if 
     } catch (err) {
       errMsg = err instanceof Error ? err.message : String(err);
     }
-    assertEquals(/Out of memory/.test(errMsg), true);
-    assertEquals(spawnCount, 0, "worker must not be spawned before input copying succeeds");
+    assert.deepStrictEqual(/Out of memory/.test(errMsg), true);
+    assert.deepStrictEqual(spawnCount, 0, "worker must not be spawned before input copying succeeds");
   } finally {
     if (origWorker === undefined) {
       delete (globalThis as { Worker?: unknown }).Worker;

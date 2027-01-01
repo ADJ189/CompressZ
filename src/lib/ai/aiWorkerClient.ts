@@ -6,9 +6,10 @@
  * progress forwarding, and browser-profile-bounded RGBA image extraction.
  */
 
-import { clampCanvasDimensions, resolveBrowserProfile } from "../browserProfile";
+import { clampCanvasDimensions } from "../browserProfile";
 import { EngineError } from "../engineError";
 import { decodeImageBitmap } from "../imageDecode";
+import { resolveExecutionProfile } from "../settings";
 import type { AiWorkerRequest } from "./aiWorker";
 
 const DEFAULT_AI_TIMEOUT_MS = 180_000;
@@ -297,7 +298,7 @@ function computeBoundedDimensions(
   srcHeight: number,
   maxEdge: number,
 ): { width: number; height: number } {
-  const profile = resolveBrowserProfile("auto");
+  const profile = resolveExecutionProfile().browserProfile;
   const rawScale = Math.min(1, maxEdge / Math.max(srcWidth || 1, srcHeight || 1));
   const targetW = Math.max(1, Math.round(srcWidth * rawScale));
   const targetH = Math.max(1, Math.round(srcHeight * rawScale));

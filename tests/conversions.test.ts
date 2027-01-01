@@ -2,7 +2,8 @@
  * conversions.test.ts — Unit tests for two-way Office conversion logic.
  */
 
-import { assertEquals } from "./assert.ts";
+import { test } from "node:test";
+import assert from "node:assert/strict";
 import { readZip, writeZip } from "../src/lib/zip.ts";
 import {
   buildHeadingXml,
@@ -49,17 +50,17 @@ import {
 } from "../src/lib/conversions/common.ts";
 import { parseBarcodePayload } from "../src/lib/barcodes.ts";
 
-Deno.test("conversions: pdfToWord generates valid WordprocessingML tags and packages .docx", async () => {
+test("conversions: pdfToWord generates valid WordprocessingML tags and packages .docx", async () => {
   const heading = buildHeadingXml("Test Title", 1);
-  assertEquals(heading.includes("Test Title"), true);
-  assertEquals(heading.includes("Heading1"), true);
+  assert.deepStrictEqual(heading.includes("Test Title"), true);
+  assert.deepStrictEqual(heading.includes("Heading1"), true);
 
   const para = buildParagraphXml("This is paragraph content.");
-  assertEquals(para.includes("This is paragraph content."), true);
+  assert.deepStrictEqual(para.includes("This is paragraph content."), true);
 
   const bullet = buildListItemXml("- First item");
-  assertEquals(bullet.includes("First item"), true);
-  assertEquals(bullet.includes("&#8226;"), true);
+  assert.deepStrictEqual(bullet.includes("First item"), true);
+  assert.deepStrictEqual(bullet.includes("&#8226;"), true);
 
   const docXml = generateDocumentXml([
     [
@@ -67,25 +68,25 @@ Deno.test("conversions: pdfToWord generates valid WordprocessingML tags and pack
       { type: "paragraph" as const, text: "Body text", readingOrder: 1, pageNumber: 1, source: "native" as const },
     ],
   ]);
-  assertEquals(docXml.includes("<w:document"), true);
-  assertEquals(docXml.includes("Doc Heading"), true);
+  assert.deepStrictEqual(docXml.includes("<w:document"), true);
+  assert.deepStrictEqual(docXml.includes("Doc Heading"), true);
 
   // Package into binary OOXML DOCX
   const docxBytes = await packageDocx([
     [{ type: "paragraph" as const, text: "Hello Docx", readingOrder: 0, pageNumber: 1, source: "native" as const }],
   ]);
   // DOCX begins with PK\x03\x04 zip signature
-  assertEquals(docxBytes[0], 0x50);
-  assertEquals(docxBytes[1], 0x4b);
-  assertEquals(docxBytes[2], 0x03);
-  assertEquals(docxBytes[3], 0x04);
+  assert.deepStrictEqual(docxBytes[0], 0x50);
+  assert.deepStrictEqual(docxBytes[1], 0x4b);
+  assert.deepStrictEqual(docxBytes[2], 0x03);
+  assert.deepStrictEqual(docxBytes[3], 0x04);
 });
 
-Deno.test("conversions: pdfToExcel column mapping, text clustering, and .xlsx packaging", async () => {
-  assertEquals(columnToLetter(0), "A");
-  assertEquals(columnToLetter(1), "B");
-  assertEquals(columnToLetter(25), "Z");
-  assertEquals(columnToLetter(26), "AA");
+test("conversions: pdfToExcel column mapping, text clustering, and .xlsx packaging", async () => {
+  assert.deepStrictEqual(columnToLetter(0), "A");
+  assert.deepStrictEqual(columnToLetter(1), "B");
+  assert.deepStrictEqual(columnToLetter(25), "Z");
+  assert.deepStrictEqual(columnToLetter(26), "AA");
 
   const sampleItems = [
     { str: "Product", x: 50, y: 700, w: 60, h: 12 },
@@ -95,23 +96,23 @@ Deno.test("conversions: pdfToExcel column mapping, text clustering, and .xlsx pa
   ];
 
   const grid = clusterTextIntoGrid(sampleItems, 5);
-  assertEquals(grid.length, 2);
-  assertEquals(grid[0].includes("Product"), true);
-  assertEquals(grid[0].includes("Price"), true);
+  assert.deepStrictEqual(grid.length, 2);
+  assert.deepStrictEqual(grid[0].includes("Product"), true);
+  assert.deepStrictEqual(grid[0].includes("Price"), true);
 
   const sheetXml = generateWorksheetXml(grid);
-  assertEquals(sheetXml.includes("<worksheet"), true);
-  assertEquals(sheetXml.includes("<row r=\"1\">"), true);
+  assert.deepStrictEqual(sheetXml.includes("<worksheet"), true);
+  assert.deepStrictEqual(sheetXml.includes("<row r=\"1\">"), true);
 
   // Package into binary OOXML XLSX
   const xlsxBytes = await packageXlsx(grid);
-  assertEquals(xlsxBytes[0], 0x50);
-  assertEquals(xlsxBytes[1], 0x4b);
-  assertEquals(xlsxBytes[2], 0x03);
-  assertEquals(xlsxBytes[3], 0x04);
+  assert.deepStrictEqual(xlsxBytes[0], 0x50);
+  assert.deepStrictEqual(xlsxBytes[1], 0x4b);
+  assert.deepStrictEqual(xlsxBytes[2], 0x03);
+  assert.deepStrictEqual(xlsxBytes[3], 0x04);
 });
 
-Deno.test("conversions: pdfToPpt slide generation and .pptx packaging", async () => {
+test("conversions: pdfToPpt slide generation and .pptx packaging", async () => {
   const slideBlocks = [
     [
       { type: "heading" as const, text: "Slide 1 Title", readingOrder: 0, pageNumber: 1, source: "native" as const },
@@ -120,38 +121,38 @@ Deno.test("conversions: pdfToPpt slide generation and .pptx packaging", async ()
   ];
 
   const slideXml = generateSlideXml(slideBlocks[0], 1);
-  assertEquals(slideXml.includes("<p:sld"), true);
-  assertEquals(slideXml.includes("Slide 1 Title"), true);
+  assert.deepStrictEqual(slideXml.includes("<p:sld"), true);
+  assert.deepStrictEqual(slideXml.includes("Slide 1 Title"), true);
 
   const pptxBytes = await packagePptx(slideBlocks);
-  assertEquals(pptxBytes[0], 0x50);
-  assertEquals(pptxBytes[1], 0x4b);
-  assertEquals(pptxBytes[2], 0x03);
-  assertEquals(pptxBytes[3], 0x04);
+  assert.deepStrictEqual(pptxBytes[0], 0x50);
+  assert.deepStrictEqual(pptxBytes[1], 0x4b);
+  assert.deepStrictEqual(pptxBytes[2], 0x03);
+  assert.deepStrictEqual(pptxBytes[3], 0x04);
 
   // Validate PresentationML layout & master infrastructure
   const entries = await readZip(pptxBytes.buffer as ArrayBuffer);
-  assertEquals(entries.has("ppt/slideMasters/slideMaster1.xml"), true);
-  assertEquals(entries.has("ppt/slideMasters/_rels/slideMaster1.xml.rels"), true);
-  assertEquals(entries.has("ppt/slideLayouts/slideLayout1.xml"), true);
-  assertEquals(entries.has("ppt/slideLayouts/_rels/slideLayout1.xml.rels"), true);
-  assertEquals(entries.has("ppt/slides/_rels/slide1.xml.rels"), true);
-  assertEquals(entries.has("ppt/presentation.xml"), true);
-  assertEquals(entries.has("ppt/_rels/presentation.xml.rels"), true);
+  assert.deepStrictEqual(entries.has("ppt/slideMasters/slideMaster1.xml"), true);
+  assert.deepStrictEqual(entries.has("ppt/slideMasters/_rels/slideMaster1.xml.rels"), true);
+  assert.deepStrictEqual(entries.has("ppt/slideLayouts/slideLayout1.xml"), true);
+  assert.deepStrictEqual(entries.has("ppt/slideLayouts/_rels/slideLayout1.xml.rels"), true);
+  assert.deepStrictEqual(entries.has("ppt/slides/_rels/slide1.xml.rels"), true);
+  assert.deepStrictEqual(entries.has("ppt/presentation.xml"), true);
+  assert.deepStrictEqual(entries.has("ppt/_rels/presentation.xml.rels"), true);
 
   const presRelText = new TextDecoder().decode(entries.get("ppt/_rels/presentation.xml.rels")!);
-  assertEquals(presRelText.includes("slideMasters/slideMaster1.xml"), true);
-  assertEquals(presRelText.includes("slides/slide1.xml"), true);
+  assert.deepStrictEqual(presRelText.includes("slideMasters/slideMaster1.xml"), true);
+  assert.deepStrictEqual(presRelText.includes("slides/slide1.xml"), true);
 });
 
-Deno.test("conversions: excelToPdf shared strings, sheet parser, and XSS sanitization", () => {
+test("conversions: excelToPdf shared strings, sheet parser, and XSS sanitization", () => {
   const sstXml = `<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
     <si><t>Header 1</t></si>
     <si><t>Header 2</t></si>
     <si><t>&lt;script&gt;alert('xss')&lt;/script&gt;</t></si>
   </sst>`;
   const strings = parseSharedStringsXml(sstXml);
-  assertEquals(strings, ["Header 1", "Header 2", "<script>alert('xss')</script>"]);
+  assert.deepStrictEqual(strings, ["Header 1", "Header 2", "<script>alert('xss')</script>"]);
 
   const wsXml = `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
     <sheetData>
@@ -171,27 +172,27 @@ Deno.test("conversions: excelToPdf shared strings, sheet parser, and XSS sanitiz
   </worksheet>`;
 
   const grid = parseWorksheetXml(wsXml, strings);
-  assertEquals(grid.length, 3);
-  assertEquals(grid[0], ["Header 1", "Header 2"]);
-  assertEquals(grid[1], ["100", "<script>alert('xss')</script>"]);
-  assertEquals(grid[2], ["<img src=x onerror=evil()>", "300"]);
+  assert.deepStrictEqual(grid.length, 3);
+  assert.deepStrictEqual(grid[0], ["Header 1", "Header 2"]);
+  assert.deepStrictEqual(grid[1], ["100", "<script>alert('xss')</script>"]);
+  assert.deepStrictEqual(grid[2], ["<img src=x onerror=evil()>", "300"]);
 
   // Test with crafted malicious workbook title and cell values
   const tableHtml = gridToHtmlTable(grid, '<script>alert("title")</script>');
-  assertEquals(tableHtml.includes("<table"), true);
-  assertEquals(tableHtml.includes("Header 1"), true);
-  assertEquals(tableHtml.includes("300"), true);
+  assert.deepStrictEqual(tableHtml.includes("<table"), true);
+  assert.deepStrictEqual(tableHtml.includes("Header 1"), true);
+  assert.deepStrictEqual(tableHtml.includes("300"), true);
 
   // Assert NO executable script tags or unescaped onerror handlers exist in output HTML
-  assertEquals(tableHtml.includes('<script>alert("title")</script>'), false);
-  assertEquals(tableHtml.includes("&lt;script&gt;alert(&quot;title&quot;)&lt;/script&gt;"), true);
-  assertEquals(tableHtml.includes("<script>alert('xss')</script>"), false);
-  assertEquals(tableHtml.includes("&lt;script&gt;alert(&#39;xss&#39;)&lt;/script&gt;"), true);
-  assertEquals(tableHtml.includes("<img src=x onerror=evil()>"), false);
-  assertEquals(tableHtml.includes("&lt;img src=x onerror=evil()&gt;"), true);
+  assert.deepStrictEqual(tableHtml.includes('<script>alert("title")</script>'), false);
+  assert.deepStrictEqual(tableHtml.includes("&lt;script&gt;alert(&quot;title&quot;)&lt;/script&gt;"), true);
+  assert.deepStrictEqual(tableHtml.includes("<script>alert('xss')</script>"), false);
+  assert.deepStrictEqual(tableHtml.includes("&lt;script&gt;alert(&#39;xss&#39;)&lt;/script&gt;"), true);
+  assert.deepStrictEqual(tableHtml.includes("<img src=x onerror=evil()>"), false);
+  assert.deepStrictEqual(tableHtml.includes("&lt;img src=x onerror=evil()&gt;"), true);
 });
 
-Deno.test("conversions: officeWasm loads self-hosted compressz_office.wasm.gz and converts DOCX/XLSX/PPTX to PDF", async () => {
+test("conversions: officeWasm loads self-hosted compressz_office.wasm.gz and converts DOCX/XLSX/PPTX to PDF", async () => {
   // Runtimes with global Web Worker (e.g. Bun) would otherwise spawn officeWorker.ts
   // instead of using the in-process instance initialized below.
   const g = globalThis as { Worker?: typeof Worker };
@@ -199,21 +200,21 @@ Deno.test("conversions: officeWasm loads self-hosted compressz_office.wasm.gz an
   g.Worker = undefined;
   try {
     resetOfficeWasmForTesting();
-    assertEquals(isOfficeWasmAvailable(), typeof WebAssembly !== "undefined");
-    assertEquals(isOfficeWasmLoaded(), false);
+    assert.deepStrictEqual(isOfficeWasmAvailable(), typeof WebAssembly !== "undefined");
+    assert.deepStrictEqual(isOfficeWasmLoaded(), false);
     const initial = getOfficeWasmStatus();
-    assertEquals(initial.loaded, false);
-    assertEquals(initial.loading, false);
+    assert.deepStrictEqual(initial.loaded, false);
+    assert.deepStrictEqual(initial.loading, false);
 
     const gzBytes = await readFile(join(process.cwd(), "public", "wasm", "compressz_office.wasm.gz"));
     // Unlisted/tampered digest must be rejected by default (no allowUnlistedDigest bypass)
     const rejected = await initOfficeWasmFromBytes(gzBytes, true, "0".repeat(64));
-    assertEquals(rejected, null);
+    assert.deepStrictEqual(rejected, null);
     const exp = await initOfficeWasmFromBytes(gzBytes, true);
     if (!exp) {
       throw new Error("Expected compressz_office.wasm.gz to instantiate");
     }
-    assertEquals(isOfficeWasmLoaded(), true);
+    assert.deepStrictEqual(isOfficeWasmLoaded(), true);
 
     const enc = new TextEncoder();
     const docx = await writeZip([
@@ -239,7 +240,7 @@ Deno.test("conversions: officeWasm loads self-hosted compressz_office.wasm.gz an
 
     const pdfFromDocx = await convertWithOfficeWasm(docx, "docx", "pdf");
     const docxHdr = new TextDecoder().decode(pdfFromDocx.subarray(0, 5));
-    assertEquals(docxHdr, "%PDF-");
+    assert.deepStrictEqual(docxHdr, "%PDF-");
 
     const xlsx = await packageXlsx([
       ["Product", "Qty"],
@@ -247,14 +248,14 @@ Deno.test("conversions: officeWasm loads self-hosted compressz_office.wasm.gz an
     ]);
     const pdfFromXlsx = await convertWithOfficeWasm(xlsx, "xlsx", "pdf");
     const xlsxHdr = new TextDecoder().decode(pdfFromXlsx.subarray(0, 5));
-    assertEquals(xlsxHdr, "%PDF-");
+    assert.deepStrictEqual(xlsxHdr, "%PDF-");
 
     const pptx = await packagePptx([
       [{ type: "heading" as const, text: "Deck Title", readingOrder: 0, pageNumber: 1, source: "native" as const }],
     ]);
     const pdfFromPptx = await convertWithOfficeWasm(pptx, "pptx", "pdf");
     const pptxHdr = new TextDecoder().decode(pdfFromPptx.subarray(0, 5));
-    assertEquals(pptxHdr, "%PDF-");
+    assert.deepStrictEqual(pptxHdr, "%PDF-");
 
     // Warnings from office2pdf (e.g. unsupported section vertical justification) survive ABI with valid PDF
     const docxWithWarning = await writeZip([
@@ -278,16 +279,16 @@ Deno.test("conversions: officeWasm loads self-hosted compressz_office.wasm.gz an
       },
     ]);
     const detailed = await convertWithOfficeWasmDetailed(docxWithWarning, "docx", "pdf");
-    assertEquals(new TextDecoder().decode(detailed.pdf.subarray(0, 5)), "%PDF-");
-    assertEquals(detailed.warnings.length, 1);
-    assertEquals(detailed.warnings[0].code, "office-wasm-partial");
-    assertEquals(detailed.warnings[0].detail?.includes("vertical justification"), true);
+    assert.deepStrictEqual(new TextDecoder().decode(detailed.pdf.subarray(0, 5)), "%PDF-");
+    assert.deepStrictEqual(detailed.warnings.length, 1);
+    assert.deepStrictEqual(detailed.warnings[0].code, "office-wasm-partial");
+    assert.deepStrictEqual(detailed.warnings[0].detail?.includes("vertical justification"), true);
   } finally {
     g.Worker = savedWorker;
   }
 });
 
-Deno.test("conversions: gridToCsv formats 2D grid into properly escaped CSV and neutralizes formulas", () => {
+test("conversions: gridToCsv formats 2D grid into properly escaped CSV and neutralizes formulas", () => {
   const grid = [
     ["Name", "Notes", "Count", "FormulaText"],
     ["Widget A", 'Includes "quotes" and, commas', "42", "=1+1"],
@@ -299,16 +300,16 @@ Deno.test("conversions: gridToCsv formats 2D grid into properly escaped CSV and 
   const csv = gridToCsv(grid);
   
   // Formula triggers must be prefixed with single quote to prevent spreadsheet execution
-  assertEquals(csv.includes("'=1+1"), true);
-  assertEquals(csv.includes("'+CMD"), true);
-  assertEquals(csv.includes("'@HYPERLINK"), true);
-  assertEquals(csv.includes("'\t=SUM"), true);
-  assertEquals(csv.includes(",-15,"), true);
-  assertEquals(csv.includes("'-10+5"), true);
-  assertEquals(csv.includes('"Includes ""quotes"" and, commas"'), true);
+  assert.deepStrictEqual(csv.includes("'=1+1"), true);
+  assert.deepStrictEqual(csv.includes("'+CMD"), true);
+  assert.deepStrictEqual(csv.includes("'@HYPERLINK"), true);
+  assert.deepStrictEqual(csv.includes("'\t=SUM"), true);
+  assert.deepStrictEqual(csv.includes(",-15,"), true);
+  assert.deepStrictEqual(csv.includes("'-10+5"), true);
+  assert.deepStrictEqual(csv.includes('"Includes ""quotes"" and, commas"'), true);
 });
 
-Deno.test("conversions: F11 excelToPdf collects multi-run <t> in inlineStr", () => {
+test("conversions: F11 excelToPdf collects multi-run <t> in inlineStr", () => {
   const wsXml = `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
     <sheetData>
       <row r="1">
@@ -324,45 +325,45 @@ Deno.test("conversions: F11 excelToPdf collects multi-run <t> in inlineStr", () 
   </worksheet>`;
 
   const grid = parseWorksheetXml(wsXml, []);
-  assertEquals(grid.length, 1);
-  assertEquals(grid[0][0], "Hello Beautiful World");
+  assert.deepStrictEqual(grid.length, 1);
+  assert.deepStrictEqual(grid[0][0], "Hello Beautiful World");
 });
 
-Deno.test("conversions: F12 stripInvalidXml strips disallowed control chars from OOXML", async () => {
+test("conversions: F12 stripInvalidXml strips disallowed control chars from OOXML", async () => {
   // Disallowed: 0x00 through 0x08, 0x0B, 0x0C, 0x0E through 0x1F, 0xFFFE, 0xFFFF
   // Allowed: \t (\u0009), \n (\u000A), \r (\u000D)
   const input = "Valid text\twith tab\nand newline\r\u0000\u0001\u0008\u000B\u000C\u001F\uFFFE\uFFFFend";
   const stripped = stripInvalidXml(input);
-  assertEquals(stripped, "Valid text\twith tab\nand newline\rend");
+  assert.deepStrictEqual(stripped, "Valid text\twith tab\nand newline\rend");
 
   const escaped = escapeXml("<test>\u0000&foo</test>");
-  assertEquals(escaped, "&lt;test&gt;&amp;foo&lt;/test&gt;");
+  assert.deepStrictEqual(escaped, "&lt;test&gt;&amp;foo&lt;/test&gt;");
 
   // Validate that packageDocx, packageXlsx, packagePptx handle disallowed control characters safely
   const textWithControls = "Hello\u0000\u0008\u000B\u001F World";
   const docx = await packageDocx([[{ type: "paragraph", text: textWithControls, readingOrder: 0, pageNumber: 1, source: "native" }]]);
   const docxZip = await readZip(docx.buffer as ArrayBuffer);
   const docXml = new TextDecoder().decode(docxZip.get("word/document.xml")!);
-  assertEquals(docXml.includes("Hello World"), true);
+  assert.deepStrictEqual(docXml.includes("Hello World"), true);
   // eslint-disable-next-line no-control-regex
-  assertEquals(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(docXml), false);
+  assert.deepStrictEqual(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(docXml), false);
 
   const pptx = await packagePptx([[{ type: "paragraph", text: textWithControls, readingOrder: 0, pageNumber: 1, source: "native" }]]);
   const pptxZip = await readZip(pptx.buffer as ArrayBuffer);
   const sldXml = new TextDecoder().decode(pptxZip.get("ppt/slides/slide1.xml")!);
-  assertEquals(sldXml.includes("Hello World"), true);
+  assert.deepStrictEqual(sldXml.includes("Hello World"), true);
   // eslint-disable-next-line no-control-regex
-  assertEquals(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(sldXml), false);
+  assert.deepStrictEqual(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(sldXml), false);
 
   const xlsx = await packageXlsx([[textWithControls]]);
   const xlsxZip = await readZip(xlsx.buffer as ArrayBuffer);
   const sheetXml = new TextDecoder().decode(xlsxZip.get("xl/worksheets/sheet1.xml")!);
-  assertEquals(sheetXml.includes("Hello World"), true);
+  assert.deepStrictEqual(sheetXml.includes("Hello World"), true);
   // eslint-disable-next-line no-control-regex
-  assertEquals(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(sheetXml), false);
+  assert.deepStrictEqual(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(sheetXml), false);
 });
 
-Deno.test("conversions: parseWorksheetXml handles self-closing rows and cells", () => {
+test("conversions: parseWorksheetXml handles self-closing rows and cells", () => {
   const wsXml = `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
     <sheetData>
       <row r="1">
@@ -377,13 +378,13 @@ Deno.test("conversions: parseWorksheetXml handles self-closing rows and cells", 
   </worksheet>`;
 
   const grid = parseWorksheetXml(wsXml, ["Shared String Value"]);
-  assertEquals(grid.length, 3);
-  assertEquals(grid[0][0], "");
-  assertEquals(grid[0][1], "Shared String Value");
-  assertEquals(grid[2][0], "42");
+  assert.deepStrictEqual(grid.length, 3);
+  assert.deepStrictEqual(grid[0][0], "");
+  assert.deepStrictEqual(grid[0][1], "Shared String Value");
+  assert.deepStrictEqual(grid[2][0], "42");
 });
 
-Deno.test("conversions: parseWorksheetXml enforces bounds on untrusted row and col indices", () => {
+test("conversions: parseWorksheetXml enforces bounds on untrusted row and col indices", () => {
   const badRow = `<worksheet><sheetData><row r="9999999"><c r="A1"><v>1</v></c></row></sheetData></worksheet>`;
   let msg = "";
   try {
@@ -391,7 +392,7 @@ Deno.test("conversions: parseWorksheetXml enforces bounds on untrusted row and c
   } catch (e) {
     msg = (e as Error).message;
   }
-  assertEquals(/exceeds safety maximum/.test(msg), true);
+  assert.deepStrictEqual(/exceeds safety maximum/.test(msg), true);
 
   const badCol = `<worksheet><sheetData><row r="1"><c r="ZZZZZ1"><v>1</v></c></row></sheetData></worksheet>`;
   msg = "";
@@ -400,10 +401,10 @@ Deno.test("conversions: parseWorksheetXml enforces bounds on untrusted row and c
   } catch (e) {
     msg = (e as Error).message;
   }
-  assertEquals(/exceeds safety maximum/.test(msg), true);
+  assert.deepStrictEqual(/exceeds safety maximum/.test(msg), true);
 });
 
-Deno.test("conversions: convertExcelToCsv respects workbook tab order and excludes hidden sheets", async () => {
+test("conversions: convertExcelToCsv respects workbook tab order and excludes hidden sheets", async () => {
   const enc = new TextEncoder();
   const relsXml = `<?xml version="1.0" encoding="UTF-8"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
@@ -439,76 +440,76 @@ Deno.test("conversions: convertExcelToCsv respects workbook tab order and exclud
   const csvText = await csvBlob.text();
 
   // Hidden sheet must NOT be present
-  assertEquals(csvText.includes("HiddenData"), false);
-  assertEquals(csvText.includes("SecretHidden"), false);
+  assert.deepStrictEqual(csvText.includes("HiddenData"), false);
+  assert.deepStrictEqual(csvText.includes("SecretHidden"), false);
 
   // TabTwo must come before TabThree
-  assertEquals(csvText.includes("SecondTabFirst"), true);
-  assertEquals(csvText.includes("ThirdTabSecond"), true);
+  assert.deepStrictEqual(csvText.includes("SecondTabFirst"), true);
+  assert.deepStrictEqual(csvText.includes("ThirdTabSecond"), true);
   const idx2 = csvText.indexOf("SecondTabFirst");
   const idx3 = csvText.indexOf("ThirdTabSecond");
-  assertEquals(idx2 < idx3, true);
+  assert.deepStrictEqual(idx2 < idx3, true);
 });
 
-Deno.test("conversions: XML escaping strips invalid XML 1.0 control characters from OOXML output", () => {
+test("conversions: XML escaping strips invalid XML 1.0 control characters from OOXML output", () => {
   // Disallowed control chars: \u0000-\u0008, \u000B, \u000C, \u000E-\u001F, \uFFFE, \uFFFF
   // Allowed whitespace: \u0009 (tab), \u000A (LF), \u000D (CR)
   const hostileString = "Safe\u0000Text\u0007With\u0008Chars\u000BAnd\u000CMore\u001FEnd\uFFFE\uFFFF\t\n\r<>&'\"";
   const stripped = stripInvalidXml(hostileString);
   // eslint-disable-next-line no-control-regex -- testing XML 1.0 disallowed control character stripping
-  assertEquals(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/.test(stripped), false);
-  assertEquals(stripped.includes("\t\n\r"), true);
+  assert.deepStrictEqual(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/.test(stripped), false);
+  assert.deepStrictEqual(stripped.includes("\t\n\r"), true);
 
   const escaped = escapeXml(hostileString);
   // eslint-disable-next-line no-control-regex -- testing XML 1.0 disallowed control character stripping
-  assertEquals(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/.test(escaped), false);
-  assertEquals(escaped.includes("&lt;&gt;&amp;&apos;&quot;"), true);
+  assert.deepStrictEqual(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/.test(escaped), false);
+  assert.deepStrictEqual(escaped.includes("&lt;&gt;&amp;&apos;&quot;"), true);
 
   // Check Word XML builders
   const headingXml = buildHeadingXml("Heading\u0003Title", 1);
-  assertEquals(headingXml.includes("\u0003"), false);
+  assert.deepStrictEqual(headingXml.includes("\u0003"), false);
   const paraXml = buildParagraphXml("Para\u000CBody");
-  assertEquals(paraXml.includes("\u000C"), false);
+  assert.deepStrictEqual(paraXml.includes("\u000C"), false);
   const itemXml = buildListItemXml("- Bullet\u001BItem");
-  assertEquals(itemXml.includes("\u001B"), false);
+  assert.deepStrictEqual(itemXml.includes("\u001B"), false);
 
   // Check Excel XML builder with control chars in numbers and strings
   const sheetXml = generateWorksheetXml([["Cell\u0001Data", "Valid", "12\u000834", "\u000042"]]);
-  assertEquals(sheetXml.includes("\u0001"), false);
-  assertEquals(sheetXml.includes("\u0008"), false);
-  assertEquals(sheetXml.includes("\u0000"), false);
+  assert.deepStrictEqual(sheetXml.includes("\u0001"), false);
+  assert.deepStrictEqual(sheetXml.includes("\u0008"), false);
+  assert.deepStrictEqual(sheetXml.includes("\u0000"), false);
 
   // Check null/undefined/empty handling
-  assertEquals(stripInvalidXml(null), "");
-  assertEquals(stripInvalidXml(undefined), "");
-  assertEquals(escapeXml(null), "");
-  assertEquals(escapeXml(undefined), "");
+  assert.deepStrictEqual(stripInvalidXml(null), "");
+  assert.deepStrictEqual(stripInvalidXml(undefined), "");
+  assert.deepStrictEqual(escapeXml(null), "");
+  assert.deepStrictEqual(escapeXml(undefined), "");
 
   // Check PPT XML builder
   const slideXml = generateSlideXml([
     { type: "heading", text: "Slide\u0005Title", readingOrder: 0, pageNumber: 1, source: "native" },
     { type: "paragraph", text: "Slide\u0007Body", readingOrder: 1, pageNumber: 1, source: "native" },
   ], 1);
-  assertEquals(slideXml.includes("\u0005"), false);
-  assertEquals(slideXml.includes("\u0007"), false);
+  assert.deepStrictEqual(slideXml.includes("\u0005"), false);
+  assert.deepStrictEqual(slideXml.includes("\u0007"), false);
 });
 
-Deno.test("conversions: pdfToExcel numeric detection handles decimals, thousands, commas, Infinity, and leading zeros", () => {
+test("conversions: pdfToExcel numeric detection handles decimals, thousands, commas, Infinity, and leading zeros", () => {
   const xml = generateWorksheetXml([
     [",", "Infinity", "-Infinity", "1e999", "0", "0.5", "-0.25", "1,234.56", "00123"],
   ]);
-  assertEquals(xml.includes('<c r="A1" t="inlineStr"><is><t xml:space="preserve">,</t></is></c>'), true);
-  assertEquals(xml.includes('<c r="B1" t="inlineStr"><is><t xml:space="preserve">Infinity</t></is></c>'), true);
-  assertEquals(xml.includes('<c r="C1" t="inlineStr"><is><t xml:space="preserve">-Infinity</t></is></c>'), true);
-  assertEquals(xml.includes('<c r="D1" t="inlineStr"><is><t xml:space="preserve">1e999</t></is></c>'), true);
-  assertEquals(xml.includes('<c r="E1"><v>0</v></c>'), true);
-  assertEquals(xml.includes('<c r="F1"><v>0.5</v></c>'), true);
-  assertEquals(xml.includes('<c r="G1"><v>-0.25</v></c>'), true);
-  assertEquals(xml.includes('<c r="H1"><v>1234.56</v></c>'), true);
-  assertEquals(xml.includes('<c r="I1" t="inlineStr"><is><t xml:space="preserve">00123</t></is></c>'), true);
+  assert.deepStrictEqual(xml.includes('<c r="A1" t="inlineStr"><is><t xml:space="preserve">,</t></is></c>'), true);
+  assert.deepStrictEqual(xml.includes('<c r="B1" t="inlineStr"><is><t xml:space="preserve">Infinity</t></is></c>'), true);
+  assert.deepStrictEqual(xml.includes('<c r="C1" t="inlineStr"><is><t xml:space="preserve">-Infinity</t></is></c>'), true);
+  assert.deepStrictEqual(xml.includes('<c r="D1" t="inlineStr"><is><t xml:space="preserve">1e999</t></is></c>'), true);
+  assert.deepStrictEqual(xml.includes('<c r="E1"><v>0</v></c>'), true);
+  assert.deepStrictEqual(xml.includes('<c r="F1"><v>0.5</v></c>'), true);
+  assert.deepStrictEqual(xml.includes('<c r="G1"><v>-0.25</v></c>'), true);
+  assert.deepStrictEqual(xml.includes('<c r="H1"><v>1234.56</v></c>'), true);
+  assert.deepStrictEqual(xml.includes('<c r="I1" t="inlineStr"><is><t xml:space="preserve">00123</t></is></c>'), true);
 });
 
-Deno.test("conversions: pdfToExcel sheet name sanitization replaces edge apostrophes without backtracking", async () => {
+test("conversions: pdfToExcel sheet name sanitization replaces edge apostrophes without backtracking", async () => {
   const longInteriorApostrophes = `A'B${"'".repeat(40000)}C`;
   const longEdgeApostrophes = `${"'".repeat(40000)}A${"'".repeat(40000)}`;
   const xlsx = await packageXlsxSheets([
@@ -519,24 +520,24 @@ Deno.test("conversions: pdfToExcel sheet name sanitization replaces edge apostro
   ]);
   const entries = await readZip(xlsx.buffer as ArrayBuffer);
   const wbXml = new TextDecoder().decode(entries.get("xl/workbook.xml")!);
-  assertEquals(wbXml.includes('name="_Quoted_"'), true);
-  assertEquals(wbXml.includes('name="_"'), true);
-  assertEquals(wbXml.includes('name="A&apos;B_"'), true);
-  assertEquals(wbXml.includes('name="_A_"'), true);
+  assert.deepStrictEqual(wbXml.includes('name="_Quoted_"'), true);
+  assert.deepStrictEqual(wbXml.includes('name="_"'), true);
+  assert.deepStrictEqual(wbXml.includes('name="A&apos;B_"'), true);
+  assert.deepStrictEqual(wbXml.includes('name="_A_"'), true);
 });
 
-Deno.test("conversions: normalizeOoxmlPartPath trims slashes linearly and percent-decodes segments", () => {
-  assertEquals(normalizeOoxmlPartPath("worksheets/sheet%31.xml", "//xl//"), "xl/worksheets/sheet1.xml");
-  assertEquals(normalizeOoxmlPartPath("/worksheets/my%20sheet.xml", "xl"), "worksheets/my sheet.xml");
-  assertEquals(normalizeOoxmlPartPath("worksheets/sheet%31.xml", ""), "worksheets/sheet1.xml");
-  assertEquals(normalizeOoxmlPartPath("worksheets/100%.xml", "xl"), "xl/worksheets/100%.xml");
-  assertEquals(normalizeOoxmlPartPath("../%78l/worksheets/sheet1.xml", "xl"), "xl/worksheets/sheet1.xml");
-  assertEquals(normalizeOoxmlPartPath("worksheets/%2e%2e/other/sheet1.xml", "xl"), "xl/other/sheet1.xml");
-  assertEquals(normalizeOoxmlPartPath("worksheets/my%20sheet.xml", "xl", false), "xl/worksheets/my%20sheet.xml");
-  assertEquals(normalizeOoxmlPartPath("worksheets/%2e%2e/other/sheet1.xml", "xl", false), "xl/other/sheet1.xml");
+test("conversions: normalizeOoxmlPartPath trims slashes linearly and percent-decodes segments", () => {
+  assert.deepStrictEqual(normalizeOoxmlPartPath("worksheets/sheet%31.xml", "//xl//"), "xl/worksheets/sheet1.xml");
+  assert.deepStrictEqual(normalizeOoxmlPartPath("/worksheets/my%20sheet.xml", "xl"), "worksheets/my sheet.xml");
+  assert.deepStrictEqual(normalizeOoxmlPartPath("worksheets/sheet%31.xml", ""), "worksheets/sheet1.xml");
+  assert.deepStrictEqual(normalizeOoxmlPartPath("worksheets/100%.xml", "xl"), "xl/worksheets/100%.xml");
+  assert.deepStrictEqual(normalizeOoxmlPartPath("../%78l/worksheets/sheet1.xml", "xl"), "xl/worksheets/sheet1.xml");
+  assert.deepStrictEqual(normalizeOoxmlPartPath("worksheets/%2e%2e/other/sheet1.xml", "xl"), "xl/other/sheet1.xml");
+  assert.deepStrictEqual(normalizeOoxmlPartPath("worksheets/my%20sheet.xml", "xl", false), "xl/worksheets/my%20sheet.xml");
+  assert.deepStrictEqual(normalizeOoxmlPartPath("worksheets/%2e%2e/other/sheet1.xml", "xl", false), "xl/other/sheet1.xml");
 });
 
-Deno.test("conversions: selectWorkbookWorksheetTargets prefers exact percent-encoded entry and falls back to decoded", () => {
+test("conversions: selectWorkbookWorksheetTargets prefers exact percent-encoded entry and falls back to decoded", () => {
   const dummy = new Uint8Array([1]);
   const bothEntries = new Map<string, Uint8Array>([
     ["xl/worksheets/my%20sheet.xml", dummy],
@@ -545,25 +546,25 @@ Deno.test("conversions: selectWorkbookWorksheetTargets prefers exact percent-enc
   const bothPicked = selectWorkbookWorksheetTargets(bothEntries, [
     { name: "Encoded", target: "worksheets/my%20sheet.xml" },
   ]);
-  assertEquals(bothPicked, [{ key: "xl/worksheets/my%20sheet.xml", name: "Encoded" }]);
+  assert.deepStrictEqual(bothPicked, [{ key: "xl/worksheets/my%20sheet.xml", name: "Encoded" }]);
 
   const decodedOnly = new Map<string, Uint8Array>([["xl/worksheets/my sheet.xml", dummy]]);
   const decodedPicked = selectWorkbookWorksheetTargets(decodedOnly, [
     { name: "Decoded", target: "worksheets/my%20sheet.xml" },
   ]);
-  assertEquals(decodedPicked, [{ key: "xl/worksheets/my sheet.xml", name: "Decoded" }]);
+  assert.deepStrictEqual(decodedPicked, [{ key: "xl/worksheets/my sheet.xml", name: "Decoded" }]);
 
   const encodedOnly = new Map<string, Uint8Array>([["xl/worksheets/my%20sheet.xml", dummy]]);
   const encodedPicked = selectWorkbookWorksheetTargets(encodedOnly, [
     { name: "EncodedOnly", target: "worksheets/my%20sheet.xml" },
   ]);
-  assertEquals(encodedPicked, [{ key: "xl/worksheets/my%20sheet.xml", name: "EncodedOnly" }]);
+  assert.deepStrictEqual(encodedPicked, [{ key: "xl/worksheets/my%20sheet.xml", name: "EncodedOnly" }]);
 
   const hiddenEntries = new Map<string, Uint8Array>([
     ["xl/worksheets/my%20sheet.xml", dummy],
     ["xl/worksheets/my sheet.xml", dummy],
   ]);
-  assertEquals(
+  assert.deepStrictEqual(
     selectWorkbookWorksheetTargets(hiddenEntries, [
       { name: "Secret", state: "hidden", target: "worksheets/my%20sheet.xml" },
     ]),
@@ -575,20 +576,20 @@ Deno.test("conversions: selectWorkbookWorksheetTargets prefers exact percent-enc
     ["xl/my%20sheet.xml", dummy],
     ["xl/my sheet.xml", dummy],
   ]);
-  assertEquals(
+  assert.deepStrictEqual(
     selectWorkbookWorksheetTargets(dotParentEntries, [
       { name: "DotDot", target: "worksheets/%2e%2e/my%20sheet.xml" },
     ]),
     [{ key: "xl/my sheet.xml", name: "DotDot" }],
   );
-  assertEquals(
+  assert.deepStrictEqual(
     selectWorkbookWorksheetTargets(bothEntries, [
       { name: "SingleDot", target: "worksheets/%2E/my%20sheet.xml" },
     ]),
     [{ key: "xl/worksheets/my sheet.xml", name: "SingleDot" }],
   );
   const dotRawOnly = new Map<string, Uint8Array>([["xl/my%20sheet.xml", dummy]]);
-  assertEquals(
+  assert.deepStrictEqual(
     selectWorkbookWorksheetTargets(dotRawOnly, [
       { name: "DotDotFallback", target: "worksheets/%2e%2e/my%20sheet.xml" },
     ]),
@@ -596,14 +597,14 @@ Deno.test("conversions: selectWorkbookWorksheetTargets prefers exact percent-enc
   );
 
   // Visible encoded dot-segment fallback must NOT select a part declared hidden.
-  assertEquals(
+  assert.deepStrictEqual(
     selectWorkbookWorksheetTargets(dotRawOnly, [
       { name: "VisibleAlias", target: "worksheets/%2e%2e/my%20sheet.xml" },
       { name: "Secret", state: "hidden", target: "my%20sheet.xml" },
     ]),
     [],
   );
-  assertEquals(
+  assert.deepStrictEqual(
     selectWorkbookWorksheetTargets(encodedOnly, [
       { name: "Secret", state: "hidden", target: "worksheets/my%20sheet.xml" },
       { name: "VisibleDotAlias", target: "worksheets/%2E/my%20sheet.xml" },
@@ -613,14 +614,14 @@ Deno.test("conversions: selectWorkbookWorksheetTargets prefers exact percent-enc
 
   // When encoded and decoded ZIP entries are distinct, hiding the encoded entry
   // must NOT exclude the distinct visible decoded worksheet.
-  assertEquals(
+  assert.deepStrictEqual(
     selectWorkbookWorksheetTargets(bothEntries, [
       { name: "Secret", state: "hidden", target: "worksheets/my%20sheet.xml" },
       { name: "Visible", target: "worksheets/my sheet.xml" },
     ]),
     [{ key: "xl/worksheets/my sheet.xml", name: "Visible" }],
   );
-  assertEquals(
+  assert.deepStrictEqual(
     selectWorkbookWorksheetTargets(bothEntries, [
       { name: "Secret", state: "hidden", target: "worksheets/my%20sheet.xml" },
       { name: "VisibleDot", target: "worksheets/%2E/my%20sheet.xml" },
@@ -629,7 +630,7 @@ Deno.test("conversions: selectWorkbookWorksheetTargets prefers exact percent-enc
   );
 });
 
-Deno.test("conversions: extractWorksheetGrids decodes XML char refs in hidden rels and preserves distinct visible sheet", async () => {
+test("conversions: extractWorksheetGrids decodes XML char refs in hidden rels and preserves distinct visible sheet", async () => {
   const enc = new TextEncoder();
   const sheetXml = (val: string) =>
     enc.encode(
@@ -659,7 +660,7 @@ Deno.test("conversions: extractWorksheetGrids decodes XML char refs in hidden re
   } catch (err) {
     rejected = err instanceof Error && /No worksheet found/i.test(err.message);
   }
-  assertEquals(rejected, true);
+  assert.deepStrictEqual(rejected, true);
 
   // 2. When both encoded (hidden) and decoded (visible) entries exist, return only the visible sheet.
   const distinctZip = await writeZip([
@@ -679,12 +680,12 @@ Deno.test("conversions: extractWorksheetGrids decodes XML char refs in hidden re
     { name: "xl/worksheets/my sheet.xml", data: sheetXml("PUBLIC_VALUE") },
   ]);
   const grids = await extractWorksheetGrids(new File([distinctZip as BlobPart], "distinct.xlsx"));
-  assertEquals(grids.length, 1);
-  assertEquals(grids[0].name, "Public");
-  assertEquals(grids[0].grid, [["PUBLIC_VALUE"]]);
+  assert.deepStrictEqual(grids.length, 1);
+  assert.deepStrictEqual(grids[0].name, "Public");
+  assert.deepStrictEqual(grids[0].grid, [["PUBLIC_VALUE"]]);
 });
 
-Deno.test("barcodes: parseBarcodePayload splits iCal SUMMARY at first colon outside quoted params", () => {
+test("barcodes: parseBarcodePayload splits iCal SUMMARY at first colon outside quoted params", () => {
   const ical = [
     "BEGIN:VCALENDAR",
     "VERSION:2.0",
@@ -695,7 +696,7 @@ Deno.test("barcodes: parseBarcodePayload splits iCal SUMMARY at first colon outs
     "END:VCALENDAR",
   ].join("\r\n");
   const parsed = parseBarcodePayload(ical);
-  assertEquals(parsed.kind, "ical");
-  assertEquals(parsed.fields.summary, "Quarterly Review");
-  assertEquals(parsed.fields.location, "Room 42: East");
+  assert.deepStrictEqual(parsed.kind, "ical");
+  assert.deepStrictEqual(parsed.fields.summary, "Quarterly Review");
+  assert.deepStrictEqual(parsed.fields.location, "Room 42: East");
 });

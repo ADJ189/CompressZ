@@ -7,8 +7,9 @@
  * preview (enforcing) servers. A divergence here means the policy being
  * tested locally is not the policy that ships, which is worse than no test.
  */
-import { assert, assertEquals } from "./assert.ts";
-
+import { test } from "node:test";
+import { readFile } from "node:fs/promises";
+import assert from "node:assert/strict";
 const HEADERS_URL = new URL("../public/_headers", import.meta.url);
 const VITE_URL = new URL("../vite.config.ts", import.meta.url);
 
@@ -22,29 +23,29 @@ function normalise(policy: string): string {
     .trim();
 }
 
-Deno.test("security: CSP in public/_headers matches vite.config.ts", async () => {
-  const headers = await Deno.readTextFile(HEADERS_URL);
-  const vite = await Deno.readTextFile(VITE_URL);
+test("security: CSP in public/_headers matches vite.config.ts", async () => {
+  const headers = await readFile(HEADERS_URL, "utf-8");
+  const vite = await readFile(VITE_URL, "utf-8");
 
   const fromHeaders = headers.match(/Content-Security-Policy:(.+)/)?.[1];
-  assert(fromHeaders, "public/_headers must declare a Content-Security-Policy");
+  assert.ok(fromHeaders, "public/_headers must declare a Content-Security-Policy");
 
   // vite.config.ts keeps the policy as a `[...].join("; ")` array.
   const arrayMatch = vite.match(/const CSP = \[([\s\S]*?)\]\.join\("; "\)/);
-  assert(arrayMatch, "vite.config.ts must keep the CSP in a `const CSP = [...]` array");
+  assert.ok(arrayMatch, "vite.config.ts must keep the CSP in a `const CSP = [...]` array");
 
   const directives = [...arrayMatch[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
-  assert(directives.length > 5, "CSP array looks empty");
+  assert.ok(directives.length > 5, "CSP array looks empty");
 
-  assertEquals(
+  assert.deepStrictEqual(
     normalise(fromHeaders),
     normalise(directives.join("; ")),
     "CSP differs between public/_headers and vite.config.ts — update both",
   );
 });
 
-Deno.test("security: CSP locks down the dangerous directives", async () => {
-  const headers = await Deno.readTextFile(HEADERS_URL);
+test("security: CSP locks down the dangerous directives", async () => {
+  const headers = await readFile(HEADERS_URL, "utf-8");
   const csp = headers.match(/Content-Security-Policy:(.+)/)?.[1] ?? "";
 
   for (const directive of [
@@ -56,30 +57,30 @@ Deno.test("security: CSP locks down the dangerous directives", async () => {
     "frame-ancestors 'none'",
     "require-trusted-types-for 'script'",
   ]) {
-    assert(csp.includes(directive), `CSP is missing \`${directive}\``);
+    assert.ok(csp.includes(directive), `CSP is missing \`${directive}\``);
   }
-  assert(
+  assert.ok(
     !/img-src[^;]*https:/.test(csp),
     "img-src must stay narrowed without wildcard https:",
   );
   for (const perm of ["usb=()", "serial=()", "hid=()", "payment=()", "display-capture=()"]) {
-    assert(headers.includes(perm), `Permissions-Policy must deny ${perm}`);
+    assert.ok(headers.includes(perm), `Permissions-Policy must deny ${perm}`);
   }
 
-  assert(
+  assert.ok(
     !/script-src[^;]*'unsafe-inline'/.test(csp),
     "script-src must not allow 'unsafe-inline'",
   );
-  assert(
+  assert.ok(
     !/script-src[^;]*\*/.test(csp),
     "script-src must not allow a wildcard origin",
   );
 
-  assert(
+  assert.ok(
     headers.includes("Strict-Transport-Security:"),
     "public/_headers must send HSTS",
   );
-  assert(
+  assert.ok(
     headers.includes("Cross-Origin-Resource-Policy: same-origin"),
     "public/_headers must send a CORP header",
   );

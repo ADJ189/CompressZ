@@ -1,6 +1,7 @@
+import { test } from "node:test";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { assert, assertEquals } from "./assert.ts";
+import assert from "node:assert/strict";
 import {
   initImagingWasmFromBytes,
   resampleLanczos3Wasm,
@@ -60,19 +61,19 @@ function makePatternRgba(w: number, h: number): Uint8ClampedArray {
 }
 
 function assertCloseBytes(a: Uint8ClampedArray, b: Uint8ClampedArray, tol: number, label: string): void {
-  assertEquals(a.length, b.length, `${label} length mismatch`);
+  assert.deepStrictEqual(a.length, b.length, `${label} length mismatch`);
   for (let i = 0; i < a.length; i++) {
     const diff = Math.abs(a[i] - b[i]);
-    assert(diff <= tol, `${label} byte[${i}] diff=${diff} (${a[i]} vs ${b[i]}) > tol=${tol}`);
+    assert.ok(diff <= tol, `${label} byte[${i}] diff=${diff} (${a[i]} vs ${b[i]}) > tol=${tol}`);
   }
 }
 
-Deno.test("wasmImaging: loads compiled Rust/WASM (baseline + SIMD) and matches TS reference parity", async () => {
+test("wasmImaging: loads compiled Rust/WASM (baseline + SIMD) and matches TS reference parity", async () => {
   for (const filename of ["compressz_imaging.wasm", "compressz_imaging_simd.wasm"]) {
     const wasmPath = join(process.cwd(), "public", "wasm", filename);
     const wasmBytes = await readFile(wasmPath);
     const exports = await initImagingWasmFromBytes(wasmBytes);
-    assert(exports !== null, `Expected ${filename} to instantiate cleanly`);
+    assert.ok(exports !== null, `Expected ${filename} to instantiate cleanly`);
 
     const w = 32;
     const h = 24;
@@ -84,8 +85,8 @@ Deno.test("wasmImaging: loads compiled Rust/WASM (baseline + SIMD) and matches T
       solid[i] = 44; solid[i + 1] = 128; solid[i + 2] = 212; solid[i + 3] = 255;
     }
     const resampledSolid = await resampleLanczos3Wasm(solid, 16, 16, 8, 8);
-    assert(resampledSolid !== null && resampledSolid.length === 8 * 8 * 4);
-    assertEquals([resampledSolid[0], resampledSolid[1], resampledSolid[2], resampledSolid[3]], [44, 128, 212, 255]);
+    assert.ok(resampledSolid !== null && resampledSolid.length === 8 * 8 * 4);
+    assert.deepStrictEqual([resampledSolid[0], resampledSolid[1], resampledSolid[2], resampledSolid[3]], [44, 128, 212, 255]);
 
     for (const kernel of ["nearest", "bilinear", "catmull-rom", "mitchell", "lanczos2", "lanczos3"] as const) {
       for (const linear of [false, true]) {
@@ -109,20 +110,20 @@ Deno.test("wasmImaging: loads compiled Rust/WASM (baseline + SIMD) and matches T
       }
     }
     const healed = await inpaintHarmonicWasm(canvas, mask, 16, 16, 20);
-    assert(healed !== null);
+    assert.ok(healed !== null);
     const cIdx = (7 * 16 + 7) * 4;
-    assert(Math.abs(healed[cIdx] - 80) <= 3, `Expected R~80, got ${healed[cIdx]}`);
+    assert.ok(Math.abs(healed[cIdx] - 80) <= 3, `Expected R~80, got ${healed[cIdx]}`);
 
     // 3. All Dithering algorithms
     const ditheredFs = await ditherFloydSteinbergWasm(src, w, h, 2, true);
-    assert(ditheredFs !== null);
+    assert.ok(ditheredFs !== null);
     for (const algo of ["bayer-4x4", "bayer-16x16", "ign", "atkinson", "stucki", "ostromoukhov"] as const) {
       const wasmD = await applyDitherRgbaAsync(src, w, h, { algorithm: algo, levels: 2, grayscale: true });
       const tsD = applyDitherRgba(src, w, h, { algorithm: algo, levels: 2, grayscale: true });
       for (let i = 0; i < wasmD.length; i += 4) {
-        assert(wasmD[i] === 0 || wasmD[i] === 255, `${algo} emitted non-binary level ${wasmD[i]}`);
+        assert.ok(wasmD[i] === 0 || wasmD[i] === 255, `${algo} emitted non-binary level ${wasmD[i]}`);
       }
-      assertEquals(wasmD.length, tsD.length);
+      assert.deepStrictEqual(wasmD.length, tsD.length);
     }
 
     // 4. Filters + .cube 3D LUT
@@ -131,7 +132,7 @@ Deno.test("wasmImaging: loads compiled Rust/WASM (baseline + SIMD) and matches T
     );
     const px = new Uint8ClampedArray([255, 0, 0, 255]);
     const lutOut = applyCubeLutRgba(px, lut, 1);
-    assertEquals([lutOut[0], lutOut[1], lutOut[2]], [0, 0, 255]);
+    assert.deepStrictEqual([lutOut[0], lutOut[1], lutOut[2]], [0, 0, 255]);
     const filtered = applyFilterChainRgba(src, w, h, {
       filters: [
         { id: "1", kind: "gaussianBlur", intensity: 1.5 },
@@ -139,16 +140,16 @@ Deno.test("wasmImaging: loads compiled Rust/WASM (baseline + SIMD) and matches T
         { id: "3", kind: "sobelEdge", intensity: 1 },
       ],
     });
-    assertEquals(filtered.length, src.length);
+    assert.deepStrictEqual(filtered.length, src.length);
 
     // 5. Image Compare metrics & diff heatmap
     const modified = new Uint8ClampedArray(src);
     modified[0] = (modified[0] + 20) & 255;
     const mWasm = await computeComparisonMetricsAsync(src, modified, w, h);
     const mTs = computeComparisonMetrics(src, modified, w, h);
-    assert(Math.abs(mWasm.ssim - mTs.ssim) < 1e-6);
-    assert(Math.abs(mWasm.mae - mTs.mae) < 1e-6);
-    assert(Math.abs(mWasm.psnr - mTs.psnr) < 1e-6);
+    assert.ok(Math.abs(mWasm.ssim - mTs.ssim) < 1e-6);
+    assert.ok(Math.abs(mWasm.mae - mTs.mae) < 1e-6);
+    assert.ok(Math.abs(mWasm.psnr - mTs.psnr) < 1e-6);
     const diffWasm = await renderPixelDiffRgbaAsync(src, modified, w, h, 4);
     const diffTs = renderPixelDiffRgba(src, modified, w, h, 4);
     assertCloseBytes(diffWasm, diffTs, 1, `${filename} pixelDiff`);
@@ -171,13 +172,13 @@ Deno.test("wasmImaging: loads compiled Rust/WASM (baseline + SIMD) and matches T
 
     const quadWasm = await detectDocumentQuadAsync(src, w, h);
     const quadTs = detectDocumentQuad(src, w, h);
-    assertEquals(quadWasm.corners.length, quadTs.corners.length);
+    assert.deepStrictEqual(quadWasm.corners.length, quadTs.corners.length);
 
     // 7. QOI round-trip via WASM
     const qoiEnc = encodeQoi(src, w, h, 4);
     const qoiDec = decodeQoi(qoiEnc);
-    assertEquals(qoiDec.width, w);
-    assertEquals(qoiDec.height, h);
+    assert.deepStrictEqual(qoiDec.width, w);
+    assert.deepStrictEqual(qoiDec.height, h);
     assertCloseBytes(qoiDec.data, src, 0, `${filename} QOI`);
 
     // 8. Procedural fractals, Histogram, dHash64, Vector tracer
@@ -186,21 +187,21 @@ Deno.test("wasmImaging: loads compiled Rust/WASM (baseline + SIMD) and matches T
     assertCloseBytes(procWasm, procTs, 1, `${filename} procedural`);
 
     const traced = await traceRgbaToSvgAsync(src, w, h, { colors: 4, smoothPasses: 1 });
-    assert(traced.pathCount >= 1 && traced.svg.includes("<svg"));
+    assert.ok(traced.pathCount >= 1 && traced.svg.includes("<svg"));
 
     const tsScopes = computeImageScopes(src);
     const wasmHist = await histogramRgbaWasm(src);
     const asyncScopes = await computeImageScopesAsync(src);
-    assert(wasmHist !== null);
-    assertEquals(Array.from(wasmHist.histR), Array.from(tsScopes.histR));
-    assertEquals(Array.from(wasmHist.histLuma), Array.from(tsScopes.histLuma));
-    assertEquals(asyncScopes.meanLuma, tsScopes.meanLuma);
+    assert.ok(wasmHist !== null);
+    assert.deepStrictEqual(Array.from(wasmHist.histR), Array.from(tsScopes.histR));
+    assert.deepStrictEqual(Array.from(wasmHist.histLuma), Array.from(tsScopes.histLuma));
+    assert.deepStrictEqual(asyncScopes.meanLuma, tsScopes.meanLuma);
 
     const tsHash = computeDHash64(src, w, h);
     const wasmHash = await dhash64Wasm(src, w, h);
     const asyncHash = await computeDHash64Async(src, w, h);
-    assert(wasmHash === tsHash, `WASM dHash64 ${wasmHash} !== TS dHash64 ${tsHash}`);
-    assert(asyncHash === tsHash, `Async dHash64 ${asyncHash} !== TS dHash64 ${tsHash}`);
+    assert.ok(wasmHash === tsHash, `WASM dHash64 ${wasmHash} !== TS dHash64 ${tsHash}`);
+    assert.ok(asyncHash === tsHash, `Async dHash64 ${asyncHash} !== TS dHash64 ${tsHash}`);
 
     // 9. Content bounds, Sauvola binarization, and complexity analysis
     const sheet = new Uint8ClampedArray(20 * 20 * 4).fill(255);
@@ -213,9 +214,9 @@ Deno.test("wasmImaging: loads compiled Rust/WASM (baseline + SIMD) and matches T
       }
     }
     const bounds = await detectContentBoundsWasm(sheet, 20, 20, 12);
-    assertEquals(bounds, { x: 5, y: 4, width: 10, height: 9 });
+    assert.deepStrictEqual(bounds, { x: 5, y: 4, width: 10, height: 9 });
     const complexity = await analyzeContentComplexityWasm(sheet, 20, 20);
-    assert(complexity !== null && complexity.flatUiScore > 0.5);
+    assert.ok(complexity !== null && complexity.flatUiScore > 0.5);
     const doc = new Uint8ClampedArray(20 * 20 * 4).fill(255);
     for (let y = 8; y <= 9; y++) {
       for (let x = 3; x <= 16; x++) {
@@ -226,6 +227,6 @@ Deno.test("wasmImaging: loads compiled Rust/WASM (baseline + SIMD) and matches T
       }
     }
     const bin = await sauvolaBinarizeWasm(doc, 20, 20, 4, 0.2);
-    assert(bin !== null && bin[(8 * 20 + 9) * 4] === 0 && bin[0] === 255);
+    assert.ok(bin !== null && bin[(8 * 20 + 9) * 4] === 0 && bin[0] === 255);
   }
 });

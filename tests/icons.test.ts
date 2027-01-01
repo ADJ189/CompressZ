@@ -1,13 +1,15 @@
-import { assert } from "./assert.ts";
+import { test } from "node:test";
+import { readdir, readFile } from "node:fs/promises";
+import assert from "node:assert/strict";
 import { MAC_ICON_NAMES, isMacIconName } from "../src/lib/iconRegistry.ts";
 import { HOME_TOOL_ENTRIES, TOOL_MENU_CATEGORIES } from "../src/lib/toolRegistry.ts";
 import { STUDIO_LABS_HUB_TOOLS, AI_OCR_HUB_TOOLS } from "../src/lib/studioHub.ts";
 
 async function collectSvelteFiles(dirUrl: URL): Promise<URL[]> {
   const results: URL[] = [];
-  for await (const entry of Deno.readDir(dirUrl)) {
-    const childUrl = new URL(entry.name + (entry.isDirectory ? "/" : ""), dirUrl);
-    if (entry.isDirectory) {
+  for (const entry of await readdir(dirUrl, { withFileTypes: true })) {
+    const childUrl = new URL(entry.name + (entry.isDirectory() ? "/" : ""), dirUrl);
+    if (entry.isDirectory()) {
       results.push(...(await collectSvelteFiles(childUrl)));
     } else if (entry.name.endsWith(".svelte")) {
       results.push(childUrl);
@@ -16,8 +18,8 @@ async function collectSvelteFiles(dirUrl: URL): Promise<URL[]> {
   return results;
 }
 
-Deno.test("icon registry: every MAC_ICON_NAMES entry is handled in MacIcon.svelte and has a squircle gradient", async () => {
-  const macIconSrc = await Deno.readTextFile(new URL("../src/components/MacIcon.svelte", import.meta.url));
+test("icon registry: every MAC_ICON_NAMES entry is handled in MacIcon.svelte and has a squircle gradient", async () => {
+  const macIconSrc = await readFile(new URL("../src/components/MacIcon.svelte", import.meta.url), "utf-8");
   const missingBranch: string[] = [];
   const missingGradient: string[] = [];
 
@@ -32,23 +34,23 @@ Deno.test("icon registry: every MAC_ICON_NAMES entry is handled in MacIcon.svelt
     }
   }
 
-  assert(
+  assert.ok(
     missingBranch.length === 0,
     `Missing iconPaths branch in MacIcon.svelte for: ${missingBranch.join(", ")}`,
   );
-  assert(
+  assert.ok(
     missingGradient.length === 0,
     `Missing .cz-sq-* gradient rule in MacIcon.svelte for: ${missingGradient.join(", ")}`,
   );
 });
 
-Deno.test("icon registry: all literal <MacIcon name=\"...\"> and FileDropzone icon=\"...\" resolve cleanly", async () => {
+test("icon registry: all literal <MacIcon name=\"...\"> and FileDropzone icon=\"...\" resolve cleanly", async () => {
   const files = await collectSvelteFiles(new URL("../src/", import.meta.url));
   const invalidMacIcons: string[] = [];
   const invalidDropzoneIcons: string[] = [];
 
   for (const fileUrl of files) {
-    const src = await Deno.readTextFile(fileUrl);
+    const src = await readFile(fileUrl, "utf-8");
     const shortPath = fileUrl.pathname.split("/src/")[1] ?? fileUrl.pathname;
 
     const macRegex = /<MacIcon\b[^>]*\bname="([^"]+)"/g;
@@ -69,17 +71,17 @@ Deno.test("icon registry: all literal <MacIcon name=\"...\"> and FileDropzone ic
     }
   }
 
-  assert(
+  assert.ok(
     invalidMacIcons.length === 0,
     `Unknown <MacIcon name="..."> usages found:\n${invalidMacIcons.join("\n")}`,
   );
-  assert(
+  assert.ok(
     invalidDropzoneIcons.length === 0,
     `FileDropzone icon="..." values must be registered MacIcon names:\n${invalidDropzoneIcons.join("\n")}`,
   );
 });
 
-Deno.test("icon registry: toolRegistry, studioHub, and Convert CATS icons are all valid", async () => {
+test("icon registry: toolRegistry, studioHub, and Convert CATS icons are all valid", async () => {
   const invalid: string[] = [];
 
   for (const tool of HOME_TOOL_ENTRIES) {
@@ -108,9 +110,9 @@ Deno.test("icon registry: toolRegistry, studioHub, and Convert CATS icons are al
     }
   }
 
-  const convertSrc = await Deno.readTextFile(new URL("../src/routes/Convert.svelte", import.meta.url));
+  const convertSrc = await readFile(new URL("../src/routes/Convert.svelte", import.meta.url), "utf-8");
   const catsBlock = /const CATS[\s\S]*?^\s*};/m.exec(convertSrc)?.[0] ?? "";
-  assert(catsBlock.length > 0, "Could not locate CATS definition in Convert.svelte");
+  assert.ok(catsBlock.length > 0, "Could not locate CATS definition in Convert.svelte");
   const iconFieldRegex = /\bicon:\s*"([^"]+)"/g;
   let match: RegExpExecArray | null;
   while ((match = iconFieldRegex.exec(catsBlock)) !== null) {
@@ -119,15 +121,15 @@ Deno.test("icon registry: toolRegistry, studioHub, and Convert CATS icons are al
     }
   }
 
-  assert(
+  assert.ok(
     invalid.length === 0,
     `Invalid dynamic icon registry entries:\n${invalid.join("\n")}`,
   );
 });
 
-Deno.test("icon registry: FileDropzone renders MacIcon and Convert uses hard-drive icon", async () => {
-  const dzSrc = await Deno.readTextFile(new URL("../src/components/FileDropzone.svelte", import.meta.url));
-  assert(dzSrc.includes("import MacIcon from"), "FileDropzone must import MacIcon");
-  assert(dzSrc.includes("<MacIcon"), "FileDropzone must render MacIcon for icon names");
-  assert(isMacIconName("hard-drive"), "hard-drive must be registered in MAC_ICON_NAMES");
+test("icon registry: FileDropzone renders MacIcon and Convert uses hard-drive icon", async () => {
+  const dzSrc = await readFile(new URL("../src/components/FileDropzone.svelte", import.meta.url), "utf-8");
+  assert.ok(dzSrc.includes("import MacIcon from"), "FileDropzone must import MacIcon");
+  assert.ok(dzSrc.includes("<MacIcon"), "FileDropzone must render MacIcon for icon names");
+  assert.ok(isMacIconName("hard-drive"), "hard-drive must be registered in MAC_ICON_NAMES");
 });

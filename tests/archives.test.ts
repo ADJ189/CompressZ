@@ -2,7 +2,8 @@
  * archives.test.ts — Unit tests for TAR, GZIP, and multi-file archive packing.
  */
 
-import { assertEquals } from "./assert.ts";
+import { test } from "node:test";
+import assert from "node:assert/strict";
 import { writeTar, readTar, streamTar, sanitizeTarPath } from "../src/lib/tar.ts";
 import {
   createArchive,
@@ -16,7 +17,7 @@ import {
   MAX_DECOMPRESSED_BYTES,
 } from "../src/lib/archives.ts";
 
-Deno.test("tar: writeTar and readTar round-trip multiple files with exact data", () => {
+test("tar: writeTar and readTar round-trip multiple files with exact data", () => {
   const enc = new TextEncoder();
   const entries = [
     { name: "document.txt", data: enc.encode("Hello World, CompressZ TAR archive!") },
@@ -25,19 +26,19 @@ Deno.test("tar: writeTar and readTar round-trip multiple files with exact data",
   ];
 
   const tarBytes = writeTar(entries);
-  assertEquals(tarBytes.length > 512 * 3, true);
+  assert.deepStrictEqual(tarBytes.length > 512 * 3, true);
 
   const restored = readTar(tarBytes);
-  assertEquals(restored.length, 3);
-  assertEquals(restored[0].name, "document.txt");
-  assertEquals(new TextDecoder().decode(restored[0].data), "Hello World, CompressZ TAR archive!");
-  assertEquals(restored[1].name, "nested/data.json");
-  assertEquals(new TextDecoder().decode(restored[1].data), JSON.stringify({ hello: "world", count: 42 }));
-  assertEquals(restored[2].name, "empty.bin");
-  assertEquals(restored[2].data.length, 0);
+  assert.deepStrictEqual(restored.length, 3);
+  assert.deepStrictEqual(restored[0].name, "document.txt");
+  assert.deepStrictEqual(new TextDecoder().decode(restored[0].data), "Hello World, CompressZ TAR archive!");
+  assert.deepStrictEqual(restored[1].name, "nested/data.json");
+  assert.deepStrictEqual(new TextDecoder().decode(restored[1].data), JSON.stringify({ hello: "world", count: 42 }));
+  assert.deepStrictEqual(restored[2].name, "empty.bin");
+  assert.deepStrictEqual(restored[2].data.length, 0);
 });
 
-Deno.test("archives: createArchive and extractArchive round-trip ZIP", async () => {
+test("archives: createArchive and extractArchive round-trip ZIP", async () => {
   const enc = new TextEncoder();
   const files = [
     { name: "a.txt", data: enc.encode("Alpha content") },
@@ -45,17 +46,17 @@ Deno.test("archives: createArchive and extractArchive round-trip ZIP", async () 
   ];
 
   const archive = await createArchive(files, "zip", "test-bundle");
-  assertEquals(archive.filename, "test-bundle.zip");
-  assertEquals(archive.mimeType, "application/zip");
-  assertEquals(archive.compressedBytes > 0, true);
+  assert.deepStrictEqual(archive.filename, "test-bundle.zip");
+  assert.deepStrictEqual(archive.mimeType, "application/zip");
+  assert.deepStrictEqual(archive.compressedBytes > 0, true);
 
   const extracted = await extractArchive(archive.data, archive.filename);
-  assertEquals(extracted.length, 2);
-  assertEquals(extracted.some((f) => f.name === "a.txt" && new TextDecoder().decode(f.data) === "Alpha content"), true);
-  assertEquals(extracted.some((f) => f.name === "b.txt" && new TextDecoder().decode(f.data) === "Beta content"), true);
+  assert.deepStrictEqual(extracted.length, 2);
+  assert.deepStrictEqual(extracted.some((f) => f.name === "a.txt" && new TextDecoder().decode(f.data) === "Alpha content"), true);
+  assert.deepStrictEqual(extracted.some((f) => f.name === "b.txt" && new TextDecoder().decode(f.data) === "Beta content"), true);
 });
 
-Deno.test("tar: readTar resets pendingName when followed by non-regular or symlink entries", () => {
+test("tar: readTar resets pendingName when followed by non-regular or symlink entries", () => {
   const enc = new TextEncoder();
 
   // 1. Create a GNU long name header ('L') for a symlink
@@ -117,12 +118,12 @@ Deno.test("tar: readTar resets pendingName when followed by non-regular or symli
   }
 
   const entries = readTar(tarBytes);
-  assertEquals(entries.length, 1);
-  assertEquals(entries[0].name, "actual-regular-file.txt", "Regular file must NOT inherit the long name of a skipped entry");
+  assert.deepStrictEqual(entries.length, 1);
+  assert.deepStrictEqual(entries[0].name, "actual-regular-file.txt", "Regular file must NOT inherit the long name of a skipped entry");
 });
 
 
-Deno.test("archives: createArchive and extractArchive round-trip TAR", async () => {
+test("archives: createArchive and extractArchive round-trip TAR", async () => {
   const enc = new TextEncoder();
   const files = [
     { name: "log1.txt", data: enc.encode("Log entry 1") },
@@ -130,16 +131,16 @@ Deno.test("archives: createArchive and extractArchive round-trip TAR", async () 
   ];
 
   const archive = await createArchive(files, "tar", "logs");
-  assertEquals(archive.filename, "logs.tar");
-  assertEquals(archive.mimeType, "application/x-tar");
+  assert.deepStrictEqual(archive.filename, "logs.tar");
+  assert.deepStrictEqual(archive.mimeType, "application/x-tar");
 
   const extracted = await extractArchive(archive.data, archive.filename);
-  assertEquals(extracted.length, 2);
-  assertEquals(extracted[0].name, "log1.txt");
-  assertEquals(new TextDecoder().decode(extracted[0].data), "Log entry 1");
+  assert.deepStrictEqual(extracted.length, 2);
+  assert.deepStrictEqual(extracted[0].name, "log1.txt");
+  assert.deepStrictEqual(new TextDecoder().decode(extracted[0].data), "Log entry 1");
 });
 
-Deno.test("tar: readTar skips directories and respects typeflag", () => {
+test("tar: readTar skips directories and respects typeflag", () => {
   const enc = new TextEncoder();
   // Build a synthetic TAR with a directory entry (typeflag '5') and a file entry (typeflag '0')
   const dirBlock = new Uint8Array(512);
@@ -167,14 +168,14 @@ Deno.test("tar: readTar skips directories and respects typeflag", () => {
 
   const parsed = readTar(tar);
   // Directory should be skipped, only regular file returned
-  assertEquals(parsed.length, 1);
-  assertEquals(parsed[0].name, "mydir/file.txt");
-  assertEquals(new TextDecoder().decode(parsed[0].data), "Hello from file");
+  assert.deepStrictEqual(parsed.length, 1);
+  assert.deepStrictEqual(parsed[0].name, "mydir/file.txt");
+  assert.deepStrictEqual(new TextDecoder().decode(parsed[0].data), "Hello from file");
 });
 
 // ── Hardening: H1/H2 (malformed headers, caps) ────────────────
 
-Deno.test("tar: negative size field throws instead of looping forever", () => {
+test("tar: negative size field throws instead of looping forever", () => {
   const enc = new TextEncoder();
   const block = new Uint8Array(512);
   block.set(enc.encode("bomb.txt"), 0);
@@ -190,11 +191,11 @@ Deno.test("tar: negative size field throws instead of looping forever", () => {
   }
   // A regression here would hang the process rather than fail, so assert the
   // throw *and* that it happened immediately.
-  assertEquals(/not a nonnegative octal integer/.test(message), true);
-  assertEquals(Date.now() - started < 1000, true);
+  assert.deepStrictEqual(/not a nonnegative octal integer/.test(message), true);
+  assert.deepStrictEqual(Date.now() - started < 1000, true);
 });
 
-Deno.test("tar: entry size pointing outside the archive is rejected", () => {
+test("tar: entry size pointing outside the archive is rejected", () => {
   const enc = new TextEncoder();
   const header = new Uint8Array(512);
   header.set(enc.encode("huge.bin"), 0);
@@ -207,10 +208,10 @@ Deno.test("tar: entry size pointing outside the archive is rejected", () => {
   } catch (err) {
     message = String((err as Error).message);
   }
-  assertEquals(/outside the archive/.test(message), true);
+  assert.deepStrictEqual(/outside the archive/.test(message), true);
 });
 
-Deno.test("tar: readTar enforces the entry-count safety cap", () => {
+test("tar: readTar enforces the entry-count safety cap", () => {
   const enc = new TextEncoder();
   const entries = Array.from({ length: 4 }, (_, i) => ({
     name: `f${i}.txt`,
@@ -224,10 +225,10 @@ Deno.test("tar: readTar enforces the entry-count safety cap", () => {
   } catch (err) {
     message = String((err as Error).message);
   }
-  assertEquals(/safety limit/.test(message), true);
+  assert.deepStrictEqual(/safety limit/.test(message), true);
 });
 
-Deno.test("tar: readTar enforces the total-size safety cap", () => {
+test("tar: readTar enforces the total-size safety cap", () => {
   const enc = new TextEncoder();
   const tar = writeTar([
     { name: "a.bin", data: enc.encode("aa") },
@@ -240,19 +241,19 @@ Deno.test("tar: readTar enforces the total-size safety cap", () => {
   } catch (err) {
     message = String((err as Error).message);
   }
-  assertEquals(/Decompressed data exceeds/.test(message), true);
+  assert.deepStrictEqual(/Decompressed data exceeds/.test(message), true);
 });
 
-Deno.test("tar: entry names are sanitized on write and on read", () => {
+test("tar: entry names are sanitized on write and on read", () => {
   const enc = new TextEncoder();
 
   // Write side: this is what writeTar actually puts in the header.
   const written = readTar(writeTar([{ name: "../../etc/passwd", data: enc.encode("x") }]));
-  assertEquals(written[0].name, "etc/passwd");
+  assert.deepStrictEqual(written[0].name, "etc/passwd");
 
-  assertEquals(sanitizeTarPath("C:\\Windows\\system32\\evil.dll"), "Windows/system32/evil.dll");
-  assertEquals(sanitizeTarPath("/abs/../x.txt"), "abs/x.txt");
-  assertEquals(sanitizeTarPath(""), "file");
+  assert.deepStrictEqual(sanitizeTarPath("C:\\Windows\\system32\\evil.dll"), "Windows/system32/evil.dll");
+  assert.deepStrictEqual(sanitizeTarPath("/abs/../x.txt"), "abs/x.txt");
+  assert.deepStrictEqual(sanitizeTarPath(""), "file");
 
   // Read side: hand-build a header so writeTar's own sanitising cannot mask a
   // missing sanitise in readTar.
@@ -263,15 +264,15 @@ Deno.test("tar: entry names are sanitized on write and on read", () => {
   const tar = new Uint8Array(1024);
   tar.set(header, 0);
   tar[512] = 0x41;
-  assertEquals(readTar(tar)[0].name, "escape.txt");
+  assert.deepStrictEqual(readTar(tar)[0].name, "escape.txt");
 });
 
 // ── Hardening: H3 (gzip bomb) ─────────────────────────────────
 
-Deno.test("archives: decompression cancels once the output limit is exceeded", async () => {
+test("archives: decompression cancels once the output limit is exceeded", async () => {
   const big = new Uint8Array(2 * 1024 * 1024); // zero-filled → tiny gzip payload
   const gz = await streamCompressBytes(big, "gzip");
-  assertEquals(gz.length < big.length, true);
+  assert.deepStrictEqual(gz.length < big.length, true);
 
   let message = "";
   try {
@@ -279,12 +280,12 @@ Deno.test("archives: decompression cancels once the output limit is exceeded", a
   } catch (err) {
     message = String((err as Error).message);
   }
-  assertEquals(/exceeds/.test(message), true);
+  assert.deepStrictEqual(/exceeds/.test(message), true);
 });
 
-Deno.test("archives: gzip pre-check rejects a declared size above the limit", async () => {
+test("archives: gzip pre-check rejects a declared size above the limit", async () => {
   const gz = await streamCompressBytes(new TextEncoder().encode("tiny"), "gzip");
-  assertEquals(gzipUncompressedSize(gz), 4);
+  assert.deepStrictEqual(gzipUncompressedSize(gz), 4);
 
   const dv = new DataView(gz.buffer, gz.byteOffset, gz.byteLength);
   dv.setUint32(gz.length - 4, 0x7fffffff, true); // lie about ISIZE
@@ -295,22 +296,22 @@ Deno.test("archives: gzip pre-check rejects a declared size above the limit", as
   } catch (err) {
     message = String((err as Error).message);
   }
-  assertEquals(/exceeds/.test(message), true);
+  assert.deepStrictEqual(/exceeds/.test(message), true);
 });
 
-Deno.test("archives: extractArchive detects magic signature when filename extension is unrecognized", async () => {
+test("archives: extractArchive detects magic signature when filename extension is unrecognized", async () => {
   const created = await createArchive(
     [{ name: "sig.txt", data: new TextEncoder().encode("Detected by magic") }],
     "zip",
     "renamed",
   );
   const extracted = await extractArchive(created.data, "backup.dat");
-  assertEquals(extracted.length, 1);
-  assertEquals(extracted[0].name, "sig.txt");
-  assertEquals(new TextDecoder().decode(extracted[0].data), "Detected by magic");
+  assert.deepStrictEqual(extracted.length, 1);
+  assert.deepStrictEqual(extracted[0].name, "sig.txt");
+  assert.deepStrictEqual(new TextDecoder().decode(extracted[0].data), "Detected by magic");
 });
 
-Deno.test("archives: plain tar extraction enforces MAX_DECOMPRESSED_BYTES limit", async () => {
+test("archives: plain tar extraction enforces MAX_DECOMPRESSED_BYTES limit", async () => {
   const fakeTar = new Uint8Array(MAX_DECOMPRESSED_BYTES + 1024);
   let message = "";
   try {
@@ -318,10 +319,10 @@ Deno.test("archives: plain tar extraction enforces MAX_DECOMPRESSED_BYTES limit"
   } catch (err) {
     message = String((err as Error).message);
   }
-  assertEquals(/exceeds 256 MB limit/.test(message), true);
+  assert.deepStrictEqual(/exceeds 256 MB limit/.test(message), true);
 });
 
-Deno.test("archives: streamCompressBytes propagates writer errors when stream aborts", async () => {
+test("archives: streamCompressBytes propagates writer errors when stream aborts", async () => {
   const origCS = globalThis.CompressionStream;
   try {
     (globalThis as any).CompressionStream = class MockFailingCompressionStream {
@@ -344,15 +345,15 @@ Deno.test("archives: streamCompressBytes propagates writer errors when stream ab
       await streamCompressBytes(new Uint8Array([1, 2, 3, 4]));
     } catch (err: any) {
       caughtError = true;
-      assertEquals(err.message, "Writer stream disk failure");
+      assert.deepStrictEqual(err.message, "Writer stream disk failure");
     }
-    assertEquals(caughtError, true);
+    assert.deepStrictEqual(caughtError, true);
   } finally {
     globalThis.CompressionStream = origCS;
   }
 });
 
-Deno.test("tar & archives: streamTar and streamCreateArchive round-trip tar and tar.gz", async () => {
+test("tar & archives: streamTar and streamCreateArchive round-trip tar and tar.gz", async () => {
   const tarChunks: Uint8Array[] = [];
   await streamTar(
     [
@@ -370,8 +371,8 @@ Deno.test("tar & archives: streamTar and streamCreateArchive round-trip tar and 
     pos += c.length;
   }
   const tarEntries = readTar(rawTar);
-  assertEquals(tarEntries.length, 2);
-  assertEquals(new TextDecoder().decode(tarEntries[0].data), "Streaming TAR alpha");
+  assert.deepStrictEqual(tarEntries.length, 2);
+  assert.deepStrictEqual(new TextDecoder().decode(tarEntries[0].data), "Streaming TAR alpha");
 
   const tgzChunks: Uint8Array[] = [];
   await streamCreateArchive(
@@ -386,11 +387,11 @@ Deno.test("tar & archives: streamTar and streamCreateArchive round-trip tar and 
     tPos += c.length;
   }
   const unpacked = await extractArchive(tgzBytes, "bundle.tar.gz");
-  assertEquals(unpacked.length, 1);
-  assertEquals(new TextDecoder().decode(unpacked[0].data), "Streaming TGZ payload");
+  assert.deepStrictEqual(unpacked.length, 1);
+  assert.deepStrictEqual(new TextDecoder().decode(unpacked[0].data), "Streaming TGZ payload");
 });
 
-Deno.test("tar & archives: streamTar rejects invalid chunkSize before emitting and streamCreateArchive cleans up on sink error", async () => {
+test("tar & archives: streamTar rejects invalid chunkSize before emitting and streamCreateArchive cleans up on sink error", async () => {
   for (const badSize of [0, -1, 1.5, NaN, Infinity]) {
     let sinkInvoked = false;
     let errMsg = "";
@@ -405,8 +406,8 @@ Deno.test("tar & archives: streamTar rejects invalid chunkSize before emitting a
     } catch (err) {
       errMsg = String((err as Error).message);
     }
-    assertEquals(sinkInvoked, false, `Must reject chunkSize=${String(badSize)} before invoking sink`);
-    assertEquals(/Invalid TAR stream chunkSize/i.test(errMsg), true);
+    assert.deepStrictEqual(sinkInvoked, false, `Must reject chunkSize=${String(badSize)} before invoking sink`);
+    assert.deepStrictEqual(/Invalid TAR stream chunkSize/i.test(errMsg), true);
   }
 
   let calls = 0;
@@ -425,10 +426,10 @@ Deno.test("tar & archives: streamTar rejects invalid chunkSize before emitting a
   } catch (err) {
     sinkErr = err;
   }
-  assertEquals((sinkErr as Error)?.message, "Simulated tar.gz sink abort");
+  assert.deepStrictEqual((sinkErr as Error)?.message, "Simulated tar.gz sink abort");
 });
 
-Deno.test("archives: includeChecksums embeds verifiable CHECKSUMS.sha256 manifest in ZIP and TAR archives", async () => {
+test("archives: includeChecksums embeds verifiable CHECKSUMS.sha256 manifest in ZIP and TAR archives", async () => {
   const enc = new TextEncoder();
   const alphaBytes = enc.encode("Alpha payload");
   const files = [
@@ -444,33 +445,30 @@ Deno.test("archives: includeChecksums embeds verifiable CHECKSUMS.sha256 manifes
 
   const manifestBytes = await buildSha256Manifest(files);
   const manifestText = new TextDecoder().decode(manifestBytes);
-  assertEquals(manifestText.includes(`${expectedAlphaHex}  alpha.txt`), true);
-  assertEquals(/^[0-9a-f]{64} {2}nested\/beta\.bin$/m.test(manifestText), true);
+  assert.deepStrictEqual(manifestText.includes(`${expectedAlphaHex}  alpha.txt`), true);
+  assert.deepStrictEqual(/^[0-9a-f]{64} {2}nested\/beta\.bin$/m.test(manifestText), true);
 
   const zipArchive = await createArchive(files, "zip", "bundle", undefined, {
     includeChecksums: true,
   });
   const unpackedZip = await extractArchive(zipArchive.data, zipArchive.filename);
   const zipChecksum = unpackedZip.find((e) => e.name === "CHECKSUMS.sha256");
-  assertEquals(zipChecksum !== undefined, true);
-  assertEquals(new TextDecoder().decode(zipChecksum!.data), manifestText);
+  assert.deepStrictEqual(zipChecksum !== undefined, true);
+  assert.deepStrictEqual(new TextDecoder().decode(zipChecksum!.data), manifestText);
 
   const tarArchive = await createArchive(files, "tar", "bundle", undefined, {
     includeChecksums: true,
   });
   const unpackedTar = await extractArchive(tarArchive.data, tarArchive.filename);
   const tarChecksum = unpackedTar.find((e) => e.name === "CHECKSUMS.sha256");
-  assertEquals(tarChecksum !== undefined, true);
-  assertEquals(new TextDecoder().decode(tarChecksum!.data), manifestText);
-  assertEquals(
-    unpackedTar.some(
+  assert.deepStrictEqual(tarChecksum !== undefined, true);
+  assert.deepStrictEqual(new TextDecoder().decode(tarChecksum!.data), manifestText);
+  assert.deepStrictEqual(unpackedTar.some(
       (e) => e.name === "alpha.txt" && new TextDecoder().decode(e.data) === "Alpha payload",
-    ),
-    true,
-  );
+    ), true);
 });
 
-Deno.test("archives: TAR path planning aligns collisions and 100-byte limits with manifests and streaming", async () => {
+test("archives: TAR path planning aligns collisions and 100-byte limits with manifests and streaming", async () => {
   const enc = new TextEncoder();
   const longA = `${"a".repeat(98)}_one.txt`;
   const longB = `${"a".repeat(98)}_two.txt`;
@@ -485,14 +483,14 @@ Deno.test("archives: TAR path planning aligns collisions and 100-byte limits wit
     includeChecksums: true,
   });
   const unpacked = await extractArchive(tarArchive.data, tarArchive.filename);
-  assertEquals(unpacked.length, 5);
+  assert.deepStrictEqual(unpacked.length, 5);
   const manifestEntry = unpacked.find((e) => e.name === "CHECKSUMS (3).sha256");
-  assertEquals(manifestEntry !== undefined, true);
+  assert.deepStrictEqual(manifestEntry !== undefined, true);
   const manifestLines = new TextDecoder().decode(manifestEntry!.data).trim().split("\n");
-  assertEquals(manifestLines.length, 4);
+  assert.deepStrictEqual(manifestLines.length, 4);
   const entryNames = unpacked.filter((e) => e.name !== "CHECKSUMS (3).sha256").map((e) => e.name);
   for (let i = 0; i < 4; i++) {
-    assertEquals(manifestLines[i].endsWith(`  ${entryNames[i]}`), true);
+    assert.deepStrictEqual(manifestLines[i].endsWith(`  ${entryNames[i]}`), true);
   }
 
   // Streaming TAR applies the exact same path plan and GNU checksum escaping
@@ -505,11 +503,11 @@ Deno.test("archives: TAR path planning aligns collisions and 100-byte limits wit
     specialFiles,
     { format: "tar.gz" },
   );
-  assertEquals(manifestPath, "CHECKSUMS (2).sha256");
+  assert.deepStrictEqual(manifestPath, "CHECKSUMS (2).sha256");
   const streamedText = new TextDecoder().decode(manifestData);
-  assertEquals(/^\\[0-9a-f]{64} {2}line\\nbreak\.txt$/m.test(streamedText), true);
-  assertEquals(/^\\[0-9a-f]{64} {2}line\\rreturn\.txt$/m.test(streamedText), true);
-  assertEquals(/^[0-9a-f]{64} {2}CHECKSUMS\.sha256$/m.test(streamedText), true);
+  assert.deepStrictEqual(/^\\[0-9a-f]{64} {2}line\\nbreak\.txt$/m.test(streamedText), true);
+  assert.deepStrictEqual(/^\\[0-9a-f]{64} {2}line\\rreturn\.txt$/m.test(streamedText), true);
+  assert.deepStrictEqual(/^[0-9a-f]{64} {2}CHECKSUMS\.sha256$/m.test(streamedText), true);
 
   const tgzChunks: Uint8Array[] = [];
   await streamCreateArchive(
@@ -529,21 +527,18 @@ Deno.test("archives: TAR path planning aligns collisions and 100-byte limits wit
     pos += c.length;
   }
   const unpackedStream = await extractArchive(tgzBytes, "stream.tar.gz");
-  assertEquals(unpackedStream.length, 4);
+  assert.deepStrictEqual(unpackedStream.length, 4);
   for (let i = 0; i < specialFiles.length; i++) {
     const extracted = unpackedStream.find((e) => e.name === entryPaths[i]);
-    assertEquals(extracted !== undefined, true, `Missing payload entry ${entryPaths[i]}`);
-    assertEquals(
-      extracted!.data,
-      new Uint8Array(await specialFiles[i].file.arrayBuffer()),
-    );
+    assert.deepStrictEqual(extracted !== undefined, true, `Missing payload entry ${entryPaths[i]}`);
+    assert.deepStrictEqual(extracted!.data, new Uint8Array(await specialFiles[i].file.arrayBuffer()));
   }
   const unpackedManifest = unpackedStream.find((e) => e.name === manifestPath);
-  assertEquals(unpackedManifest !== undefined, true);
-  assertEquals(unpackedManifest!.data, manifestData);
+  assert.deepStrictEqual(unpackedManifest !== undefined, true);
+  assert.deepStrictEqual(unpackedManifest!.data, manifestData);
 
   // Idempotent canonicalization: "../C:/nested.txt" and "nested.txt" must collide cleanly
-  assertEquals(sanitizeTarPath("../C:/nested.txt"), "nested.txt");
+  assert.deepStrictEqual(sanitizeTarPath("../C:/nested.txt"), "nested.txt");
   const driveTar = await createArchive(
     [
       { name: "../C:/nested.txt", data: enc.encode("first") },
@@ -555,8 +550,5 @@ Deno.test("archives: TAR path planning aligns collisions and 100-byte limits wit
     { includeChecksums: true },
   );
   const unpackedDrive = await extractArchive(driveTar.data, driveTar.filename);
-  assertEquals(
-    unpackedDrive.map((e) => e.name),
-    ["nested.txt", "nested (2).txt", "CHECKSUMS.sha256"],
-  );
+  assert.deepStrictEqual(unpackedDrive.map((e) => e.name), ["nested.txt", "nested (2).txt", "CHECKSUMS.sha256"]);
 });

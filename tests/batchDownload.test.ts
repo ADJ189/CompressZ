@@ -1,4 +1,5 @@
-import { assertEquals } from "./assert.ts";
+import { test } from "node:test";
+import assert from "node:assert/strict";
 import { downloadBatch, MAX_ZIP_MEMORY_BUDGET, type BatchFileItem } from "../src/lib/batchDownload.ts";
 import { readZip, estimateZipArchiveSize, exceedsZipLimit } from "../src/lib/zip.ts";
 
@@ -53,7 +54,7 @@ async function withMockDownload(
   }
 }
 
-Deno.test("batchDownload: single file downloads directly without zip", async () => {
+test("batchDownload: single file downloads directly without zip", async () => {
   await withMockDownload(async (harness) => {
     const item: BatchFileItem = {
       name: "test.pdf",
@@ -62,12 +63,12 @@ Deno.test("batchDownload: single file downloads directly without zip", async () 
 
     await downloadBatch([item], "bundle.zip");
 
-    assertEquals(harness.clickedCount, 1);
-    assertEquals(harness.downloadedNames, ["test.pdf"]);
+    assert.deepStrictEqual(harness.clickedCount, 1);
+    assert.deepStrictEqual(harness.downloadedNames, ["test.pdf"]);
   });
 });
 
-Deno.test("batchDownload: multiple files package into single zip archive", async () => {
+test("batchDownload: multiple files package into single zip archive", async () => {
   await withMockDownload(async (harness) => {
     const items: BatchFileItem[] = [
       { name: "track1.mp3", blob: new Blob(["audio-1"], { type: "audio/mp3" }) },
@@ -76,20 +77,20 @@ Deno.test("batchDownload: multiple files package into single zip archive", async
 
     await downloadBatch(items, "audio-compressed.zip");
 
-    assertEquals(harness.clickedCount, 1);
-    assertEquals(harness.downloadedNames, ["audio-compressed.zip"]);
-    assertEquals(harness.capturedBlobs.length, 1);
+    assert.deepStrictEqual(harness.clickedCount, 1);
+    assert.deepStrictEqual(harness.downloadedNames, ["audio-compressed.zip"]);
+    assert.deepStrictEqual(harness.capturedBlobs.length, 1);
 
     // Verify zip contains both files
     const zipBuf = await harness.capturedBlobs[0].arrayBuffer();
     const extracted = await readZip(zipBuf);
-    assertEquals(extracted.size, 2);
-    assertEquals(extracted.has("track1.mp3"), true);
-    assertEquals(extracted.has("track2.mp3"), true);
+    assert.deepStrictEqual(extracted.size, 2);
+    assert.deepStrictEqual(extracted.has("track1.mp3"), true);
+    assert.deepStrictEqual(extracted.has("track2.mp3"), true);
   });
 });
 
-Deno.test("batchDownload: oversized batch exceeding 4 GiB limit falls back to individual downloads", async () => {
+test("batchDownload: oversized batch exceeding 4 GiB limit falls back to individual downloads", async () => {
   await withMockDownload(async (harness) => {
     // Create 2 mock blobs whose sizes sum to > 4 GiB (0xffffffff = 4,294,967,295 bytes)
     const blob1 = new Blob(["part1"]);
@@ -106,13 +107,13 @@ Deno.test("batchDownload: oversized batch exceeding 4 GiB limit falls back to in
     await downloadBatch(items, "video-compressed.zip");
 
     // Both files should have been clicked individually instead of creating an oversized zip
-    assertEquals(harness.clickedCount, 2);
-    assertEquals(harness.downloadedNames, ["video1-compressed.mp4", "video2-compressed.mp4"]);
+    assert.deepStrictEqual(harness.clickedCount, 2);
+    assert.deepStrictEqual(harness.downloadedNames, ["video1-compressed.mp4", "video2-compressed.mp4"]);
   });
 });
 
-Deno.test("batchDownload: batch exceeding in-memory budget falls back to individual downloads", async () => {
-  assertEquals(MAX_ZIP_MEMORY_BUDGET, 512 * 1024 * 1024);
+test("batchDownload: batch exceeding in-memory budget falls back to individual downloads", async () => {
+  assert.deepStrictEqual(MAX_ZIP_MEMORY_BUDGET, 512 * 1024 * 1024);
   await withMockDownload(async (harness) => {
     // 2 files of 300 MiB each (total 600 MiB, passing 4 GiB zip limit but exceeding 512 MiB memory budget)
     const blob1 = new Blob(["part1"]);
@@ -128,12 +129,12 @@ Deno.test("batchDownload: batch exceeding in-memory budget falls back to individ
 
     await downloadBatch(items, "movies.zip");
 
-    assertEquals(harness.clickedCount, 2);
-    assertEquals(harness.downloadedNames, ["movie-part1.mp4", "movie-part2.mp4"]);
+    assert.deepStrictEqual(harness.clickedCount, 2);
+    assert.deepStrictEqual(harness.downloadedNames, ["movie-part1.mp4", "movie-part2.mp4"]);
   });
 });
 
-Deno.test("batchDownload: entry overhead accounts for archives near 4 GiB threshold", () => {
+test("batchDownload: entry overhead accounts for archives near 4 GiB threshold", () => {
   const fileCount = 100;
   const rawBytes = 0xffffffff - 5000;
   const perFileSize = Math.floor(rawBytes / fileCount);
@@ -144,11 +145,11 @@ Deno.test("batchDownload: entry overhead accounts for archives near 4 GiB thresh
   }));
 
   const estimated = estimateZipArchiveSize(items);
-  assertEquals(estimated >= 0xffffffff, true);
-  assertEquals(exceedsZipLimit(items), true);
+  assert.deepStrictEqual(estimated >= 0xffffffff, true);
+  assert.deepStrictEqual(exceedsZipLimit(items), true);
 });
 
-Deno.test("batchDownload: 0xffff or more items fall back to individual downloads to prevent 16-bit entry overflow", async () => {
+test("batchDownload: 0xffff or more items fall back to individual downloads to prevent 16-bit entry overflow", async () => {
   await withMockDownload(async (harness) => {
     const dummyBlob = new Blob(["test"]);
     const items: BatchFileItem[] = Array.from({ length: 0xffff }, (_, i) => ({
@@ -157,6 +158,6 @@ Deno.test("batchDownload: 0xffff or more items fall back to individual downloads
     }));
 
     await downloadBatch(items, "huge-batch.zip");
-    assertEquals(harness.clickedCount, 0xffff);
+    assert.deepStrictEqual(harness.clickedCount, 0xffff);
   });
 });

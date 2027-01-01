@@ -1,7 +1,7 @@
 /**
  * bmpIcoQoi.ts — Zero-dependency pure TypeScript binary codecs for BMP, ICO, and QOI.
  *
- * Designed for headless execution in Node/Deno unit tests, Workers, and browsers.
+ * Designed for headless execution in Node/Bun unit tests, Workers, and browsers.
  */
 
 import { isAbortError, throwIfAborted } from "../types";

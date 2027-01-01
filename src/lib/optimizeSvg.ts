@@ -11,24 +11,32 @@ export function parseSvgLength(value: string): number | null {
   const match = value.trim().match(/^([\d.]+)\s*(px|pt|in|cm|mm|pc)?$/i);
   if (!match) return null;
   const num = Number.parseFloat(match[1]);
-  if (Number.isNaN(num) || num <= 0) return null;
+  if (!Number.isFinite(num) || num <= 0) return null;
   const unit = (match[2] ?? "px").toLowerCase();
+  let px: number;
   switch (unit) {
     case "px":
-      return num;
+      px = num;
+      break;
     case "pt":
-      return (num * 4) / 3;
+      px = (num * 4) / 3;
+      break;
     case "in":
-      return num * 96;
+      px = num * 96;
+      break;
     case "cm":
-      return (num * 96) / 2.54;
+      px = (num * 96) / 2.54;
+      break;
     case "mm":
-      return (num * 96) / 25.4;
+      px = (num * 96) / 25.4;
+      break;
     case "pc":
-      return num * 16;
+      px = num * 16;
+      break;
     default:
       return null;
   }
+  return Number.isFinite(px) && px > 0 ? px : null;
 }
 
 /**

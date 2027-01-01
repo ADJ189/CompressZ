@@ -1,4 +1,6 @@
-import { assert, assertEquals } from "./assert.ts";
+import { test } from "node:test";
+import { readFile } from "node:fs/promises";
+import assert from "node:assert/strict";
 import { AI_MODEL_MANIFEST } from "../src/lib/ai/modelManifest.ts";
 import { resetSettings, updateSettings } from "../src/lib/settings.ts";
 import {
@@ -16,41 +18,41 @@ import {
   runHandwritingOcr,
 } from "../src/lib/ocrHandwriting.ts";
 
-Deno.test("ocrEngines: validates language support correctly per engine", () => {
-  assert(TESSERACT_LANGUAGES.size > 20);
-  assert(PADDLE_LANGUAGES.size > 0);
+test("ocrEngines: validates language support correctly per engine", () => {
+  assert.ok(TESSERACT_LANGUAGES.size > 20);
+  assert.ok(PADDLE_LANGUAGES.size > 0);
 
   // Tesseract supports broad range
-  assertEquals(isLanguageSupported("tesseract", "eng"), true);
-  assertEquals(isLanguageSupported("tesseract", "hin"), true);
-  assertEquals(isLanguageSupported("tesseract", "ben"), true);
-  assertEquals(isLanguageSupported("tesseract", "chi_sim"), true);
+  assert.deepStrictEqual(isLanguageSupported("tesseract", "eng"), true);
+  assert.deepStrictEqual(isLanguageSupported("tesseract", "hin"), true);
+  assert.deepStrictEqual(isLanguageSupported("tesseract", "ben"), true);
+  assert.deepStrictEqual(isLanguageSupported("tesseract", "chi_sim"), true);
 
   // Paddle supports English & Chinese (only bundled models)
-  assertEquals(isLanguageSupported("paddle", "chi_sim"), true);
-  assertEquals(isLanguageSupported("paddle", "eng"), true);
-  assertEquals(isLanguageSupported("paddle", "jpn"), false);
-  assertEquals(isLanguageSupported("paddle", "kor"), false);
-  assertEquals(isLanguageSupported("paddle", "hin"), false);
+  assert.deepStrictEqual(isLanguageSupported("paddle", "chi_sim"), true);
+  assert.deepStrictEqual(isLanguageSupported("paddle", "eng"), true);
+  assert.deepStrictEqual(isLanguageSupported("paddle", "jpn"), false);
+  assert.deepStrictEqual(isLanguageSupported("paddle", "kor"), false);
+  assert.deepStrictEqual(isLanguageSupported("paddle", "hin"), false);
 
   // TrOCR is English-only candidate
-  assertEquals(isLanguageSupported("trocr", "eng"), true);
-  assertEquals(isLanguageSupported("trocr", "auto"), true);
-  assertEquals(isLanguageSupported("trocr", "hin"), false);
-  assertEquals(isLanguageSupported("trocr", "chi_sim"), false);
+  assert.deepStrictEqual(isLanguageSupported("trocr", "eng"), true);
+  assert.deepStrictEqual(isLanguageSupported("trocr", "auto"), true);
+  assert.deepStrictEqual(isLanguageSupported("trocr", "hin"), false);
+  assert.deepStrictEqual(isLanguageSupported("trocr", "chi_sim"), false);
 });
 
-Deno.test("ocrHandwriting: pinned candidate model and size disclosure", () => {
-  assertEquals(TROCR_MODEL_ID, "Xenova/trocr-small-handwritten");
+test("ocrHandwriting: pinned candidate model and size disclosure", () => {
+  assert.deepStrictEqual(TROCR_MODEL_ID, "Xenova/trocr-small-handwritten");
   const totalBytes = AI_MODEL_MANIFEST["ocr-handwriting"].files.reduce(
     (sum, f) => sum + f.bytes,
     0,
   );
   const expectedMb = Math.round(totalBytes / (1024 * 1024));
-  assertEquals(TROCR_ESTIMATED_DOWNLOAD_MB, expectedMb);
+  assert.deepStrictEqual(TROCR_ESTIMATED_DOWNLOAD_MB, expectedMb);
 });
 
-Deno.test("ocrEngines: symbolMode preserves selected language with +equ and defaults to eng+equ", async () => {
+test("ocrEngines: symbolMode preserves selected language with +equ and defaults to eng+equ", async () => {
   const createdLangs: string[] = [];
   const globalObj = globalThis as unknown as { window?: unknown };
   const origWindow = globalObj.window;
@@ -69,14 +71,14 @@ Deno.test("ocrEngines: symbolMode preserves selected language with +equ and defa
   try {
     await runPrintedOcr({} as HTMLCanvasElement, { symbolMode: true });
     await runPrintedOcr({} as HTMLCanvasElement, { language: "fra", symbolMode: true });
-    assertEquals(createdLangs, ["eng+equ", "fra+equ"]);
+    assert.deepStrictEqual(createdLangs, ["eng+equ", "fra+equ"]);
   } finally {
     await terminateOcrWorkers();
     globalObj.window = origWindow;
   }
 });
 
-Deno.test("ocrEngines: overlapping runPrintedOcr jobs serialize worker switching and isolate progress", async () => {
+test("ocrEngines: overlapping runPrintedOcr jobs serialize worker switching and isolate progress", async () => {
   let inFlight = 0;
   let maxInFlight = 0;
   let terminatedWhileInFlight = false;
@@ -130,13 +132,13 @@ Deno.test("ocrEngines: overlapping runPrintedOcr jobs serialize worker switching
       }),
     ]);
 
-    assertEquals(resA.text, "eng");
-    assertEquals(resB.text, "deu");
-    assertEquals(maxInFlight, 1);
-    assertEquals(terminatedWhileInFlight, false);
-    assertEquals(createdLangs, ["eng", "deu"]);
-    assertEquals(logA, [0.5, 1.0]);
-    assertEquals(logB, [0.5, 1.0]);
+    assert.deepStrictEqual(resA.text, "eng");
+    assert.deepStrictEqual(resB.text, "deu");
+    assert.deepStrictEqual(maxInFlight, 1);
+    assert.deepStrictEqual(terminatedWhileInFlight, false);
+    assert.deepStrictEqual(createdLangs, ["eng", "deu"]);
+    assert.deepStrictEqual(logA, [0.5, 1.0]);
+    assert.deepStrictEqual(logB, [0.5, 1.0]);
   } finally {
     await terminateOcrWorkers();
     resetSettings();
@@ -144,7 +146,7 @@ Deno.test("ocrEngines: overlapping runPrintedOcr jobs serialize worker switching
   }
 });
 
-Deno.test("ocrEngines: pooled workers execute concurrent jobs in parallel with isolated progress", async () => {
+test("ocrEngines: pooled workers execute concurrent jobs in parallel with isolated progress", async () => {
   let inFlight = 0;
   let maxInFlight = 0;
   const logA: number[] = [];
@@ -188,11 +190,11 @@ Deno.test("ocrEngines: pooled workers execute concurrent jobs in parallel with i
       }),
     ]);
 
-    assertEquals(resA.text, "eng");
-    assertEquals(resB.text, "deu");
-    assertEquals(maxInFlight, 2);
-    assertEquals(logA, [0.4, 1.0]);
-    assertEquals(logB, [0.4, 1.0]);
+    assert.deepStrictEqual(resA.text, "eng");
+    assert.deepStrictEqual(resB.text, "deu");
+    assert.deepStrictEqual(maxInFlight, 2);
+    assert.deepStrictEqual(logA, [0.4, 1.0]);
+    assert.deepStrictEqual(logB, [0.4, 1.0]);
   } finally {
     await terminateOcrWorkers();
     resetSettings();
@@ -200,23 +202,21 @@ Deno.test("ocrEngines: pooled workers execute concurrent jobs in parallel with i
   }
 });
 
-Deno.test("Ocr.svelte: language select includes every supported Tesseract language and ignores resource-tier DPI overrides", async () => {
-  const ocrSvelte = await Deno.readTextFile(
-    new URL("../src/routes/Ocr.svelte", import.meta.url),
-  );
+test("Ocr.svelte: language select includes every supported Tesseract language and ignores resource-tier DPI overrides", async () => {
+  const ocrSvelte = await readFile(new URL("../src/routes/Ocr.svelte", import.meta.url), "utf-8");
   for (const lang of TESSERACT_LANGUAGES) {
-    assert(
+    assert.ok(
       ocrSvelte.includes(`code: "${lang}"`),
       `Ocr.svelte language selector missing supported language "${lang}"`,
     );
   }
-  assert(
+  assert.ok(
     !ocrSvelte.includes("dpiForTier") && !ocrSvelte.includes("profile.mode"),
     "Ocr.svelte must keep default renderDpi independent of resource profile.mode",
   );
 });
 
-Deno.test("ocrHandwriting: nonblank unsegmentable canvas warns and skips full-page trocr-line", async () => {
+test("ocrHandwriting: nonblank unsegmentable canvas warns and skips full-page trocr-line", async () => {
   const width = 400;
   const height = 200;
   // White canvas with a single scattered dark pixel (dark ink present, cannot form >=4px line band)
@@ -235,15 +235,15 @@ Deno.test("ocrHandwriting: nonblank unsegmentable canvas warns and skips full-pa
   } as unknown as HTMLCanvasElement;
 
   const res = await runHandwritingOcr(fakeCanvas);
-  assertEquals(res.text, "");
-  assertEquals(res.lines.length, 0);
-  assert(
+  assert.deepStrictEqual(res.text, "");
+  assert.deepStrictEqual(res.lines.length, 0);
+  assert.ok(
     (res.warnings ?? []).some((w) => /could not be segmented/i.test(w)),
     `Expected segmentation warning, got: ${JSON.stringify(res.warnings)}`,
   );
 });
 
-Deno.test("ocrEngines: paddle fallback reports exact reason for unsupported language and missing Worker", async () => {
+test("ocrEngines: paddle fallback reports exact reason for unsupported language and missing Worker", async () => {
   const globalObj = globalThis as unknown as { window?: unknown; Worker?: unknown };
   const origWindow = globalObj.window;
   const origWorker = globalObj.Worker;
@@ -268,8 +268,8 @@ Deno.test("ocrEngines: paddle fallback reports exact reason for unsupported lang
       language: "hin",
       symbolMode: true,
     });
-    assertEquals(hinRes.engineId, "tesseract");
-    assert(
+    assert.deepStrictEqual(hinRes.engineId, "tesseract");
+    assert.ok(
       (hinRes.engineWarnings ?? []).some((w) => w.code === "paddle-fallback-tesseract" && w.message.includes('"hin"')),
       `Expected unsupported language warning for hin, got: ${JSON.stringify(hinRes.engineWarnings)}`,
     );
@@ -281,8 +281,8 @@ Deno.test("ocrEngines: paddle fallback reports exact reason for unsupported lang
       language: "eng",
       symbolMode: true,
     });
-    assertEquals(noWorkerRes.engineId, "tesseract");
-    assert(
+    assert.deepStrictEqual(noWorkerRes.engineId, "tesseract");
+    assert.ok(
       (noWorkerRes.engineWarnings ?? []).some((w) => w.code === "paddle-fallback-tesseract" && /Web Workers/i.test(w.message)),
       `Expected Web Workers warning, got: ${JSON.stringify(noWorkerRes.engineWarnings)}`,
     );
@@ -325,12 +325,12 @@ Deno.test("ocrEngines: paddle fallback reports exact reason for unsupported lang
         symbolMode: true,
         onProgress: (_p, note) => progressNotes.push(note),
       });
-      assert(
+      assert.ok(
         progressNotes.some((n) => /PaddleOCR PP-OCRv5/i.test(n)),
         `Expected paddle+symbolMode to attempt PP-OCRv5, got progress: ${JSON.stringify(progressNotes)}`,
       );
-      assert(postMessageCalls > 0, "Expected FakeWorker.postMessage() to be reached");
-      assert(
+      assert.ok(postMessageCalls > 0, "Expected FakeWorker.postMessage() to be reached");
+      assert.ok(
         (symRes.engineWarnings ?? []).some(
           (w) =>
             w.code === "paddle-fallback-tesseract" &&
@@ -338,8 +338,8 @@ Deno.test("ocrEngines: paddle fallback reports exact reason for unsupported lang
         ),
         `Expected fallback warning to include mocked worker error, got: ${JSON.stringify(symRes.engineWarnings)}`,
       );
-      assertEquals(symRes.engineId, "tesseract");
-      assertEquals(createdLangs, ["hin+equ", "eng+equ"]);
+      assert.deepStrictEqual(symRes.engineId, "tesseract");
+      assert.deepStrictEqual(createdLangs, ["hin+equ", "eng+equ"]);
     } finally {
       if (typeof origImageData !== "function") {
         if (origImageData === undefined) {
@@ -356,7 +356,7 @@ Deno.test("ocrEngines: paddle fallback reports exact reason for unsupported lang
   }
 });
 
-Deno.test("ocrEngines: getTesseractWorker returns an isolated worker never recycled by withTesseractSlot", async () => {
+test("ocrEngines: getTesseractWorker returns an isolated worker never recycled by withTesseractSlot", async () => {
   const terminatedLangs: string[] = [];
   const globalObj = globalThis as unknown as { window?: unknown };
   const origWindow = globalObj.window;
@@ -386,19 +386,19 @@ Deno.test("ocrEngines: getTesseractWorker returns an isolated worker never recyc
     const standalone = await getTesseractWorker("eng");
     // Exercise pooled checkout and language switching under concurrency=1
     await withTesseractSlot("fra", undefined, async (w) => {
-      assert(w !== standalone, "withTesseractSlot must not share standalone worker");
+      assert.ok(w !== standalone, "withTesseractSlot must not share standalone worker");
       const res = await w.recognize();
-      assertEquals(res.data.text, "fra");
+      assert.deepStrictEqual(res.data.text, "fra");
     });
     await withTesseractSlot("deu", undefined, async (w) => {
       const res = await w.recognize();
-      assertEquals(res.data.text, "deu");
+      assert.deepStrictEqual(res.data.text, "deu");
     });
     // Standalone worker must still be alive and usable
     const standaloneRes = await standalone.recognize();
-    assertEquals(standaloneRes.data.text, "eng");
-    assertEquals(terminatedLangs.includes("fra"), true);
-    assertEquals(terminatedLangs.includes("eng"), false);
+    assert.deepStrictEqual(standaloneRes.data.text, "eng");
+    assert.deepStrictEqual(terminatedLangs.includes("fra"), true);
+    assert.deepStrictEqual(terminatedLangs.includes("eng"), false);
     await standalone.terminate();
   } finally {
     resetSettings();

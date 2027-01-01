@@ -285,8 +285,11 @@ interface Waiter {
 class WeightedSemaphore {
   private used = 0;
   private queue: Waiter[] = [];
+  private capacity: number;
 
-  constructor(private capacity: number) {}
+  constructor(capacity: number) {
+    this.capacity = capacity;
+  }
 
   setCapacity(n: number): void {
     this.capacity = Math.max(1, n);

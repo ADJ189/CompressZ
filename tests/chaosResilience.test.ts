@@ -12,7 +12,8 @@
  *   8. `toolRegistry` & `routePrefetch` canonical metadata consistency
  */
 
-import { assert, assertEquals, assertThrows } from "./assert.ts";
+import { test } from "node:test";
+import assert from "node:assert/strict";
 import { BROWSER_PROFILE_IDS } from "../src/lib/browserProfile.ts";
 import {
   getSettings,
@@ -99,7 +100,7 @@ function concatBytes(parts: Uint8Array[]): Uint8Array {
   return out;
 }
 
-Deno.test("chaos: settings & theme survive throwing localStorage", () => {
+test("chaos: settings & theme survive throwing localStorage", () => {
   const origDesc = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   try {
     Object.defineProperty(globalThis, "localStorage", {
@@ -109,12 +110,12 @@ Deno.test("chaos: settings & theme survive throwing localStorage", () => {
       },
     });
     const s = getSettings();
-    assertEquals(typeof s.engines.images.quality, "number");
+    assert.deepStrictEqual(typeof s.engines.images.quality, "number");
     for (const id of BROWSER_PROFILE_IDS) {
       const merged = mergeSettings(s, { browserProfile: id, resourceMode: "memory-saver" });
       const profile = resolveExecutionProfile(merged);
-      assertEquals(profile.browserProfile.id, id);
-      assert(profile.maxConcurrentImages >= 1);
+      assert.deepStrictEqual(profile.browserProfile.id, id);
+      assert.ok(profile.maxConcurrentImages >= 1);
     }
   } finally {
     if (origDesc) {
@@ -125,7 +126,7 @@ Deno.test("chaos: settings & theme survive throwing localStorage", () => {
   }
 });
 
-Deno.test("chaos: adversarial corrupt/NaN settings are clamped safely", () => {
+test("chaos: adversarial corrupt/NaN settings are clamped safely", () => {
   const corrupt = {
     resourceMode: "turbo-chaos",
     browserProfile: "nonexistent-browser",
@@ -139,17 +140,17 @@ Deno.test("chaos: adversarial corrupt/NaN settings are clamped safely", () => {
   };
   const base = getSettings();
   const safe = mergeSettings(base, corrupt);
-  assertEquals(safe.resourceMode, base.resourceMode);
-  assertEquals(safe.browserProfile, base.browserProfile);
-  assertEquals(safe.engines.images.format, base.engines.images.format);
-  assertEquals(safe.engines.images.quality, base.engines.images.quality);
-  assertEquals(safe.engines.images.maxDim, 0);
-  assertEquals(safe.engines.pdf.renderScale, 4);
-  assertEquals(safe.engines.pdf.defaultRedactDpi, base.engines.pdf.defaultRedactDpi);
-  assertEquals(safe.engines.audio.bitrate, base.engines.audio.bitrate);
+  assert.deepStrictEqual(safe.resourceMode, base.resourceMode);
+  assert.deepStrictEqual(safe.browserProfile, base.browserProfile);
+  assert.deepStrictEqual(safe.engines.images.format, base.engines.images.format);
+  assert.deepStrictEqual(safe.engines.images.quality, base.engines.images.quality);
+  assert.deepStrictEqual(safe.engines.images.maxDim, 0);
+  assert.deepStrictEqual(safe.engines.pdf.renderScale, 4);
+  assert.deepStrictEqual(safe.engines.pdf.defaultRedactDpi, base.engines.pdf.defaultRedactDpi);
+  assert.deepStrictEqual(safe.engines.audio.bitrate, base.engines.audio.bitrate);
 });
 
-Deno.test("chaos: throwing navigator.clipboard returns clean failed status", async () => {
+test("chaos: throwing navigator.clipboard returns clean failed status", async () => {
   const origDesc = Object.getOwnPropertyDescriptor(globalThis, "navigator");
   try {
     Object.defineProperty(globalThis, "navigator", {
@@ -162,13 +163,13 @@ Deno.test("chaos: throwing navigator.clipboard returns clean failed status", asy
       writable: true,
     });
     const res = await copyText("chaos-payload");
-    assert(res.ok === false);
+    assert.ok(res.ok === false);
   } finally {
     if (origDesc) Object.defineProperty(globalThis, "navigator", origDesc);
   }
 });
 
-Deno.test("chaos: overlapping engineWarmup instances & crashing listener stay isolated", () => {
+test("chaos: overlapping engineWarmup instances & crashing listener stay isolated", () => {
   const seen: string[] = [];
   const unsubCrash = subscribeEngineWarmup(() => {
     throw new Error("boom in subscriber");
@@ -184,11 +185,11 @@ Deno.test("chaos: overlapping engineWarmup instances & crashing listener stay is
     // Ending ffmpeg must preserve pdfjs
     endEngineWarmup("ffmpeg");
     const remaining = getEngineWarmup();
-    assert(remaining !== null);
-    assertEquals(remaining?.engine, "pdfjs");
+    assert.ok(remaining !== null);
+    assert.deepStrictEqual(remaining?.engine, "pdfjs");
     endEngineWarmup("pdfjs");
-    assertEquals(getEngineWarmup(), null);
-    assert(seen.some((x) => x.startsWith("ffmpeg:75:Compiling core")));
+    assert.deepStrictEqual(getEngineWarmup(), null);
+    assert.ok(seen.some((x) => x.startsWith("ffmpeg:75:Compiling core")));
   } finally {
     endEngineWarmup("ffmpeg");
     endEngineWarmup("pdfjs");
@@ -197,7 +198,7 @@ Deno.test("chaos: overlapping engineWarmup instances & crashing listener stay is
   }
 });
 
-Deno.test("chaos: JPEG Extended-XMP APP1 packet is stripped losslessly and truncated buffers survive", () => {
+test("chaos: JPEG Extended-XMP APP1 packet is stripped losslessly and truncated buffers survive", () => {
   const extXmpHeader = new TextEncoder().encode("http://ns.adobe.com/xmp/extension/\0");
   const body = new TextEncoder().encode("guid1234567890payload");
   const app1Len = 2 + extXmpHeader.length + body.length;
@@ -208,16 +209,16 @@ Deno.test("chaos: JPEG Extended-XMP APP1 packet is stripped losslessly and trunc
 
   const stripped = stripImageMetadataLossless(jpeg, "image/jpeg");
   const decoded = new TextDecoder("latin1").decode(stripped.bytes);
-  assert(!decoded.includes("xmp/extension"));
-  assertEquals(stripped.strippedSegments.includes("APP1 (XMP)"), true);
+  assert.ok(!decoded.includes("xmp/extension"));
+  assert.deepStrictEqual(stripped.strippedSegments.includes("APP1 (XMP)"), true);
 
   // Truncated/corrupt buffers should throw a descriptive error (never crash/hang)
   const truncatedJpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe1, 0x04]);
-  assertThrows(() => stripImageMetadataLossless(truncatedJpeg, "image/jpeg"), "Truncated");
-  assert(MAX_EXIF_BYTES === 200 * 1024 * 1024);
+  assert.throws(() => stripImageMetadataLossless(truncatedJpeg, "image/jpeg"), /Truncated/);
+  assert.ok(MAX_EXIF_BYTES === 200 * 1024 * 1024);
 });
 
-Deno.test("chaos: TAR parser preserves UStar name when GNU 'L' override is whitespace-only", () => {
+test("chaos: TAR parser preserves UStar name when GNU 'L' override is whitespace-only", () => {
   const enc = new TextEncoder();
   const payload = enc.encode("   \n\0");
   const longHdr = buildTarHeader("././@LongLink", payload.length, "L");
@@ -238,11 +239,11 @@ Deno.test("chaos: TAR parser preserves UStar name when GNU 'L' override is white
   }
 
   const entries = readTar(archive);
-  assertEquals(entries.length, 1);
-  assertEquals(entries[0].name, "preserved-fallback.txt");
+  assert.deepStrictEqual(entries.length, 1);
+  assert.deepStrictEqual(entries[0].name, "preserved-fallback.txt");
 });
 
-Deno.test("chaos: PNG metadata chunks are stripped losslessly and truncated or oversized chunks throw", () => {
+test("chaos: PNG metadata chunks are stripped losslessly and truncated or oversized chunks throw", () => {
   const enc = new TextEncoder();
   const sig = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   const ihdr = pngChunk("IHDR", new Uint8Array([0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0]));
@@ -253,18 +254,18 @@ Deno.test("chaos: PNG metadata chunks are stripped losslessly and truncated or o
   const png = concatBytes([sig, ihdr, text, exif, idat, iend]);
 
   const stripped = stripImageMetadataLossless(png, "image/png");
-  assertEquals(stripped.strippedSegments.includes("tEXt"), true);
-  assertEquals(stripped.strippedSegments.includes("eXIf"), true);
-  assertEquals(stripped.bytes.length, png.length - text.length - exif.length);
-  assertEquals(stripped.bytes.subarray(0, 8), sig);
+  assert.deepStrictEqual(stripped.strippedSegments.includes("tEXt"), true);
+  assert.deepStrictEqual(stripped.strippedSegments.includes("eXIf"), true);
+  assert.deepStrictEqual(stripped.bytes.length, png.length - text.length - exif.length);
+  assert.deepStrictEqual(stripped.bytes.subarray(0, 8), sig);
 
-  assertThrows(() => stripImageMetadataLossless(sig.subarray(0, 4), "image/png"), "Truncated");
+  assert.throws(() => stripImageMetadataLossless(sig.subarray(0, 4), "image/png"), /Truncated/);
 
   const lying = concatBytes([sig, ihdr, new Uint8Array([0xff, 0xff, 0xff, 0xf0, 0x74, 0x45, 0x58, 0x74, 0, 0, 0, 0])]);
-  assertThrows(() => stripImageMetadataLossless(lying, "image/png"), "Invalid PNG chunk");
+  assert.throws(() => stripImageMetadataLossless(lying, "image/png"), /Invalid PNG chunk/);
 });
 
-Deno.test("chaos: WebP EXIF/XMP chunks are stripped losslessly and truncated or oversized chunks throw", () => {
+test("chaos: WebP EXIF/XMP chunks are stripped losslessly and truncated or oversized chunks throw", () => {
   const enc = new TextEncoder();
   const vp8x = webpChunk("VP8X", new Uint8Array([0x0c, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
   const image = webpChunk("VP8L", new Uint8Array([0x2f, 0x00, 0x00, 0x00, 0x00]));
@@ -277,27 +278,27 @@ Deno.test("chaos: WebP EXIF/XMP chunks are stripped losslessly and truncated or 
   const webp = concatBytes([header, body]);
 
   const stripped = stripImageMetadataLossless(webp, "image/webp");
-  assertEquals(stripped.strippedSegments.includes("EXIF"), true);
-  assertEquals(stripped.strippedSegments.includes("XMP"), true);
+  assert.deepStrictEqual(stripped.strippedSegments.includes("EXIF"), true);
+  assert.deepStrictEqual(stripped.strippedSegments.includes("XMP"), true);
   const decoded = new TextDecoder("latin1").decode(stripped.bytes);
-  assert(!decoded.includes("EXIF") && !decoded.includes("XMP "));
-  assertEquals(stripped.bytes[20] & (0x08 | 0x04), 0);
+  assert.ok(!decoded.includes("EXIF") && !decoded.includes("XMP "));
+  assert.deepStrictEqual(stripped.bytes[20] & (0x08 | 0x04), 0);
 
-  assertThrows(() => stripImageMetadataLossless(webp.subarray(0, 8), "image/webp"), "Truncated");
+  assert.throws(() => stripImageMetadataLossless(webp.subarray(0, 8), "image/webp"), /Truncated/);
 
   const lying = concatBytes([webp.subarray(0, 12), new Uint8Array([0x45, 0x58, 0x49, 0x46, 0xff, 0xff, 0xff, 0x7f])]);
-  assertThrows(() => stripImageMetadataLossless(lying, "image/webp"), "Invalid WebP chunk");
+  assert.throws(() => stripImageMetadataLossless(lying, "image/webp"), /Invalid WebP chunk/);
 });
 
-Deno.test("chaos: WASM TAR scanner rejects invalid caps cleanly without wrapping uint32", () => {
+test("chaos: WASM TAR scanner rejects invalid caps cleanly without wrapping uint32", () => {
   const smallTar = new Uint8Array(1024);
-  assertEquals(scanTarEntriesCoreWasmSync(smallTar, -1, 1000), null);
-  assertEquals(scanTarEntriesCoreWasmSync(smallTar, 100, -5), null);
-  assertEquals(scanTarEntriesCoreWasmSync(smallTar, Number.NaN, 100), null);
-  assertEquals(scanTarEntriesCoreWasmSync(smallTar, 0xffff_ffff + 1, 100), null);
+  assert.deepStrictEqual(scanTarEntriesCoreWasmSync(smallTar, -1, 1000), null);
+  assert.deepStrictEqual(scanTarEntriesCoreWasmSync(smallTar, 100, -5), null);
+  assert.deepStrictEqual(scanTarEntriesCoreWasmSync(smallTar, Number.NaN, 100), null);
+  assert.deepStrictEqual(scanTarEntriesCoreWasmSync(smallTar, 0xffff_ffff + 1, 100), null);
 });
 
-Deno.test("chaos: TAR larger than the 64 MiB WASM scan cap is declined by the scanner and still parsed by the TS reader", () => {
+test("chaos: TAR larger than the 64 MiB WASM scan cap is declined by the scanner and still parsed by the TS reader", () => {
   const payloadLen = 64 * 1024 * 1024 + 1024;
   const hdr = buildTarHeader("oversized.bin", payloadLen, "0");
   const paddedLen = Math.ceil(payloadLen / 512) * 512;
@@ -305,14 +306,14 @@ Deno.test("chaos: TAR larger than the 64 MiB WASM scan cap is declined by the sc
   tar.set(hdr, 0);
   tar.fill(0x5a, 512, 512 + payloadLen);
 
-  assertEquals(scanTarEntriesCoreWasmSync(tar, 100, 0xffff_ffff), null);
+  assert.deepStrictEqual(scanTarEntriesCoreWasmSync(tar, 100, 0xffff_ffff), null);
   const entries = readTar(tar);
-  assertEquals(entries.length, 1);
-  assertEquals(entries[0].name, "oversized.bin");
-  assertEquals(entries[0].data.length, payloadLen);
+  assert.deepStrictEqual(entries.length, 1);
+  assert.deepStrictEqual(entries[0].name, "oversized.bin");
+  assert.deepStrictEqual(entries[0].data.length, payloadLen);
 });
 
-Deno.test("chaos: mixed batch Universal Drop filters incompatible files per destination", () => {
+test("chaos: mixed batch Universal Drop filters incompatible files per destination", () => {
   const jpg = new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0])], "photo.jpg", { type: "image/jpeg" });
   const png = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "shot.png", { type: "image/png" });
   const pdf = new File([new TextEncoder().encode("%PDF-1.7\n")], "doc.pdf", { type: "application/pdf" });
@@ -321,42 +322,42 @@ Deno.test("chaos: mixed batch Universal Drop filters incompatible files per dest
 
   // Mixed drop routed to PDF compression drops JPG & TXT
   const pdfRes = filterFilesForRouteAction([pdf, jpg, txt], "compress/pdf", "compress-pdf");
-  assertEquals(pdfRes.accepted.map((f) => f.name), ["doc.pdf"]);
-  assertEquals(pdfRes.rejected.length, 2);
+  assert.deepStrictEqual(pdfRes.accepted.map((f) => f.name), ["doc.pdf"]);
+  assert.deepStrictEqual(pdfRes.rejected.length, 2);
 
   // Mixed drop routed to OCR keeps PDF + images, rejects ZIP & TXT
   const ocrRes = filterFilesForRouteAction([pdf, jpg, zip, txt], "compress/ocr", "ocr-pdf");
-  assertEquals(ocrRes.accepted.map((f) => f.name), ["doc.pdf", "photo.jpg"]);
-  assertEquals(ocrRes.rejected.length, 2);
+  assert.deepStrictEqual(ocrRes.accepted.map((f) => f.name), ["doc.pdf", "photo.jpg"]);
+  assert.deepStrictEqual(ocrRes.rejected.length, 2);
 
   // Multi-file drop routed to Extract Archive keeps single archive, never packs
   const extractRes = filterFilesForRouteAction([zip, pdf, jpg], "tools/archives", "extract-archive");
-  assertEquals(extractRes.accepted.map((f) => f.name), ["bundle.zip"]);
-  assertEquals(extractRes.truncatedSingleFile, false);
+  assert.deepStrictEqual(extractRes.accepted.map((f) => f.name), ["bundle.zip"]);
+  assert.deepStrictEqual(extractRes.truncatedSingleFile, false);
 
   // Single-file PDF Suite truncates second PDF
   const suiteRes = filterFilesForRouteAction([pdf, new File([new Uint8Array(4)], "b.pdf", { type: "application/pdf" })], "pdf", "pdf-suite");
-  assertEquals(suiteRes.accepted.length, 1);
-  assertEquals(suiteRes.truncatedSingleFile, true);
+  assert.deepStrictEqual(suiteRes.accepted.length, 1);
+  assert.deepStrictEqual(suiteRes.truncatedSingleFile, true);
 
   // Compare keeps at most 2 same-kind images
   const cmpRes = filterFilesForRouteAction([jpg, png, new File([new Uint8Array(4)], "c.png", { type: "image/png" }), pdf], "tools/compare");
-  assertEquals(cmpRes.accepted.map((f) => f.name), ["photo.jpg", "shot.png"]);
+  assert.deepStrictEqual(cmpRes.accepted.map((f) => f.name), ["photo.jpg", "shot.png"]);
 });
 
-Deno.test("registry & prefetch: OCR label matches Home catalog and all routes resolve", () => {
+test("registry & prefetch: OCR label matches Home catalog and all routes resolve", () => {
   const ocrHome = HOME_TOOL_ENTRIES.find((t) => t.route === "compress/ocr");
   const ocrMeta = getRouteLoadingMeta("compress/ocr");
-  assertEquals(ocrMeta.name, ocrHome?.name ?? "Searchable PDF OCR");
-  assertEquals(ocrMeta.name, "Searchable PDF OCR");
-  assert(TOOL_MENU_CATEGORIES.length >= 5);
-  assertEquals(resolveRouteLoaderKey("/pdf/watermark?foo=1"), "pdf");
-  assertEquals(resolveRouteLoaderKey("archives"), "tools/archives");
-  assertEquals(resolveRouteLoaderKey("vault"), "tools/vault");
-  assertEquals(resolveRouteLoaderKey("tools/vector"), "tools/color");
-  assert(getRouteLoader("settings") !== null);
+  assert.deepStrictEqual(ocrMeta.name, ocrHome?.name ?? "Searchable PDF OCR");
+  assert.deepStrictEqual(ocrMeta.name, "Searchable PDF OCR");
+  assert.ok(TOOL_MENU_CATEGORIES.length >= 5);
+  assert.deepStrictEqual(resolveRouteLoaderKey("/pdf/watermark?foo=1"), "pdf");
+  assert.deepStrictEqual(resolveRouteLoaderKey("archives"), "tools/archives");
+  assert.deepStrictEqual(resolveRouteLoaderKey("vault"), "tools/vault");
+  assert.deepStrictEqual(resolveRouteLoaderKey("tools/vector"), "tools/color");
+  assert.ok(getRouteLoader("settings") !== null);
   for (const inherited of ["__proto__", "constructor", "toString", "hasOwnProperty"]) {
-    assertEquals(getRouteLoader(inherited), null);
-    assertEquals(getRouteLoader(`/${inherited}`), null);
+    assert.deepStrictEqual(getRouteLoader(inherited), null);
+    assert.deepStrictEqual(getRouteLoader(`/${inherited}`), null);
   }
 });

@@ -314,6 +314,24 @@ function corsHeaders(extra?: Record<string, string>): Headers {
   return headers;
 }
 
+function hasUnsafePathTraversal(rawPath: string): boolean {
+  if (/[\\]|%5c|%255c|%252f|%252e|%2e%2e/i.test(rawPath)) return true;
+  let current = rawPath;
+  for (let round = 0; round < 3; round += 1) {
+    if (/(?:^|[\\/])\.\.(?:[\\/]|$)/.test(current)) return true;
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(current);
+    } catch {
+      return true;
+    }
+    if (decoded === current) return false;
+    current = decoded;
+  }
+  // Reject paths that still mutate or contain traversal after multiple decodes
+  return /(?:^|[\\/])\.\.(?:[\\/]|$)|\\|%25/i.test(current);
+}
+
 function parseUpstreamUrl(requestUrl: string, pathParam?: string | string[]): URL | null {
   const reqUrl = new URL(requestUrl);
   let segments: string[];
@@ -331,7 +349,7 @@ function parseUpstreamUrl(requestUrl: string, pathParam?: string | string[]): UR
   if (!isAllowedUpstreamHost(host)) return null;
 
   const restPath = segments.slice(1).join("/");
-  if (/(?:^|\/)\.\.(?:\/|$)|%2e%2e/i.test(restPath)) {
+  if (hasUnsafePathTraversal(restPath)) {
     return null;
   }
 
@@ -408,6 +426,7 @@ export async function handleCfCdnRequest(
     const res = await fetchImpl(currentUrl.toString(), init);
 
     if (res.status >= 300 && res.status < 400) {
+      await res.body?.cancel().catch(() => {});
       const loc = res.headers.get("Location");
       if (!loc || hop === MAX_REDIRECTS) {
         return new Response("Upstream redirect limit exceeded", {
@@ -452,6 +471,7 @@ export async function handleCfCdnRequest(
     isDocumentCapableMime(upstreamContentType) ||
     isDocumentCapableMime(resolvedContentType)
   ) {
+    await upstreamResp.body?.cancel().catch(() => {});
     return new Response("Unsupported document-capable media type", {
       status: 415,
       headers: corsHeaders({
@@ -471,6 +491,7 @@ export async function handleCfCdnRequest(
     Number.isFinite(parsedContentLength) &&
     parsedContentLength > MAX_RESPONSE_BYTES
   ) {
+    await upstreamResp.body?.cancel().catch(() => {});
     return new Response("Upstream response exceeds maximum allowed size", {
       status: 413,
       headers: corsHeaders({ "Cache-Control": "no-store" }),
