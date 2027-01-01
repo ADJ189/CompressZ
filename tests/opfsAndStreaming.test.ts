@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import {
   isOpfsSupported,
   saveStreamOrBlob,
+  waitForPendingOpfsSweepForTesting,
 } from "../src/lib/opfsStream.ts";
 import { acquireWakeLock } from "../src/lib/wakeLock.ts";
 import {
@@ -261,8 +262,7 @@ test("opfsStream: stale sweep skips active locked OPFS entries and removes aband
 
   try {
     await isOpfsSupported();
-    // Allow microtasks from non-blocking sweepStaleOpfsFiles to settle
-    await new Promise((r) => setTimeout(r, 20));
+    await waitForPendingOpfsSweepForTesting();
     assert.deepStrictEqual(opfsFiles.has(activeName), true);
     assert.deepStrictEqual(opfsFiles.has(abandonedName), false);
   } finally {

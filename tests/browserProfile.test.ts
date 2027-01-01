@@ -203,11 +203,11 @@ test("clampCanvasDimensions guards non-finite and non-positive inputs safely", (
   assert.deepStrictEqual(clampCanvasDimensions(Number.NaN, 100, profile), {
     width: 1,
     height: 100,
-    clamped: false,
+    clamped: true,
   });
   assert.deepStrictEqual(clampCanvasDimensions(Number.POSITIVE_INFINITY, -5, profile), {
     width: 1,
     height: 1,
-    clamped: false,
+    clamped: true,
   });
 });

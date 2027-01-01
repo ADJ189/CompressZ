@@ -506,10 +506,11 @@ export function clampCanvasDimensions(
   height: number,
   profile: { canvas: Pick<BrowserProfile["canvas"], "maxCanvasDim" | "maxCanvasPixels"> },
 ): { width: number; height: number; clamped: boolean } {
-  const safeW = Number.isFinite(width) && width > 0 ? width : 1;
-  const safeH = Number.isFinite(height) && height > 0 ? height : 1;
-  const w0 = Math.max(1, Math.round(safeW));
-  const h0 = Math.max(1, Math.round(safeH));
+  const validW = Number.isFinite(width) && width > 0;
+  const validH = Number.isFinite(height) && height > 0;
+  const invalidInput = !validW || !validH;
+  const w0 = Math.max(1, Math.round(validW ? width : 1));
+  const h0 = Math.max(1, Math.round(validH ? height : 1));
   let scale = 1;
 
   const { maxCanvasDim, maxCanvasPixels } = profile.canvas;
@@ -522,7 +523,7 @@ export function clampCanvasDimensions(
   }
 
   if (scale >= 1) {
-    return { width: w0, height: h0, clamped: false };
+    return { width: w0, height: h0, clamped: invalidInput };
   }
   return {
     width: Math.max(1, Math.floor(w0 * scale)),

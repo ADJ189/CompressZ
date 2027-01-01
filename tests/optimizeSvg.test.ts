@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { optimizeSvg } from "../src/lib/optimizeSvg.ts";
+import { optimizeSvg, parseSvgLength } from "../src/lib/optimizeSvg.ts";
 
 async function optimize(svg: string, fileName = "test.svg") {
   const file = new File([svg], fileName, { type: "image/svg+xml" });
@@ -561,4 +561,9 @@ test("optimizeSvg: repeated CDATA sections in DOCTYPE SVG scan in linear time", 
   assert.ok(duration < 1000, `Scanning 4000 CDATA sections must be linear (<1000ms), took ${duration.toFixed(1)}ms`);
   assert.ok(text.includes("<![CDATA[block-0 &ent;]]>"), "CDATA content must stay untouched");
   assert.ok(text.includes("]]>VAL</text>"), "Entity outside CDATA must still expand");
+});
+
+test("parseSvgLength: rejects values that overflow to Infinity after unit conversion", () => {
+  assert.deepStrictEqual(parseSvgLength(`${"9".repeat(308)}in`), null);
+  assert.deepStrictEqual(parseSvgLength("100in"), 9600);
 });
