@@ -11,8 +11,7 @@
  */
 import { test } from "node:test";
 import { readdir, readFile } from "node:fs/promises";
-import { assert } from "./assert.ts";
-
+import assert from "node:assert/strict";
 const SRC_DIR = new URL("../src/", import.meta.url);
 const PRIVACY_URL = new URL("../PRIVACY.md", import.meta.url);
 
@@ -85,7 +84,7 @@ test("privacy parity: every storage key used by src is documented in PRIVACY.md"
     "cz-pdfsuite-profile",
   ];
   for (const key of expected) {
-    assert(
+    assert.ok(
       keys.has(key),
       `Scanner did not find storage key "${key}". Update the scanner if storage access was refactored.`,
     );
@@ -94,7 +93,7 @@ test("privacy parity: every storage key used by src is documented in PRIVACY.md"
   const undocumented = uniqueSorted(keys).filter(
     (key) => !privacy.includes(`\`${key}\``),
   );
-  assert(
+  assert.ok(
     undocumented.length === 0,
     `Undocumented localStorage keys — add them to PRIVACY.md §Local storage: ${undocumented.join(", ")}`,
   );
@@ -123,7 +122,7 @@ test("privacy parity: every CDN host used by src is documented in PRIVACY.md", a
     }
   }
 
-  assert(
+  assert.ok(
     hosts.has("cdn.jsdelivr.net") && hosts.has("esm.sh"),
     `Scanner did not find the known CDN hosts (found: ${uniqueSorted(hosts).join(", ")}).`,
   );
@@ -131,7 +130,7 @@ test("privacy parity: every CDN host used by src is documented in PRIVACY.md", a
   const undocumented = uniqueSorted(hosts).filter(
     (host) => !allowlist.has(host) && !privacy.toLowerCase().includes(host),
   );
-  assert(
+  assert.ok(
     undocumented.length === 0,
     `Undocumented CDN hosts — add them to PRIVACY.md §Third-party engines: ${undocumented.join(", ")}`,
   );
@@ -179,7 +178,7 @@ test("privacy parity: every lazily loaded CDN package is documented in PRIVACY.m
     }
   }
 
-  assert(
+  assert.ok(
     packages.size > 0,
     "Scanner did not find any CDN package URLs. Update the pattern if the loaders changed.",
   );
@@ -190,7 +189,7 @@ test("privacy parity: every lazily loaded CDN package is documented in PRIVACY.m
     if (!privacyLower.includes(token.toLowerCase())) undocumented.push(pkg);
   }
 
-  assert(
+  assert.ok(
     undocumented.length === 0,
     `Undocumented CDN packages — add them to PRIVACY.md §Third-party engines: ${undocumented.join(", ")}`,
   );

@@ -1,5 +1,5 @@
 import { test } from "node:test";
-import { assertEquals } from "./assert.ts";
+import assert from "node:assert/strict";
 import {
   createHtmlSafetyChecker,
   createTrustedWorkerBlobUrl,
@@ -9,27 +9,27 @@ import {
 } from "../src/lib/trustedTypesGuard.ts";
 
 test("trustedTypesGuard: scanHtmlTagsForUnsafeContent blocks script and event handlers without false positives on text", () => {
-  assertEquals(scanHtmlTagsForUnsafeContent("<p>Safe onclick=1 script text</p>"), false);
-  assertEquals(scanHtmlTagsForUnsafeContent('<button class="btn" data-action="save">Save</button>'), false);
-  assertEquals(scanHtmlTagsForUnsafeContent("<script>alert(1)</script>"), true);
-  assertEquals(scanHtmlTagsForUnsafeContent("<SCRIPT src=\"x.js\"></SCRIPT>"), true);
-  assertEquals(scanHtmlTagsForUnsafeContent('<img src="x" onerror="alert(1)">'), true);
-  assertEquals(scanHtmlTagsForUnsafeContent("<svg/onload=alert(1)>"), true);
-  assertEquals(scanHtmlTagsForUnsafeContent('<div title="a>b" onclick="alert(1)"></div>'), true);
+  assert.deepStrictEqual(scanHtmlTagsForUnsafeContent("<p>Safe onclick=1 script text</p>"), false);
+  assert.deepStrictEqual(scanHtmlTagsForUnsafeContent('<button class="btn" data-action="save">Save</button>'), false);
+  assert.deepStrictEqual(scanHtmlTagsForUnsafeContent("<script>alert(1)</script>"), true);
+  assert.deepStrictEqual(scanHtmlTagsForUnsafeContent("<SCRIPT src=\"x.js\"></SCRIPT>"), true);
+  assert.deepStrictEqual(scanHtmlTagsForUnsafeContent('<img src="x" onerror="alert(1)">'), true);
+  assert.deepStrictEqual(scanHtmlTagsForUnsafeContent("<svg/onload=alert(1)>"), true);
+  assert.deepStrictEqual(scanHtmlTagsForUnsafeContent('<div title="a>b" onclick="alert(1)"></div>'), true);
   // HTML5 comment terminators (`<!-->`, `<!--->`, `--!>`)
-  assertEquals(scanHtmlTagsForUnsafeContent("<!--><script>alert(1)</script>"), true);
-  assertEquals(scanHtmlTagsForUnsafeContent("<!---><script>alert(1)</script>"), true);
-  assertEquals(scanHtmlTagsForUnsafeContent("<!--x--!><script>alert(1)</script>"), true);
-  assertEquals(scanHtmlTagsForUnsafeContent("<!-- safe --!><p>ok</p>"), false);
+  assert.deepStrictEqual(scanHtmlTagsForUnsafeContent("<!--><script>alert(1)</script>"), true);
+  assert.deepStrictEqual(scanHtmlTagsForUnsafeContent("<!---><script>alert(1)</script>"), true);
+  assert.deepStrictEqual(scanHtmlTagsForUnsafeContent("<!--x--!><script>alert(1)</script>"), true);
+  assert.deepStrictEqual(scanHtmlTagsForUnsafeContent("<!-- safe --!><p>ok</p>"), false);
   // Invalid tag openers (`<<`, `< `, `</`) must not skip following tags
-  assertEquals(scanHtmlTagsForUnsafeContent("<<script>alert(1)</script>"), true);
-  assertEquals(scanHtmlTagsForUnsafeContent('1 < 2 "<script>alert(1)</script>'), true);
+  assert.deepStrictEqual(scanHtmlTagsForUnsafeContent("<<script>alert(1)</script>"), true);
+  assert.deepStrictEqual(scanHtmlTagsForUnsafeContent('1 < 2 "<script>alert(1)</script>'), true);
   // Unclosed quote before `>` in unquoted attribute value must fail closed without stalling
-  assertEquals(scanHtmlTagsForUnsafeContent('<div a=b"c>'), true);
+  assert.deepStrictEqual(scanHtmlTagsForUnsafeContent('<div a=b"c>'), true);
   // Comment-heavy markup without `--!>` must complete linearly without timing out
   const manyComments = "<!-- safe comment -->".repeat(25_000);
-  assertEquals(scanHtmlTagsForUnsafeContent(manyComments), false);
-  assertEquals(scanHtmlTagsForUnsafeContent(`${manyComments}<script>alert(1)</script>`), true);
+  assert.deepStrictEqual(scanHtmlTagsForUnsafeContent(manyComments), false);
+  assert.deepStrictEqual(scanHtmlTagsForUnsafeContent(`${manyComments}<script>alert(1)</script>`), true);
 });
 
 test("trustedTypesGuard: prevents infinite recursion when DOMParser re-enters createHTML", () => {
@@ -50,12 +50,12 @@ test("trustedTypesGuard: prevents infinite recursion when DOMParser re-enters cr
   });
 
   // Must terminate cleanly instead of throwing RangeError: Maximum call stack size exceeded
-  assertEquals(check("<div><button>Click</button></div>"), false);
+  assert.deepStrictEqual(check("<div><button>Click</button></div>"), false);
   // Unsafe HTML must still be caught both on re-entry fallback and subsequent latched calls
-  assertEquals(check('<img src="x" onerror="alert(1)">'), true);
-  assertEquals(check("<script>evil()</script>"), true);
+  assert.deepStrictEqual(check('<img src="x" onerror="alert(1)">'), true);
+  assert.deepStrictEqual(check("<script>evil()</script>"), true);
   // Once re-entry is detected, DOMParser must stay latched off for the session
-  assertEquals(parseCalls, 1);
+  assert.deepStrictEqual(parseCalls, 1);
 });
 
 test("trustedTypesGuard: inspects DOMParser elements and nested <template> content when no re-entry occurs", () => {
@@ -93,26 +93,26 @@ test("trustedTypesGuard: inspects DOMParser elements and nested <template> conte
     getDomParserPolicy: () => ({ createHTML: (s: string) => s }),
     parseHtml: () => safeDoc,
   });
-  assertEquals(safeCheck("<div></div>"), false);
+  assert.deepStrictEqual(safeCheck("<div></div>"), false);
 
   const unsafeCheck = createHtmlSafetyChecker({
     hasTrustedTypes: () => true,
     getDomParserPolicy: () => ({ createHTML: (s: string) => s }),
     parseHtml: () => unsafeTemplateDoc,
   });
-  assertEquals(unsafeCheck("<template><img onerror=1></template>"), true);
+  assert.deepStrictEqual(unsafeCheck("<template><img onerror=1></template>"), true);
 });
 
 test("trustedTypesGuard: isTrustedScriptUrl allowlists only blob, same-origin, and pinned CDN hosts", () => {
-  assertEquals(isTrustedScriptUrl("blob:https://compressz.pages.dev/abc#.js", "https://compressz.pages.dev"), true);
-  assertEquals(isTrustedScriptUrl("/cf-cdn/cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/worker.min.js", "https://compressz.pages.dev"), true);
-  assertEquals(isTrustedScriptUrl("https://compressz.pages.dev/assets/app.js", "https://compressz.pages.dev"), true);
-  assertEquals(isTrustedScriptUrl("https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/worker.min.js", "https://compressz.pages.dev"), true);
-  assertEquals(isTrustedScriptUrl("https://esm.sh/@ffmpeg/ffmpeg@0.12.10", "https://compressz.pages.dev"), true);
-  assertEquals(isTrustedScriptUrl("//evil.example/a.js", "https://compressz.pages.dev"), false);
-  assertEquals(isTrustedScriptUrl("https://evil.example/a.js", "https://compressz.pages.dev"), false);
-  assertEquals(isTrustedScriptUrl("http://cdn.jsdelivr.net/a.js", "https://compressz.pages.dev"), false);
-  assertEquals(isTrustedScriptUrl("javascript:alert(1)", "https://compressz.pages.dev"), false);
+  assert.deepStrictEqual(isTrustedScriptUrl("blob:https://compressz.pages.dev/abc#.js", "https://compressz.pages.dev"), true);
+  assert.deepStrictEqual(isTrustedScriptUrl("/cf-cdn/cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/worker.min.js", "https://compressz.pages.dev"), true);
+  assert.deepStrictEqual(isTrustedScriptUrl("https://compressz.pages.dev/assets/app.js", "https://compressz.pages.dev"), true);
+  assert.deepStrictEqual(isTrustedScriptUrl("https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/worker.min.js", "https://compressz.pages.dev"), true);
+  assert.deepStrictEqual(isTrustedScriptUrl("https://esm.sh/@ffmpeg/ffmpeg@0.12.10", "https://compressz.pages.dev"), true);
+  assert.deepStrictEqual(isTrustedScriptUrl("//evil.example/a.js", "https://compressz.pages.dev"), false);
+  assert.deepStrictEqual(isTrustedScriptUrl("https://evil.example/a.js", "https://compressz.pages.dev"), false);
+  assert.deepStrictEqual(isTrustedScriptUrl("http://cdn.jsdelivr.net/a.js", "https://compressz.pages.dev"), false);
+  assert.deepStrictEqual(isTrustedScriptUrl("javascript:alert(1)", "https://compressz.pages.dev"), false);
 });
 
 test("trustedTypesGuard: worker shim registers default TrustedScriptURL policy and blocks untrusted URLs", async () => {
@@ -137,13 +137,13 @@ test("trustedTypesGuard: worker shim registers default TrustedScriptURL policy a
     },
   };
   new Function("self", WORKER_TRUSTED_TYPES_SHIM)(fakeSelf);
-  assertEquals(registeredName, "default");
-  assertEquals(registeredRules !== null, true);
-  assertEquals(
+  assert.deepStrictEqual(registeredName, "default");
+  assert.deepStrictEqual(registeredRules !== null, true);
+  assert.deepStrictEqual(
     registeredRules!.createScriptURL("blob:https://compressz.pages.dev/123#.js"),
     "blob:https://compressz.pages.dev/123#.js",
   );
-  assertEquals(
+  assert.deepStrictEqual(
     registeredRules!.createScriptURL("https://cdn.jsdelivr.net/npm/tesseract.js-core@5.1.0/tesseract-core-lstm.wasm.js"),
     "https://cdn.jsdelivr.net/npm/tesseract.js-core@5.1.0/tesseract-core-lstm.wasm.js",
   );
@@ -153,14 +153,14 @@ test("trustedTypesGuard: worker shim registers default TrustedScriptURL policy a
   } catch {
     blockedUrl = true;
   }
-  assertEquals(blockedUrl, true);
+  assert.deepStrictEqual(blockedUrl, true);
   let blockedScript = false;
   try {
     registeredRules!.createScript();
   } catch {
     blockedScript = true;
   }
-  assertEquals(blockedScript, true);
+  assert.deepStrictEqual(blockedScript, true);
 
   // Verify createTrustedWorkerBlobUrl prepends the shim without altering payload bytes
   let capturedBlob: Blob | null = null;
@@ -171,10 +171,10 @@ test("trustedTypesGuard: worker shim registers default TrustedScriptURL policy a
   };
   try {
     const out = createTrustedWorkerBlobUrl(new TextEncoder().encode("/*worker*/"));
-    assertEquals(out, "blob:https://compressz.pages.dev/worker");
+    assert.deepStrictEqual(out, "blob:https://compressz.pages.dev/worker");
     const text = await capturedBlob!.text();
-    assertEquals(text.startsWith(WORKER_TRUSTED_TYPES_SHIM), true);
-    assertEquals(text.endsWith("/*worker*/"), true);
+    assert.deepStrictEqual(text.startsWith(WORKER_TRUSTED_TYPES_SHIM), true);
+    assert.deepStrictEqual(text.endsWith("/*worker*/"), true);
   } finally {
     URL.createObjectURL = origCreate;
   }

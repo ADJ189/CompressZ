@@ -15,7 +15,7 @@
  */
 import { test } from "node:test";
 import { readdir, readFile } from "node:fs/promises";
-import { assert } from "./assert.ts";
+import assert from "node:assert/strict";
 import {
   CDN_ASSET_PINS,
   applyScriptSri,
@@ -33,32 +33,20 @@ const PINNED_VERSION_HOSTS = new Set(["cdn.jsdelivr.net", "esm.sh"]);
 
 test("cdn integrity: every pin is immutable, versioned and well-formed", () => {
   const urls = Object.keys(CDN_ASSET_PINS);
-  assert(urls.length > 0, "expected at least one pinned CDN asset");
+  assert.ok(urls.length > 0, "expected at least one pinned CDN asset");
 
   for (const url of urls) {
     const pin = CDN_ASSET_PINS[url];
     const parsed = new URL(url);
-    assert(parsed.protocol === "https:", `${url} must be https`);
-    assert(
-      PINNED_VERSION_HOSTS.has(parsed.hostname),
-      `${url} is pinned on an unexpected host ${parsed.hostname}`,
-    );
+    assert.ok(parsed.protocol === "https:", `${url} must be https`);
+    assert.ok(PINNED_VERSION_HOSTS.has(parsed.hostname), `${url} is pinned on an unexpected host ${parsed.hostname}`);
     // `/npm/<pkg>@<semver>/…` or `/<pkg>@<semver>/…` — a floating tag such as
     // `@latest` would make the pin stale by design and is rejected here.
-    assert(
-      /@\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?\//.test(parsed.pathname),
-      `${url} must reference an exact published version`,
-    );
-    assert(
-      !/@(latest|next|beta|canary)\//.test(parsed.pathname),
-      `${url} must not use a floating dist-tag`,
-    );
-    assert(
-      BASE64_SHA256.test(pin.sha256),
-      `${url} sha256 must be base64-encoded SHA-256, got "${pin.sha256}"`,
-    );
-    assert(pin.bytes > 0, `${url} must record an expected byte length`);
-    assert(pin.label.length > 0, `${url} must have a human label`);
+    assert.ok(/@\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?\//.test(parsed.pathname), `${url} must reference an exact published version`);
+    assert.ok(!/@(latest|next|beta|canary)\//.test(parsed.pathname), `${url} must not use a floating dist-tag`);
+    assert.ok(BASE64_SHA256.test(pin.sha256), `${url} sha256 must be base64-encoded SHA-256, got "${pin.sha256}"`);
+    assert.ok(pin.bytes > 0, `${url} must record an expected byte length`);
+    assert.ok(pin.label.length > 0, `${url} must have a human label`);
   }
 });
 
@@ -78,31 +66,19 @@ test("cdn integrity: executed CDN assets are all pinned", async () => {
     "https://cdn.jsdelivr.net/npm/zxing-wasm@2.2.2/dist/full/zxing_full.wasm",
   ];
   for (const url of required) {
-    assert(CDN_ASSET_PINS[url], `missing integrity pin for ${url}`);
-    assert(cdnSri(url)?.startsWith("sha256-"), `cdnSri() must return an SRI token for ${url}`);
+    assert.ok(CDN_ASSET_PINS[url], `missing integrity pin for ${url}`);
+    assert.ok(cdnSri(url)?.startsWith("sha256-"), `cdnSri() must return an SRI token for ${url}`);
   }
 });
 
 test("cdn integrity: base64 encoder matches known vectors", async () => {
-  assert(bytesToBase64(new Uint8Array([])) === "", "empty input encodes to empty string");
-  assert(
-    bytesToBase64(new TextEncoder().encode("abc")) === "YWJj",
-    "abc must encode to YWJj",
-  );
-  assert(
-    bytesToBase64(new TextEncoder().encode("ab")) === "YWI=",
-    "two-byte padding must be correct",
-  );
-  assert(
-    bytesToBase64(new TextEncoder().encode("a")) === "YQ==",
-    "one-byte padding must be correct",
-  );
+  assert.ok(bytesToBase64(new Uint8Array([])) === "", "empty input encodes to empty string");
+  assert.ok(bytesToBase64(new TextEncoder().encode("abc")) === "YWJj", "abc must encode to YWJj");
+  assert.ok(bytesToBase64(new TextEncoder().encode("ab")) === "YWI=", "two-byte padding must be correct");
+  assert.ok(bytesToBase64(new TextEncoder().encode("a")) === "YQ==", "one-byte padding must be correct");
   // SHA-256("abc"), FIPS 180-4 test vector.
-  assert(
-    (await sha256Base64(new TextEncoder().encode("abc"))) ===
-      "ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0=",
-    "sha256Base64 must match the FIPS 180-4 vector",
-  );
+  assert.ok((await sha256Base64(new TextEncoder().encode("abc"))) ===
+      "ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0=", "sha256Base64 must match the FIPS 180-4 vector");
 });
 
 test("cdn integrity: verified fetch returns matching bytes and throws on mismatch", async () => {
@@ -121,8 +97,8 @@ test("cdn integrity: verified fetch returns matching bytes and throws on mismatc
     useCache: false,
     pin,
   });
-  assert(good.byteLength === payload.byteLength, "verified fetch must return the bytes");
-  assert(good[0] === payload[0], "verified fetch must return the original payload");
+  assert.ok(good.byteLength === payload.byteLength, "verified fetch must return the bytes");
+  assert.ok(good[0] === payload[0], "verified fetch must return the original payload");
 
   const tampered = new TextEncoder().encode("tampered bytes");
   const badFetch = (async () => new Response(tampered)) as unknown as typeof fetch;
@@ -132,11 +108,8 @@ test("cdn integrity: verified fetch returns matching bytes and throws on mismatc
   } catch (err) {
     threw = err;
   }
-  assert(threw instanceof Error, "a digest mismatch must throw");
-  assert(
-    /integrity check/i.test((threw as Error).message),
-    "the mismatch error must name the integrity failure",
-  );
+  assert.ok(threw instanceof Error, "a digest mismatch must throw");
+  assert.ok(/integrity check/i.test((threw as Error).message), "the mismatch error must name the integrity failure");
 
   // An unpinned URL must never be fetched at all.
   let called = false;
@@ -153,15 +126,15 @@ test("cdn integrity: verified fetch returns matching bytes and throws on mismatc
   } catch {
     unpinnedThrew = true;
   }
-  assert(unpinnedThrew, "unpinned assets must be refused");
-  assert(!called, "unpinned assets must not be downloaded");
+  assert.ok(unpinnedThrew, "unpinned assets must be refused");
+  assert.ok(!called, "unpinned assets must not be downloaded");
 });
 
 test("cdn integrity: applyScriptSri pins and refuses unpinned scripts", async () => {
   const pinned = { integrity: "", crossOrigin: null as string | null };
   applyScriptSri(pinned, "https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js");
-  assert(pinned.integrity.startsWith("sha256-"), "integrity attribute must be set");
-  assert(pinned.crossOrigin === "anonymous", "crossOrigin must be anonymous for SRI+CORS");
+  assert.ok(pinned.integrity.startsWith("sha256-"), "integrity attribute must be set");
+  assert.ok(pinned.crossOrigin === "anonymous", "crossOrigin must be anonymous for SRI+CORS");
 
   const unpinned = { integrity: "", crossOrigin: null as string | null };
   let threw = false;
@@ -170,8 +143,8 @@ test("cdn integrity: applyScriptSri pins and refuses unpinned scripts", async ()
   } catch {
     threw = true;
   }
-  assert(threw, "unpinned scripts must be refused");
-  assert(unpinned.integrity === "", "refused scripts must not be mutated");
+  assert.ok(threw, "unpinned scripts must be refused");
+  assert.ok(unpinned.integrity === "", "refused scripts must not be mutated");
 });
 
 async function walk(dir: URL): Promise<URL[]> {
@@ -200,14 +173,8 @@ test("cdn integrity: CDN <script> injection always goes through applyScriptSri",
     }
   }
 
-  assert(
-    offenders.length === 0,
-    `classic <script> loaders must call applyScriptSri(): ${offenders.join(", ")}`,
-  );
-  assert(
-    floating.length === 0,
-    `CDN URLs must not use floating dist-tags: ${floating.join(", ")}`,
-  );
+  assert.ok(offenders.length === 0, `classic <script> loaders must call applyScriptSri(): ${offenders.join(", ")}`);
+  assert.ok(floating.length === 0, `CDN URLs must not use floating dist-tags: ${floating.join(", ")}`);
 });
 
 test("cdn integrity: engine binaries are fetched through the verifying loader", async () => {
@@ -218,9 +185,6 @@ test("cdn integrity: engine binaries are fetched through the verifying loader", 
   ];
   for (const rel of mustVerify) {
     const text = await readFile(new URL(`../${rel}`, import.meta.url), "utf-8");
-    assert(
-      text.includes("fetchVerifiedCdnBytes("),
-      `${rel} must fetch its WebAssembly binary through fetchVerifiedCdnBytes()`,
-    );
+    assert.ok(text.includes("fetchVerifiedCdnBytes("), `${rel} must fetch its WebAssembly binary through fetchVerifiedCdnBytes()`);
   }
 });

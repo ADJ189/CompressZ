@@ -8,7 +8,7 @@
  * out-of-bounds DataView read, an unhandled rejection or a silent truncation.
  */
 import { test } from "node:test";
-import { assert, assertEquals, assertRejects, assertThrows } from "./assert.ts";
+import assert from "node:assert/strict";
 import { readZip, writeZip, zipSupported } from "../src/lib/zip.ts";
 import { createUstarHeader, readTar, writeTar } from "../src/lib/tar.ts";
 import {
@@ -58,8 +58,8 @@ async function rejectsWithoutRangeError(
   try {
     await fn();
   } catch (err) {
-    assert(err instanceof Error, `${label}: expected an Error instance`);
-    assert(
+    assert.ok(err instanceof Error, `${label}: expected an Error instance`);
+    assert.ok(
       !(err instanceof RangeError),
       `${label}: leaked a RangeError instead of a validation error (${err.message})`,
     );
@@ -133,18 +133,12 @@ test("chaos/zip: tiny and random buffers never leak a RangeError", async () => {
 
 test("chaos/zip: central directory offset outside the archive is diagnosed", async () => {
   const bytes = eocd(1, 0, 0x7fff_ffff);
-  await assertRejects(
-    () => readZip(bytes.buffer as ArrayBuffer),
-    "central directory offset points outside",
-  );
+  await assert.rejects(() => readZip(bytes.buffer as ArrayBuffer), /central directory offset points outside/);
 });
 
 test("chaos/zip: truncated central directory header is diagnosed", async () => {
   const bytes = concat(eocd(1, 10, 22), new Uint8Array(10));
-  await assertRejects(
-    () => readZip(bytes.buffer as ArrayBuffer),
-    "central directory offset points outside",
-  );
+  await assert.rejects(() => readZip(bytes.buffer as ArrayBuffer), /central directory offset points outside/);
 });
 
 test("chaos/zip: local header and entry data outside the archive are diagnosed", async () => {
@@ -157,10 +151,7 @@ test("chaos/zip: local header and entry data outside the archive are diagnosed",
   cdv.setUint32(42, 0x7fff_ffff, true); // local offset
   central[46] = 0x61; // "a"
   const oobLocal = concat(eocd(1, central.length, 22), central);
-  await assertRejects(
-    () => readZip(oobLocal.buffer as ArrayBuffer),
-    "local file header points outside",
-  );
+  await assert.rejects(() => readZip(oobLocal.buffer as ArrayBuffer), /local file header points outside/);
 
   // Local header is present but its data range runs past EOF.
   const local = new Uint8Array(30 + 1);
@@ -179,10 +170,7 @@ test("chaos/zip: local header and entry data outside the archive are diagnosed",
   central2[46] = 0x61;
   const centralStart = local.length;
   const oobData = concat(local, central2, eocd(1, central2.length, centralStart));
-  await assertRejects(
-    () => readZip(oobData.buffer as ArrayBuffer),
-    "entry data points outside",
-  );
+  await assert.rejects(() => readZip(oobData.buffer as ArrayBuffer), /entry data points outside/);
 });
 
 test("chaos/zip: per-entry and aggregate decompression bombs are capped", async () => {
@@ -190,19 +178,13 @@ test("chaos/zip: per-entry and aggregate decompression bombs are capped", async 
   const zeros = new Uint8Array(1024 * 1024);
   const zip = await writeZip([{ name: "zeros.bin", data: zeros }]);
 
-  await assertRejects(
-    () => readZip(zip.buffer as ArrayBuffer, { maxEntryBytes: 1024 }),
-    "exceeds safety limit",
-  );
+  await assert.rejects(() => readZip(zip.buffer as ArrayBuffer, { maxEntryBytes: 1024 }), /exceeds safety limit/);
 
   const two = await writeZip([
     { name: "a.bin", data: new Uint8Array(600) },
     { name: "b.bin", data: new Uint8Array(600) },
   ]);
-  await assertRejects(
-    () => readZip(two.buffer as ArrayBuffer, { maxAggregateBytes: 1000 }),
-    "Total decompressed size exceeds",
-  );
+  await assert.rejects(() => readZip(two.buffer as ArrayBuffer, { maxAggregateBytes: 1000 }), /Total decompressed size exceeds/);
 });
 
 test("stress/zip: many unicode/colliding entries round-trip exactly", async () => {
@@ -221,10 +203,10 @@ test("stress/zip: many unicode/colliding entries round-trip exactly", async () =
   const restored = await readZip(zip.buffer as ArrayBuffer);
   // Sanitisation/de-duplication may reduce the count, but every surviving entry
   // must have the bytes that were written under that name.
-  assertEquals(restored.size > 0, true);
+  assert.deepStrictEqual(restored.size > 0, true);
   for (const [name, data] of restored) {
-    assert(name.length > 0 && !name.startsWith("/") && !name.includes(".."), `unsafe name ${name}`);
-    assertEquals(data instanceof Uint8Array, true);
+    assert.ok(name.length > 0 && !name.startsWith("/") && !name.includes(".."), `unsafe name ${name}`);
+    assert.deepStrictEqual(data instanceof Uint8Array, true);
   }
 });
 
@@ -239,10 +221,10 @@ test("chaos/tar: random and bit-flipped archives fail cleanly or parse", async (
     try {
       readTar(bytes);
     } catch (err) {
-      assert(err instanceof Error, "tar fuzz must throw Error");
-      assert(!(err instanceof RangeError), "tar fuzz leaked RangeError");
+      assert.ok(err instanceof Error, "tar fuzz must throw Error");
+      assert.ok(!(err instanceof RangeError), "tar fuzz leaked RangeError");
     }
-    assert(performance.now() - started < 1000, "tar fuzz must terminate quickly");
+    assert.ok(performance.now() - started < 1000, "tar fuzz must terminate quickly");
   }
 
   // Mutate a valid archive at random offsets; checksum validation must catch
@@ -263,10 +245,10 @@ test("chaos/tar: random and bit-flipped archives fail cleanly or parse", async (
     try {
       readTar(copy);
     } catch (err) {
-      assert(err instanceof Error, "mutated tar must throw Error");
-      assert(!(err instanceof RangeError), "mutated tar leaked RangeError");
+      assert.ok(err instanceof Error, "mutated tar must throw Error");
+      assert.ok(!(err instanceof RangeError), "mutated tar leaked RangeError");
     }
-    assert(performance.now() - started < 1000, "mutated tar must terminate quickly");
+    assert.ok(performance.now() - started < 1000, "mutated tar must terminate quickly");
   }
 });
 
@@ -276,7 +258,7 @@ test("chaos/tar: a present but wrong checksum is rejected", () => {
   header[154] = 0;
   header[155] = 0x20;
   const bytes = concat(header, new Uint8Array(1024));
-  assertThrows(() => readTar(bytes), "checksum mismatch");
+  assert.throws(() => readTar(bytes), /checksum mismatch/);
 });
 
 test("chaos/tar: GNU long-name payloads count toward the byte budget", () => {
@@ -285,10 +267,7 @@ test("chaos/tar: GNU long-name payloads count toward the byte budget", () => {
   const file = tarBlock("short.txt", 0, 0x30);
   const archive = concat(lHeader, file, new Uint8Array(1024));
 
-  assertThrows(
-    () => readTar(archive, { maxTotalBytes: 100 }),
-    "Decompressed data exceeds",
-  );
+  assert.throws(() => readTar(archive, { maxTotalBytes: 100 }), /Decompressed data exceeds/);
 });
 
 test("chaos/tar: UTF-8 names are truncated on a character boundary", () => {
@@ -299,19 +278,13 @@ test("chaos/tar: UTF-8 names are truncated on a character boundary", () => {
   while (end < 100 && header[end] !== 0) end++;
   const field = header.subarray(0, end);
   const decoded = new TextDecoder("utf-8", { fatal: true }).decode(field);
-  assert(decoded.length > 0, "truncated name must remain decodable");
-  assert(end <= 100, "name field must not exceed its 100-byte slot");
+  assert.ok(decoded.length > 0, "truncated name must remain decodable");
+  assert.ok(end <= 100, "name field must not exceed its 100-byte slot");
 });
 
 test("chaos/tar: values that do not fit an octal field are rejected", () => {
-  assertThrows(
-    () => createUstarHeader("huge.bin", 2 ** 40),
-    "does not fit",
-  );
-  assertThrows(
-    () => createUstarHeader("negative.bin", -1),
-    "not a nonnegative integer",
-  );
+  assert.throws(() => createUstarHeader("huge.bin", 2 ** 40), /does not fit/);
+  assert.throws(() => createUstarHeader("negative.bin", -1), /not a nonnegative integer/);
 });
 
 test("stress/tar: many entries with mixed sizes round-trip exactly", () => {
@@ -323,16 +296,16 @@ test("stress/tar: many entries with mixed sizes round-trip exactly", () => {
   }));
   const archive = writeTar(entries);
   const restored = readTar(archive);
-  assertEquals(restored.length, entries.length);
+  assert.deepStrictEqual(restored.length, entries.length);
   for (let i = 0; i < entries.length; i++) {
-    assertEquals(restored[i].name, entries[i].name);
-    assertEquals(restored[i].data.length, entries[i].data.length);
+    assert.deepStrictEqual(restored[i].name, entries[i].name);
+    assert.deepStrictEqual(restored[i].data.length, entries[i].data.length);
     for (let j = 0; j < entries[i].data.length; j++) {
-      assertEquals(restored[i].data[j], entries[i].data[j]);
+      assert.deepStrictEqual(restored[i].data[j], entries[i].data[j]);
     }
   }
   // Keep the encoder import honest: unused-variable lint is not the point.
-  assertEquals(enc.encode("x").length, 1);
+  assert.deepStrictEqual(enc.encode("x").length, 1);
 });
 
 // ── SVG: entity bypasses and text-node preservation ──────────
@@ -349,7 +322,7 @@ test("chaos/svg: out-of-range numeric character reference does not throw RangeEr
     <a href="&#99999999;"><text>Too large decimal</text></a>
   </svg>`;
   const text = await optimize(svg);
-  assert(text.includes("<a "), "SVG with out-of-range character reference must optimize cleanly without throwing");
+  assert.ok(text.includes("<a "), "SVG with out-of-range character reference must optimize cleanly without throwing");
 });
 
 test("chaos/svg: named-entity javascript and data URIs are neutralized", async () => {
@@ -360,16 +333,16 @@ test("chaos/svg: named-entity javascript and data URIs are neutralized", async (
     <a xlink:href="data&colon;text/html;base64,PHNjcmlwdD4="><text>D</text></a>
   </svg>`;
   const text = await optimize(svg);
-  assert(!/javascript\s*:/i.test(text), "named-entity javascript: must not survive");
-  assert(!/data&colon;text\/html/i.test(text), "named-entity data:text/html must not survive");
-  assert(!/href="javascript/i.test(text), "javascript href must be replaced");
-  assert(text.includes('href="#"'), "neutralized href should become #");
+  assert.ok(!/javascript\s*:/i.test(text), "named-entity javascript: must not survive");
+  assert.ok(!/data&colon;text\/html/i.test(text), "named-entity data:text/html must not survive");
+  assert.ok(!/href="javascript/i.test(text), "javascript href must be replaced");
+  assert.ok(text.includes('href="#"'), "neutralized href should become #");
 });
 
 test("chaos/svg: visible text nodes keep decimals and whitespace", async () => {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><text x="10" y="20">Version 1.2345  with   spaces</text></svg>`;
   const text = await optimize(svg);
-  assert(
+  assert.ok(
     text.includes("Version 1.2345  with   spaces"),
     `text node was rewritten: ${text}`,
   );
@@ -385,12 +358,12 @@ test("chaos/svg: unrelated attributes mentioning hidden styles do not delete ele
     <rect id="drop3" display="none" x="90" y="90" width="10" height="10"/>
   </svg>`;
   const text = await optimize(svg);
-  assert(text.includes('id="keep1"'), "aria-label mentioning display:none must not hide the element");
-  assert(text.includes('id="keep2"'), "data-note mentioning visibility:hidden must not hide the element");
-  assert(text.includes('id="keep3"'), "data-display must not be treated as display");
-  assert(!text.includes('id="drop1"'), "style display:none must still remove the element");
-  assert(!text.includes('id="drop2"'), "style visibility:hidden must still remove the element");
-  assert(!text.includes('id="drop3"'), "display=none attribute must still remove the element");
+  assert.ok(text.includes('id="keep1"'), "aria-label mentioning display:none must not hide the element");
+  assert.ok(text.includes('id="keep2"'), "data-note mentioning visibility:hidden must not hide the element");
+  assert.ok(text.includes('id="keep3"'), "data-display must not be treated as display");
+  assert.ok(!text.includes('id="drop1"'), "style display:none must still remove the element");
+  assert.ok(!text.includes('id="drop2"'), "style visibility:hidden must still remove the element");
+  assert.ok(!text.includes('id="drop3"'), "display=none attribute must still remove the element");
 });
 
 test("stress/svg: many hidden siblings stay linear", async () => {
@@ -402,33 +375,33 @@ test("stress/svg: many hidden siblings stay linear", async () => {
   const started = performance.now();
   const text = await optimize(svg);
   const elapsed = performance.now() - started;
-  assert(elapsed < 3000, `SVG stress took ${elapsed.toFixed(0)}ms`);
-  assert(!text.includes('id="h0"'), "hidden elements must be removed");
-  assert(text.includes("<circle"), "visible element must survive");
+  assert.ok(elapsed < 3000, `SVG stress took ${elapsed.toFixed(0)}ms`);
+  assert.ok(!text.includes('id="h0"'), "hidden elements must be removed");
+  assert.ok(text.includes("<circle"), "visible element must survive");
 });
 
 // ── Markdown: escaping edge cases ────────────────────────────
 
 test("chaos/markdown: image alt text is escaped exactly once", () => {
   const html = renderMarkdownToHtml("![A & B <x>](https://example.com/a.png)");
-  assert(html.includes('alt="A &amp; B &lt;x&gt;"'), `alt was double escaped: ${html}`);
-  assert(!html.includes("&amp;amp;"), "ampersand must not be escaped twice");
+  assert.ok(html.includes('alt="A &amp; B &lt;x&gt;"'), `alt was double escaped: ${html}`);
+  assert.ok(!html.includes("&amp;amp;"), "ampersand must not be escaped twice");
 });
 
 test("chaos/markdown: rejected image alt cannot close the fallback comment", () => {
   const html = renderMarkdownToHtml("![x --> <script>alert(1)</script>](javascript:alert(1))");
-  assert(!html.includes("<script>"), "script must not survive");
-  assert(html.includes("<!-- [image:"), `expected a fallback comment, got ${html}`);
+  assert.ok(!html.includes("<script>"), "script must not survive");
+  assert.ok(html.includes("<!-- [image:"), `expected a fallback comment, got ${html}`);
   // The comment's own terminator is the only `-->`; the alt must not inject one.
-  assertEquals(html.split("-->").length - 1, 1, "alt must not terminate the HTML comment early");
-  assert(html.includes("--&gt;"), "the alt's arrow must be escaped");
+  assert.deepStrictEqual(html.split("-->").length - 1, 1, "alt must not terminate the HTML comment early");
+  assert.ok(html.includes("--&gt;"), "the alt's arrow must be escaped");
 });
 
 test("chaos/markdown: link labels and hrefs stay escaped", () => {
   const html = renderMarkdownToHtml("[a & b](https://example.com/?x=1&y=2)");
-  assert(html.includes("a &amp; b"), "link label must be escaped once");
-  assert(html.includes("?x=1&amp;y=2"), "query ampersand must be escaped");
-  assert(!html.includes("&amp;amp;"), "no double escaping");
+  assert.ok(html.includes("a &amp; b"), "link label must be escaped once");
+  assert.ok(html.includes("?x=1&amp;y=2"), "query ampersand must be escaped");
+  assert.ok(!html.includes("&amp;amp;"), "no double escaping");
 });
 
 // ── Settings: corrupted persistence ──────────────────────────
@@ -452,29 +425,29 @@ test("chaos/settings: corrupted values are rejected or clamped", () => {
     resourceLimits: { concurrency: Number.NaN, maxImageDim: 1e12 },
   });
 
-  assertEquals(merged.gpu.images, base.gpu.images);
-  assertEquals(merged.gpu.pdf, base.gpu.pdf);
-  assertEquals(merged.engines.images.format, base.engines.images.format);
-  assertEquals(merged.engines.images.quality, base.engines.images.quality);
-  assertEquals(merged.engines.images.maxDim, 0);
-  assertEquals(merged.engines.pdf.level, base.engines.pdf.level);
-  assertEquals(merged.engines.pdf.renderScale, 4);
-  assertEquals(merged.engines.video.codec, base.engines.video.codec);
-  assertEquals(merged.engines.video.preset, base.engines.video.preset);
-  assertEquals(merged.engines.video.crfQuality, base.engines.video.crfQuality);
-  assertEquals(merged.engines.audio.format, base.engines.audio.format);
-  assertEquals(merged.engines.audio.bitrate, 8);
-  assertEquals(merged.engines.gif.quality, 100);
-  assertEquals(merged.engines.ocr.engine, base.engines.ocr.engine);
-  assertEquals(merged.engines.ocr.lang, base.engines.ocr.lang);
-  assertEquals(merged.resourceMode, base.resourceMode);
-  assertEquals(merged.performanceMode, base.performanceMode);
-  assertEquals(merged.ai.enabled, base.ai.enabled);
-  assertEquals(merged.ai.modelTier, base.ai.modelTier);
-  assertEquals(merged.ai.backend, base.ai.backend);
-  assertEquals(merged.recommendations.enabled, base.recommendations.enabled);
-  assertEquals(merged.resourceLimits.concurrency, base.resourceLimits.concurrency);
-  assertEquals(merged.resourceLimits.maxImageDim, 100_000);
+  assert.deepStrictEqual(merged.gpu.images, base.gpu.images);
+  assert.deepStrictEqual(merged.gpu.pdf, base.gpu.pdf);
+  assert.deepStrictEqual(merged.engines.images.format, base.engines.images.format);
+  assert.deepStrictEqual(merged.engines.images.quality, base.engines.images.quality);
+  assert.deepStrictEqual(merged.engines.images.maxDim, 0);
+  assert.deepStrictEqual(merged.engines.pdf.level, base.engines.pdf.level);
+  assert.deepStrictEqual(merged.engines.pdf.renderScale, 4);
+  assert.deepStrictEqual(merged.engines.video.codec, base.engines.video.codec);
+  assert.deepStrictEqual(merged.engines.video.preset, base.engines.video.preset);
+  assert.deepStrictEqual(merged.engines.video.crfQuality, base.engines.video.crfQuality);
+  assert.deepStrictEqual(merged.engines.audio.format, base.engines.audio.format);
+  assert.deepStrictEqual(merged.engines.audio.bitrate, 8);
+  assert.deepStrictEqual(merged.engines.gif.quality, 100);
+  assert.deepStrictEqual(merged.engines.ocr.engine, base.engines.ocr.engine);
+  assert.deepStrictEqual(merged.engines.ocr.lang, base.engines.ocr.lang);
+  assert.deepStrictEqual(merged.resourceMode, base.resourceMode);
+  assert.deepStrictEqual(merged.performanceMode, base.performanceMode);
+  assert.deepStrictEqual(merged.ai.enabled, base.ai.enabled);
+  assert.deepStrictEqual(merged.ai.modelTier, base.ai.modelTier);
+  assert.deepStrictEqual(merged.ai.backend, base.ai.backend);
+  assert.deepStrictEqual(merged.recommendations.enabled, base.recommendations.enabled);
+  assert.deepStrictEqual(merged.resourceLimits.concurrency, base.resourceLimits.concurrency);
+  assert.deepStrictEqual(merged.resourceLimits.maxImageDim, 100_000);
 });
 
 test("chaos/settings: numeric strings are not coerced into engine options", () => {
@@ -483,16 +456,16 @@ test("chaos/settings: numeric strings are not coerced into engine options", () =
     engines: { images: { quality: "50", maxDim: "2048" } },
     resourceLimits: { concurrency: "4", maxImageDim: "4096" },
   });
-  assertEquals(merged.engines.images.quality, base.engines.images.quality);
-  assertEquals(merged.engines.images.maxDim, base.engines.images.maxDim);
-  assertEquals(merged.resourceLimits.concurrency, base.resourceLimits.concurrency);
-  assertEquals(merged.resourceLimits.maxImageDim, base.resourceLimits.maxImageDim);
+  assert.deepStrictEqual(merged.engines.images.quality, base.engines.images.quality);
+  assert.deepStrictEqual(merged.engines.images.maxDim, base.engines.images.maxDim);
+  assert.deepStrictEqual(merged.resourceLimits.concurrency, base.resourceLimits.concurrency);
+  assert.deepStrictEqual(merged.resourceLimits.maxImageDim, base.resourceLimits.maxImageDim);
 });
 
 test("chaos/settings: legacy performanceMode still migrates", () => {
   const merged = mergeSettings(defaultSettings(), { performanceMode: "powerful" });
-  assertEquals(merged.resourceMode, "maximum");
-  assertEquals(merged.performanceMode, "powerful");
+  assert.deepStrictEqual(merged.resourceMode, "maximum");
+  assert.deepStrictEqual(merged.performanceMode, "powerful");
 });
 
 // ── Resource Guard: capacity changes, aborts, batch failures ─
@@ -535,7 +508,7 @@ test("chaos/resourceManager: raising capacity drains queued jobs instead of orph
     );
 
     await tick();
-    assertEquals(started.length, 1, "concurrency 1 must admit exactly one job");
+    assert.deepStrictEqual(started.length, 1, "concurrency 1 must admit exactly one job");
 
     updateSettings((s) => {
       s.resourceLimits.concurrency = 4;
@@ -543,16 +516,16 @@ test("chaos/resourceManager: raising capacity drains queued jobs instead of orph
     invalidateResourcePolicy();
     await tick();
 
-    assert(
+    assert.ok(
       started.length >= 2,
       `queued jobs must start after the capacity increase, got ${started.length}`,
     );
 
     for (const gate of gates) gate.resolve();
     await Promise.all(jobs);
-    assertEquals(running, 0);
-    assert(peak <= 4, `capacity must not be exceeded (peak ${peak})`);
-    assertEquals(getResourceSnapshot().jobs.length, 0);
+    assert.deepStrictEqual(running, 0);
+    assert.ok(peak <= 4, `capacity must not be exceeded (peak ${peak})`);
+    assert.deepStrictEqual(getResourceSnapshot().jobs.length, 0);
   } finally {
     resetSettings();
     resetAdaptiveState();
@@ -585,12 +558,12 @@ test("chaos/resourceManager: aborting a queued job removes it from the queue", a
     );
     controller.abort();
 
-    await assertRejects(() => queued, "Job cancelled");
-    assertEquals(getResourceSnapshot().queued, 0);
+    await assert.rejects(() => queued, /Job cancelled/);
+    assert.deepStrictEqual(getResourceSnapshot().queued, 0);
 
     gate.resolve();
     await first;
-    assertEquals(getResourceSnapshot().jobs.length, 0);
+    assert.deepStrictEqual(getResourceSnapshot().jobs.length, 0);
   } finally {
     resetSettings();
     resetAdaptiveState();
@@ -620,20 +593,17 @@ test("chaos/batch: failures propagate and lanes stay bounded", async () => {
       },
       2,
     );
-    assertEquals(seen.length, 5);
-    assert(peak <= 2, `runBatch exceeded its lane limit (peak ${peak})`);
+    assert.deepStrictEqual(seen.length, 5);
+    assert.ok(peak <= 2, `runBatch exceeded its lane limit (peak ${peak})`);
 
-    await assertRejects(
-      () =>
+    await assert.rejects(() =>
         runBatch(
           [1, 2, 3],
           async (item) => {
             if (item === 2) throw new Error("chaos boom");
           },
           2,
-        ),
-      "chaos boom",
-    );
+        ), /chaos boom/);
   } finally {
     resetSettings();
     resetAdaptiveState();
@@ -646,29 +616,29 @@ test("chaos/archives: random and truncated gzip payloads reject", async () => {
   const random = rng(0x1f2e3d);
   for (let n = 0; n < 40; n++) {
     const bytes = randomBytes(1 + Math.floor(random() * 512), random);
-    await assertRejects(() => streamDecompressBytes(bytes, "gzip"));
+    await assert.rejects(() => streamDecompressBytes(bytes, "gzip"));
   }
 
   const gz = await streamCompressBytes(new TextEncoder().encode("hello chaos"), "gzip");
   for (const cut of [1, 4, gz.length - 2]) {
-    await assertRejects(() => streamDecompressBytes(gz.slice(0, cut), "gzip"));
+    await assert.rejects(() => streamDecompressBytes(gz.slice(0, cut), "gzip"));
   }
 });
 
 test("chaos/archives: empty input round-trips and ISIZE guards short buffers", async () => {
   const gz = await streamCompressBytes(new Uint8Array(0), "gzip");
   const out = await streamDecompressBytes(gz, "gzip");
-  assertEquals(out.length, 0);
+  assert.deepStrictEqual(out.length, 0);
 
-  assertEquals(gzipUncompressedSize(new Uint8Array(0)), null);
-  assertEquals(gzipUncompressedSize(new Uint8Array(17)), null);
-  assertEquals(MAX_DECOMPRESSED_BYTES, 256 * 1024 * 1024);
+  assert.deepStrictEqual(gzipUncompressedSize(new Uint8Array(0)), null);
+  assert.deepStrictEqual(gzipUncompressedSize(new Uint8Array(17)), null);
+  assert.deepStrictEqual(MAX_DECOMPRESSED_BYTES, 256 * 1024 * 1024);
 });
 
 // ── CRC-32: WASM and JS agree on the standard vector ────────
 
 test("chaos/wasmMath: CRC-32 matches the standard check vector", () => {
   const bytes = new TextEncoder().encode("123456789");
-  assertEquals(computeCrc32(bytes), 0xcbf43926);
-  assertEquals(computeCrc32(new Uint8Array(0)), 0);
+  assert.deepStrictEqual(computeCrc32(bytes), 0xcbf43926);
+  assert.deepStrictEqual(computeCrc32(new Uint8Array(0)), 0);
 });

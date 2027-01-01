@@ -3,7 +3,7 @@
  * dictionary ceilings, and error sanitization.
  */
 import { test } from "node:test";
-import { assertEquals } from "./assert.ts";
+import assert from "node:assert/strict";
 import { EngineError } from "../src/lib/engineError.ts";
 import {
   emitSevenZipStdoutForTesting,
@@ -20,24 +20,24 @@ import {
 } from "../src/lib/sevenZip.ts";
 
 test("sevenZip: dictionary caps enforce desktop vs mobile safety limits", () => {
-  assertEquals(sevenZipDictMBForPreset("fast", 32), 1);
-  assertEquals(sevenZipDictMBForPreset("balanced", 32), 16);
-  assertEquals(sevenZipDictMBForPreset("high", 32), 32);
+  assert.deepStrictEqual(sevenZipDictMBForPreset("fast", 32), 1);
+  assert.deepStrictEqual(sevenZipDictMBForPreset("balanced", 32), 16);
+  assert.deepStrictEqual(sevenZipDictMBForPreset("high", 32), 32);
   // Mobile profile clamps high preset to 16 MB
-  assertEquals(sevenZipDictMBForPreset("high", 16), 16);
-  assertEquals(sevenZipDictMBForPreset("balanced", 16), 16);
+  assert.deepStrictEqual(sevenZipDictMBForPreset("high", 16), 16);
+  assert.deepStrictEqual(sevenZipDictMBForPreset("balanced", 16), 16);
 });
 
 test("sevenZip: sevenZipArgsForPack builds safe single/dual-thread LZMA2 args without leaking passwords in error logs", () => {
   const args = sevenZipArgsForPack("high", 16, 8, "bundle.7z", ["a.txt", "sub/b.txt"]);
-  assertEquals(args.includes("-t7z"), true);
-  assertEquals(args.includes("-mx=7"), true);
-  assertEquals(args.includes("-md=16m"), true);
+  assert.deepStrictEqual(args.includes("-t7z"), true);
+  assert.deepStrictEqual(args.includes("-mx=7"), true);
+  assert.deepStrictEqual(args.includes("-md=16m"), true);
   // Thread count capped at 2 to prevent dictionary * threads OOM
-  assertEquals(args.includes("-mmt=2"), true);
-  assertEquals(args.includes("-spd"), true);
-  assertEquals(args[args.length - 4], "--");
-  assertEquals(args.slice(-3), ["bundle.7z", "a.txt", "sub/b.txt"]);
+  assert.deepStrictEqual(args.includes("-mmt=2"), true);
+  assert.deepStrictEqual(args.includes("-spd"), true);
+  assert.deepStrictEqual(args[args.length - 4], "--");
+  assert.deepStrictEqual(args.slice(-3), ["bundle.7z", "a.txt", "sub/b.txt"]);
 });
 
 test("sevenZip: packSevenZip and extractSevenZip round-trip through mocked 7zz WASM FS", async () => {
@@ -95,15 +95,15 @@ test("sevenZip: packSevenZip and extractSevenZip round-trip through mocked 7zz W
       "demo",
       { preset: "balanced" },
     );
-    assertEquals(packed.filename, "demo.7z");
-    assertEquals(packed.format, "7z");
-    assertEquals(packed.mimeType, "application/x-7z-compressed");
-    assertEquals(packed.compressedBytes > 6, true);
+    assert.deepStrictEqual(packed.filename, "demo.7z");
+    assert.deepStrictEqual(packed.format, "7z");
+    assert.deepStrictEqual(packed.mimeType, "application/x-7z-compressed");
+    assert.deepStrictEqual(packed.compressedBytes > 6, true);
 
     const extracted = await extractSevenZip(packed.data, packed.filename);
-    assertEquals(extracted.length, 1);
-    assertEquals(extracted[0].name, "hello.txt");
-    assertEquals(new TextDecoder().decode(extracted[0].data), "Hello 7-Zip WASM!");
+    assert.deepStrictEqual(extracted.length, 1);
+    assert.deepStrictEqual(extracted[0].name, "hello.txt");
+    assert.deepStrictEqual(new TextDecoder().decode(extracted[0].data), "Hello 7-Zip WASM!");
   } finally {
     resetSevenZipForTesting();
   }
@@ -143,13 +143,13 @@ test("sevenZip: password is never leaked when callMain fails", async () => {
     resetSevenZipForTesting();
   }
 
-  assertEquals(thrownErr instanceof EngineError, true);
+  assert.deepStrictEqual(thrownErr instanceof EngineError, true);
   const engineErr = thrownErr as EngineError;
   const logText = (engineErr.detail?.log ?? []).join("\n");
-  assertEquals(engineErr.message.includes(dummyPassword), false);
-  assertEquals(engineErr.message.includes("[redacted]"), true);
-  assertEquals(logText.includes(dummyPassword), false);
-  assertEquals(logText.includes("[redacted]"), true);
+  assert.deepStrictEqual(engineErr.message.includes(dummyPassword), false);
+  assert.deepStrictEqual(engineErr.message.includes("[redacted]"), true);
+  assert.deepStrictEqual(logText.includes(dummyPassword), false);
+  assert.deepStrictEqual(logText.includes("[redacted]"), true);
 
   // 2) Nonzero exit code from callMain fails safely without leaking the password
   setSevenZipModuleForTesting({
@@ -168,8 +168,8 @@ test("sevenZip: password is never leaked when callMain fails", async () => {
     resetSevenZipForTesting();
   }
 
-  assertEquals(exitMsg.includes(dummyPassword), false);
-  assertEquals(exitMsg.length > 0, true);
+  assert.deepStrictEqual(exitMsg.includes(dummyPassword), false);
+  assert.deepStrictEqual(exitMsg.length > 0, true);
 });
 
 test("sevenZip: packSevenZip deduplicates colliding filenames instead of overwriting in VFS", async () => {
@@ -218,12 +218,12 @@ test("sevenZip: packSevenZip deduplicates colliding filenames instead of overwri
       "dups",
       { preset: "balanced" },
     );
-    assertEquals(cwdDuringCall, "/in");
-    assertEquals(cwd, "/");
-    assertEquals(capturedArgs.includes("dup.txt"), true);
-    assertEquals(capturedArgs.includes("dup (2).txt"), true);
-    assertEquals(capturedArgs.some((a) => a.startsWith("/in/")), false);
-    assertEquals(new TextDecoder().decode(res.data), "FIRSTSECOND_LONGER");
+    assert.deepStrictEqual(cwdDuringCall, "/in");
+    assert.deepStrictEqual(cwd, "/");
+    assert.deepStrictEqual(capturedArgs.includes("dup.txt"), true);
+    assert.deepStrictEqual(capturedArgs.includes("dup (2).txt"), true);
+    assert.deepStrictEqual(capturedArgs.some((a) => a.startsWith("/in/")), false);
+    assert.deepStrictEqual(new TextDecoder().decode(res.data), "FIRSTSECOND_LONGER");
   } finally {
     resetSevenZipForTesting();
   }
@@ -313,9 +313,9 @@ test("sevenZip: packSevenZip + extractSevenZip preserve relative caller names wi
     );
     const extracted = await extractSevenZip(packed.data, packed.filename);
     const byName = new Map(extracted.map((f) => [f.name, new TextDecoder().decode(f.data)]));
-    assertEquals(byName.has("in/hello.txt"), false);
-    assertEquals(byName.get("hello.txt"), "top-level");
-    assertEquals(byName.get("nested/note.txt"), "sub-dir");
+    assert.deepStrictEqual(byName.has("in/hello.txt"), false);
+    assert.deepStrictEqual(byName.get("hello.txt"), "top-level");
+    assert.deepStrictEqual(byName.get("nested/note.txt"), "sub-dir");
   } finally {
     resetSevenZipForTesting();
   }
@@ -361,8 +361,8 @@ test("sevenZipWorker: rejects oversized declared archive before extraction and e
   } catch (err) {
     declaredErr = String((err as Error).message);
   }
-  assertEquals(extractInvoked, false);
-  assertEquals(/safety limit/i.test(declaredErr), true);
+  assert.deepStrictEqual(extractInvoked, false);
+  assert.deepStrictEqual(/safety limit/i.test(declaredErr), true);
 
   // 2) Misleading listing (`Size = 4`) must still abort mid-extraction when write budget is exceeded
   const written = new Map<string, Uint8Array>();
@@ -406,8 +406,8 @@ test("sevenZipWorker: rejects oversized declared archive before extraction and e
   } catch (err) {
     runtimeErr = String((err as Error).message);
   }
-  assertEquals(wroteSecondFile, false);
-  assertEquals(/safety limit/i.test(runtimeErr), true);
+  assert.deepStrictEqual(wroteSecondFile, false);
+  assert.deepStrictEqual(/safety limit/i.test(runtimeErr), true);
 
   // 3) Stream-write budget via FS.open/stream_ops.write + closes unclosed streams on abort + restores FS.open/FS.close
   const writtenViaStream = new Map<string, number>();
@@ -479,13 +479,13 @@ test("sevenZipWorker: rejects oversized declared archive before extraction and e
   } catch (err) {
     streamErr = String((err as Error).message);
   }
-  assertEquals(/safety limit/i.test(streamErr), true);
-  assertEquals(writtenViaStream.get("/out/ok.bin"), 256);
-  assertEquals(underlyingWritesAfterOverflow, 0);
-  assertEquals(closedStreams.has("/out/ok.bin"), true);
-  assertEquals(closedStreams.has("/out/boom.bin"), true);
-  assertEquals(streamMod.FS.open === origOpen, true);
-  assertEquals(streamMod.FS.close === origClose, true);
+  assert.deepStrictEqual(/safety limit/i.test(streamErr), true);
+  assert.deepStrictEqual(writtenViaStream.get("/out/ok.bin"), 256);
+  assert.deepStrictEqual(underlyingWritesAfterOverflow, 0);
+  assert.deepStrictEqual(closedStreams.has("/out/ok.bin"), true);
+  assert.deepStrictEqual(closedStreams.has("/out/boom.bin"), true);
+  assert.deepStrictEqual(streamMod.FS.open === origOpen, true);
+  assert.deepStrictEqual(streamMod.FS.close === origClose, true);
 
   // 4) Incremental listing budget stops callMain immediately on overflow
   let linesAfterOverflow = 0;
@@ -520,8 +520,8 @@ test("sevenZipWorker: rejects oversized declared archive before extraction and e
   } catch (err) {
     listErr = String((err as Error).message);
   }
-  assertEquals(/Declared archive size exceeds/i.test(listErr), true);
-  assertEquals(linesAfterOverflow, 0);
+  assert.deepStrictEqual(/Declared archive size exceeds/i.test(listErr), true);
+  assert.deepStrictEqual(linesAfterOverflow, 0);
 });
 
 test("sevenZipWorker: getSevenZipModule clears _modulePromise on fetch failure so callers can retry", async () => {
@@ -553,9 +553,9 @@ test("sevenZipWorker: getSevenZipModule clears _modulePromise on fetch failure s
     } catch (e) {
       err2 = String((e as Error).message);
     }
-    assertEquals(err1.includes("#1"), true);
-    assertEquals(err2.includes("#2"), true);
-    assertEquals(attempts, 2);
+    assert.deepStrictEqual(err1.includes("#1"), true);
+    assert.deepStrictEqual(err2.includes("#2"), true);
+    assert.deepStrictEqual(attempts, 2);
   } finally {
     globalThis.fetch = prevFetch;
     if (hasCaches && prevCachesDesc) {
@@ -614,6 +614,6 @@ test("sevenZipWorker: rejects pack when an input file is an ancestor directory o
     errMsg = String((err as Error).message);
   }
 
-  assertEquals(/conflict/i.test(errMsg), true);
-  assertEquals(unlinkCalledForInput, false);
+  assert.deepStrictEqual(/conflict/i.test(errMsg), true);
+  assert.deepStrictEqual(unlinkCalledForInput, false);
 });

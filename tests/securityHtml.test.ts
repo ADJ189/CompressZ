@@ -7,7 +7,7 @@
  * policy predicates it relies on are pure and pinned here.
  */
 import { test } from "node:test";
-import { assert } from "./assert.ts";
+import assert from "node:assert/strict";
 import {
   isSafeElementId,
   isSafeImageSource,
@@ -35,18 +35,18 @@ test("html sanitizer: link targets allow only web, mail and relative URLs", () =
   ];
 
   for (const url of allowed) {
-    assert(isSafeLinkTarget(url), `Expected link target to be allowed: ${url}`);
+    assert.ok(isSafeLinkTarget(url), `Expected link target to be allowed: ${url}`);
   }
   for (const url of blocked) {
-    assert(!isSafeLinkTarget(url), `Expected link target to be blocked: ${url}`);
+    assert.ok(!isSafeLinkTarget(url), `Expected link target to be blocked: ${url}`);
   }
 });
 
 test("html sanitizer: only inline data images are allowed to render", () => {
   const png =
     "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==";
-  assert(isSafeImageSource(png), "Inline PNG data URL must be allowed");
-  assert(
+  assert.ok(isSafeImageSource(png), "Inline PNG data URL must be allowed");
+  assert.ok(
     isSafeImageSource("data:image/jpeg;base64,/9j/4AAQSkZJRg=="),
     "Inline JPEG data URL must be allowed",
   );
@@ -60,16 +60,16 @@ test("html sanitizer: only inline data images are allowed to render", () => {
     "",
   ];
   for (const src of blocked) {
-    assert(!isSafeImageSource(src), `Expected image source to be blocked: ${src}`);
+    assert.ok(!isSafeImageSource(src), `Expected image source to be blocked: ${src}`);
   }
 });
 
 test("html export: wrapExportedHtmlDocument includes doctype, charset, and restrictive CSP (M-4)", () => {
   const doc = wrapExportedHtmlDocument("<p>Hello</p>");
-  assert(doc.startsWith("<!doctype html>"), "Exported HTML must start with doctype");
-  assert(doc.includes('<meta charset="utf-8">'), "Exported HTML must declare UTF-8 charset");
-  assert(doc.includes("default-src 'none'"), "Exported HTML must include restrictive CSP meta tag");
-  assert(doc.includes("<body><p>Hello</p></body>"), "Exported HTML must wrap sanitized body");
+  assert.ok(doc.startsWith("<!doctype html>"), "Exported HTML must start with doctype");
+  assert.ok(doc.includes('<meta charset="utf-8">'), "Exported HTML must declare UTF-8 charset");
+  assert.ok(doc.includes("default-src 'none'"), "Exported HTML must include restrictive CSP meta tag");
+  assert.ok(doc.includes("<body><p>Hello</p></body>"), "Exported HTML must wrap sanitized body");
 });
 
 test("html sanitizer: isSafeElementId keeps safe bookmark/note targets and blocks unsafe IDs", () => {
@@ -94,9 +94,9 @@ test("html sanitizer: isSafeElementId keeps safe bookmark/note targets and block
     "a".repeat(129),
   ];
   for (const id of allowed) {
-    assert(isSafeElementId(id), `Expected element id to be allowed: ${id}`);
+    assert.ok(isSafeElementId(id), `Expected element id to be allowed: ${id}`);
   }
   for (const id of blocked) {
-    assert(!isSafeElementId(id), `Expected element id to be blocked: ${id}`);
+    assert.ok(!isSafeElementId(id), `Expected element id to be blocked: ${id}`);
   }
 });
