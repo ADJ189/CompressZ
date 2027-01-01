@@ -314,6 +314,24 @@ function corsHeaders(extra?: Record<string, string>): Headers {
   return headers;
 }
 
+function hasUnsafePathTraversal(rawPath: string): boolean {
+  if (/[\\]|%5c|%255c|%252f|%252e|%2e%2e/i.test(rawPath)) return true;
+  let current = rawPath;
+  for (let round = 0; round < 3; round += 1) {
+    if (/(?:^|[\\/])\.\.(?:[\\/]|$)/.test(current)) return true;
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(current);
+    } catch {
+      return true;
+    }
+    if (decoded === current) return false;
+    current = decoded;
+  }
+  // Reject paths that still mutate or contain traversal after multiple decodes
+  return /(?:^|[\\/])\.\.(?:[\\/]|$)|\\|%25/i.test(current);
+}
+
 function parseUpstreamUrl(requestUrl: string, pathParam?: string | string[]): URL | null {
   const reqUrl = new URL(requestUrl);
   let segments: string[];
@@ -331,7 +349,7 @@ function parseUpstreamUrl(requestUrl: string, pathParam?: string | string[]): UR
   if (!isAllowedUpstreamHost(host)) return null;
 
   const restPath = segments.slice(1).join("/");
-  if (/(?:^|\/)\.\.(?:\/|$)|%2e%2e|%252e|%5c|\\/i.test(restPath)) {
+  if (hasUnsafePathTraversal(restPath)) {
     return null;
   }
 

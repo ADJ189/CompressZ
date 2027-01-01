@@ -422,6 +422,14 @@ test("cf-cdn Pages Function: preserves JS comments, caps JS rewrite buffering, r
     new Request("https://compressz.pages.dev/cf-cdn/cdn.jsdelivr.net/npm/a%5cb.wasm"),
   );
   assert.deepStrictEqual(backslash.status, 403);
+  const doubleEncodedBackslash = await handleCfCdnRequest(
+    new Request("https://compressz.pages.dev/cf-cdn/cdn.jsdelivr.net/npm/%255c..%255csecret.wasm"),
+  );
+  assert.deepStrictEqual(doubleEncodedBackslash.status, 403);
+  const doubleEncodedSlash = await handleCfCdnRequest(
+    new Request("https://compressz.pages.dev/cf-cdn/cdn.jsdelivr.net/npm/%252f..%252fsecret.wasm"),
+  );
+  assert.deepStrictEqual(doubleEncodedSlash.status, 403);
 
   // 7. Unread redirect body is canceled before following next hop
   let redirectCanceled = false;

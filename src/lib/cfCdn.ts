@@ -174,7 +174,7 @@ export async function fetchViaPagesOrCdn(
     credentials: "same-origin",
   };
 
-  if (!isLocalDevHost() && _proxyAvailable !== false) {
+  const tryProxy = async (rethrowAbort: boolean): Promise<Response | null> => {
     try {
       const proxyRes = await doFetch(pagesUrl, sameOriginInit);
       if (proxyRes.headers.get("x-cz-cdn-proxy") === "1") {
@@ -186,8 +186,14 @@ export async function fetchViaPagesOrCdn(
       }
       await proxyRes.body?.cancel().catch(() => {});
     } catch (err) {
-      if (isAbort(err, opts.init?.signal)) throw err;
+      if (rethrowAbort && isAbort(err, opts.init?.signal)) throw err;
     }
+    return null;
+  };
+
+  if (!isLocalDevHost() && _proxyAvailable !== false) {
+    const proxyRes = await tryProxy(true);
+    if (proxyRes) return proxyRes;
     return doFetch(url, opts.init);
   }
 
@@ -196,33 +202,15 @@ export async function fetchViaPagesOrCdn(
     if (directRes.ok || !isLocalDevHost() || _proxyAvailable === false) {
       return directRes;
     }
-    try {
-      const proxyRes = await doFetch(pagesUrl, sameOriginInit);
-      if (proxyRes.headers.get("x-cz-cdn-proxy") === "1") {
-        _proxyAvailable = true;
-        if (proxyRes.ok) return proxyRes;
-      } else {
-        _proxyAvailable = false;
-      }
-    } catch (proxyErr) {
-      if (isAbort(proxyErr, opts.init?.signal)) throw proxyErr;
-    }
+    const proxyRes = await tryProxy(true);
+    if (proxyRes) return proxyRes;
     return directRes;
   } catch (directErr) {
     if (isAbort(directErr, opts.init?.signal) || _proxyAvailable === false) {
       throw directErr;
     }
-    try {
-      const proxyRes = await doFetch(pagesUrl, sameOriginInit);
-      if (proxyRes.headers.get("x-cz-cdn-proxy") === "1") {
-        _proxyAvailable = true;
-        if (proxyRes.ok) return proxyRes;
-      } else {
-        _proxyAvailable = false;
-      }
-    } catch {
-      /* throw original error below */
-    }
+    const proxyRes = await tryProxy(false);
+    if (proxyRes) return proxyRes;
     throw directErr;
   }
 }
