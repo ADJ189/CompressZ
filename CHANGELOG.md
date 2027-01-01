@@ -13,6 +13,21 @@ The suffix is dropped on the release that ships it (`1.12.0`).
 
 ## [Unreleased]
 
+### Toolchain Cleanup, Security Overrides & Browser Profile Fixes
+
+- **Deno Removal & Standard Test Suite (`tests/*.test.ts`, `scripts/test.mjs`, `scripts/ts-loader.mjs`, `bunfig.toml`, `playwright.config.ts`)**:
+  - Removed Deno fully (`tests/deno.d.ts`, `scripts/bun-preload.ts`, and Deno fallback in `playwright.config.ts`).
+  - Migrated all 83 test files (613 tests) to standard `node:test`, `node:assert/strict`, and `node:fs/promises`, running natively in both Bun (`bun test --parallel`) and Node 26 (`npm test` via in-memory `scripts/ts-loader.mjs`).
+  - Updated `bunfig.toml` for Bun 1.5 (`timeout = 15000`, `environment = "node"`, `isolate = true`, `saveTextLockfile = true`) and updated active documentation to reflect Bun/Node workflows.
+- **Dependencies & Security Advisories (`package.json`, `package-lock.json`, `bun.lock`, `.github/appium/package.json`)**:
+  - Updated `@sentry/svelte` (`11.29.0` → `11.30.0`), `svelte` (`5.63.0` → `5.64.0`), and `typescript-eslint` (`8.77.0` → `8.79.0`); kept `typescript` at `~5.9.3` for `typescript-eslint` peer compatibility.
+  - Added `"ws": "^8.23.4"` overrides in both root and `.github/appium` lockfiles to resolve high-severity `ws` DoS advisories (`GHSA-8862-65x6-997w`, `GHSA-25qv-j4h4-x525`, `GHSA-rx28-c24h-x234`, `GHSA-w7p6-25gg-jppr`).
+- **Browser Profile, Edge Proxy & Stability Fixes (`browserProfile.ts`, `browserCapabilities.ts`, `computeKernels.ts`, `aiWorkerClient.ts`, `settings.ts`, `functions/cf-cdn/[[path]].ts`, `cfCdn.ts`, `optimizeSvg.ts`, `init.ts`, `resourceManager.ts`)**:
+  - Fixed `computeKernels.ts` and `aiWorkerClient.ts` to honor the user's configured browser profile (`resolveExecutionProfile().browserProfile`) instead of hardcoding `"auto"`.
+  - Guarded `clampCanvasDimensions()` against non-finite (`NaN`, `Infinity`) and non-positive dimensions/ceilings, guarded `parseSvgLength()` against `Infinity`, and updated `browserCapabilities.ts` fallback copy from `"ONNX ..."` to `"Rust/WASM ..."`.
+  - Canceled unread upstream/proxy response bodies on redirects, `415`/`413` responses, and fallbacks in `functions/cf-cdn/[[path]].ts` and `src/lib/cfCdn.ts`; blocked double-encoded traversal (`%252e`) and backslashes (`%5c`, `\`); and matched `Error` instances with `name === "AbortError"` in `isAbort()`.
+  - Replaced the static `innerHTML` splash watchdog fallback in `src/init.ts` with DOM element creation (`replaceChildren`), simplified `effectiveAutoImageCap` in `src/lib/settings.ts`, and made `WeightedSemaphore` in `src/lib/resourceManager.ts` erasable for native Node 26 type stripping.
+
 ### Audit Remediation: Not Found View, Route Titles, Security & Reliability Fixes
 
 - **Navigation, Not Found & Metadata (`NotFound.svelte`, `AppShell.svelte`, `router.ts`, `index.html`, `robots.txt`, `sitemap.xml`)**:
