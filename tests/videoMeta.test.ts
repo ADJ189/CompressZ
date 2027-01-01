@@ -54,6 +54,21 @@ function setupMockVideoEnv(prefix = "mock-url"): MockVideoEnv {
   return { revokedUrls, setElementCreator, restore };
 }
 
+function createMockVideoElement(
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    preload: "",
+    src: "",
+    videoWidth: 640,
+    videoHeight: 360,
+    duration: 10,
+    onloadedmetadata: null,
+    onerror: null,
+    ...overrides,
+  };
+}
+
 function createMockCanvas(onTrackStop?: () => void) {
   return {
     width: 0,
@@ -66,20 +81,74 @@ function createMockCanvas(onTrackStop?: () => void) {
   };
 }
 
+async function withMockVideoEnv(
+  prefix: string,
+  run: (env: MockVideoEnv) => Promise<void>,
+): Promise<void> {
+  const env = setupMockVideoEnv(prefix);
+  try {
+    await run(env);
+  } finally {
+    env.restore();
+  }
+}
+
+async function runMediaRecorderFailureCase(opts: {
+  prefix: string;
+  createVideo: (onLoaded: () => void) => Record<string, unknown>;
+  makeRecorder: () => unknown;
+  expectedError: RegExp;
+  onBeforeAssert?: () => void;
+}): Promise<{ revokedUrls: string[]; trackStopped: boolean }> {
+  let trackStopped = false;
+  let revokedUrls: string[] = [];
+
+  await withMockVideoEnv(opts.prefix, async (env) => {
+    (globalThis as Record<string, unknown>).MediaRecorder = opts.makeRecorder();
+    env.setElementCreator((tag: string) => {
+      if (tag === "video") {
+        const el = opts.createVideo(() => {
+          setTimeout(() => (el.onloadedmetadata as (() => void) | null)?.(), 5);
+        });
+        return el;
+      }
+      if (tag === "canvas") {
+        return createMockCanvas(() => {
+          trackStopped = true;
+        });
+      }
+      return {};
+    });
+
+    const file = new File(["dummy"], "test.mp4", { type: "video/mp4" });
+    await assert.rejects(() => videoViaMediaRecorder(file, {}), opts.expectedError);
+    opts.onBeforeAssert?.();
+    revokedUrls = env.revokedUrls;
+  });
+
+  return { revokedUrls, trackStopped };
+}
+
+function assertPlannedSize(
+  result: ReturnType<typeof planVideoSize>,
+  width: number,
+  height: number,
+  resized: boolean,
+  scaleCheck: "exact1" | "lt1" | "any" = "any",
+): void {
+  assert.deepStrictEqual(result.width, width);
+  assert.deepStrictEqual(result.height, height);
+  assert.deepStrictEqual(result.resized, resized);
+  if (scaleCheck === "exact1") assert.deepStrictEqual(result.scale, 1);
+  if (scaleCheck === "lt1") assert.ok(result.scale < 1);
+}
+
 test("videoMeta: planVideoSize rounds odd dimensions down without upscaling", () => {
-  const result = planVideoSize(641, 481);
-  assert.deepStrictEqual(result.width, 640);
-  assert.deepStrictEqual(result.height, 480);
-  assert.deepStrictEqual(result.resized, true);
-  assert.ok(result.scale < 1);
+  assertPlannedSize(planVideoSize(641, 481), 640, 480, true, "lt1");
 });
 
 test("videoMeta: planVideoSize keeps even dimensions untouched when no cap", () => {
-  const result = planVideoSize(1920, 1080);
-  assert.deepStrictEqual(result.width, 1920);
-  assert.deepStrictEqual(result.height, 1080);
-  assert.deepStrictEqual(result.resized, false);
-  assert.deepStrictEqual(result.scale, 1);
+  assertPlannedSize(planVideoSize(1920, 1080), 1920, 1080, false, "exact1");
 });
 
 test("videoMeta: planVideoSize never exceeds odd maxWidth cap", () => {
@@ -92,13 +161,11 @@ test("videoMeta: planVideoSize never exceeds odd maxWidth cap", () => {
 
 test("videoMeta: buildFfmpegScaleFilter matches planned even dimensions for odd-width inputs below and above cap", () => {
   const belowCap = planVideoSize(641, 361, 1001);
-  assert.deepStrictEqual(belowCap.width, 640);
-  assert.deepStrictEqual(belowCap.height, 360);
+  assertPlannedSize(belowCap, 640, 360, true);
   assert.deepStrictEqual(buildFfmpegScaleFilter(belowCap), "scale=640:360:flags=lanczos");
 
   const aboveCap = planVideoSize(1921, 1081, 1001);
-  assert.deepStrictEqual(aboveCap.width, 1000);
-  assert.deepStrictEqual(aboveCap.height, 562);
+  assertPlannedSize(aboveCap, 1000, 562, true);
   assert.deepStrictEqual(buildFfmpegScaleFilter(aboveCap), "scale=1000:562:flags=lanczos");
 
   const noResize = planVideoSize(640, 360, 1280);
@@ -106,26 +173,15 @@ test("videoMeta: buildFfmpegScaleFilter matches planned even dimensions for odd-
 });
 
 test("videoMeta: getVideoMeta rejects on timeout with clear error and cleans up", async () => {
-  const env = setupMockVideoEnv("mock-video-url");
-  try {
-    env.setElementCreator((tag: string) => {
-      if (tag === "video") {
-        return {
-          preload: "",
-          src: "",
-          onloadedmetadata: null,
-          onerror: null,
-        };
-      }
-      return {};
-    });
+  await withMockVideoEnv("mock-video-url", async (env) => {
+    env.setElementCreator((tag: string) =>
+      tag === "video" ? createMockVideoElement() : {},
+    );
 
     const file = new File(["dummy video"], "test.mp4", { type: "video/mp4" });
     await assert.rejects(() => getVideoMeta(file, 20), /Timed out reading video metadata/);
     assert.deepStrictEqual(env.revokedUrls.includes("blob:mock-video-url-1"), true);
-  } finally {
-    env.restore();
-  }
+  });
 });
 
 async function verifyMediaRecorderRevokesUrl(
@@ -134,20 +190,15 @@ async function verifyMediaRecorderRevokesUrl(
   timeoutMs: number | undefined,
   expectedErr: RegExp,
 ): Promise<boolean> {
-  const env = setupMockVideoEnv(prefix);
-  try {
+  let revoked = false;
+  await withMockVideoEnv(prefix, async (env) => {
     let createdCount = 0;
     env.setElementCreator((tag: string) => {
       if (tag !== "video") return {};
       createdCount++;
-      const el = {
-        preload: "",
-        src: "",
-        videoWidth: 640,
-        videoHeight: 360,
-        duration: 10,
-        onloadedmetadata: null as (() => void) | null,
-        onerror: null as (() => void) | null,
+      const el = createMockVideoElement() as {
+        onloadedmetadata: (() => void) | null;
+        onerror: (() => void) | null;
       };
       if (createdCount === 1) {
         // First call is for getVideoMeta: trigger onloadedmetadata
@@ -162,10 +213,9 @@ async function verifyMediaRecorderRevokesUrl(
     await assert.rejects(() => videoViaMediaRecorder(file, {}, undefined, timeoutMs), expectedErr);
     // URL 1 was from getVideoMeta (revoked on metadata load)
     // URL 2 was from videoViaMediaRecorder fallback (MUST be revoked on error/timeout)
-    return env.revokedUrls.includes(`blob:${prefix}-2`);
-  } finally {
-    env.restore();
-  }
+    revoked = env.revokedUrls.includes(`blob:${prefix}-2`);
+  });
+  return revoked;
 }
 
 test("compressVideo: videoViaMediaRecorder revokes blob URL when metadata loading fails", async () => {
@@ -190,143 +240,92 @@ test("compressVideo: videoViaMediaRecorder revokes blob URL when metadata loadin
 
 test("compressVideo: videoViaMediaRecorder stops recorder and capture tracks when play() rejects", async () => {
   let recorderStopped = false;
-  let trackStopped = false;
-  const env = setupMockVideoEnv("mock-play-fail");
+  const { revokedUrls, trackStopped } = await runMediaRecorderFailureCase({
+    prefix: "mock-play-fail",
+    makeRecorder: () =>
+      class MockMediaRecorder {
+        state = "inactive";
+        ondataavailable: unknown = null;
+        onstop: unknown = null;
+        static isTypeSupported() { return true; }
+        start() { this.state = "recording"; }
+        stop() {
+          this.state = "inactive";
+          recorderStopped = true;
+        }
+      },
+    createVideo: (triggerLoaded) => {
+      triggerLoaded();
+      return createMockVideoElement({
+        pause: () => {},
+        play: () => Promise.reject(new Error("AutoplayNotAllowed")),
+      });
+    },
+    expectedError: /MediaRecorder fallback could not start playback/,
+  });
 
-  try {
-    class MockMediaRecorder {
-      state = "inactive";
-      ondataavailable: any = null;
-      onstop: any = null;
-      static isTypeSupported() { return true; }
-      start() { this.state = "recording"; }
-      stop() {
-        this.state = "inactive";
-        recorderStopped = true;
-      }
-    }
-    (globalThis as any).MediaRecorder = MockMediaRecorder;
-
-    env.setElementCreator((tag: string) => {
-      if (tag === "video") {
-        const el: any = {
-          preload: "",
-          src: "",
-          videoWidth: 640,
-          videoHeight: 360,
-          duration: 10,
-          onloadedmetadata: null,
-          onerror: null,
-          pause: () => {},
-          play: () => Promise.reject(new Error("AutoplayNotAllowed")),
-        };
-        setTimeout(() => el.onloadedmetadata?.(), 5);
-        return el;
-      }
-      if (tag === "canvas") {
-        return createMockCanvas(() => { trackStopped = true; });
-      }
-      return {};
-    });
-
-    const file = new File(["dummy"], "test.mp4", { type: "video/mp4" });
-    await assert.rejects(() => videoViaMediaRecorder(file, {}), /MediaRecorder fallback could not start playback/);
-
-    assert.deepStrictEqual(recorderStopped, true);
-    assert.deepStrictEqual(trackStopped, true);
-    assert.deepStrictEqual(env.revokedUrls.includes("blob:mock-play-fail-2"), true);
-  } finally {
-    env.restore();
-  }
+  assert.deepStrictEqual(recorderStopped, true);
+  assert.deepStrictEqual(trackStopped, true);
+  assert.deepStrictEqual(revokedUrls.includes("blob:mock-play-fail-2"), true);
 });
 
 test("compressVideo: videoViaMediaRecorder rejects when MediaRecorder errors or becomes inactive after start() before playback ends", async () => {
-  let trackStopped = false;
-  const env = setupMockVideoEnv("mock-rec-fail");
+  let activeRecorderInstance: {
+    state: string;
+    onerror: ((e: unknown) => void) | null;
+  } | null = null;
 
-  try {
-    let activeRecorderInstance: any = null;
-    (globalThis as any).MediaRecorder = class MockFailingRecorder {
-      state = "recording";
-      ondataavailable: ((e: any) => void) | null = null;
-      onerror: ((e: any) => void) | null = null;
-      onstop: (() => void) | null = null;
+  const { revokedUrls, trackStopped } = await runMediaRecorderFailureCase({
+    prefix: "mock-rec-fail",
+    makeRecorder: () =>
+      class MockFailingRecorder {
+        state = "recording";
+        ondataavailable: ((e: unknown) => void) | null = null;
+        onerror: ((e: unknown) => void) | null = null;
+        onstop: (() => void) | null = null;
+        constructor() {
+          // eslint-disable-next-line @typescript-eslint/no-this-alias
+          activeRecorderInstance = this;
+        }
+        start() { this.state = "recording"; }
+        stop() {
+          this.state = "inactive";
+          this.onstop?.();
+        }
+        static isTypeSupported() { return true; }
+      },
+    createVideo: (triggerLoaded) => {
+      triggerLoaded();
+      return createMockVideoElement({
+        muted: true,
+        playsInline: true,
+        videoHeight: 480,
+        duration: 1.0,
+        currentTime: 0,
+        play: () => {
+          setTimeout(() => {
+            if (activeRecorderInstance) {
+              activeRecorderInstance.state = "inactive";
+              activeRecorderInstance.onerror?.({
+                type: "error",
+                error: new Error("Hardware encoder reset"),
+              });
+            }
+          }, 10);
+          return Promise.resolve();
+        },
+        pause: () => {},
+      });
+    },
+    expectedError: /Hardware encoder reset/,
+  });
 
-      constructor(_stream: any, _opts: any) {
-        // eslint-disable-next-line @typescript-eslint/no-this-alias
-        activeRecorderInstance = this;
-      }
-      start(_timeslice?: number) {
-        this.state = "recording";
-      }
-      stop() {
-        this.state = "inactive";
-        this.onstop?.();
-      }
-      static isTypeSupported() {
-        return true;
-      }
-    };
-
-    env.setElementCreator((tag: string) => {
-      if (tag === "video") {
-        let loadedMetaListener: (() => void) | null = null;
-        return {
-          src: "",
-          preload: "",
-          muted: true,
-          playsInline: true,
-          videoWidth: 640,
-          videoHeight: 480,
-          duration: 1.0,
-          currentTime: 0,
-          set onloadedmetadata(fn: () => void) {
-            loadedMetaListener = fn;
-            setTimeout(() => { if (loadedMetaListener) loadedMetaListener(); }, 5);
-          },
-          play: () => {
-            // Simulate asynchronous error on MediaRecorder after start()
-            setTimeout(() => {
-              if (activeRecorderInstance) {
-                activeRecorderInstance.state = "inactive";
-                activeRecorderInstance.onerror?.({
-                  type: "error",
-                  error: new Error("Hardware encoder reset"),
-                });
-              }
-            }, 10);
-            return Promise.resolve();
-          },
-          pause: () => {},
-          captureStream: () => ({
-            getVideoTracks: () => [
-              { stop: () => { trackStopped = true; } },
-            ],
-            getAudioTracks: () => [],
-          }),
-        };
-      }
-      if (tag === "canvas") {
-        return createMockCanvas(() => { trackStopped = true; });
-      }
-      return {};
-    });
-
-    const file = new File(["dummy"], "test.mp4", { type: "video/mp4" });
-    await assert.rejects(() => videoViaMediaRecorder(file, {}), /Hardware encoder reset/);
-
-    assert.deepStrictEqual(trackStopped, true);
-    assert.deepStrictEqual(env.revokedUrls.includes("blob:mock-rec-fail-2"), true);
-  } finally {
-    env.restore();
-  }
+  assert.deepStrictEqual(trackStopped, true);
+  assert.deepStrictEqual(revokedUrls.includes("blob:mock-rec-fail-2"), true);
 });
 
 test("videoMeta: planVideoSize constrains portrait video height when maxHeight is supplied", () => {
-  const planned = planVideoSize(1080, 1920, undefined, 720);
-  assert.deepStrictEqual(planned.width, 404);
-  assert.deepStrictEqual(planned.height, 720);
-  assert.deepStrictEqual(planned.resized, true);
+  assertPlannedSize(planVideoSize(1080, 1920, undefined, 720), 404, 720, true);
 });
 
 test("webcodecsVideo: tryVideoViaWebCodecs distinguishes unsupported-request from unavailable capability (H-6)", async () => {

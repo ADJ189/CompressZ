@@ -2,29 +2,36 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { renderMarkdownToHtml } from "../src/lib/markdownPreview.ts";
 
+type RenderCase = readonly [input: string, includes: readonly string[], excludes?: readonly string[], label?: string];
+
+function assertRenderedCases(cases: readonly RenderCase[]): void {
+  for (const [input, includes, excludes = [], label] of cases) {
+    const html = renderMarkdownToHtml(input);
+    const prefix = label ? `${label}: ` : "";
+    for (const needle of includes) {
+      assert.ok(html.includes(needle), `${prefix}Missing '${needle}' in ${html}`);
+    }
+    for (const forbidden of excludes) {
+      assert.ok(!html.includes(forbidden), `${prefix}Unexpected '${forbidden}' in ${html}`);
+    }
+  }
+}
+
 test("markdownPreview: escapes raw HTML to prevent XSS", () => {
-  const input = "<script>alert('xss')</script>";
-  const html = renderMarkdownToHtml(input);
-  assert.ok(!html.includes("<script>"), "Must not contain raw script tags");
-  assert.ok(html.includes("&lt;script&gt;"), "Must escape opening tag");
+  assertRenderedCases([["<script>alert('xss')</script>", ["&lt;script&gt;"], ["<script>"]]]);
 });
 
 test("markdownPreview: renders headings and inline formatting", () => {
-  const html = renderMarkdownToHtml("# Title\n## Subtitle\n\n**bold** and *italic* and `code`");
-  const expected: Array<[string, string]> = [
-    ["<h1>Title</h1>", "Renders h1"],
-    ["<h2>Subtitle</h2>", "Renders h2"],
-    ["<strong>bold</strong>", "Renders bold"],
-    ["<em>italic</em>", "Renders italic"],
-    ["<code>code</code>", "Renders inline code"],
-  ];
-  for (const [needle, label] of expected) {
-    assert.ok(html.includes(needle), label);
-  }
+  assertRenderedCases([
+    [
+      "# Title\n## Subtitle\n\n**bold** and *italic* and `code`",
+      ["<h1>Title</h1>", "<h2>Subtitle</h2>", "<strong>bold</strong>", "<em>italic</em>", "<code>code</code>"],
+    ],
+  ]);
 });
 
 test("markdownPreview: renders LaTeX math, code blocks, and GFM tables", () => {
-  const cases: Array<[string, string[]]> = [
+  assertRenderedCases([
     [
       "$$ E = mc^2 $$\n\nThe equation is $x = 1$.",
       ['<div class="cz-rendered-math-block"><code>E = mc^2</code></div>', '<code class="cz-math-inline">x = 1</code>'],
@@ -37,25 +44,14 @@ test("markdownPreview: renders LaTeX math, code blocks, and GFM tables", () => {
       "| Col 1 | Col 2 |\n| --- | --- |\n| Val A | Val B |",
       ['<table class="cz-rendered-table">', "<th>Col 1</th>", "<td>Val A</td>"],
     ],
-  ];
-  for (const [input, snippets] of cases) {
-    const html = renderMarkdownToHtml(input);
-    for (const s of snippets) {
-      assert.ok(html.includes(s), `Missing ${s} in ${html}`);
-    }
-  }
+  ]);
 });
 
 test("markdownPreview: sanitizes link protocols", () => {
-  const safe = "[Google](https://google.com)";
-  const dangerous = "[Exploit](javascript:alert(1))";
-
-  const safeHtml = renderMarkdownToHtml(safe);
-  const dangerousHtml = renderMarkdownToHtml(dangerous);
-
-  assert.ok(safeHtml.includes('href="https://google.com"'), "Allows https URL");
-  assert.ok(!dangerousHtml.includes('javascript:'), "Strips javascript: pseudo-protocol");
-  assert.ok(dangerousHtml.includes('href="#"'), "Replaces unsafe link with #");
+  assertRenderedCases([
+    ["[Google](https://google.com)", ['href="https://google.com"']],
+    ["[Exploit](javascript:alert(1))", ['href="#"'], ["javascript:"]],
+  ]);
 });
 
 test("markdownPreview: rejects scheme smuggling and protocol-relative hrefs", () => {
@@ -75,111 +71,77 @@ test("markdownPreview: rejects scheme smuggling and protocol-relative hrefs", ()
 });
 
 test("markdownPreview: escapes href ampersands exactly once", () => {
-  const html = renderMarkdownToHtml("[q](https://a.test/?b=1&c=2)");
-  assert.ok(html.includes('href="https://a.test/?b=1&amp;c=2"'), `Unexpected href: ${html}`);
-  assert.ok(!html.includes("&amp;amp;"), "Href must not be double-escaped");
+  assertRenderedCases([["[q](https://a.test/?b=1&c=2)", ['href="https://a.test/?b=1&amp;c=2"'], ["&amp;amp;"]]]);
 });
 
 test("markdownPreview: allows mailto and site-relative links", () => {
-  const doc = "[contact](mailto:support@compressz.test)\n[docs](/guide/overview)\n[top](#summary)";
-  const html = renderMarkdownToHtml(doc);
-  assert.ok(html.includes('href="mailto:support@compressz.test"'));
-  assert.ok(html.includes('href="/guide/overview"'));
-  assert.ok(html.includes('href="#summary"'));
+  assertRenderedCases([
+    [
+      "[contact](mailto:support@compressz.test)\n[docs](/guide/overview)\n[top](#summary)",
+      ['href="mailto:support@compressz.test"', 'href="/guide/overview"', 'href="#summary"'],
+    ],
+  ]);
 });
 
 test("markdownPreview: F4 handles multi-line math, escaped tables, images, and code spans", () => {
-  const cases: Array<[string, string[], string[]]> = [
-    [
-      "$$\n\\int_{0}^{\\infty} e^{-x^2} dx = \\frac{\\sqrt{\\pi}}{2}\n$$",
-      ['<div class="cz-rendered-math-block">', "int_{0}"],
-      [],
-    ],
+  assertRenderedCases([
+    ["$$\n\\int_{0}^{\\infty} e^{-x^2} dx = \\frac{\\sqrt{\\pi}}{2}\n$$", ['<div class="cz-rendered-math-block">', "int_{0}"]],
     [
       "| Header 1 | Header 2 | Header 3 |\n| --- | --- | --- |\n| Cell \\| with pipe | Second |\n| Only One |",
       ['<table class="cz-rendered-table">', "<td>Cell | with pipe</td>", "<td>Second</td>", "<td></td>"],
-      [],
     ],
     [
       "![Preview](data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7)",
       ['<img src="data:image/gif;base64,', 'alt="Preview"'],
-      [],
     ],
-    [
-      "![Blocked](javascript:alert(1))",
-      ["<!-- [image: Blocked] -->"],
-      ["<img"],
-    ],
-    [
-      "Use `foo * bar * baz` in your code.",
-      ["<code>foo * bar * baz</code>"],
-      ["<em>bar</em>"],
-    ],
-  ];
-  for (const [input, includes, excludes] of cases) {
-    const html = renderMarkdownToHtml(input);
-    for (const s of includes) assert.ok(html.includes(s), `Expected ${s} in ${html}`);
-    for (const s of excludes) assert.ok(!html.includes(s), `Unexpected ${s} in ${html}`);
-  }
+    ["![Blocked](javascript:alert(1))", ["<!-- [image: Blocked] -->"], ["<img"]],
+    ["Use `foo * bar * baz` in your code.", ["<code>foo * bar * baz</code>"], ["<em>bar</em>"]],
+  ]);
 });
 
 test("markdownPreview: safeHref rejects tokens preventing event handler injection", () => {
-  const input = "[t](https://a/![x](https://onmouseover=alert//))";
-  const html = renderMarkdownToHtml(input);
-  assert.ok(!html.includes("onmouseover"), `Output must not contain onmouseover handler: ${html}`);
+  assertRenderedCases([["[t](https://a/![x](https://onmouseover=alert//))", [], ["onmouseover"]]]);
 });
 
 test("markdownPreview: renders converter HTML table and MathML with strict sanitization", () => {
-  const scenarios = [
-    {
-      label: "HTML table structure",
-      raw: "<table><thead><tr><th>Col 1</th><th>Col 2</th></tr></thead><tbody><tr><td>Val 1</td><td>Val 2</td></tr></tbody></table>",
-      contains: ["<table", "<th>Col 1</th>", "<td>Val 1</td>"],
-      excludes: ["&lt;table"],
-    },
-    {
-      label: "MathML block equation",
-      raw: '<math display="block"><mrow><mtext>E = mc^2</mtext></mrow></math>',
-      contains: ["<math", 'display="block"', "E = mc^2"],
-      excludes: ["&lt;math"],
-    },
-    {
-      label: "Hostile MathML attributes",
-      raw: '<math><mtext href="&#106;&#97;&#118;&#97;&#115;&#99;&#114;&#105;&#112;&#116;&#58;alert(1)">foo</mtext></math>',
-      contains: ["<math>", "<mtext>foo</mtext>"],
-      excludes: ["javascript:", "<mtext href=", "alert(1)"],
-    },
-    {
-      label: "Hostile HTML table attributes",
-      raw: '<table><tr><td title=">" onmouseover="alert(1)">Cell</td></tr></table>',
-      contains: ["<table", "<td>Cell</td>"],
-      excludes: ["onmouseover", "alert(1)", "title="],
-    },
-  ];
-
-  for (const { label, raw, contains, excludes } of scenarios) {
-    const html = renderMarkdownToHtml(raw);
-    for (const match of contains) {
-      assert.ok(html.includes(match), `${label} missing '${match}': ${html}`);
-    }
-    for (const forbidden of excludes) {
-      assert.ok(!html.includes(forbidden), `${label} leaked forbidden '${forbidden}': ${html}`);
-    }
-  }
+  assertRenderedCases([
+    [
+      "<table><thead><tr><th>Col 1</th><th>Col 2</th></tr></thead><tbody><tr><td>Val 1</td><td>Val 2</td></tr></tbody></table>",
+      ["<table", "<th>Col 1</th>", "<td>Val 1</td>"],
+      ["&lt;table"],
+      "HTML table structure",
+    ],
+    [
+      '<math display="block"><mrow><mtext>E = mc^2</mtext></mrow></math>',
+      ["<math", 'display="block"', "E = mc^2"],
+      ["&lt;math"],
+      "MathML block equation",
+    ],
+    [
+      '<math><mtext href="&#106;&#97;&#118;&#97;&#115;&#99;&#114;&#105;&#112;&#116;&#58;alert(1)">foo</mtext></math>',
+      ["<math>", "<mtext>foo</mtext>"],
+      ["javascript:", "<mtext href=", "alert(1)"],
+      "Hostile MathML attributes",
+    ],
+    [
+      '<table><tr><td title=">" onmouseover="alert(1)">Cell</td></tr></table>',
+      ["<table", "<td>Cell</td>"],
+      ["onmouseover", "alert(1)", "title="],
+      "Hostile HTML table attributes",
+    ],
+  ]);
 });
 
 test("markdownPreview: preserves URLs containing asterisks and avoids swallowing doc after unclosed table/math", () => {
-  const withWildcards = renderMarkdownToHtml("[**Docs**](https://example.com/*a*/*b*) ![alt *tag*](javascript:alert(1))");
-  assert.ok(withWildcards.includes('href="https://example.com/*a*/*b*"'), `URL corrupted: ${withWildcards}`);
-  assert.ok(withWildcards.includes("<strong>Docs</strong>"), `Link label bold failed: ${withWildcards}`);
-  assert.ok(!withWildcards.includes("<em>a</em>"), `Corrupted URL with <em>: ${withWildcards}`);
-  assert.ok(withWildcards.includes("<!-- [image: alt *tag*] -->"), `Fallback comment corrupted: ${withWildcards}`);
-
-  const unclosedTable = renderMarkdownToHtml("<table><tr><td>broken\n\n# Real Heading");
-  assert.ok(unclosedTable.includes("<h1>Real Heading</h1>"), `Unclosed <table> swallowed heading: ${unclosedTable}`);
-
-  const unclosedMath = renderMarkdownToHtml("<math><mi>x</mi>\n\nAfter math paragraph");
-  assert.ok(unclosedMath.includes("<p>After math paragraph</p>"), `Unclosed <math> swallowed paragraph: ${unclosedMath}`);
+  assertRenderedCases([
+    [
+      "[**Docs**](https://example.com/*a*/*b*) ![alt *tag*](javascript:alert(1))",
+      ['href="https://example.com/*a*/*b*"', "<strong>Docs</strong>", "<!-- [image: alt *tag*] -->"],
+      ["<em>a</em>"],
+    ],
+    ["<table><tr><td>broken\n\n# Real Heading", ["<h1>Real Heading</h1>"]],
+    ["<math><mi>x</mi>\n\nAfter math paragraph", ["<p>After math paragraph</p>"]],
+  ]);
 });
 
 test("markdownPreview: handles many unclosed html blocks linearly without swallowing trailing markdown", () => {
