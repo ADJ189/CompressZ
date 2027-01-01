@@ -1,3 +1,4 @@
+import { test } from "node:test";
 import { assert, assertEquals } from "./assert.ts";
 import {
   naturalCompare,
@@ -9,18 +10,18 @@ import { defaultSettings } from "../src/lib/settings.ts";
 
 const settings = defaultSettings();
 
-Deno.test("natural filename ordering: compares digit runs numerically", () => {
+test("natural filename ordering: compares digit runs numerically", () => {
   assert(naturalCompare("page2.png", "page10.png") < 0);
   assert(naturalCompare("page10.png", "page2.png") > 0);
   assertEquals(naturalCompare("page7.png", "page7.jpg"), 0);
 });
 
-Deno.test("natural filename ordering: case-insensitive & zero-padding aware", () => {
+test("natural filename ordering: case-insensitive & zero-padding aware", () => {
   assert(naturalCompare("Page 2.PNG", "page 10.jpg") < 0);
   assert(naturalCompare("scan007.png", "scan7.png") > 0);
 });
 
-Deno.test("natural filename ordering: naturalOrder returns stable indices", () => {
+test("natural filename ordering: naturalOrder returns stable indices", () => {
   const messy = ["p10.jpg", "p2.jpg", "p1.jpg"];
   assertEquals(naturalOrder(messy), [2, 1, 0]);
   assertEquals(isNaturallySorted(messy), false);
@@ -28,7 +29,7 @@ Deno.test("natural filename ordering: naturalOrder returns stable indices", () =
   assertEquals(naturalOrder(["b.jpg", "a.jpg", "a.jpg"]), [1, 2, 0]);
 });
 
-Deno.test("recommendation rules: suggests natural reorder for 3+ numbered files", () => {
+test("recommendation rules: suggests natural reorder for 3+ numbered files", () => {
   const recs = recommendFor(
     {
       scope: "images",
@@ -45,7 +46,7 @@ Deno.test("recommendation rules: suggests natural reorder for 3+ numbered files"
   assertEquals(order?.reversible, true);
 });
 
-Deno.test("recommendation rules: suggests WebP for photo inputs targeting PNG", () => {
+test("recommendation rules: suggests WebP for photo inputs targeting PNG", () => {
   const recs = recommendFor(
     {
       scope: "images",
@@ -64,7 +65,7 @@ Deno.test("recommendation rules: suggests WebP for photo inputs targeting PNG", 
   });
 });
 
-Deno.test("recommendation rules: suggests quality 82 only when quality is 96+", () => {
+test("recommendation rules: suggests quality 82 only when quality is 96+", () => {
   const high = recommendFor(
     {
       scope: "images",

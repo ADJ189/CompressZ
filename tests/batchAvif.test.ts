@@ -1,3 +1,5 @@
+import { test } from "node:test";
+import { readFile } from "node:fs/promises";
 import { assert, assertEquals } from "./assert.ts";
 import {
   AVIF_DEFAULT_OPTIONS,
@@ -10,7 +12,7 @@ import {
 } from "../src/lib/avifEncode.ts";
 import { deduplicateBatchNames } from "../src/lib/batchDownload.ts";
 
-Deno.test("avifEncode: targets single-threaded codec/enc/avif_enc.js (never avif_enc_mt)", async () => {
+test("avifEncode: targets single-threaded codec/enc/avif_enc.js (never avif_enc_mt)", async () => {
   assertEquals(
     JSQUASH_AVIF_ST_URL,
     "https://esm.sh/@jsquash/avif@1.3.0/codec/enc/avif_enc.js",
@@ -18,15 +20,13 @@ Deno.test("avifEncode: targets single-threaded codec/enc/avif_enc.js (never avif
   assert(!JSQUASH_AVIF_ST_URL.includes("avif_enc_mt"));
   assertEquals(AVIF_DEFAULT_OPTIONS.speed, 6);
 
-  const workerSrc = await Deno.readTextFile(
-    new URL("../src/lib/avifWorker.ts", import.meta.url),
-  );
+  const workerSrc = await readFile(new URL("../src/lib/avifWorker.ts", import.meta.url), "utf-8");
   const codeOnly = workerSrc.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
   assert(codeOnly.includes("avif_enc.js"));
   assert(!codeOnly.includes("avif_enc_mt"));
 });
 
-Deno.test("avifEncode: falls back cleanly to main-thread encoder when global Worker is undefined", async () => {
+test("avifEncode: falls back cleanly to main-thread encoder when global Worker is undefined", async () => {
   const globalObj = globalThis as unknown as { Worker?: unknown };
   const origWorker = globalObj.Worker;
   globalObj.Worker = undefined;
@@ -49,7 +49,7 @@ Deno.test("avifEncode: falls back cleanly to main-thread encoder when global Wor
   }
 });
 
-Deno.test("avifEncode: setAvifEncoderForTesting passes speed 6 and cqLevel 19", async () => {
+test("avifEncode: setAvifEncoderForTesting passes speed 6 and cqLevel 19", async () => {
   const fakeImage = { width: 2, height: 2, data: new Uint8ClampedArray(2 * 2 * 4) } as ImageData;
 
   setAvifEncoderForTesting(async (_data, options = {}) => {
@@ -67,7 +67,7 @@ Deno.test("avifEncode: setAvifEncoderForTesting passes speed 6 and cqLevel 19", 
   }
 });
 
-Deno.test("avifEncode: avifQualityFromUnit maps 0.01..0.99 to 1..100", () => {
+test("avifEncode: avifQualityFromUnit maps 0.01..0.99 to 1..100", () => {
   assertEquals(avifQualityFromUnit(0.01), 1);
   assertEquals(avifQualityFromUnit(0.7), 70);
   assertEquals(avifQualityFromUnit(0.82), 82);
@@ -77,7 +77,7 @@ Deno.test("avifEncode: avifQualityFromUnit maps 0.01..0.99 to 1..100", () => {
   assertEquals(avifQualityFromUnit(Number.NaN), 70);
 });
 
-Deno.test("avifEncode: encodeAvifWasm maps quality to inverted cqLevel with speed 6 and produces distinct outputs", async () => {
+test("avifEncode: encodeAvifWasm maps quality to inverted cqLevel with speed 6 and produces distinct outputs", async () => {
   assertEquals(avifCqLevelFromUnit(0.99), 1);
   assertEquals(avifCqLevelFromUnit(0.7), 19);
   assertEquals(avifCqLevelFromUnit(0.01), 62);
@@ -116,7 +116,7 @@ Deno.test("avifEncode: encodeAvifWasm maps quality to inverted cqLevel with spee
   }
 });
 
-Deno.test("batchDownload: deduplicateBatchNames renames colliding output filenames", () => {
+test("batchDownload: deduplicateBatchNames renames colliding output filenames", () => {
   const b1 = new Blob(["a"]);
   const b2 = new Blob(["b"]);
   const b3 = new Blob(["c"]);

@@ -2,13 +2,14 @@
  * cropPdf.test.ts — Unit tests for PDF crop calculations.
  */
 
+import { test } from "node:test";
 import { assertEquals, assertThrows } from "./assert.ts";
 import {
   calculateCroppedBox,
   normalizedRectToPdfBox,
 } from "../src/lib/pdfTools/cropPdf.ts";
 
-Deno.test("cropPdf: calculateCroppedBox calculates margin-based bounds", () => {
+test("cropPdf: calculateCroppedBox calculates margin-based bounds", () => {
   const orig = { x: 0, y: 0, width: 600, height: 800 };
   const cropped = calculateCroppedBox(orig, {
     mode: "margins",
@@ -21,7 +22,7 @@ Deno.test("cropPdf: calculateCroppedBox calculates margin-based bounds", () => {
   assertEquals(cropped.height, 710); // 800 - 50 - 40
 });
 
-Deno.test("cropPdf: calculateCroppedBox rejects excessive margins", () => {
+test("cropPdf: calculateCroppedBox rejects excessive margins", () => {
   const orig = { x: 0, y: 0, width: 200, height: 200 };
   assertThrows(() =>
     calculateCroppedBox(orig, {
@@ -31,7 +32,7 @@ Deno.test("cropPdf: calculateCroppedBox rejects excessive margins", () => {
   );
 });
 
-Deno.test("cropPdf: calculateCroppedBox clamps explicit box within original bounds", () => {
+test("cropPdf: calculateCroppedBox clamps explicit box within original bounds", () => {
   const orig = { x: 0, y: 0, width: 500, height: 500 };
   const cropped = calculateCroppedBox(orig, {
     mode: "box",
@@ -44,7 +45,7 @@ Deno.test("cropPdf: calculateCroppedBox clamps explicit box within original boun
   assertEquals(cropped.height, 300);
 });
 
-Deno.test("cropPdf: normalizedRectToPdfBox maps top-left drag coordinates across 0/90/180/270 rotations", () => {
+test("cropPdf: normalizedRectToPdfBox maps top-left drag coordinates across 0/90/180/270 rotations", () => {
   const orig = { x: 0, y: 0, width: 600, height: 800 };
   // Visual crop: top-left quarter [x: 0.1..0.6, y: 0.1..0.6]
   const norm = { x: 0.1, y: 0.1, width: 0.5, height: 0.5 };

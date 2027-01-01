@@ -1,6 +1,7 @@
 /**
  * opfsAndStreaming.test.ts — Unit tests for OPFS scratch streaming, wake lock, and wasm64 probe.
  */
+import { test } from "node:test";
 import { assertEquals } from "./assert.ts";
 import {
   isOpfsSupported,
@@ -19,19 +20,19 @@ import {
   setQpdfInstance,
 } from "../src/lib/qpdfWasm.ts";
 
-Deno.test("wakeLock: acquireWakeLock returns idempotent no-op release when unsupported", async () => {
+test("wakeLock: acquireWakeLock returns idempotent no-op release when unsupported", async () => {
   const release = await acquireWakeLock();
   assertEquals(typeof release, "function");
   await release();
   await release();
 });
 
-Deno.test("opfsStream: isOpfsSupported returns false safely in headless environments", async () => {
+test("opfsStream: isOpfsSupported returns false safely in headless environments", async () => {
   const supported = await isOpfsSupported();
   assertEquals(typeof supported, "boolean");
 });
 
-Deno.test("opfsStream: saveStreamOrBlob falls back to blob callback when picker is unavailable", async () => {
+test("opfsStream: saveStreamOrBlob falls back to blob callback when picker is unavailable", async () => {
   const received: { blob: Blob | null; name: string } = { blob: null, name: "" };
   const enc = new TextEncoder();
 
@@ -57,7 +58,7 @@ Deno.test("opfsStream: saveStreamOrBlob falls back to blob callback when picker 
   assertEquals(await received.blob.text(), "hello world");
 });
 
-Deno.test("opfsStream: saveStreamOrBlob aborts picker stream instead of committing on producer error", async () => {
+test("opfsStream: saveStreamOrBlob aborts picker stream instead of committing on producer error", async () => {
   const events: string[] = [];
   const g = globalThis as unknown as {
     window?: { showSaveFilePicker?: unknown };
@@ -99,7 +100,7 @@ Deno.test("opfsStream: saveStreamOrBlob aborts picker stream instead of committi
   assertEquals(events, ["write", "abort"]);
 });
 
-Deno.test("opfsStream: saveStreamOrBlob retains OPFS entry so lazy Blob remains readable for download", async () => {
+test("opfsStream: saveStreamOrBlob retains OPFS entry so lazy Blob remains readable for download", async () => {
   const opfsFiles = new Map<string, Uint8Array>();
   const prevWindowDesc = Object.getOwnPropertyDescriptor(globalThis, "window");
   const prevNavDesc = Object.getOwnPropertyDescriptor(globalThis, "navigator");
@@ -211,7 +212,7 @@ Deno.test("opfsStream: saveStreamOrBlob retains OPFS entry so lazy Blob remains 
   }
 });
 
-Deno.test("opfsStream: stale sweep skips active locked OPFS entries and removes abandoned ones", async () => {
+test("opfsStream: stale sweep skips active locked OPFS entries and removes abandoned ones", async () => {
   const oldTs = String(Date.now() - 20 * 60 * 1000).padStart(13, "0");
   const activeName = `save-${oldTs}-act111.bin`;
   const abandonedName = `save-${oldTs}-old222.bin`;
@@ -273,7 +274,7 @@ Deno.test("opfsStream: stale sweep skips active locked OPFS entries and removes 
   }
 });
 
-Deno.test("browserProfile: desktop and mobile profiles define safe 7-Zip dictionary ceilings", () => {
+test("browserProfile: desktop and mobile profiles define safe 7-Zip dictionary ceilings", () => {
   assertEquals(BROWSER_PROFILES["chromium-desktop"].wasm.maxSevenZipDictMB, 32);
   assertEquals(BROWSER_PROFILES["chromium-mobile"].wasm.maxSevenZipDictMB, 16);
   assertEquals(BROWSER_PROFILES["webkit-mobile"].wasm.maxSevenZipDictMB, 16);
@@ -281,7 +282,7 @@ Deno.test("browserProfile: desktop and mobile profiles define safe 7-Zip diction
   assertEquals(typeof supportsWasm64(), "boolean");
 });
 
-Deno.test("browserProfile: supportsWasm64 detects Memory64 address:'i64' support and rejects unsupported engines", () => {
+test("browserProfile: supportsWasm64 detects Memory64 address:'i64' support and rejects unsupported engines", () => {
   const prevMemory = WebAssembly.Memory;
   try {
     resetWasm64SupportForTesting();
@@ -320,7 +321,7 @@ Deno.test("browserProfile: supportsWasm64 detects Memory64 address:'i64' support
   }
 });
 
-Deno.test("ffmpeg: ffMountInput prefers WORKERFS mount and falls back to writeFile cleanly", async () => {
+test("ffmpeg: ffMountInput prefers WORKERFS mount and falls back to writeFile cleanly", async () => {
   const calls: string[] = [];
   const fakeFile = new File([new Uint8Array([1, 2, 3])], "clip.mp4", { type: "video/mp4" });
 
@@ -351,7 +352,7 @@ Deno.test("ffmpeg: ffMountInput prefers WORKERFS mount and falls back to writeFi
   assertEquals(typeof ffHasMT(), "boolean");
 });
 
-Deno.test("qpdfWasm: runQpdfCommand uses injected instance and cleans up virtual files", async () => {
+test("qpdfWasm: runQpdfCommand uses injected instance and cleans up virtual files", async () => {
   const fsMap = new Map<string, Uint8Array>();
   const mockQpdf = {
     FS: {

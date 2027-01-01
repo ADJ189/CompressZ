@@ -1,12 +1,13 @@
+import { test } from "node:test";
 import { assert, assertEquals } from "./assert.ts";
 import { revealStagger, popIn, pulse, progressTo } from "../src/lib/motion.ts";
 
-Deno.test("motion: handles empty array and headless calls safely", () => {
+test("motion: handles empty array and headless calls safely", () => {
   revealStagger([]);
   assertEquals(true, true);
 });
 
-Deno.test("motion: progressTo updates element width", () => {
+test("motion: progressTo updates element width", () => {
   const el = { style: { width: "0%" } } as unknown as HTMLElement;
   progressTo(el, 55);
   assertEquals(el.style.width, "55%");
@@ -18,7 +19,7 @@ Deno.test("motion: progressTo updates element width", () => {
   assertEquals(el.style.width, "0%");
 });
 
-Deno.test("motion: WAAPI animations trigger safely when mock animate provided", () => {
+test("motion: WAAPI animations trigger safely when mock animate provided", () => {
   let popAnimated = false;
   let pulseAnimated = false;
 

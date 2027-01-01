@@ -1,3 +1,4 @@
+import { test } from "node:test";
 import { assert, assertEquals } from "./assert.ts";
 import {
   AI_VISION_MODELS,
@@ -10,7 +11,7 @@ import {
   inspectTransformersCache,
 } from "../src/lib/aiVision.ts";
 
-Deno.test("phase4/doc+heal+bokeh: detects document corners, inpaints mask, and blurs by depth", () => {
+test("phase4/doc+heal+bokeh: detects document corners, inpaints mask, and blurs by depth", () => {
   const w = 48, h = 48;
   const rgba = new Uint8ClampedArray(w * h * 4);
   for (let y = 0; y < h; y++) {
@@ -62,7 +63,7 @@ Deno.test("phase4/doc+heal+bokeh: detects document corners, inpaints mask, and b
   assert(bokeh[rightPx] > 40 && bokeh[rightPx] < 215, `Expected blurred distant pixel, got ${bokeh[rightPx]}`);
 });
 
-Deno.test("phase4/models: curated ONNX registry discloses MB sizes & executes mocked pipeline", async () => {
+test("phase4/models: curated ONNX registry discloses MB sizes & executes mocked pipeline", async () => {
   const keys = Object.keys(AI_VISION_MODELS) as Array<keyof typeof AI_VISION_MODELS>;
   assertEquals(keys.length, 5);
   for (const k of keys) {

@@ -331,7 +331,7 @@ function parseUpstreamUrl(requestUrl: string, pathParam?: string | string[]): UR
   if (!isAllowedUpstreamHost(host)) return null;
 
   const restPath = segments.slice(1).join("/");
-  if (/(?:^|\/)\.\.(?:\/|$)|%2e%2e/i.test(restPath)) {
+  if (/(?:^|\/)\.\.(?:\/|$)|%2e%2e|%252e|%5c|\\/i.test(restPath)) {
     return null;
   }
 
@@ -408,6 +408,7 @@ export async function handleCfCdnRequest(
     const res = await fetchImpl(currentUrl.toString(), init);
 
     if (res.status >= 300 && res.status < 400) {
+      await res.body?.cancel().catch(() => {});
       const loc = res.headers.get("Location");
       if (!loc || hop === MAX_REDIRECTS) {
         return new Response("Upstream redirect limit exceeded", {
@@ -452,6 +453,7 @@ export async function handleCfCdnRequest(
     isDocumentCapableMime(upstreamContentType) ||
     isDocumentCapableMime(resolvedContentType)
   ) {
+    await upstreamResp.body?.cancel().catch(() => {});
     return new Response("Unsupported document-capable media type", {
       status: 415,
       headers: corsHeaders({
@@ -471,6 +473,7 @@ export async function handleCfCdnRequest(
     Number.isFinite(parsedContentLength) &&
     parsedContentLength > MAX_RESPONSE_BYTES
   ) {
+    await upstreamResp.body?.cancel().catch(() => {});
     return new Response("Upstream response exceeds maximum allowed size", {
       status: 413,
       headers: corsHeaders({ "Cache-Control": "no-store" }),

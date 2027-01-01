@@ -2,6 +2,7 @@
  * pageNumbersPdf.test.ts — Unit tests for PDF page numbering and Bates stamping logic.
  */
 
+import { test } from "node:test";
 import { assertEquals, assertThrows, assertRejects } from "./assert.ts";
 import {
   toRomanNumeral,
@@ -16,7 +17,7 @@ import {
 } from "../src/lib/pdfTools/pageNumbersPdf.ts";
 import { setPdfLibForTesting, resetPdfLibForTesting } from "../src/lib/pdfLibs.ts";
 
-Deno.test("pageNumbers: toRomanNumeral converts integers accurately and bounds out-of-range values", () => {
+test("pageNumbers: toRomanNumeral converts integers accurately and bounds out-of-range values", () => {
   assertEquals(toRomanNumeral(1), "I");
   assertEquals(toRomanNumeral(3), "III");
   assertEquals(toRomanNumeral(4), "IV");
@@ -32,7 +33,7 @@ Deno.test("pageNumbers: toRomanNumeral converts integers accurately and bounds o
   assertEquals(toRomanNumeral(10_000_000), "10000000");
 });
 
-Deno.test("pageNumbers: formatPageNumber generates standard formats", () => {
+test("pageNumbers: formatPageNumber generates standard formats", () => {
   assertEquals(formatPageNumber(1, 10, "page-n-of-total"), "Page 1 of 10");
   assertEquals(formatPageNumber(2, 5, "n-of-total"), "2 of 5");
   assertEquals(formatPageNumber(3, 8, "n-slash-total"), "3 / 8");
@@ -42,7 +43,7 @@ Deno.test("pageNumbers: formatPageNumber generates standard formats", () => {
   assertEquals(formatPageNumber(9, 10, "roman-upper"), "IX");
 });
 
-Deno.test("pageNumbers: formatPageNumber generates Bates stamping with prefixes and padding", () => {
+test("pageNumbers: formatPageNumber generates Bates stamping with prefixes and padding", () => {
   assertEquals(
     formatPageNumber(1, 100, "bates", undefined, "BATES-", 6, ""),
     "BATES-000001",
@@ -53,7 +54,7 @@ Deno.test("pageNumbers: formatPageNumber generates Bates stamping with prefixes 
   );
 });
 
-Deno.test("pageNumbers: formatPageNumber supports custom pattern tokens", () => {
+test("pageNumbers: formatPageNumber supports custom pattern tokens", () => {
   assertEquals(
     formatPageNumber(3, 10, "custom", "Doc #{n} of {total} (Part {ROMAN})"),
     "Doc #3 of 10 (Part III)",
@@ -64,7 +65,7 @@ Deno.test("pageNumbers: formatPageNumber supports custom pattern tokens", () => 
   );
 });
 
-Deno.test("pageNumbers: calculateNumberPosition computes correct anchor points", () => {
+test("pageNumbers: calculateNumberPosition computes correct anchor points", () => {
   const width = 600;
   const height = 800;
   const textWidth = 60;
@@ -163,7 +164,7 @@ Deno.test("pageNumbers: calculateNumberPosition computes correct anchor points",
   assertEquals(offsetPos.y, 100 + 30); // 130
 });
 
-Deno.test("pageNumbers: parseTargetPages resolves ranges and keywords", () => {
+test("pageNumbers: parseTargetPages resolves ranges and keywords", () => {
   // All pages
   assertEquals(parseTargetPages("all", 5), [0, 1, 2, 3, 4]);
   assertEquals(parseTargetPages("", 3), [0, 1, 2]);
@@ -194,7 +195,7 @@ Deno.test("pageNumbers: parseTargetPages resolves ranges and keywords", () => {
   assertThrows(() => parseTargetPages("5-2", 5), "start page cannot exceed end page");
 });
 
-Deno.test("pageNumbers: calculateRotatedNumberPlacement maps visual anchors and text angles for 0, 90, 180, 270", () => {
+test("pageNumbers: calculateRotatedNumberPlacement maps visual anchors and text angles for 0, 90, 180, 270", () => {
   const box = { x: 10, y: 20, width: 600, height: 800 };
   const textW = 50;
   const textH = 10;
@@ -248,7 +249,7 @@ Deno.test("pageNumbers: calculateRotatedNumberPlacement maps visual anchors and 
   });
 });
 
-Deno.test("pageNumbers: applyPdfPageNumbers rejects invalid/empty ranges and passes rotation to drawText", async () => {
+test("pageNumbers: applyPdfPageNumbers rejects invalid/empty ranges and passes rotation to drawText", async () => {
   const drawn: Array<{ text: string; x: number; y: number; rotate?: number }> = [];
   const mockLib = {
     StandardFonts: { Helvetica: "Helvetica", TimesRoman: "TimesRoman", Courier: "Courier" },

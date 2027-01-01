@@ -1,3 +1,4 @@
+import { test } from "node:test";
 import { assert, assertEquals } from "./assert.ts";
 import { COLOR_SCHEME_META } from "../src/lib/theme.ts";
 import { THEME_PERSONAS, getThemePersona } from "../src/lib/themePersona.ts";
@@ -9,7 +10,7 @@ import {
   SIGNATURE_LOGO_BG,
 } from "../src/lib/themeEasterEggs.ts";
 
-Deno.test("themePersona: every ColorScheme has a valid persona entry", () => {
+test("themePersona: every ColorScheme has a valid persona entry", () => {
   for (const meta of COLOR_SCHEME_META) {
     const p = THEME_PERSONAS[meta.id];
     assert(Boolean(p), `Missing persona for ${meta.id}`);
@@ -23,7 +24,7 @@ Deno.test("themePersona: every ColorScheme has a valid persona entry", () => {
   assertEquals(getThemePersona("arcade").progressStyle, "arcade-led");
 });
 
-Deno.test("themeEasterEggs: Konami tracker detects sequence and resets safely", () => {
+test("themeEasterEggs: Konami tracker detects sequence and resets safely", () => {
   const tracker = createKonamiTracker();
   const keys = [
     "ArrowUp", "ArrowUp", "ArrowDown", "ArrowDown",
@@ -43,7 +44,7 @@ Deno.test("themeEasterEggs: Konami tracker detects sequence and resets safely", 
   assertEquals(tracker.pushKey("ArrowDown"), false);
 });
 
-Deno.test("themeEasterEggs: matchRetroCommand handles commands vs normal queries", () => {
+test("themeEasterEggs: matchRetroCommand handles commands vs normal queries", () => {
   assertEquals(matchRetroCommand("winver"), "winver");
   assertEquals(matchRetroCommand("  VER "), "winver");
   assertEquals(matchRetroCommand("bios"), "bios");
@@ -52,7 +53,7 @@ Deno.test("themeEasterEggs: matchRetroCommand handles commands vs normal queries
   assertEquals(matchRetroCommand(""), null);
 });
 
-Deno.test("themeEasterEggs: shouldShowBootIntro respects effects, motion, session & scheme", () => {
+test("themeEasterEggs: shouldShowBootIntro respects effects, motion, session & scheme", () => {
   assertEquals(shouldShowBootIntro("retro", true, false, false), true);
   assertEquals(shouldShowBootIntro("arcade", true, false, false), true);
   assertEquals(shouldShowBootIntro("christmas", true, false, false), true);
@@ -62,7 +63,7 @@ Deno.test("themeEasterEggs: shouldShowBootIntro respects effects, motion, sessio
   assertEquals(shouldShowBootIntro("retro", true, false, true), false);
 });
 
-Deno.test("themeEasterEggs: faviconDataUriForScheme returns CSP-safe blue-base SVGs", () => {
+test("themeEasterEggs: faviconDataUriForScheme returns CSP-safe blue-base SVGs", () => {
   assertEquals(faviconDataUriForScheme("christmas", false), null);
   assertEquals(faviconDataUriForScheme("polished", true), null);
   for (const s of ["christmas", "lime", "soft-rose", "retro", "arcade"] as const) {

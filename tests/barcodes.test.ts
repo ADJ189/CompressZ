@@ -1,7 +1,8 @@
+import { test } from "node:test";
 import { assert, assertEquals } from "./assert.ts";
 import { buildBarcodePayload, parseBarcodePayload } from "../src/lib/barcodes.ts";
 
-Deno.test("barcodes: Wi-Fi payload builds, escapes special chars, and round-trips", () => {
+test("barcodes: Wi-Fi payload builds, escapes special chars, and round-trips", () => {
   const raw = buildBarcodePayload("wifi", {
     ssid: "My;Net:1",
     password: "p\\a;s:s",
@@ -18,7 +19,7 @@ Deno.test("barcodes: Wi-Fi payload builds, escapes special chars, and round-trip
   assertEquals(parsed.fields.hidden, "true");
 });
 
-Deno.test("barcodes: geo, mailto, sms, vcard, and url payloads parse cleanly", () => {
+test("barcodes: geo, mailto, sms, vcard, and url payloads parse cleanly", () => {
   const geo = buildBarcodePayload("geo", { lat: "37.7749", lon: "-122.4194" });
   assertEquals(geo, "geo:37.7749,-122.4194");
   assertEquals(parseBarcodePayload(geo).kind, "geo");
@@ -34,7 +35,7 @@ Deno.test("barcodes: geo, mailto, sms, vcard, and url payloads parse cleanly", (
   assertEquals(parseBarcodePayload("https://compressz.pages.dev").kind, "url");
 });
 
-Deno.test("barcodes: ical no-crypto fallback generates unique UIDs within the same millisecond", () => {
+test("barcodes: ical no-crypto fallback generates unique UIDs within the same millisecond", () => {
   const origCryptoDesc = Object.getOwnPropertyDescriptor(globalThis, "crypto");
   const origNow = Date.now;
   try {
@@ -58,7 +59,7 @@ Deno.test("barcodes: ical no-crypto fallback generates unique UIDs within the sa
   }
 });
 
-Deno.test("barcodes: parseBarcodePayload stops after the first VEVENT in a multi-event VCALENDAR", () => {
+test("barcodes: parseBarcodePayload stops after the first VEVENT in a multi-event VCALENDAR", () => {
   const multiEvent = [
     "BEGIN:VCALENDAR",
     "VERSION:2.0",
@@ -90,7 +91,7 @@ Deno.test("barcodes: parseBarcodePayload stops after the first VEVENT in a multi
   assertEquals(parsed.fields.end, undefined);
 });
 
-Deno.test("barcodes: parseBarcodePayload treats trailing backslash inside quoted iCal parameter literally", () => {
+test("barcodes: parseBarcodePayload treats trailing backslash inside quoted iCal parameter literally", () => {
   const trailingBackslash = [
     "BEGIN:VCALENDAR",
     "VERSION:2.0",

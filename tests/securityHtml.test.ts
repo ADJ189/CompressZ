@@ -6,6 +6,7 @@
  * exercised end-to-end in the browser (and by the Playwright suite); the
  * policy predicates it relies on are pure and pinned here.
  */
+import { test } from "node:test";
 import { assert } from "./assert.ts";
 import {
   isSafeElementId,
@@ -14,7 +15,7 @@ import {
   wrapExportedHtmlDocument,
 } from "../src/lib/convertOffice.ts";
 
-Deno.test("html sanitizer: link targets allow only web, mail and relative URLs", () => {
+test("html sanitizer: link targets allow only web, mail and relative URLs", () => {
   const allowed = [
     "https://example.test/a?b=1",
     "http://example.test",
@@ -41,7 +42,7 @@ Deno.test("html sanitizer: link targets allow only web, mail and relative URLs",
   }
 });
 
-Deno.test("html sanitizer: only inline data images are allowed to render", () => {
+test("html sanitizer: only inline data images are allowed to render", () => {
   const png =
     "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==";
   assert(isSafeImageSource(png), "Inline PNG data URL must be allowed");
@@ -63,7 +64,7 @@ Deno.test("html sanitizer: only inline data images are allowed to render", () =>
   }
 });
 
-Deno.test("html export: wrapExportedHtmlDocument includes doctype, charset, and restrictive CSP (M-4)", () => {
+test("html export: wrapExportedHtmlDocument includes doctype, charset, and restrictive CSP (M-4)", () => {
   const doc = wrapExportedHtmlDocument("<p>Hello</p>");
   assert(doc.startsWith("<!doctype html>"), "Exported HTML must start with doctype");
   assert(doc.includes('<meta charset="utf-8">'), "Exported HTML must declare UTF-8 charset");
@@ -71,7 +72,7 @@ Deno.test("html export: wrapExportedHtmlDocument includes doctype, charset, and 
   assert(doc.includes("<body><p>Hello</p></body>"), "Exported HTML must wrap sanitized body");
 });
 
-Deno.test("html sanitizer: isSafeElementId keeps safe bookmark/note targets and blocks unsafe IDs", () => {
+test("html sanitizer: isSafeElementId keeps safe bookmark/note targets and blocks unsafe IDs", () => {
   const allowed = [
     "_Toc12345",
     "footnote-1",

@@ -1,3 +1,4 @@
+import { test } from "node:test";
 import { assert, assertEquals, assertRejects } from "./assert.ts";
 import { planVideoSize, buildFfmpegScaleFilter, getVideoMeta } from "../src/lib/videoMeta.ts";
 import { videoViaMediaRecorder } from "../src/lib/compressVideo.ts";
@@ -65,7 +66,7 @@ function createMockCanvas(onTrackStop?: () => void) {
   };
 }
 
-Deno.test("videoMeta: planVideoSize rounds odd dimensions down without upscaling", () => {
+test("videoMeta: planVideoSize rounds odd dimensions down without upscaling", () => {
   const result = planVideoSize(641, 481);
   assertEquals(result.width, 640);
   assertEquals(result.height, 480);
@@ -73,7 +74,7 @@ Deno.test("videoMeta: planVideoSize rounds odd dimensions down without upscaling
   assert(result.scale < 1);
 });
 
-Deno.test("videoMeta: planVideoSize keeps even dimensions untouched when no cap", () => {
+test("videoMeta: planVideoSize keeps even dimensions untouched when no cap", () => {
   const result = planVideoSize(1920, 1080);
   assertEquals(result.width, 1920);
   assertEquals(result.height, 1080);
@@ -81,7 +82,7 @@ Deno.test("videoMeta: planVideoSize keeps even dimensions untouched when no cap"
   assertEquals(result.scale, 1);
 });
 
-Deno.test("videoMeta: planVideoSize never exceeds odd maxWidth cap", () => {
+test("videoMeta: planVideoSize never exceeds odd maxWidth cap", () => {
   const result = planVideoSize(1920, 1080, 1001);
   assert(result.width <= 1001);
   assertEquals(result.width % 2, 0);
@@ -89,7 +90,7 @@ Deno.test("videoMeta: planVideoSize never exceeds odd maxWidth cap", () => {
   assertEquals(result.width, 1000);
 });
 
-Deno.test("videoMeta: buildFfmpegScaleFilter matches planned even dimensions for odd-width inputs below and above cap", () => {
+test("videoMeta: buildFfmpegScaleFilter matches planned even dimensions for odd-width inputs below and above cap", () => {
   const belowCap = planVideoSize(641, 361, 1001);
   assertEquals(belowCap.width, 640);
   assertEquals(belowCap.height, 360);
@@ -104,7 +105,7 @@ Deno.test("videoMeta: buildFfmpegScaleFilter matches planned even dimensions for
   assertEquals(buildFfmpegScaleFilter(noResize), undefined);
 });
 
-Deno.test("videoMeta: getVideoMeta rejects on timeout with clear error and cleans up", async () => {
+test("videoMeta: getVideoMeta rejects on timeout with clear error and cleans up", async () => {
   const env = setupMockVideoEnv("mock-video-url");
   try {
     env.setElementCreator((tag: string) => {
@@ -130,7 +131,7 @@ Deno.test("videoMeta: getVideoMeta rejects on timeout with clear error and clean
   }
 });
 
-Deno.test("compressVideo: videoViaMediaRecorder revokes blob URL when metadata loading fails", async () => {
+test("compressVideo: videoViaMediaRecorder revokes blob URL when metadata loading fails", async () => {
   const env = setupMockVideoEnv("mock-url");
   try {
     let createdCount = 0;
@@ -171,7 +172,7 @@ Deno.test("compressVideo: videoViaMediaRecorder revokes blob URL when metadata l
   }
 });
 
-Deno.test("compressVideo: videoViaMediaRecorder revokes blob URL when metadata loading times out", async () => {
+test("compressVideo: videoViaMediaRecorder revokes blob URL when metadata loading times out", async () => {
   const env = setupMockVideoEnv("mock-timeout-url");
   try {
     let createdCount = 0;
@@ -208,7 +209,7 @@ Deno.test("compressVideo: videoViaMediaRecorder revokes blob URL when metadata l
   }
 });
 
-Deno.test("compressVideo: videoViaMediaRecorder stops recorder and capture tracks when play() rejects", async () => {
+test("compressVideo: videoViaMediaRecorder stops recorder and capture tracks when play() rejects", async () => {
   let recorderStopped = false;
   let trackStopped = false;
   const env = setupMockVideoEnv("mock-play-fail");
@@ -263,7 +264,7 @@ Deno.test("compressVideo: videoViaMediaRecorder stops recorder and capture track
   }
 });
 
-Deno.test("compressVideo: videoViaMediaRecorder rejects when MediaRecorder errors or becomes inactive after start() before playback ends", async () => {
+test("compressVideo: videoViaMediaRecorder rejects when MediaRecorder errors or becomes inactive after start() before playback ends", async () => {
   let trackStopped = false;
   const env = setupMockVideoEnv("mock-rec-fail");
 
@@ -348,14 +349,14 @@ Deno.test("compressVideo: videoViaMediaRecorder rejects when MediaRecorder error
   }
 });
 
-Deno.test("videoMeta: planVideoSize constrains portrait video height when maxHeight is supplied", () => {
+test("videoMeta: planVideoSize constrains portrait video height when maxHeight is supplied", () => {
   const planned = planVideoSize(1080, 1920, undefined, 720);
   assertEquals(planned.width, 404);
   assertEquals(planned.height, 720);
   assertEquals(planned.resized, true);
 });
 
-Deno.test("webcodecsVideo: tryVideoViaWebCodecs distinguishes unsupported-request from unavailable capability (H-6)", async () => {
+test("webcodecsVideo: tryVideoViaWebCodecs distinguishes unsupported-request from unavailable capability (H-6)", async () => {
   const file = new File(["dummy"], "sample.mp4", { type: "video/mp4" });
 
   // Request shapes that intentionally bypass WebCodecs return unsupported-request with no warning

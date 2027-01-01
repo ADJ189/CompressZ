@@ -1,3 +1,4 @@
+import { test } from "node:test";
 import { assert, assertEquals } from "./assert.ts";
 import {
   audioWebCodecsRouteFor,
@@ -9,7 +10,7 @@ import {
   tryAudioViaWebCodecs,
 } from "../src/lib/webcodecsAudio.ts";
 
-Deno.test("webcodecsAudio: routes AAC/Opus/WAV and defers MP3/OGG/FLAC/passthrough to FFmpeg", () => {
+test("webcodecsAudio: routes AAC/Opus/WAV and defers MP3/OGG/FLAC/passthrough to FFmpeg", () => {
   assertEquals(audioWebCodecsRouteFor({ audioFormat: "aac" })?.codec, "aac");
   assertEquals(audioWebCodecsRouteFor({ audioFormat: "opus" })?.codec, "opus");
   assertEquals(audioWebCodecsRouteFor({ audioFormat: "opus" })?.container, "webm");
@@ -21,7 +22,7 @@ Deno.test("webcodecsAudio: routes AAC/Opus/WAV and defers MP3/OGG/FLAC/passthrou
   assertEquals(audioWebCodecsRouteFor({ audioFormat: "opus", stripMetadata: true }), null);
 });
 
-Deno.test("webcodecsAudio: encodePcm16Wav produces valid RIFF/WAVE header and samples", () => {
+test("webcodecsAudio: encodePcm16Wav produces valid RIFF/WAVE header and samples", () => {
   const ch0 = new Float32Array([0, 0.5, -0.5, 1.0]);
   const ch1 = new Float32Array([0, -0.5, 0.5, -1.0]);
   const wav = encodePcm16Wav([ch0, ch1], 48000);
@@ -42,7 +43,7 @@ Deno.test("webcodecsAudio: encodePcm16Wav produces valid RIFF/WAVE header and sa
   assert(dv.getInt16(50, true) < -16000, "negative sample should be scaled to -Int16");
 });
 
-Deno.test("webcodecsAudio: parseAudioHeaderMeta reads WAV and FLAC metadata and estimateWavTaskBytes enforces multi-channel/high-rate bounds", () => {
+test("webcodecsAudio: parseAudioHeaderMeta reads WAV and FLAC metadata and estimateWavTaskBytes enforces multi-channel/high-rate bounds", () => {
   const wav = encodePcm16Wav([new Float32Array(480), new Float32Array(480)], 48000);
   const wavMeta = parseAudioHeaderMeta(wav);
   assertEquals(wavMeta?.channels, 2);
@@ -68,7 +69,7 @@ Deno.test("webcodecsAudio: parseAudioHeaderMeta reads WAV and FLAC metadata and 
   assert(estimateWavTaskBytes(180, { channels: 2, sampleRate: 48000 }, 48000) < 256 * 1024 * 1024);
 });
 
-Deno.test("webcodecsAudio: evaluateWavPredecodeGuard fails closed when duration is missing or invalid", () => {
+test("webcodecsAudio: evaluateWavPredecodeGuard fails closed when duration is missing or invalid", () => {
   assertEquals(evaluateWavPredecodeGuard(null, { channels: 2, sampleRate: 48000 }, 48000).allowed, false);
   assertEquals(evaluateWavPredecodeGuard(0, { channels: 2, sampleRate: 48000 }, 48000).allowed, false);
   assertEquals(evaluateWavPredecodeGuard(-5, { channels: 2, sampleRate: 48000 }, 48000).allowed, false);
@@ -77,7 +78,7 @@ Deno.test("webcodecsAudio: evaluateWavPredecodeGuard fails closed when duration 
   assertEquals(evaluateWavPredecodeGuard(100, { channels: 6, sampleRate: 96000 }, 48000).allowed, false);
 });
 
-Deno.test("webcodecsAudio: parseAudioHeaderMeta parses OGG Opus/Vorbis, rejects bogus WAV 0xffffffff size, and validates consecutive MP3 frames", () => {
+test("webcodecsAudio: parseAudioHeaderMeta parses OGG Opus/Vorbis, rejects bogus WAV 0xffffffff size, and validates consecutive MP3 frames", () => {
   // OGG OpusHead (stereo, 48 kHz)
   const opus = new Uint8Array(64);
   opus.set([0x4f, 0x67, 0x67, 0x53]); // OggS
@@ -116,7 +117,7 @@ Deno.test("webcodecsAudio: parseAudioHeaderMeta parses OGG Opus/Vorbis, rejects 
   assertEquals(parseAudioHeaderMeta(mp3), { channels: 2, sampleRate: 44100 });
 });
 
-Deno.test("webcodecsAudio: WAV Source (Auto) preserves input sample rate or defers to FFmpeg", async () => {
+test("webcodecsAudio: WAV Source (Auto) preserves input sample rate or defers to FFmpeg", async () => {
   const g = globalThis as { AudioContext?: unknown; webkitAudioContext?: unknown };
   const origAudioContext = g.AudioContext;
   const origWebkitAudioContext = g.webkitAudioContext;
@@ -204,7 +205,7 @@ Deno.test("webcodecsAudio: WAV Source (Auto) preserves input sample rate or defe
   }
 });
 
-Deno.test("webcodecsAudio: estimateWavTaskBytes reserves resample buffer on ctxSampleRate mismatch", () => {
+test("webcodecsAudio: estimateWavTaskBytes reserves resample buffer on ctxSampleRate mismatch", () => {
   // Source rate matches target (48 kHz), but AudioContext runs at 44.1 kHz -> must reserve resample buffer.
   const duration = 10;
   const meta = { channels: 2, sampleRate: 48000 };
@@ -235,7 +236,7 @@ Deno.test("webcodecsAudio: estimateWavTaskBytes reserves resample buffer on ctxS
   );
 });
 
-Deno.test("webcodecsAudio: hasVerifiedMetadataFreeWav fails closed for tagged WAV and non-WAV inputs", async () => {
+test("webcodecsAudio: hasVerifiedMetadataFreeWav fails closed for tagged WAV and non-WAV inputs", async () => {
   const bareBytes = encodePcm16Wav([new Float32Array(64), new Float32Array(64)], 48000);
   const bareFile = new File([bareBytes as BlobPart], "bare.wav", { type: "audio/wav" });
   assertEquals(await hasVerifiedMetadataFreeWav(bareFile), true);

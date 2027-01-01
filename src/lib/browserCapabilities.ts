@@ -216,7 +216,7 @@ export function getToolCapabilityNotices(
         level: "info",
         title: "Running AI Models on CPU/WASM",
         detail: `WebGPU is unavailable on ${profile.shortLabel}. Models run cleanly via ${caps.wasmSimd ? "WASM SIMD" : "scalar WASM"} inside your browser.`,
-        fallbackPath: caps.wasmSimd ? "ONNX WASM SIMD" : "ONNX Scalar WASM",
+        fallbackPath: caps.wasmSimd ? "Rust/WASM SIMD" : "Rust/WASM Scalar",
       });
     }
     if (!caps.wasmSimd) {

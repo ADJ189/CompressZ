@@ -2,6 +2,7 @@
  * removePagesPdf.test.ts — Unit tests for PDF page removal logic and engine.
  */
 
+import { test } from "node:test";
 import { assertEquals, assertThrows, assertRejects } from "./assert.ts";
 import {
   parseRemovalRange,
@@ -13,13 +14,13 @@ import {
 } from "../src/lib/pdfTools/removePagesPdf.ts";
 import { setPdfLibForTesting, resetPdfLibForTesting } from "../src/lib/pdfLibs.ts";
 
-Deno.test("removePagesPdf: parseRemovalRange parses single pages and ranges", () => {
+test("removePagesPdf: parseRemovalRange parses single pages and ranges", () => {
   const result = parseRemovalRange("1, 3, 5-7", 10);
   // Pages 1, 3, 5, 6, 7 -> 0-based indices 0, 2, 4, 5, 6
   assertEquals(result, [0, 2, 4, 5, 6]);
 });
 
-Deno.test("removePagesPdf: parseRemovalRange handles whitespace and reverse ranges", () => {
+test("removePagesPdf: parseRemovalRange handles whitespace and reverse ranges", () => {
   const result = parseRemovalRange("  2 - 4 ,  6 ", 10);
   assertEquals(result, [1, 2, 3, 5]);
 
@@ -28,7 +29,7 @@ Deno.test("removePagesPdf: parseRemovalRange handles whitespace and reverse rang
   assertEquals(reverse, [3, 4, 5]);
 });
 
-Deno.test("removePagesPdf: parseRemovalRange tokenizes mixed whitespace and ranges (1 3-5 regression)", () => {
+test("removePagesPdf: parseRemovalRange tokenizes mixed whitespace and ranges (1 3-5 regression)", () => {
   // Regression test: "1 3-5" should tokenize into "1" and "3-5"
   const result = parseRemovalRange("1 3-5", 10);
   assertEquals(result, [0, 2, 3, 4]);
@@ -38,13 +39,13 @@ Deno.test("removePagesPdf: parseRemovalRange tokenizes mixed whitespace and rang
   assertEquals(multiSpace, [0, 2, 3, 4, 7]);
 });
 
-Deno.test("removePagesPdf: parseRemovalRange clamps out-of-bounds indices", () => {
+test("removePagesPdf: parseRemovalRange clamps out-of-bounds indices", () => {
   const result = parseRemovalRange("1-3, 8-12", 5);
   // Total pages is 5, so 8-12 is discarded, only 1-3 remains -> 0-based [0, 1, 2]
   assertEquals(result, [0, 1, 2]);
 });
 
-Deno.test("removePagesPdf: parseRemovalRange rejects non-positive pages and unrecognized tokens visibly", () => {
+test("removePagesPdf: parseRemovalRange rejects non-positive pages and unrecognized tokens visibly", () => {
   // Non-positive page numbers throw descriptive error
   assertThrows(
     () => parseRemovalRange("0", 5),
@@ -70,14 +71,14 @@ Deno.test("removePagesPdf: parseRemovalRange rejects non-positive pages and unre
   assertEquals(parseRemovalRange("   ", 5), []);
 });
 
-Deno.test("removePagesPdf: formatRemovalRange formats compact page strings", () => {
+test("removePagesPdf: formatRemovalRange formats compact page strings", () => {
   assertEquals(formatRemovalRange([0]), "1");
   assertEquals(formatRemovalRange([0, 1, 2]), "1-3");
   assertEquals(formatRemovalRange([0, 2, 3, 4, 7]), "1, 3-5, 8");
   assertEquals(formatRemovalRange([]), "");
 });
 
-Deno.test("removePagesPdf: getEvenPageIndices and getOddPageIndices calculate correctly", () => {
+test("removePagesPdf: getEvenPageIndices and getOddPageIndices calculate correctly", () => {
   // 5 total pages: pages 1, 2, 3, 4, 5
   // Evens: 2, 4 -> 0-based [1, 3]
   assertEquals(getEvenPageIndices(5), [1, 3]);
@@ -89,7 +90,7 @@ Deno.test("removePagesPdf: getEvenPageIndices and getOddPageIndices calculate co
   assertEquals(getOddPageIndices(1), [0]);
 });
 
-Deno.test("removePagesPdf: planPageRemoval treats Set inputs as 0-based and preserves 1-based default for arrays", () => {
+test("removePagesPdf: planPageRemoval treats Set inputs as 0-based and preserves 1-based default for arrays", () => {
   // Arrays default to 1-based: 0 is invalid, page 1 maps to index 0.
   const planArray = planPageRemoval(5, [0, 1], false);
   assertEquals(planArray.toRemoveIndices, [0]);
@@ -111,7 +112,7 @@ Deno.test("removePagesPdf: planPageRemoval treats Set inputs as 0-based and pres
   assertEquals(plan0Based.remainingIndices, [2, 3, 4]);
 });
 
-Deno.test("removePagesPdf: planPageRemoval rejects when 0 pages or all pages are selected", () => {
+test("removePagesPdf: planPageRemoval rejects when 0 pages or all pages are selected", () => {
   // Empty input throws
   assertThrows(
     () => planPageRemoval(5, ""),
@@ -426,7 +427,7 @@ function createMockPdfLib() {
   };
 }
 
-Deno.test("removePagesPdf: removePagesFromPdf removes target pages in-place and preserves metadata and forms", async () => {
+test("removePagesPdf: removePagesFromPdf removes target pages in-place and preserves metadata and forms", async () => {
   const initialDocState: MockDocState = {
     title: "Quarterly Financial Report",
     author: "CompressZ Team",
@@ -489,7 +490,7 @@ Deno.test("removePagesPdf: removePagesFromPdf removes target pages in-place and 
   }
 });
 
-Deno.test("removePagesPdf: removePagesFromPdf flattens forms when flattenForms is true", async () => {
+test("removePagesPdf: removePagesFromPdf flattens forms when flattenForms is true", async () => {
   const initialDocState: MockDocState = {
     title: "Interactive Form",
     author: "Legal Dept",
@@ -528,7 +529,7 @@ Deno.test("removePagesPdf: removePagesFromPdf flattens forms when flattenForms i
   }
 });
 
-Deno.test("removePagesPdf: removePagesFromPdf rejects encrypted PDFs with clear security error", async () => {
+test("removePagesPdf: removePagesFromPdf rejects encrypted PDFs with clear security error", async () => {
   const encryptedDocState: MockDocState = {
     title: "Locked Doc",
     author: "Admin",
@@ -559,7 +560,7 @@ Deno.test("removePagesPdf: removePagesFromPdf rejects encrypted PDFs with clear 
   }
 });
 
-Deno.test("removePagesPdf: pruned indirect objects exclude removed page unique text from output bytes", async () => {
+test("removePagesPdf: pruned indirect objects exclude removed page unique text from output bytes", async () => {
   const uniqueSecret = "UNIQUE_CONFIDENTIAL_PAGE2_TOKEN_98765";
   const initialDocState: MockDocState = {
     title: "Secret Purge Test",
@@ -598,7 +599,7 @@ Deno.test("removePagesPdf: pruned indirect objects exclude removed page unique t
   }
 });
 
-Deno.test("removePagesPdf: removes widgets on deleted pages, prunes dead fields, and preserves retained widgets and outlines", async () => {
+test("removePagesPdf: removes widgets on deleted pages, prunes dead fields, and preserves retained widgets and outlines", async () => {
   const initialDocState: MockDocState = {
     title: "Form & Outline Graph Test",
     author: "QA",

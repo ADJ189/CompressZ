@@ -1,7 +1,8 @@
+import { test } from "node:test";
 import { assert, assertEquals } from "./assert.ts";
 import { computeComparisonMetrics, renderPixelDiffRgba } from "../src/lib/imageCompare.ts";
 
-Deno.test("imageCompare: identical images yield SSIM 1, MAE 0, RMSE 0, AE 0", () => {
+test("imageCompare: identical images yield SSIM 1, MAE 0, RMSE 0, AE 0", () => {
   const w = 16;
   const h = 16;
   const rgba = new Uint8ClampedArray(w * h * 4);
@@ -20,7 +21,7 @@ Deno.test("imageCompare: identical images yield SSIM 1, MAE 0, RMSE 0, AE 0", ()
   assertEquals(m.psnr, Infinity);
 });
 
-Deno.test("imageCompare: analytical MAE, RMSE, PSNR, AE and heatmap on known delta", () => {
+test("imageCompare: analytical MAE, RMSE, PSNR, AE and heatmap on known delta", () => {
   const w = 8;
   const h = 8;
   const a = new Uint8ClampedArray(w * h * 4);

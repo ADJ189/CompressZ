@@ -1,3 +1,4 @@
+import { test } from "node:test";
 import { assert, assertEquals, installMemoryStorage } from "./assert.ts";
 import {
   analyzeBatchForWorkflow,
@@ -7,7 +8,7 @@ import {
   recordWorkflowUse,
 } from "../src/lib/aiOrganizer.ts";
 
-Deno.test("aiOrganizer: records anonymized tool frequencies and transitions", () => {
+test("aiOrganizer: records anonymized tool frequencies and transitions", () => {
   installMemoryStorage();
   clearWorkflowMemory();
 
@@ -26,7 +27,7 @@ Deno.test("aiOrganizer: records anonymized tool frequencies and transitions", ()
   assertEquals(getWorkflowInsights().totalActions, 0);
 });
 
-Deno.test("aiOrganizer: classifies screenshots vs high-res photos accurately", () => {
+test("aiOrganizer: classifies screenshots vs high-res photos accurately", () => {
   const uiPlan = buildImageOptimalPlan({
     flatUiScore: 0.82,
     alphaRatio: 0.15,
@@ -49,7 +50,7 @@ Deno.test("aiOrganizer: classifies screenshots vs high-res photos accurately", (
   assertEquals(photoPlan.secondaryRoute, "/compress/images-to-pdf");
 });
 
-Deno.test("aiOrganizer: recommends appropriate pipeline for video/audio/svg files", async () => {
+test("aiOrganizer: recommends appropriate pipeline for video/audio/svg files", async () => {
   const svgFile = new File(["<svg><circle cx='5' cy='5' r='3'/></svg>"], "icon.svg", {
     type: "image/svg+xml",
   });

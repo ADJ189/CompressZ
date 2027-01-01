@@ -1,3 +1,4 @@
+import { test } from "node:test";
 import { assert, assertEquals } from "./assert.ts";
 import { readZip, writeZip } from "../src/lib/zip.ts";
 import { identifyHeader, detectFileTypeAndActions } from "../src/lib/fileRouter.ts";
@@ -52,7 +53,7 @@ import { packageXlsx } from "../src/lib/conversions/pdfToExcel.ts";
 import { packagePptx } from "../src/lib/conversions/pdfToPpt.ts";
 import { gridToCsv } from "../src/lib/conversions/excelToPdf.ts";
 
-Deno.test("odf: ODT encodes uncompressed mimetype #1 and round-trips text, lists, and tables", async () => {
+test("odf: ODT encodes uncompressed mimetype #1 and round-trips text, lists, and tables", async () => {
   const bytes = await encodeOdtFromBlocks(
     [
       [
@@ -90,7 +91,7 @@ Deno.test("odf: ODT encodes uncompressed mimetype #1 and round-trips text, lists
   assert((await txtBlob.text()).includes("All metrics computed locally."));
 });
 
-Deno.test("odf: ODS skips sparse repeated empty padding and CSV neutralizes formulas", async () => {
+test("odf: ODS skips sparse repeated empty padding and CSV neutralizes formulas", async () => {
   const te = new TextEncoder();
   const sparseOds = await writeZip([
     { name: "mimetype", data: te.encode(MIME_ODS), store: true },
@@ -135,7 +136,7 @@ Deno.test("odf: ODS skips sparse repeated empty padding and CSV neutralizes form
   ]);
 });
 
-Deno.test("odf: cross-conversions DOCX<->ODT, XLSX<->ODS, and PPTX<->ODP preserve content", async () => {
+test("odf: cross-conversions DOCX<->ODT, XLSX<->ODS, and PPTX<->ODP preserve content", async () => {
   const docxBytes = await packageDocx([[
     makeDocBlock("heading", "Cross Doc Title", 1, { level: 1 }),
     makeDocBlock("paragraph", "Converted between DOCX and ODT.", 2),
@@ -179,7 +180,7 @@ Deno.test("odf: cross-conversions DOCX<->ODT, XLSX<->ODS, and PPTX<->ODP preserv
   assert(backPptxEntries.has("ppt/slides/slide1.xml"));
 });
 
-Deno.test("rtf: parser decodes Unicode/hex escapes, skips fonttbl/pict, and cross-converts safely", async () => {
+test("rtf: parser decodes Unicode/hex escapes, skips fonttbl/pict, and cross-converts safely", async () => {
   const sampleRtf =
     "{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Arial;}}{\\*\\generator IgnoreMe}" +
     "{\\pict\\pngblip\\bin4 }}}}SentinelPictData}" +
@@ -250,7 +251,7 @@ Deno.test("rtf: parser decodes Unicode/hex escapes, skips fonttbl/pict, and cros
   assert(parseRtf(encodedRtf).plainText.includes("Zürich"));
 });
 
-Deno.test("epub: OCF container encodes stored mimetype #1, honors spine order, and routes cleanly", async () => {
+test("epub: OCF container encodes stored mimetype #1, honors spine order, and routes cleanly", async () => {
   const epubBytes = await encodeEpubFromPages("Test Novel", [
     [{ type: "heading", level: 1, text: "Chapter One" }, { type: "paragraph", text: "Opening line." }],
     [{ type: "heading", level: 1, text: "Chapter Two" }, { type: "list-item", text: "Point A" }],

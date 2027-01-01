@@ -1,3 +1,4 @@
+import { test } from "node:test";
 import { assertEquals } from "./assert.ts";
 import {
   isTelemetryOptedOut,
@@ -81,7 +82,7 @@ function assertSanitizedEventCases(
   });
 }
 
-Deno.test("telemetry: isTelemetryOptedOut and setTelemetryOptOut safely handle localStorage", () => {
+test("telemetry: isTelemetryOptedOut and setTelemetryOptOut safely handle localStorage", () => {
   withMockStorage((_store) => {
     // Defaults to false (telemetry enabled)
     assertEquals(isTelemetryOptedOut(), false);
@@ -111,7 +112,7 @@ Deno.test("telemetry: isTelemetryOptedOut and setTelemetryOptOut safely handle l
   });
 });
 
-Deno.test("telemetry: scrubDiagnosticText redacts paths, unfamiliar extensions, spaces, and Unicode", () => {
+test("telemetry: scrubDiagnosticText redacts paths, unfamiliar extensions, spaces, and Unicode", () => {
   // 1. Windows path and file with spaces
   const win = scrubDiagnosticText("Error reading C:\\Users\\Administrator\\Documents\\My Tax 2024.pdf: corrupt");
   assertEquals(win.includes("C:\\Users"), false);
@@ -162,7 +163,7 @@ Deno.test("telemetry: scrubDiagnosticText redacts paths, unfamiliar extensions, 
   assertEquals(unicodePdf.includes("[filename]"), true);
 });
 
-Deno.test("telemetry: sanitizeSentryEvent strips user, headers, URLs, and drops when opted out", () => {
+test("telemetry: sanitizeSentryEvent strips user, headers, URLs, and drops when opted out", () => {
   withMockStorage((_store) => {
     const mockEvent: NonNullable<Parameters<typeof sanitizeSentryEvent>[0]> = {
       user: { id: "user-123", ip_address: "192.168.1.1" },
@@ -207,7 +208,7 @@ Deno.test("telemetry: sanitizeSentryEvent strips user, headers, URLs, and drops 
   });
 });
 
-Deno.test("telemetry: clearStoragePreservingTelemetry preserves opt-out across clear operations", () => {
+test("telemetry: clearStoragePreservingTelemetry preserves opt-out across clear operations", () => {
   withMockStorage((store, mockStorage) => {
     // 1. User opted out -> Clear data -> opt-out preserved
     setTelemetryOptOut(true);
@@ -237,7 +238,7 @@ Deno.test("telemetry: clearStoragePreservingTelemetry preserves opt-out across c
   });
 });
 
-Deno.test("telemetry: isLocalPreviewOrigin detects loopback hosts and initTelemetry skips default DSN on localhost", () => {
+test("telemetry: isLocalPreviewOrigin detects loopback hosts and initTelemetry skips default DSN on localhost", () => {
   assertEquals(isLocalPreviewOrigin("127.0.0.1"), true);
   assertEquals(isLocalPreviewOrigin("127.0.0.2"), true);
   assertEquals(isLocalPreviewOrigin("127.255.255.254"), true);
@@ -265,7 +266,7 @@ Deno.test("telemetry: isLocalPreviewOrigin detects loopback hosts and initTeleme
   }
 });
 
-Deno.test("telemetry: sanitizeSentryEvent allowlists fields and scrubs stack frames, breadcrumbs, request extras, and URLs (H-4)", () => {
+test("telemetry: sanitizeSentryEvent allowlists fields and scrubs stack frames, breadcrumbs, request extras, and URLs (H-4)", () => {
   withMockStorage((_store) => {
     const dirtyEvent = {
       event_id: "abc123",
@@ -361,7 +362,7 @@ Deno.test("telemetry: sanitizeSentryEvent allowlists fields and scrubs stack fra
   });
 });
 
-Deno.test("telemetry: scrubDiagnosticText scrubs parenthesized URLs and queries while preserving prose parens", () => {
+test("telemetry: scrubDiagnosticText scrubs parenthesized URLs and queries while preserving prose parens", () => {
   const inPath = scrubDiagnosticText("Failed at https://example.com/wiki/Foo_(bar)?token=secret#frag");
   assertEquals(inPath.includes("token=secret"), false);
   assertEquals(inPath.includes("Foo_"), false);
@@ -381,7 +382,7 @@ Deno.test("telemetry: scrubDiagnosticText scrubs parenthesized URLs and queries 
   assertEquals(queryParens, "Ref ([url])");
 });
 
-Deno.test("telemetry: scrubDiagnosticText and sanitizeSentryEvent redact emails with trailing sentence punctuation", () => {
+test("telemetry: scrubDiagnosticText and sanitizeSentryEvent redact emails with trailing sentence punctuation", () => {
   const scrubbed = scrubDiagnosticText("Failed to contact alice@example.technology.");
   assertEquals(scrubbed.includes("alice@example.technology"), false);
   assertEquals(scrubbed, "Failed to contact [email].");
@@ -403,7 +404,7 @@ Deno.test("telemetry: scrubDiagnosticText and sanitizeSentryEvent redact emails 
   });
 });
 
-Deno.test("telemetry: scrubDiagnosticText redacts single-quoted values containing apostrophes", () => {
+test("telemetry: scrubDiagnosticText redacts single-quoted values containing apostrophes", () => {
   const msg = scrubDiagnosticText("Cannot open 'O'Brien' alongside 'Private Customer Record'");
   assertEquals(msg.includes("Brien"), false);
   assertEquals(msg.includes("Private Customer Record"), false);
@@ -414,7 +415,7 @@ Deno.test("telemetry: scrubDiagnosticText redacts single-quoted values containin
   assertEquals(possessive, "It's broken on '[redacted]'");
 });
 
-Deno.test("telemetry: scrubDiagnosticText and sanitizeSentryEvent redact single-quoted values starting with emails as a unit", () => {
+test("telemetry: scrubDiagnosticText and sanitizeSentryEvent redact single-quoted values starting with emails as a unit", () => {
   const msg = "Failed on 'alice@example.com private notes' and o'brien@example.com";
   const scrubbed = scrubDiagnosticText(msg);
   assertEquals(scrubbed.includes("alice@example.com"), false);
@@ -438,14 +439,14 @@ Deno.test("telemetry: scrubDiagnosticText and sanitizeSentryEvent redact single-
   });
 });
 
-Deno.test("telemetry: scrubDiagnosticText redacts quoted values immediately followed by a word character", () => {
+test("telemetry: scrubDiagnosticText redacts quoted values immediately followed by a word character", () => {
   assertEquals(scrubDiagnosticText("tag='secret'suffix"), "tag='[redacted]'suffix");
   assertEquals(scrubDiagnosticText("'secret'suffix and 'another'"), "'[redacted]'");
   assertEquals(scrubDiagnosticText("O'Brien saw 'secret'suffix"), "O'Brien saw '[redacted]'suffix");
   assertEquals(scrubDiagnosticText("O'Brien and D'Angelo"), "O'Brien and D'Angelo");
 });
 
-Deno.test("telemetry: scrubDiagnosticText preserves whole single-quoted spans with interior apostrophes and decade abbreviations", () => {
+test("telemetry: scrubDiagnosticText preserves whole single-quoted spans with interior apostrophes and decade abbreviations", () => {
   const decade = scrubDiagnosticText("Cannot open 'O'Brien project '24 budget'");
   assertEquals(decade.includes("Brien"), false);
   assertEquals(decade.includes("budget"), false);
@@ -495,7 +496,7 @@ Deno.test("telemetry: scrubDiagnosticText preserves whole single-quoted spans wi
   );
 });
 
-Deno.test("telemetry: scrubDiagnosticText handles non-word delimiters, word-adjacent quotes, apostrophes, and unclosed runs", () => {
+test("telemetry: scrubDiagnosticText handles non-word delimiters, word-adjacent quotes, apostrophes, and unclosed runs", () => {
   // Non-word delimiter boundaries (-, >, /)
   assertEquals(scrubDiagnosticText("flag-'my secret'-end"), "flag-'[redacted]'-end");
   assertEquals(scrubDiagnosticText("<tag>'my secret'</tag>"), "<tag>'[redacted]'</tag>");
@@ -523,7 +524,7 @@ Deno.test("telemetry: scrubDiagnosticText handles non-word delimiters, word-adja
   assertEquals(scrubDiagnosticText(manyUnclosed), manyUnclosed.trim());
 });
 
-Deno.test("telemetry: scrubDiagnosticText preserves C++ scope names while redacting IPv6 literals", () => {
+test("telemetry: scrubDiagnosticText preserves C++ scope names while redacting IPv6 literals", () => {
   assertScrubbedCases([
     ["Native error: std::bad_alloc", "Native error: std::bad_alloc"],
     ["Symbol lookup failed in foo::bar", "Symbol lookup failed in foo::bar"],
@@ -548,7 +549,7 @@ Deno.test("telemetry: scrubDiagnosticText preserves C++ scope names while redact
   ]);
 });
 
-Deno.test("telemetry: sanitizeSentryEvent masks hex-only IPv6 in messages while preserving stack frame scope calls", () => {
+test("telemetry: sanitizeSentryEvent masks hex-only IPv6 in messages while preserving stack frame scope calls", () => {
   withMockStorage(() => {
     const clean = sanitizeSentryEvent({
       message: "Endpoint fe80::abcd(disconnected)",
@@ -578,7 +579,7 @@ Deno.test("telemetry: sanitizeSentryEvent masks hex-only IPv6 in messages while 
   });
 });
 
-Deno.test("telemetry: scrubDiagnosticText handles IPv4-embedded IPv6, empty double quotes, UNC paths, ws/wss/ftp URLs, and compound extensions", () => {
+test("telemetry: scrubDiagnosticText handles IPv4-embedded IPv6, empty double quotes, UNC paths, ws/wss/ftp URLs, and compound extensions", () => {
   // IPv4-mapped / IPv4-embedded IPv6 addresses
   assertEquals(scrubDiagnosticText("Error from ::ffff:192.0.2.1"), "Error from [ip]");
   assertEquals(scrubDiagnosticText("Error from ::ffff:192.168.1.50 failed"), "Error from [ip] failed");
@@ -608,7 +609,7 @@ Deno.test("telemetry: scrubDiagnosticText handles IPv4-embedded IPv6, empty doub
   assertEquals(scrubDiagnosticText('Error: "x" [filename].gz').includes("[[filename]"), false);
 });
 
-Deno.test("telemetry: clearStoragePreservingTelemetry honors opt-out stored directly in target storage", () => {
+test("telemetry: clearStoragePreservingTelemetry honors opt-out stored directly in target storage", () => {
   withMockStorage((_store) => {
     const customStore: Record<string, string> = {
       [TELEMETRY_STORAGE_KEY]: "true",
@@ -629,7 +630,7 @@ Deno.test("telemetry: clearStoragePreservingTelemetry honors opt-out stored dire
   });
 });
 
-Deno.test("telemetry: scrubDiagnosticText keeps doubled opening apostrophes with emails and interior apostrophes before IPv6 intact", () => {
+test("telemetry: scrubDiagnosticText keeps doubled opening apostrophes with emails and interior apostrophes before IPv6 intact", () => {
   const doubledEmail = scrubDiagnosticText("Failed: ''alice@example.com secret tail''");
   assertEquals(doubledEmail.includes("alice@example.com"), false);
   assertEquals(doubledEmail.includes("secret tail"), false);
@@ -667,7 +668,7 @@ Deno.test("telemetry: scrubDiagnosticText keeps doubled opening apostrophes with
   );
 });
 
-Deno.test("telemetry: scrubDiagnosticText redacts double-quoted values wrapped in outer double quotes", () => {
+test("telemetry: scrubDiagnosticText redacts double-quoted values wrapped in outer double quotes", () => {
   // Real error templates from zip.ts, archives.ts, ocrPipeline.ts, pageNumbersPdf.ts
   const zipErr = scrubDiagnosticText('""secret name"" Zip64 extra field is truncated');
   assertEquals(zipErr.includes("secret name"), false);
@@ -716,7 +717,7 @@ Deno.test("telemetry: scrubDiagnosticText redacts double-quoted values wrapped i
   );
 });
 
-Deno.test("telemetry: scrubDiagnosticText redacts separate single quotes touching [url], [path], or [email]", () => {
+test("telemetry: scrubDiagnosticText redacts separate single quotes touching [url], [path], or [email]", () => {
   assertScrubbedCases([
     // Separate quote starting immediately after a redacted URL, path, or email
     ["Failed: https://example.com/a' secret value'", "Failed: [url]'[redacted]'"],
@@ -743,7 +744,7 @@ Deno.test("telemetry: scrubDiagnosticText redacts separate single quotes touchin
   );
 });
 
-Deno.test("telemetry: scrubDiagnosticText redacts UNC paths after = and other error delimiters", () => {
+test("telemetry: scrubDiagnosticText redacts UNC paths after = and other error delimiters", () => {
   const eq = scrubDiagnosticText("path=\\\\server\\share\\Jane Doe\\Tax 2024.pdf");
   assertEquals(eq.includes("server"), false);
   assertEquals(eq.includes("share"), false);
@@ -772,7 +773,7 @@ Deno.test("telemetry: scrubDiagnosticText redacts UNC paths after = and other er
   });
 });
 
-Deno.test("telemetry: scrubDiagnosticText handles nested punctuation prefixes, escaped quotes, and hyphen-ending filenames before periods", () => {
+test("telemetry: scrubDiagnosticText handles nested punctuation prefixes, escaped quotes, and hyphen-ending filenames before periods", () => {
   // Violation 1: > before nested opening quote
   const gtNested = scrubDiagnosticText('"outer >"secret" tail"');
   assertEquals(gtNested.includes("secret"), false);

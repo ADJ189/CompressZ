@@ -11,7 +11,7 @@ export function parseSvgLength(value: string): number | null {
   const match = value.trim().match(/^([\d.]+)\s*(px|pt|in|cm|mm|pc)?$/i);
   if (!match) return null;
   const num = Number.parseFloat(match[1]);
-  if (Number.isNaN(num) || num <= 0) return null;
+  if (!Number.isFinite(num) || num <= 0) return null;
   const unit = (match[2] ?? "px").toLowerCase();
   switch (unit) {
     case "px":

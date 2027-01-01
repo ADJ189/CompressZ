@@ -1,3 +1,4 @@
+import { test } from "node:test";
 import { assert, assertEquals } from "./assert.ts";
 import {
   FILTER_CATALOG,
@@ -41,7 +42,7 @@ function gradientRgba(w: number, h: number): Uint8ClampedArray {
   return buf;
 }
 
-Deno.test("phase2/filters: exposes >= 45 catalog filters, .cube LUT, curves, and CPU pipeline", () => {
+test("phase2/filters: exposes >= 45 catalog filters, .cube LUT, curves, and CPU pipeline", () => {
   assert(FILTER_CATALOG.length >= 45, `Expected >= 45 filters, got ${FILTER_CATALOG.length}`);
 
   const lines = [
@@ -85,7 +86,7 @@ Deno.test("phase2/filters: exposes >= 45 catalog filters, .cube LUT, curves, and
   assert(outChain[0] > 128, "Expected top-left red channel > 128 after invert");
 });
 
-Deno.test("phase2/dither: quantizes pixels to binary levels & converts RGBA to ASCII", () => {
+test("phase2/dither: quantizes pixels to binary levels & converts RGBA to ASCII", () => {
   const src = gradientRgba(16, 16);
   for (const algo of ["bayer-4x4", "bayer-16x16", "ign", "floyd-steinberg", "atkinson", "ostromoukhov"] as const) {
     const out = applyDitherRgba(src, 16, 16, { algorithm: algo, levels: 2, grayscale: true });
@@ -100,7 +101,7 @@ Deno.test("phase2/dither: quantizes pixels to binary levels & converts RGBA to A
   assertEquals(lines[0].length, 24);
 });
 
-Deno.test("phase2/geometry+stego: perspective warp, masks, grid split, rotate, and LSB steganography", () => {
+test("phase2/geometry+stego: perspective warp, masks, grid split, rotate, and LSB steganography", () => {
   const srcW = 32;
   const srcH = 32;
   const src = new Uint8ClampedArray(srcW * srcH * 4);
@@ -158,7 +159,7 @@ Deno.test("phase2/geometry+stego: perspective warp, masks, grid split, rotate, a
   assertEquals(bad.crcValid, false);
 });
 
-Deno.test("phase2/studioHistory: reuses unchanged buffers, preserves rotation/effect state, and evicts by byte budget", () => {
+test("phase2/studioHistory: reuses unchanged buffers, preserves rotation/effect state, and evicts by byte budget", () => {
   const curves: StudioCurveState = {
     master: { shadows: 0, mid: 0.5, highlights: 1 },
     red: { shadows: 0, mid: 0.5, highlights: 1 },

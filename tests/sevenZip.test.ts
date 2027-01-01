@@ -2,6 +2,7 @@
  * sevenZip.test.ts — Unit tests for CDN 7-Zip WASM argument planning, presets,
  * dictionary ceilings, and error sanitization.
  */
+import { test } from "node:test";
 import { assertEquals } from "./assert.ts";
 import { EngineError } from "../src/lib/engineError.ts";
 import {
@@ -18,7 +19,7 @@ import {
   resetSevenZipForTesting,
 } from "../src/lib/sevenZip.ts";
 
-Deno.test("sevenZip: dictionary caps enforce desktop vs mobile safety limits", () => {
+test("sevenZip: dictionary caps enforce desktop vs mobile safety limits", () => {
   assertEquals(sevenZipDictMBForPreset("fast", 32), 1);
   assertEquals(sevenZipDictMBForPreset("balanced", 32), 16);
   assertEquals(sevenZipDictMBForPreset("high", 32), 32);
@@ -27,7 +28,7 @@ Deno.test("sevenZip: dictionary caps enforce desktop vs mobile safety limits", (
   assertEquals(sevenZipDictMBForPreset("balanced", 16), 16);
 });
 
-Deno.test("sevenZip: sevenZipArgsForPack builds safe single/dual-thread LZMA2 args without leaking passwords in error logs", () => {
+test("sevenZip: sevenZipArgsForPack builds safe single/dual-thread LZMA2 args without leaking passwords in error logs", () => {
   const args = sevenZipArgsForPack("high", 16, 8, "bundle.7z", ["a.txt", "sub/b.txt"]);
   assertEquals(args.includes("-t7z"), true);
   assertEquals(args.includes("-mx=7"), true);
@@ -39,7 +40,7 @@ Deno.test("sevenZip: sevenZipArgsForPack builds safe single/dual-thread LZMA2 ar
   assertEquals(args.slice(-3), ["bundle.7z", "a.txt", "sub/b.txt"]);
 });
 
-Deno.test("sevenZip: packSevenZip and extractSevenZip round-trip through mocked 7zz WASM FS", async () => {
+test("sevenZip: packSevenZip and extractSevenZip round-trip through mocked 7zz WASM FS", async () => {
   resetSevenZipForTesting();
   const vfs = new Map<string, Uint8Array>();
   const dirs = new Set<string>(["/"]);
@@ -108,7 +109,7 @@ Deno.test("sevenZip: packSevenZip and extractSevenZip round-trip through mocked 
   }
 });
 
-Deno.test("sevenZip: password is never leaked when callMain fails", async () => {
+test("sevenZip: password is never leaked when callMain fails", async () => {
   resetSevenZipForTesting();
   const baseFs = {
     mkdir: () => {},
@@ -171,7 +172,7 @@ Deno.test("sevenZip: password is never leaked when callMain fails", async () => 
   assertEquals(exitMsg.length > 0, true);
 });
 
-Deno.test("sevenZip: packSevenZip deduplicates colliding filenames instead of overwriting in VFS", async () => {
+test("sevenZip: packSevenZip deduplicates colliding filenames instead of overwriting in VFS", async () => {
   resetSevenZipForTesting();
   const written = new Map<string, Uint8Array>();
   const dirs = new Set<string>(["/"]);
@@ -228,7 +229,7 @@ Deno.test("sevenZip: packSevenZip deduplicates colliding filenames instead of ov
   }
 });
 
-Deno.test("sevenZip: packSevenZip + extractSevenZip preserve relative caller names without an extra in/ prefix", async () => {
+test("sevenZip: packSevenZip + extractSevenZip preserve relative caller names without an extra in/ prefix", async () => {
   resetSevenZipForTesting();
   const vfs = new Map<string, Uint8Array>();
   const dirs = new Set<string>(["/"]);
@@ -320,7 +321,7 @@ Deno.test("sevenZip: packSevenZip + extractSevenZip preserve relative caller nam
   }
 });
 
-Deno.test("sevenZipWorker: rejects oversized declared archive before extraction and enforces mid-extraction write budget", async () => {
+test("sevenZipWorker: rejects oversized declared archive before extraction and enforces mid-extraction write budget", async () => {
   // 1) Declared overflow in `l -slt` must abort BEFORE `x` is invoked
   let extractInvoked = false;
   const modDeclaredBomb = {
@@ -523,7 +524,7 @@ Deno.test("sevenZipWorker: rejects oversized declared archive before extraction 
   assertEquals(linesAfterOverflow, 0);
 });
 
-Deno.test("sevenZipWorker: getSevenZipModule clears _modulePromise on fetch failure so callers can retry", async () => {
+test("sevenZipWorker: getSevenZipModule clears _modulePromise on fetch failure so callers can retry", async () => {
   const prevFetch = globalThis.fetch;
   const hasCaches = "caches" in globalThis;
   const prevCachesDesc = Object.getOwnPropertyDescriptor(globalThis, "caches");
@@ -565,7 +566,7 @@ Deno.test("sevenZipWorker: getSevenZipModule clears _modulePromise on fetch fail
   }
 });
 
-Deno.test("sevenZipWorker: rejects pack when an input file is an ancestor directory of another entry without unlinking", async () => {
+test("sevenZipWorker: rejects pack when an input file is an ancestor directory of another entry without unlinking", async () => {
   const files = new Map<string, Uint8Array>();
   const dirs = new Set<string>(["/"]);
   let unlinkCalledForInput = false;

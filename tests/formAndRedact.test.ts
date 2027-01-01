@@ -2,6 +2,7 @@
  * formAndRedact.test.ts — Unit tests for PDF AcroForms and true redaction calculations.
  */
 
+import { test } from "node:test";
 import { assertEquals } from "./assert.ts";
 import {
   groupRedactionsByPage,
@@ -9,7 +10,7 @@ import {
   type RedactionRegion,
 } from "../src/lib/pdfTools/redactPdf.ts";
 
-Deno.test("redactPdf: groupRedactionsByPage filters out-of-bounds regions and groups by page", () => {
+test("redactPdf: groupRedactionsByPage filters out-of-bounds regions and groups by page", () => {
   const regions: RedactionRegion[] = [
     { pageIndex: 0, x: 50, y: 500, width: 200, height: 30, reason: "PII" },
     { pageIndex: 0, x: 50, y: 400, width: 150, height: 25 },
@@ -31,7 +32,7 @@ Deno.test("redactPdf: groupRedactionsByPage filters out-of-bounds regions and gr
   assertEquals(page0Redactions[0].reason, "PII");
 });
 
-Deno.test("redactPdf: transformVisualRectToPdf properly sizes non-square regions at 90 and 270 degrees", () => {
+test("redactPdf: transformVisualRectToPdf properly sizes non-square regions at 90 and 270 degrees", () => {
   const pageWidth = 612;
   const pageHeight = 792;
   const visualX = 50;

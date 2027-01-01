@@ -1,3 +1,5 @@
+import { test } from "node:test";
+import { readFile } from "node:fs/promises";
 import { assert, assertEquals } from "./assert.ts";
 import { AI_MODEL_MANIFEST } from "../src/lib/ai/modelManifest.ts";
 import { resetSettings, updateSettings } from "../src/lib/settings.ts";
@@ -16,7 +18,7 @@ import {
   runHandwritingOcr,
 } from "../src/lib/ocrHandwriting.ts";
 
-Deno.test("ocrEngines: validates language support correctly per engine", () => {
+test("ocrEngines: validates language support correctly per engine", () => {
   assert(TESSERACT_LANGUAGES.size > 20);
   assert(PADDLE_LANGUAGES.size > 0);
 
@@ -40,7 +42,7 @@ Deno.test("ocrEngines: validates language support correctly per engine", () => {
   assertEquals(isLanguageSupported("trocr", "chi_sim"), false);
 });
 
-Deno.test("ocrHandwriting: pinned candidate model and size disclosure", () => {
+test("ocrHandwriting: pinned candidate model and size disclosure", () => {
   assertEquals(TROCR_MODEL_ID, "Xenova/trocr-small-handwritten");
   const totalBytes = AI_MODEL_MANIFEST["ocr-handwriting"].files.reduce(
     (sum, f) => sum + f.bytes,
@@ -50,7 +52,7 @@ Deno.test("ocrHandwriting: pinned candidate model and size disclosure", () => {
   assertEquals(TROCR_ESTIMATED_DOWNLOAD_MB, expectedMb);
 });
 
-Deno.test("ocrEngines: symbolMode preserves selected language with +equ and defaults to eng+equ", async () => {
+test("ocrEngines: symbolMode preserves selected language with +equ and defaults to eng+equ", async () => {
   const createdLangs: string[] = [];
   const globalObj = globalThis as unknown as { window?: unknown };
   const origWindow = globalObj.window;
@@ -76,7 +78,7 @@ Deno.test("ocrEngines: symbolMode preserves selected language with +equ and defa
   }
 });
 
-Deno.test("ocrEngines: overlapping runPrintedOcr jobs serialize worker switching and isolate progress", async () => {
+test("ocrEngines: overlapping runPrintedOcr jobs serialize worker switching and isolate progress", async () => {
   let inFlight = 0;
   let maxInFlight = 0;
   let terminatedWhileInFlight = false;
@@ -144,7 +146,7 @@ Deno.test("ocrEngines: overlapping runPrintedOcr jobs serialize worker switching
   }
 });
 
-Deno.test("ocrEngines: pooled workers execute concurrent jobs in parallel with isolated progress", async () => {
+test("ocrEngines: pooled workers execute concurrent jobs in parallel with isolated progress", async () => {
   let inFlight = 0;
   let maxInFlight = 0;
   const logA: number[] = [];
@@ -200,10 +202,8 @@ Deno.test("ocrEngines: pooled workers execute concurrent jobs in parallel with i
   }
 });
 
-Deno.test("Ocr.svelte: language select includes every supported Tesseract language and ignores resource-tier DPI overrides", async () => {
-  const ocrSvelte = await Deno.readTextFile(
-    new URL("../src/routes/Ocr.svelte", import.meta.url),
-  );
+test("Ocr.svelte: language select includes every supported Tesseract language and ignores resource-tier DPI overrides", async () => {
+  const ocrSvelte = await readFile(new URL("../src/routes/Ocr.svelte", import.meta.url), "utf-8");
   for (const lang of TESSERACT_LANGUAGES) {
     assert(
       ocrSvelte.includes(`code: "${lang}"`),
@@ -216,7 +216,7 @@ Deno.test("Ocr.svelte: language select includes every supported Tesseract langua
   );
 });
 
-Deno.test("ocrHandwriting: nonblank unsegmentable canvas warns and skips full-page trocr-line", async () => {
+test("ocrHandwriting: nonblank unsegmentable canvas warns and skips full-page trocr-line", async () => {
   const width = 400;
   const height = 200;
   // White canvas with a single scattered dark pixel (dark ink present, cannot form >=4px line band)
@@ -243,7 +243,7 @@ Deno.test("ocrHandwriting: nonblank unsegmentable canvas warns and skips full-pa
   );
 });
 
-Deno.test("ocrEngines: paddle fallback reports exact reason for unsupported language and missing Worker", async () => {
+test("ocrEngines: paddle fallback reports exact reason for unsupported language and missing Worker", async () => {
   const globalObj = globalThis as unknown as { window?: unknown; Worker?: unknown };
   const origWindow = globalObj.window;
   const origWorker = globalObj.Worker;
@@ -356,7 +356,7 @@ Deno.test("ocrEngines: paddle fallback reports exact reason for unsupported lang
   }
 });
 
-Deno.test("ocrEngines: getTesseractWorker returns an isolated worker never recycled by withTesseractSlot", async () => {
+test("ocrEngines: getTesseractWorker returns an isolated worker never recycled by withTesseractSlot", async () => {
   const terminatedLangs: string[] = [];
   const globalObj = globalThis as unknown as { window?: unknown };
   const origWindow = globalObj.window;

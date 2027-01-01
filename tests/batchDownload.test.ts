@@ -1,3 +1,4 @@
+import { test } from "node:test";
 import { assertEquals } from "./assert.ts";
 import { downloadBatch, MAX_ZIP_MEMORY_BUDGET, type BatchFileItem } from "../src/lib/batchDownload.ts";
 import { readZip, estimateZipArchiveSize, exceedsZipLimit } from "../src/lib/zip.ts";
@@ -53,7 +54,7 @@ async function withMockDownload(
   }
 }
 
-Deno.test("batchDownload: single file downloads directly without zip", async () => {
+test("batchDownload: single file downloads directly without zip", async () => {
   await withMockDownload(async (harness) => {
     const item: BatchFileItem = {
       name: "test.pdf",
@@ -67,7 +68,7 @@ Deno.test("batchDownload: single file downloads directly without zip", async () 
   });
 });
 
-Deno.test("batchDownload: multiple files package into single zip archive", async () => {
+test("batchDownload: multiple files package into single zip archive", async () => {
   await withMockDownload(async (harness) => {
     const items: BatchFileItem[] = [
       { name: "track1.mp3", blob: new Blob(["audio-1"], { type: "audio/mp3" }) },
@@ -89,7 +90,7 @@ Deno.test("batchDownload: multiple files package into single zip archive", async
   });
 });
 
-Deno.test("batchDownload: oversized batch exceeding 4 GiB limit falls back to individual downloads", async () => {
+test("batchDownload: oversized batch exceeding 4 GiB limit falls back to individual downloads", async () => {
   await withMockDownload(async (harness) => {
     // Create 2 mock blobs whose sizes sum to > 4 GiB (0xffffffff = 4,294,967,295 bytes)
     const blob1 = new Blob(["part1"]);
@@ -111,7 +112,7 @@ Deno.test("batchDownload: oversized batch exceeding 4 GiB limit falls back to in
   });
 });
 
-Deno.test("batchDownload: batch exceeding in-memory budget falls back to individual downloads", async () => {
+test("batchDownload: batch exceeding in-memory budget falls back to individual downloads", async () => {
   assertEquals(MAX_ZIP_MEMORY_BUDGET, 512 * 1024 * 1024);
   await withMockDownload(async (harness) => {
     // 2 files of 300 MiB each (total 600 MiB, passing 4 GiB zip limit but exceeding 512 MiB memory budget)
@@ -133,7 +134,7 @@ Deno.test("batchDownload: batch exceeding in-memory budget falls back to individ
   });
 });
 
-Deno.test("batchDownload: entry overhead accounts for archives near 4 GiB threshold", () => {
+test("batchDownload: entry overhead accounts for archives near 4 GiB threshold", () => {
   const fileCount = 100;
   const rawBytes = 0xffffffff - 5000;
   const perFileSize = Math.floor(rawBytes / fileCount);
@@ -148,7 +149,7 @@ Deno.test("batchDownload: entry overhead accounts for archives near 4 GiB thresh
   assertEquals(exceedsZipLimit(items), true);
 });
 
-Deno.test("batchDownload: 0xffff or more items fall back to individual downloads to prevent 16-bit entry overflow", async () => {
+test("batchDownload: 0xffff or more items fall back to individual downloads to prevent 16-bit entry overflow", async () => {
   await withMockDownload(async (harness) => {
     const dummyBlob = new Blob(["test"]);
     const items: BatchFileItem[] = Array.from({ length: 0xffff }, (_, i) => ({

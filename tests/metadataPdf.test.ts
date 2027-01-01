@@ -2,6 +2,7 @@
  * metadataPdf.test.ts — Unit tests for PDF metadata inspection and sanitization helpers.
  */
 
+import { test } from "node:test";
 import { assertEquals } from "./assert.ts";
 import {
   sanitizeMetadataString,
@@ -12,7 +13,7 @@ import {
 } from "../src/lib/pdfTools/metadataPdf.ts";
 import { setPdfLibForTesting, resetPdfLibForTesting } from "../src/lib/pdfLibs.ts";
 
-Deno.test("metadata: sanitizeMetadataString strips unprintable and control codes", () => {
+test("metadata: sanitizeMetadataString strips unprintable and control codes", () => {
   assertEquals(sanitizeMetadataString("Clean Title"), "Clean Title");
   assertEquals(sanitizeMetadataString("  Spaces Around  "), "Spaces Around");
   // Null bytes and control codes
@@ -21,7 +22,7 @@ Deno.test("metadata: sanitizeMetadataString strips unprintable and control codes
   assertEquals(sanitizeMetadataString(""), "");
 });
 
-Deno.test("metadata: formatPdfDate formats valid Dates and handles invalid dates", () => {
+test("metadata: formatPdfDate formats valid Dates and handles invalid dates", () => {
   const d = new Date("2026-05-15T10:30:00.000Z");
   assertEquals(formatPdfDate(d), "2026-05-15T10:30:00.000Z");
 
@@ -29,7 +30,7 @@ Deno.test("metadata: formatPdfDate formats valid Dates and handles invalid dates
   assertEquals(formatPdfDate(new Date("invalid")), undefined);
 });
 
-Deno.test("metadata: stripAll deletes Info fields, dates, custom entries, and XMP Metadata stream", async () => {
+test("metadata: stripAll deletes Info fields, dates, custom entries, and XMP Metadata stream", async () => {
   interface StoredMetaState {
     info: Record<string, string>;
     catalogHasMetadata: boolean;
@@ -135,7 +136,7 @@ Deno.test("metadata: stripAll deletes Info fields, dates, custom entries, and XM
   }
 });
 
-Deno.test("metadata: parseMetadataKeywords preserves multi-word comma-separated phrases across save and read", async () => {
+test("metadata: parseMetadataKeywords preserves multi-word comma-separated phrases across save and read", async () => {
   assertEquals(parseMetadataKeywords("annual report, Q4; tax filing"), [
     "annual report",
     "Q4",
@@ -186,7 +187,7 @@ Deno.test("metadata: parseMetadataKeywords preserves multi-word comma-separated 
   }
 });
 
-Deno.test("metadata: stripAll deletes PieceInfo, LastModified, SpiderInfo, and nested private refs from catalog and pages", async () => {
+test("metadata: stripAll deletes PieceInfo, LastModified, SpiderInfo, and nested private refs from catalog and pages", async () => {
   const deletedRefs: number[] = [];
   const catalogEntries = new Map<string, unknown>();
   const pageEntries = new Map<string, unknown>();
@@ -272,7 +273,7 @@ Deno.test("metadata: stripAll deletes PieceInfo, LastModified, SpiderInfo, and n
   }
 });
 
-Deno.test("metadata: updatePdfMetadata loads with updateMetadata: false when editing and preserves untouched fields", async () => {
+test("metadata: updatePdfMetadata loads with updateMetadata: false when editing and preserves untouched fields", async () => {
   let seenUpdateMetadata: boolean | undefined;
   let title = "Old Title";
   let producer = "Existing Producer";
@@ -318,7 +319,7 @@ Deno.test("metadata: updatePdfMetadata loads with updateMetadata: false when edi
   }
 });
 
-Deno.test("metadata: stripAll preserves objects reached via PieceInfo/SpiderInfo if still used by retained pages", async () => {
+test("metadata: stripAll preserves objects reached via PieceInfo/SpiderInfo if still used by retained pages", async () => {
   const deletedRefs: number[] = [];
   const sharedFontRef = { objectNumber: 301, generationNumber: 0 };
   const sharedImageRef = { objectNumber: 302, generationNumber: 0 };

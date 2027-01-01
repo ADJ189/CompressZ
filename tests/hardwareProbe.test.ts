@@ -1,3 +1,4 @@
+import { test } from "node:test";
 import { assert, assertEquals } from "./assert.ts";
 import {
   clearDetectedFfmpegEncoders,
@@ -8,7 +9,7 @@ import {
   setDetectedFfmpegEncoders,
 } from "../src/lib/hardwareProbe.ts";
 
-Deno.test("hardwareProbe: reports unavailable cleanly in headless env", async () => {
+test("hardwareProbe: reports unavailable cleanly in headless env", async () => {
   resetHardwareProbeCache();
   clearDetectedFfmpegEncoders();
   const report = await probeHardwareCapabilities(true);
@@ -22,7 +23,7 @@ Deno.test("hardwareProbe: reports unavailable cleanly in headless env", async ()
   assertEquals(formatCodecAccelBadge(findVideoCodecProbe(report, "h264")), "FFmpeg WASM");
 });
 
-Deno.test("hardwareProbe: detects HW/SW video codecs and ffmpeg encoders", async () => {
+test("hardwareProbe: detects HW/SW video codecs and ffmpeg encoders", async () => {
   resetHardwareProbeCache();
   const origVE = (globalThis as Record<string, unknown>).VideoEncoder;
   (globalThis as Record<string, unknown>).VideoEncoder = {
@@ -54,7 +55,7 @@ Deno.test("hardwareProbe: detects HW/SW video codecs and ffmpeg encoders", async
   }
 });
 
-Deno.test("hardwareProbe: caches result and flags fallback WebGPU adapters", async () => {
+test("hardwareProbe: caches result and flags fallback WebGPU adapters", async () => {
   resetHardwareProbeCache();
   const origNavDesc = Object.getOwnPropertyDescriptor(globalThis, "navigator");
   let adapterCalls = 0;

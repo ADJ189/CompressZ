@@ -1,3 +1,5 @@
+import { test } from "node:test";
+import { readFile } from "node:fs/promises";
 import { assertEquals } from "./assert.ts";
 import {
   resolveThemePreference,
@@ -13,18 +15,18 @@ import {
   schemeHasEffects,
 } from "../src/lib/theme.ts";
 
-Deno.test("theme: resolves explicit light and dark preferences", () => {
+test("theme: resolves explicit light and dark preferences", () => {
   assertEquals(resolveThemePreference("light"), "light");
   assertEquals(resolveThemePreference("dark"), "dark");
 });
 
-Deno.test("theme: defaults system preference gracefully in headless runtime", () => {
+test("theme: defaults system preference gracefully in headless runtime", () => {
   const resolved = resolveThemePreference("system");
   // In headless without matchMedia matching dark, it should resolve to light
   assertEquals(resolved === "light" || resolved === "dark", true);
 });
 
-Deno.test("theme: color schemes persist and default to polished", () => {
+test("theme: color schemes persist and default to polished", () => {
   const store: Record<string, string> = {};
   const origDesc = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   Object.defineProperty(globalThis, "localStorage", {
@@ -93,7 +95,7 @@ Deno.test("theme: color schemes persist and default to polished", () => {
   }
 });
 
-Deno.test("theme: meta theme-color reflects applied scheme/theme regardless of order or storage failures", () => {
+test("theme: meta theme-color reflects applied scheme/theme regardless of order or storage failures", () => {
   const origStorageDesc = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   const origDocDesc = Object.getOwnPropertyDescriptor(globalThis, "document");
 
@@ -180,7 +182,7 @@ Deno.test("theme: meta theme-color reflects applied scheme/theme regardless of o
   }
 });
 
-Deno.test("theme: initTheme display fallback does not overwrite unsupported future scheme in storage", () => {
+test("theme: initTheme display fallback does not overwrite unsupported future scheme in storage", () => {
   const store: Record<string, string> = { [COLOR_SCHEME_KEY]: "future-neon" };
   const attrs: Record<string, string> = {};
   const origStorageDesc = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
@@ -235,8 +237,8 @@ Deno.test("theme: initTheme display fallback does not overwrite unsupported futu
   }
 });
 
-Deno.test("theme: head startup module src/init.ts uses non-persisting applyColorScheme", async () => {
-  const initSrc = await Deno.readTextFile(new URL("../src/init.ts", import.meta.url));
+test("theme: head startup module src/init.ts uses non-persisting applyColorScheme", async () => {
+  const initSrc = await readFile(new URL("../src/init.ts", import.meta.url), "utf-8");
   assertEquals(initSrc.includes("applyColorScheme(getColorScheme())"), true);
   assertEquals(initSrc.includes("setColorScheme("), false);
 });

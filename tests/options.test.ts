@@ -1,3 +1,4 @@
+import { test } from "node:test";
 import { assert, assertEquals, assertThrows } from "./assert.ts";
 import {
   PDF_PAGE_SIZES,
@@ -23,14 +24,14 @@ import { convertVideo } from "../src/lib/convertMedia.ts";
 import { ffExec } from "../src/lib/ffmpeg.ts";
 import { normalizeSvgForRasterization } from "../src/lib/imageDecode.ts";
 
-Deno.test("options: quality percentages map to the engines' 0–1 range", () => {
+test("options: quality percentages map to the engines' 0–1 range", () => {
   assertEquals(qualityToUnit(82), 0.82);
   assertEquals(qualityToUnit(100), 0.99);
   assertEquals(qualityToUnit(1), 0.01);
   assertEquals(qualityToUnit(Number.NaN), 0.82);
 });
 
-Deno.test("options: image quality, maxDim and target-size mode", () => {
+test("options: image quality, maxDim and target-size mode", () => {
   const quality = imageOptions({
     quality: 82,
     format: "image/webp",
@@ -51,7 +52,7 @@ Deno.test("options: image quality, maxDim and target-size mode", () => {
   assertEquals(targeted.quality, undefined);
 });
 
-Deno.test("options: audio uses engine keys, not UI keys", () => {
+test("options: audio uses engine keys, not UI keys", () => {
   const actual = audioOptions({
     fmt: "flac",
     bitrate: 320,
@@ -68,7 +69,7 @@ Deno.test("options: audio uses engine keys, not UI keys", () => {
   assertEquals((actual as Record<string, unknown>).bitrate, undefined);
 });
 
-Deno.test("options: video mode selects one rate control and keeps codec/preset", () => {
+test("options: video mode selects one rate control and keeps codec/preset", () => {
   const crf = videoOptions({
     mode: "crf",
     crfQuality: 75,
@@ -119,7 +120,7 @@ Deno.test("options: video mode selects one rate control and keeps codec/preset",
   assertEquals(target.subtitleMode, "all");
 });
 
-Deno.test("options: 10-bit is only offered to h265/av1", () => {
+test("options: 10-bit is only offered to h265/av1", () => {
   const h264 = videoOptions({
     mode: "crf",
     crfQuality: 75,
@@ -183,7 +184,7 @@ Deno.test("options: 10-bit is only offered to h265/av1", () => {
   );
 });
 
-Deno.test("options: PDF level and metadata intent", () => {
+test("options: PDF level and metadata intent", () => {
   assertEquals(pdfOptions({ level: "extreme" }), {
     pdfCompressionLevel: "extreme",
   });
@@ -200,7 +201,7 @@ Deno.test("options: PDF level and metadata intent", () => {
   });
 });
 
-Deno.test("options: GIF quality feeds a valid palette size", () => {
+test("options: GIF quality feeds a valid palette size", () => {
   const gif = gifOptions({
     quality: 82,
     gifToVideo: true,
@@ -220,7 +221,7 @@ Deno.test("options: GIF quality feeds a valid palette size", () => {
   );
 });
 
-Deno.test("options: Images → PDF page-size id becomes PDF points", () => {
+test("options: Images → PDF page-size id becomes PDF points", () => {
   assertEquals(pdfPageSize("auto"), undefined);
   assertEquals(pdfPageSize("a4"), PDF_PAGE_SIZES.a4);
   assertEquals(pdfPageSize("letter"), { w: 612, h: 792 });
@@ -242,7 +243,7 @@ Deno.test("options: Images → PDF page-size id becomes PDF points", () => {
   assertEquals(fixed.maxDim, 2400);
 });
 
-Deno.test("types: extension follows the actual blob MIME type", () => {
+test("types: extension follows the actual blob MIME type", () => {
   assertEquals(extensionForMime("image/webp"), "webp");
   assertEquals(extensionForMime("audio/ogg; codecs=opus"), "ogg");
   assertEquals(extensionForMime("video/webm;codecs=vp9"), "webm");
@@ -263,7 +264,7 @@ Deno.test("types: extension follows the actual blob MIME type", () => {
   );
 });
 
-Deno.test("types: download names never mislabel the output", () => {
+test("types: download names never mislabel the output", () => {
   const webm = new Blob([], { type: "video/webm" });
   assertEquals(outputFilename("loop.gif", webm, { suffix: "-compressed" }), "loop-compressed.webm");
 
@@ -280,7 +281,7 @@ Deno.test("types: download names never mislabel the output", () => {
   );
 });
 
-Deno.test("options: video CRF slider endpoints preserve quality direction and defaults", () => {
+test("options: video CRF slider endpoints preserve quality direction and defaults", () => {
   const options = (crfQuality: number) => videoOptions({
     mode: "crf", crfQuality, bitrate: 2000, targetSizeMB: 8,
     codec: "h264", preset: "fast",
@@ -291,7 +292,7 @@ Deno.test("options: video CRF slider endpoints preserve quality direction and de
   assertEquals(videoCrfFromQuality(75), 22);
 });
 
-Deno.test("options: resolvedAiModelTier resolves auto to concrete efficient or powerful tier", () => {
+test("options: resolvedAiModelTier resolves auto to concrete efficient or powerful tier", () => {
   const s = defaultSettings();
   s.ai.modelTier = "auto";
   const tier = resolvedAiModelTier(s);
@@ -299,7 +300,7 @@ Deno.test("options: resolvedAiModelTier resolves auto to concrete efficient or p
   assert(tier !== ("auto" as any));
 });
 
-Deno.test("options: imagesToPdf queue reconciliation preserves added files and removes deleted files", () => {
+test("options: imagesToPdf queue reconciliation preserves added files and removes deleted files", () => {
   const fileA = { name: "a.jpg" } as File;
   const fileB = { name: "b.jpg" } as File;
   const fileC = { name: "c.jpg" } as File;
@@ -323,7 +324,7 @@ Deno.test("options: imagesToPdf queue reconciliation preserves added files and r
   assert(!reconciled.includes(fileB));
 });
 
-Deno.test("convertMedia: convertVideo rejects unsupported container and codec pairs", async () => {
+test("convertMedia: convertVideo rejects unsupported container and codec pairs", async () => {
   const fakeVideo = new File([new Uint8Array([0, 0, 0, 1])], "clip.mp4", { type: "video/mp4" });
   let errMsg = "";
   try {
@@ -334,7 +335,7 @@ Deno.test("convertMedia: convertVideo rejects unsupported container and codec pa
   assert(/not supported/i.test(errMsg), `Expected unsupported pair error, got: ${errMsg}`);
 });
 
-Deno.test("convertMedia: convertVideo aborts immediately when passed an aborted signal", async () => {
+test("convertMedia: convertVideo aborts immediately when passed an aborted signal", async () => {
   const fakeVideo = new File([new Uint8Array([0, 0, 0, 1])], "clip.mp4", { type: "video/mp4" });
   const ac = new AbortController();
   ac.abort();
@@ -347,7 +348,7 @@ Deno.test("convertMedia: convertVideo aborts immediately when passed an aborted 
   assertEquals(aborted, true);
 });
 
-Deno.test("ffmpeg: ffExec terminates worker and throws AbortError when signal aborts in-flight", async () => {
+test("ffmpeg: ffExec terminates worker and throws AbortError when signal aborts in-flight", async () => {
   const ac = new AbortController();
   let terminated = 0;
   let detachedLog = 0;
@@ -378,7 +379,7 @@ Deno.test("ffmpeg: ffExec terminates worker and throws AbortError when signal ab
   assertEquals(detachedLog, 1);
 });
 
-Deno.test("options: imageOptions forwards encoder engine, resample kernel, linear scaling, and icoSizes", () => {
+test("options: imageOptions forwards encoder engine, resample kernel, linear scaling, and icoSizes", () => {
   const opts = imageOptions({
     quality: 85,
     format: "image/x-icon",
@@ -395,7 +396,7 @@ Deno.test("options: imageOptions forwards encoder engine, resample kernel, linea
   assertEquals(opts.icoSizes, [16, 32, 48, 256]);
 });
 
-Deno.test("options: types map jxl, qoi, tiff, bmp, and ico formats cleanly", () => {
+test("options: types map jxl, qoi, tiff, bmp, and ico formats cleanly", () => {
   assertEquals(extensionForMime("image/jxl"), "jxl");
   assertEquals(extensionForMime("image/qoi"), "qoi");
   assertEquals(extensionForMime("image/tiff"), "tiff");
@@ -432,7 +433,7 @@ Deno.test("options: types map jxl, qoi, tiff, bmp, and ico formats cleanly", () 
   assertEquals(detectFileType(new File([new Uint8Array([1])], "pic.qoi")), "image");
 });
 
-Deno.test("options: videoOptions rejects trimEndSec collapsing onto trimStartSec and imageOptions honors settings defaults", () => {
+test("options: videoOptions rejects trimEndSec collapsing onto trimStartSec and imageOptions honors settings defaults", () => {
   assertThrows(
     () =>
       videoOptions({
@@ -463,7 +464,7 @@ Deno.test("options: videoOptions rejects trimEndSec collapsing onto trimStartSec
   assertEquals(withOverride.resampleKernel, "mitchell");
 });
 
-Deno.test("imageDecode: normalizeSvgForRasterization injects concrete pixel dimensions from viewBox", () => {
+test("imageDecode: normalizeSvgForRasterization injects concrete pixel dimensions from viewBox", () => {
   const smallVb = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 120"><rect width="240" height="120"/></svg>';
   const upscaled = normalizeSvgForRasterization(smallVb);
   assertEquals(upscaled.width, 512);

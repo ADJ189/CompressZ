@@ -9,7 +9,7 @@ Unified operational reference synthesized from `docs/` policies, implemented `do
 - **100% Client-Side Execution**: Media, PDF, Office, AI, OCR, and archive workloads run locally in the browser (Svelte 5, TypeScript 5.9, Vite, WebAssembly, WebCodecs, Web Streams, WebCrypto, Canvas 2D / `OffscreenCanvas` / WebGL2 / WebGPU). Zero file bytes are uploaded to any server.
 - **Zero Analytics / Zero Replays**: No third-party marketing trackers, cookies, or DOM/session replay scripts. The only outbound runtime data are CDN asset/model fetches and opt-out anonymous crash diagnostics via Sentry (`src/lib/telemetry.ts`).
 - **Layer Separation**:
-  - `src/lib/` contains pure, framework-independent TypeScript engines with **zero Svelte imports** (testable headlessly via `node scripts/test.mjs` / Deno).
+  - `src/lib/` contains pure, framework-independent TypeScript engines with **zero Svelte imports** (testable headlessly via `bun test --parallel` or `npm test` / `node scripts/test.mjs`).
   - `src/app/`, `src/components/`, and `src/routes/` use Svelte 5 runes (`$state`, `$derived`, `$props`). React and `animejs` are forbidden; motion uses native Web Animations API (`src/lib/motion.ts`).
 - **Isolation & Deployment Constraints**:
   - **COOP/COEP**: `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: credentialless` in `public/_headers` and `vite.config.ts` enable `SharedArrayBuffer` for multithreaded WASM on Chromium/Firefox while permitting CORS `*` CDN assets (Safari ignores `credentialless` and falls back to single-threaded WASM).

@@ -2,13 +2,14 @@
  * fileRouter.test.ts — Unit tests for magic bytes detection and action routing.
  */
 
+import { test } from "node:test";
 import { assertEquals } from "./assert.ts";
 import {
   identifyHeader,
   detectFileTypeAndActions,
 } from "../src/lib/fileRouter.ts";
 
-Deno.test("fileRouter: identifyHeader detects binary magic signatures", () => {
+test("fileRouter: identifyHeader detects binary magic signatures", () => {
   // PDF: %PDF-
   const pdfBytes = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37]);
   assertEquals(identifyHeader(pdfBytes), "pdf");
@@ -69,7 +70,7 @@ Deno.test("fileRouter: identifyHeader detects binary magic signatures", () => {
   assertEquals(identifyHeader(new Uint8Array([0x01, 0x02])), "unknown");
 });
 
-Deno.test("fileRouter: detectFileTypeAndActions routes PDF with full suite of actions", () => {
+test("fileRouter: detectFileTypeAndActions routes PDF with full suite of actions", () => {
   const file = new File(["test pdf content"], "sample.pdf", {
     type: "application/pdf",
   });
@@ -89,7 +90,7 @@ Deno.test("fileRouter: detectFileTypeAndActions routes PDF with full suite of ac
   assertEquals(actionIds.includes("pdf-to-word"), true);
 });
 
-Deno.test("fileRouter: detectFileTypeAndActions handles Office documents", () => {
+test("fileRouter: detectFileTypeAndActions handles Office documents", () => {
   const docxFile = new File(["dummy docx"], "report.docx", {
     type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   });
@@ -112,7 +113,7 @@ Deno.test("fileRouter: detectFileTypeAndActions handles Office documents", () =>
   assertEquals(pptxResult.actions.some((a) => a.id === "pptx-to-pdf"), true);
 });
 
-Deno.test("fileRouter: MPEG audio sync detection and UTF-16LE BOM rejection", () => {
+test("fileRouter: MPEG audio sync detection and UTF-16LE BOM rejection", () => {
   // Raw MP3 sync frame (MPEG-1 Layer 3, 128 kbps, 44.1 kHz)
   const mp3Frame = new Uint8Array([0xff, 0xfb, 0x90, 0x64]);
   assertEquals(identifyHeader(mp3Frame), "audio");
@@ -126,7 +127,7 @@ Deno.test("fileRouter: MPEG audio sync detection and UTF-16LE BOM rejection", ()
   assertEquals(identifyHeader(allOnes), "unknown");
 });
 
-Deno.test("fileRouter: JPEG conversion routes map to valid target values", () => {
+test("fileRouter: JPEG conversion routes map to valid target values", () => {
   const pdfFile = new File(["test pdf content"], "sample.pdf", {
     type: "application/pdf",
   });
@@ -155,7 +156,7 @@ Deno.test("fileRouter: JPEG conversion routes map to valid target values", () =>
   assertEquals(imgJpegTarget?.route, "convert?cat=image&to=jpeg");
 });
 
-Deno.test("fileRouter: encrypt-vault routes explicitly to ?mode=encrypt and signature-detected archives expose extract-archive", () => {
+test("fileRouter: encrypt-vault routes explicitly to ?mode=encrypt and signature-detected archives expose extract-archive", () => {
   const genericFile = new File(["arbitrary bytes"], "notes.bin", {
     type: "application/octet-stream",
   });
@@ -187,7 +188,7 @@ Deno.test("fileRouter: encrypt-vault routes explicitly to ?mode=encrypt and sign
   );
 });
 
-Deno.test("fileRouter: detects CZ26 vaults and PAR2 recovery files", () => {
+test("fileRouter: detects CZ26 vaults and PAR2 recovery files", () => {
   const cz26Header = new Uint8Array([0x43, 0x5a, 0x32, 0x36, 0x01, 0x01, 0x01, 0x00]);
   assertEquals(identifyHeader(cz26Header), "vault");
   const cz26File = new File([cz26Header], "secret.txt.cz26", { type: "application/octet-stream" });

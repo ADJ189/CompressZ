@@ -1,3 +1,4 @@
+import { test } from "node:test";
 import { assertEquals } from "./assert.ts";
 import {
   defaultSettings,
@@ -6,7 +7,7 @@ import {
   resolveExecutionProfile,
 } from "../src/lib/settings.ts";
 
-Deno.test("settings: defaultSettings contains valid engine defaults", () => {
+test("settings: defaultSettings contains valid engine defaults", () => {
   const s = defaultSettings();
   assertEquals(s.resourceMode, "auto");
   assertEquals(s.engines.images.quality, 82);
@@ -36,7 +37,7 @@ Deno.test("settings: defaultSettings contains valid engine defaults", () => {
   assertEquals(s.resourceLimits.eagerCacheCleanup, false);
 });
 
-Deno.test("settings: resolveExecutionProfile honors resourceMode overrides", () => {
+test("settings: resolveExecutionProfile honors resourceMode overrides", () => {
   const s = defaultSettings();
   s.resourceMode = "memory-saver";
   const profile = resolveExecutionProfile(s);
@@ -152,7 +153,7 @@ Deno.test("settings: resolveExecutionProfile honors resourceMode overrides", () 
   assertEquals(phoneProfile.browserProfile.ui.scrollCompactThresholdPx, 72);
 });
 
-Deno.test("settings: mergePreservingUnknown keeps future keys and skips dangerous keys", () => {
+test("settings: mergePreservingUnknown keeps future keys and skips dangerous keys", () => {
   const known = defaultSettings() as unknown as Record<string, unknown>;
   const raw = {
     futureTopLevel: { enabled: true },

@@ -1,7 +1,9 @@
+import { test } from "node:test";
+import { readdir, readFile } from "node:fs/promises";
 import { assert, assertEquals } from "./assert.ts";
 
-Deno.test("hallmark & anti-slop rules: CSS floor compliance", async () => {
-  const css = await Deno.readTextFile(new URL("../src/style.css", import.meta.url));
+test("hallmark & anti-slop rules: CSS floor compliance", async () => {
+  const css = await readFile(new URL("../src/style.css", import.meta.url), "utf-8");
 
   // Rule 4: overflow-x: clip on html and body
   assert(css.includes("overflow-x: clip"), "Must have overflow-x: clip");
@@ -25,8 +27,8 @@ Deno.test("hallmark & anti-slop rules: CSS floor compliance", async () => {
   assert(!css.includes("transition: all"), "Must never use transition: all");
 });
 
-Deno.test("anti-slop & architecture: React and animejs removal verified", async () => {
-  const pkgStr = await Deno.readTextFile(new URL("../package.json", import.meta.url));
+test("anti-slop & architecture: React and animejs removal verified", async () => {
+  const pkgStr = await readFile(new URL("../package.json", import.meta.url), "utf-8");
   const pkg = JSON.parse(pkgStr);
 
   const allDeps = {
@@ -47,12 +49,12 @@ Deno.test("anti-slop & architecture: React and animejs removal verified", async 
   assert(allDeps["svelte"] !== undefined, "Svelte must be present in dependencies");
 
   // tsconfig.json has no react-jsx
-  const tsconfigStr = await Deno.readTextFile(new URL("../tsconfig.json", import.meta.url));
+  const tsconfigStr = await readFile(new URL("../tsconfig.json", import.meta.url), "utf-8");
   assert(!tsconfigStr.includes("react-jsx"), "tsconfig.json must not specify react-jsx");
 });
 
-Deno.test("anti-slop & architecture: no TSX files in src/components", async () => {
-  for await (const entry of Deno.readDir(new URL("../src/components", import.meta.url))) {
+test("anti-slop & architecture: no TSX files in src/components", async () => {
+  for (const entry of await readdir(new URL("../src/components", import.meta.url), { withFileTypes: true })) {
     assert(
       !entry.name.endsWith(".tsx"),
       `Found residual React TSX file: ${entry.name}`,
@@ -64,8 +66,8 @@ Deno.test("anti-slop & architecture: no TSX files in src/components", async () =
   }
 });
 
-Deno.test("package standards: package.json has zero deno mentions in scripts & gitignore isolates local deno", async () => {
-  const pkgStr = await Deno.readTextFile(new URL("../package.json", import.meta.url));
+test("package standards: package.json has zero deno mentions in scripts & gitignore isolates local deno", async () => {
+  const pkgStr = await readFile(new URL("../package.json", import.meta.url), "utf-8");
   const pkg = JSON.parse(pkgStr);
 
   for (const [scriptName, scriptCmd] of Object.entries(pkg.scripts || {})) {
@@ -75,11 +77,11 @@ Deno.test("package standards: package.json has zero deno mentions in scripts & g
     );
   }
 
-  const gitignoreStr = await Deno.readTextFile(new URL("../.gitignore", import.meta.url));
+  const gitignoreStr = await readFile(new URL("../.gitignore", import.meta.url), "utf-8");
   assert(gitignoreStr.includes("deno.json"), ".gitignore must exclude deno.json to protect Cloudflare Pages & CI");
   assert(gitignoreStr.includes("deno.lock"), ".gitignore must exclude deno.lock to protect Cloudflare Pages & CI");
 
-  const nodeVersionStr = await Deno.readTextFile(new URL("../.node-version", import.meta.url));
+  const nodeVersionStr = await readFile(new URL("../.node-version", import.meta.url), "utf-8");
   assert(nodeVersionStr.trim().length > 0, ".node-version must exist to pin Node runtime for Cloudflare Pages");
 });
 
@@ -204,9 +206,9 @@ const EXPLICIT_NESTED_EDGE_EXCEPTIONS = [
   },
 ] as const;
 
-Deno.test("package standards: bun.lock stays in parity with package.json and package-lock.json", async () => {
+test("package standards: bun.lock stays in parity with package.json and package-lock.json", async () => {
   const pkg = JSON.parse(
-    await Deno.readTextFile(new URL("../package.json", import.meta.url)),
+    await readFile(new URL("../package.json", import.meta.url), "utf-8"),
   ) as {
     dependencies?: Record<string, string>;
     devDependencies?: Record<string, string>;
@@ -215,11 +217,11 @@ Deno.test("package standards: bun.lock stays in parity with package.json and pac
     overrides?: Record<string, string>;
   };
   const npmLock = JSON.parse(
-    await Deno.readTextFile(new URL("../package-lock.json", import.meta.url)),
+    await readFile(new URL("../package-lock.json", import.meta.url), "utf-8"),
   ) as {
     packages?: Record<string, { version?: string; integrity?: string; dependencies?: Record<string, string> }>;
   };
-  const bunLockRaw = await Deno.readTextFile(new URL("../bun.lock", import.meta.url));
+  const bunLockRaw = await readFile(new URL("../bun.lock", import.meta.url), "utf-8");
   const bunLock = JSON.parse(stripJsoncTrailingCommas(bunLockRaw)) as {
     workspaces?: Record<
       string,
@@ -429,11 +431,11 @@ Deno.test("package standards: bun.lock stays in parity with package.json and pac
   }
 });
 
-Deno.test("ci standards: GitHub Actions workflows are resource-efficient and non-redundant", async () => {
-  const ciYml = await Deno.readTextFile(new URL("../.github/workflows/ci.yml", import.meta.url));
-  const e2eYml = await Deno.readTextFile(new URL("../.github/workflows/e2e.yml", import.meta.url));
-  const lhYml = await Deno.readTextFile(new URL("../.github/workflows/lighthouse.yml", import.meta.url));
-  const safariYml = await Deno.readTextFile(new URL("../.github/workflows/safari.yml", import.meta.url));
+test("ci standards: GitHub Actions workflows are resource-efficient and non-redundant", async () => {
+  const ciYml = await readFile(new URL("../.github/workflows/ci.yml", import.meta.url), "utf-8");
+  const e2eYml = await readFile(new URL("../.github/workflows/e2e.yml", import.meta.url), "utf-8");
+  const lhYml = await readFile(new URL("../.github/workflows/lighthouse.yml", import.meta.url), "utf-8");
+  const safariYml = await readFile(new URL("../.github/workflows/safari.yml", import.meta.url), "utf-8");
 
   // Concurrency cancel-in-progress to avoid burning runner minutes on outdated pushes
   assert(ciYml.includes("cancel-in-progress: true"), "ci.yml must cancel in-progress runs");
@@ -460,7 +462,7 @@ Deno.test("ci standards: GitHub Actions workflows are resource-efficient and non
     assert(!yml.includes("actions/cache@v4"), `${name} must not use EOL Node 20 actions/cache@v4`);
     assert(!yml.includes("actions/upload-artifact@v4"), `${name} must not use EOL Node 20 actions/upload-artifact@v4`);
   }
-  const codeqlYml = await Deno.readTextFile(new URL("../.github/workflows/codeql.yml", import.meta.url));
+  const codeqlYml = await readFile(new URL("../.github/workflows/codeql.yml", import.meta.url), "utf-8");
   assert(codeqlYml.includes("actions/checkout@v7"), "codeql.yml must use actions/checkout@v7");
   assert(codeqlYml.includes("persist-credentials: false"), "codeql.yml must disable checkout credential persistence");
   assert(codeqlYml.includes("javascript-typescript"), "codeql.yml must scan javascript-typescript");
@@ -501,7 +503,7 @@ Deno.test("ci standards: GitHub Actions workflows are resource-efficient and non
     safariYml.includes("GITHUB_GRAPHQL_URL") && safariYml.includes("hasNextPage"),
     "safari.yml must paginate PR commits via GraphQL beyond the 250-commit REST cap"
   );
-  const ciSafariSh = await Deno.readTextFile(new URL("../scripts/ci-safari.sh", import.meta.url));
+  const ciSafariSh = await readFile(new URL("../scripts/ci-safari.sh", import.meta.url), "utf-8");
   assert(
     ciSafariSh.includes("json.loads") && !ciSafariSh.includes("tr '[:upper:],' '[:lower:] '"),
     "ci-safari.sh must parse PR_LABELS as JSON instead of splitting labels into words"

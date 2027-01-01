@@ -2,6 +2,7 @@
  * nupPdf.test.ts — Unit tests for multi-page N-Up layout math and slot allocation.
  */
 
+import { test } from "node:test";
 import { assertEquals } from "./assert.ts";
 import {
   calculateFittedDimensions,
@@ -13,7 +14,7 @@ import {
 } from "../src/lib/pdfTools/nupPdf.ts";
 import { setPdfLibForTesting, resetPdfLibForTesting } from "../src/lib/pdfLibs.ts";
 
-Deno.test("nup: calculateFittedDimensions preserves aspect ratio", () => {
+test("nup: calculateFittedDimensions preserves aspect ratio", () => {
   // Portrait in Landscape slot: 400x600 into 400x400 slot -> scales to 266.66 x 400
   const fit1 = calculateFittedDimensions(400, 600, 400, 400);
   assertEquals(fit1.height, 400);
@@ -39,7 +40,7 @@ Deno.test("nup: calculateFittedDimensions preserves aspect ratio", () => {
   });
 });
 
-Deno.test("nup: planNupGrid creates correct slot counts and orientations", () => {
+test("nup: planNupGrid creates correct slot counts and orientations", () => {
   // 2-Up defaults to landscape on A4
   const grid2 = planNupGrid(2, "a4", "auto", 24, 16);
   assertEquals(grid2.sheetWidth, STANDARD_SHEET_SIZES.a4.height); // 841.89
@@ -69,7 +70,7 @@ Deno.test("nup: planNupGrid creates correct slot counts and orientations", () =>
   assertEquals(grid9.slots.length, 9);
 });
 
-Deno.test("nup: chunkPages breaks total pages into expected sheet groups", () => {
+test("nup: chunkPages breaks total pages into expected sheet groups", () => {
   // 5 pages with 2-up -> [ [0,1], [2,3], [4] ]
   const c2 = chunkPages(5, 2);
   assertEquals(c2, [[0, 1], [2, 3], [4]]);
@@ -82,7 +83,7 @@ Deno.test("nup: chunkPages breaks total pages into expected sheet groups", () =>
   assertEquals(chunkPages(0, 2), []);
 });
 
-Deno.test("nup: planRotatedNupDraw fits rotated 90/180/270 pages within slot bounds", () => {
+test("nup: planRotatedNupDraw fits rotated 90/180/270 pages within slot bounds", () => {
   const slot = { x: 20, y: 30, width: 300, height: 200 };
 
   // 200x400 unrotated page rotated 90 deg becomes 400x200 visual -> fits 300x150 inside 300x200
@@ -112,7 +113,7 @@ Deno.test("nup: planRotatedNupDraw fits rotated 90/180/270 pages within slot bou
   assertEquals(p270.y, p270.visualY);
 });
 
-Deno.test("nup: createNupPdf passes CropBox bounding box to embedPage and preserves rotated orientations", async () => {
+test("nup: createNupPdf passes CropBox bounding box to embedPage and preserves rotated orientations", async () => {
   const embedCalls: Array<{ bbox: unknown; pageIndex: number }> = [];
   const drawCalls: Array<{
     embeddedWidth: number;
@@ -211,7 +212,7 @@ Deno.test("nup: createNupPdf passes CropBox bounding box to embedPage and preser
   }
 });
 
-Deno.test("nup: planNupGrid keeps all slots inside tight sheets when margins/spacing exceed bounds", () => {
+test("nup: planNupGrid keeps all slots inside tight sheets when margins/spacing exceed bounds", () => {
   const tight = planNupGrid(9, "source", "portrait", 40, 20, 60, 80);
   for (const slot of tight.slots) {
     assertEquals(slot.x >= 0, true);
@@ -226,7 +227,7 @@ Deno.test("nup: planNupGrid keeps all slots inside tight sheets when margins/spa
   assertEquals(standard.slots[0].width, expectedSlotW);
 });
 
-Deno.test("nup: createNupPdf flattens AcroForm fields before embedding and skips blank pages lacking /Contents", async () => {
+test("nup: createNupPdf flattens AcroForm fields before embedding and skips blank pages lacking /Contents", async () => {
   let flattenCount = 0;
   const embeddedIndices: number[] = [];
 

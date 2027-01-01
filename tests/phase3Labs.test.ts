@@ -1,3 +1,4 @@
+import { test } from "node:test";
 import { assert, assertEquals } from "./assert.ts";
 import {
   planCollageLayout,
@@ -24,7 +25,7 @@ import {
   clusterDuplicates,
 } from "../src/lib/duplicateFinder.ts";
 
-Deno.test("phase3/layout+code: collage, stitch, 61 presets, and SVG code preview card", () => {
+test("phase3/layout+code: collage, stitch, 61 presets, and SVG code preview card", () => {
   const slots = planCollageLayout({ count: 5, canvasWidth: 1000, canvasHeight: 1000, padding: 20, spacing: 10 });
   assertEquals(slots.length, 5);
   assert(slots.every((s) => s.width > 0 && s.height > 0), "All collage slots must have positive area");
@@ -45,7 +46,7 @@ Deno.test("phase3/layout+code: collage, stitch, 61 presets, and SVG code preview
   assert(svg.includes("<svg") && svg.includes("demo.ts"), "SVG card should render code & title");
 });
 
-Deno.test("phase3/color: conversions, WCAG/APCA, 42 palette formats, scopes, and fractals", () => {
+test("phase3/color: conversions, WCAG/APCA, 42 palette formats, scopes, and fractals", () => {
   const c = inspectColor("#2563eb");
   assertEquals([c.rgb.r, c.rgb.g, c.rgb.b], [37, 99, 235]);
   assert(c.oklch.L > 0.4 && c.oklch.L < 0.7, "Expected perceptual L between 0.4 and 0.7");
@@ -89,7 +90,7 @@ Deno.test("phase3/color: conversions, WCAG/APCA, 42 palette formats, scopes, and
   assertEquals(scopes.histR.reduce((a, b) => a + b, 0), 576);
 });
 
-Deno.test("phase3/vector+duplicates: raster -> SVG trace & dHash64 perceptual duplicate clustering", () => {
+test("phase3/vector+duplicates: raster -> SVG trace & dHash64 perceptual duplicate clustering", () => {
   const w = 16, h = 16;
   const rgba = new Uint8ClampedArray(w * h * 4);
   for (let y = 4; y < 12; y++) {
@@ -132,7 +133,7 @@ Deno.test("phase3/vector+duplicates: raster -> SVG trace & dHash64 perceptual du
   assertEquals(clusters[0].keepId, "hd");
 });
 
-Deno.test("phase3/vector: traceRgbaToSvgAsync does not double-escape background on TS fallback", async () => {
+test("phase3/vector: traceRgbaToSvgAsync does not double-escape background on TS fallback", async () => {
   const w = 4, h = 4;
   const rgba = new Uint8ClampedArray(w * h * 4);
   for (let i = 0; i < w * h; i++) {

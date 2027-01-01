@@ -1,7 +1,8 @@
+import { test } from "node:test";
 import { assert, assertEquals } from "./assert.ts";
 import { writeZip, writeZip64, streamZip, readZip, sanitizeZipPath, estimateZipArchiveSize } from "../src/lib/zip.ts";
 
-Deno.test("zip: sanitizeZipPath strips directory traversal and leading slashes", () => {
+test("zip: sanitizeZipPath strips directory traversal and leading slashes", () => {
   assertEquals(sanitizeZipPath("../secret.txt"), "secret.txt");
   assertEquals(sanitizeZipPath("../../etc/passwd"), "etc/passwd");
   assertEquals(sanitizeZipPath("/root/file.md"), "root/file.md");
@@ -9,7 +10,7 @@ Deno.test("zip: sanitizeZipPath strips directory traversal and leading slashes",
   assertEquals(sanitizeZipPath("safe/path/document.md"), "safe/path/document.md");
 });
 
-Deno.test("zip: writeZip and readZip round-trip files correctly", async () => {
+test("zip: writeZip and readZip round-trip files correctly", async () => {
   const file1 = new TextEncoder().encode("# Hello World\nTesting ZIP export.");
   const file2 = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]);
 
@@ -31,7 +32,7 @@ Deno.test("zip: writeZip and readZip round-trip files correctly", async () => {
   assertEquals(Array.from(readBin), [1, 2, 3, 4, 5, 6, 7, 8]);
 });
 
-Deno.test("zip: writeZip de-duplicates names that sanitise to the same path", async () => {
+test("zip: writeZip de-duplicates names that sanitise to the same path", async () => {
   const zipBytes = await writeZip([
     { name: "b.txt", data: new TextEncoder().encode("first") },
     { name: "./b.txt", data: new TextEncoder().encode("second") },
@@ -43,7 +44,7 @@ Deno.test("zip: writeZip de-duplicates names that sanitise to the same path", as
   assert(names.includes("b (2).txt"), `Missing de-duplicated name in ${names.join(", ")}`);
 });
 
-Deno.test("zip: readZip sanitises traversal names coming from the archive", async () => {
+test("zip: readZip sanitises traversal names coming from the archive", async () => {
   // Written normally, then the writer's sanitisation is bypassed by patching the
   // central-directory name bytes — this is the attacker-controlled path.
   const payload = new TextEncoder().encode("pwned");
@@ -67,7 +68,7 @@ Deno.test("zip: readZip sanitises traversal names coming from the archive", asyn
   assertEquals(archive.has("../../etc/a.txt"), false, "Raw traversal name must not survive");
 });
 
-Deno.test("zip: stored entry exceeding maxEntryBytes is rejected before allocation", async () => {
+test("zip: stored entry exceeding maxEntryBytes is rejected before allocation", async () => {
   const data = new TextEncoder().encode("Hello Stored ZIP Entry");
   const zipBytes = await writeZip([{ name: "test.txt", data }]);
 
@@ -80,7 +81,7 @@ Deno.test("zip: stored entry exceeding maxEntryBytes is rejected before allocati
   assertEquals(/safety limit/.test(message), true);
 });
 
-Deno.test("zip: estimateZipArchiveSize accurately accounts for deduplicated filename lengths", () => {
+test("zip: estimateZipArchiveSize accurately accounts for deduplicated filename lengths", () => {
   const items = [
     { name: "report.pdf", size: 100 },
     { name: "report.pdf", size: 200 },
@@ -99,7 +100,7 @@ Deno.test("zip: estimateZipArchiveSize accurately accounts for deduplicated file
   assertEquals(estimated, expectedTotal);
 });
 
-Deno.test("zip: writeZip rejects archive with 65535 or more entries to prevent 16-bit truncation", async () => {
+test("zip: writeZip rejects archive with 65535 or more entries to prevent 16-bit truncation", async () => {
   // Array of 65535 entries (0xffff)
   const dummyData = new Uint8Array(0);
   const entries = new Array(0xffff).fill(null).map((_, i) => ({
@@ -116,7 +117,7 @@ Deno.test("zip: writeZip rejects archive with 65535 or more entries to prevent 1
   assert(/65534 entries/i.test(message) || /65535 entries/i.test(message), `Expected 16-bit limit error, got: "${message}"`);
 });
 
-Deno.test("zip: writeZip64 and readZip round-trip Zip64 archives cleanly", async () => {
+test("zip: writeZip64 and readZip round-trip Zip64 archives cleanly", async () => {
   const payloadA = new TextEncoder().encode("Zip64 payload alpha");
   const payloadB = new Uint8Array([10, 20, 30, 40, 50]);
 
@@ -139,7 +140,7 @@ Deno.test("zip: writeZip64 and readZip round-trip Zip64 archives cleanly", async
   assertEquals(Array.from(parsed.get("dir/beta.bin")!), [10, 20, 30, 40, 50]);
 });
 
-Deno.test("zip: streamZip emits valid ZIP readable by readZip", async () => {
+test("zip: streamZip emits valid ZIP readable by readZip", async () => {
   const chunks: Uint8Array[] = [];
   const res = await streamZip(
     [
@@ -167,7 +168,7 @@ Deno.test("zip: streamZip emits valid ZIP readable by readZip", async () => {
   assertEquals(new TextDecoder().decode(parsed.get("sub/two.txt")!), "Streamed Two");
 });
 
-Deno.test("zip: streamZip writes consistent Zip64 local headers and 24B data descriptors without relying on central directory", async () => {
+test("zip: streamZip writes consistent Zip64 local headers and 24B data descriptors without relying on central directory", async () => {
   const chunks: Uint8Array[] = [];
   const sampleA = new TextEncoder().encode("Small Zip64 streaming payload A");
   const sampleB = new Uint8Array([9, 8, 7, 6, 5, 4, 3, 2, 1]);
@@ -268,7 +269,7 @@ Deno.test("zip: streamZip writes consistent Zip64 local headers and 24B data des
   assertEquals(dv.getUint32(cursor, true), 0x02014b50);
 });
 
-Deno.test("zip: rejects UTF-8 filenames exceeding 65,535 bytes across all writers", async () => {
+test("zip: rejects UTF-8 filenames exceeding 65,535 bytes across all writers", async () => {
   const longName = "a".repeat(65536);
   const payload = new Uint8Array([1, 2, 3]);
   for (const [label, run] of [
@@ -286,7 +287,7 @@ Deno.test("zip: rejects UTF-8 filenames exceeding 65,535 bytes across all writer
   }
 });
 
-Deno.test("zip: streamZip cancels reader and awaits writePromise before rethrowing sink error", async () => {
+test("zip: streamZip cancels reader and awaits writePromise before rethrowing sink error", async () => {
   const bigChunk = new Uint8Array(2 * 1024 * 1024);
   let sinkCalls = 0;
   let caughtErr: unknown = null;
@@ -306,7 +307,7 @@ Deno.test("zip: streamZip cancels reader and awaits writePromise before rethrowi
   assertEquals((caughtErr as Error)?.message, "Simulated disk write failure");
 });
 
-Deno.test("zip: readZip rejects multi-disk Zip64 locator/EOCD64 and handles extra-field presence flags", async () => {
+test("zip: readZip rejects multi-disk Zip64 locator/EOCD64 and handles extra-field presence flags", async () => {
   const zip64 = await writeZip64([{ name: "ok.txt", data: new TextEncoder().encode("hi") }], {
     forceZip64: true,
   });
@@ -373,7 +374,7 @@ Deno.test("zip: readZip rejects multi-disk Zip64 locator/EOCD64 and handles extr
   assertEquals(new TextDecoder().decode(resolvedZip.get("ok.txt")!), "hi");
 });
 
-Deno.test("zip: writeZip honors store:true for uncompressed ODF/EPUB mimetype entry #1", async () => {
+test("zip: writeZip honors store:true for uncompressed ODF/EPUB mimetype entry #1", async () => {
   const mime = "application/vnd.oasis.opendocument.presentation";
   const mimeBytes = new TextEncoder().encode(mime);
   const archive = await writeZip([

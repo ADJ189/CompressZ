@@ -2,10 +2,11 @@
  * passphraseStrength.test.ts — Unit tests for the client-side passphrase strength evaluator.
  */
 
+import { test } from "node:test";
 import { assertEquals } from "./assert.ts";
 import { evaluatePassphraseStrength } from "../src/lib/passphraseStrength.ts";
 
-Deno.test("passphraseStrength: scores empty, weak, fair, strong, and very strong passphrases accurately", () => {
+test("passphraseStrength: scores empty, weak, fair, strong, and very strong passphrases accurately", () => {
   const empty = evaluatePassphraseStrength("");
   assertEquals(empty.score, 0);
   assertEquals(empty.label, "Empty");

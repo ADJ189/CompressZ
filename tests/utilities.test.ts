@@ -1,10 +1,11 @@
+import { test } from "node:test";
 import { assert, assertEquals } from "./assert.ts";
 import { buildRenamedFilename, previewBatchRename } from "../src/lib/batchRename.ts";
 import { computeHashes, compareHash } from "../src/lib/hashTools.ts";
 import { bytesToDataUri, decodeBase64Payload } from "../src/lib/base64Tools.ts";
 import { EngineError } from "../src/lib/engineError.ts";
 
-Deno.test("utilities/batchRename: expands tokens, sanitizes traversal, and deduplicates", () => {
+test("utilities/batchRename: expands tokens, sanitizes traversal, and deduplicates", () => {
   const name1 = buildRenamedFilename("{name}_{w}x{h}_{n:03}.{ext}", {
     originalName: "holiday photo.JPG",
     index: 1,
@@ -33,7 +34,7 @@ Deno.test("utilities/batchRename: expands tokens, sanitizes traversal, and dedup
   assertEquals(batch[1].renamed, "shot (2).png");
 });
 
-Deno.test("utilities/hashTools: matches RFC test vectors for SHA-256, MD5, BLAKE3, CRC-32", async () => {
+test("utilities/hashTools: matches RFC test vectors for SHA-256, MD5, BLAKE3, CRC-32", async () => {
   const abc = new TextEncoder().encode("abc");
   const hashes = await computeHashes(abc, ["sha256", "md5", "blake3", "crc32"]);
 
@@ -52,7 +53,7 @@ Deno.test("utilities/hashTools: matches RFC test vectors for SHA-256, MD5, BLAKE
   assert(!compareHash(hashes.sha256, "0".repeat(64)));
 });
 
-Deno.test("utilities/base64: round-trips Data URI, raw Base64, URL-safe Base64, and sniffs PNG MIME", () => {
+test("utilities/base64: round-trips Data URI, raw Base64, URL-safe Base64, and sniffs PNG MIME", () => {
   const pngHeader = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
   const uri = bytesToDataUri(pngHeader, "image/png");
   assert(uri.startsWith("data:image/png;base64,"));
@@ -68,7 +69,7 @@ Deno.test("utilities/base64: round-trips Data URI, raw Base64, URL-safe Base64, 
   assertEquals(Array.from(dec2.bytes), Array.from(pngHeader));
 });
 
-Deno.test("utilities/base64: rejects malformed Base64 with typed EngineError (L-7)", () => {
+test("utilities/base64: rejects malformed Base64 with typed EngineError (L-7)", () => {
   for (const bad of ["", "not@valid!base64", "abcde", "ab=cd"]) {
     let caught: unknown = null;
     try {

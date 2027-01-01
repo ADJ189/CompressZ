@@ -2,6 +2,8 @@
  * cfCdn.test.ts — Verifies Cloudflare Pages same-origin CDN/WASM delivery
  * (`src/lib/cfCdn.ts`, `functions/cf-cdn/[[path]].ts`, and `public/_headers`).
  */
+import { test } from "node:test";
+import { readFile } from "node:fs/promises";
 import { assert, assertEquals } from "./assert.ts";
 import {
   fetchViaPagesOrCdn,
@@ -15,7 +17,7 @@ import {
   isAllowedUpstreamHost,
 } from "../functions/cf-cdn/[[path]].ts";
 
-Deno.test("cfCdn: toPagesCdnUrl maps allowlisted hosts and rejects others", () => {
+test("cfCdn: toPagesCdnUrl maps allowlisted hosts and rejects others", () => {
   assertEquals(
     toPagesCdnUrl("https://cdn.jsdelivr.net/npm/7z-wasm@1.2.0/7zz.wasm"),
     "/cf-cdn/cdn.jsdelivr.net/npm/7z-wasm@1.2.0/7zz.wasm",
@@ -33,7 +35,7 @@ Deno.test("cfCdn: toPagesCdnUrl maps allowlisted hosts and rejects others", () =
   assertEquals(toPagesCdnUrl("not-a-url"), null);
 });
 
-Deno.test("cfCdn: fetchViaPagesOrCdn honors fetchImpl seam without rewriting", async () => {
+test("cfCdn: fetchViaPagesOrCdn honors fetchImpl seam without rewriting", async () => {
   resetPagesProxyStateForTesting();
   let seenUrl = "";
   const res = await fetchViaPagesOrCdn(
@@ -50,7 +52,7 @@ Deno.test("cfCdn: fetchViaPagesOrCdn honors fetchImpl seam without rewriting", a
   assertEquals(isPagesProxyActive(), false);
 });
 
-Deno.test("cf-cdn Pages Function: enforces allowlist, methods, redirects, and CORS headers", async () => {
+test("cf-cdn Pages Function: enforces allowlist, methods, redirects, and CORS headers", async () => {
   assert(isAllowedUpstreamHost("cdn.jsdelivr.net"));
   assert(isAllowedUpstreamHost("sub.cdn.hf.co"));
   assert(!isAllowedUpstreamHost("evil.example.com"));
@@ -121,7 +123,7 @@ Deno.test("cf-cdn Pages Function: enforces allowlist, methods, redirects, and CO
   );
 });
 
-Deno.test("cf-cdn Pages Function: rejects document-capable HTML/SVG content and rewrites unpinned AVIF/JXL ESM imports", async () => {
+test("cf-cdn Pages Function: rejects document-capable HTML/SVG content and rewrites unpinned AVIF/JXL ESM imports", async () => {
   const htmlBlocked = await handleCfCdnRequest(
     new Request("https://compressz.pages.dev/cf-cdn/cdn.jsdelivr.net/npm/pkg@1.0.0/index.html"),
     undefined,
@@ -193,7 +195,7 @@ Deno.test("cf-cdn Pages Function: rejects document-capable HTML/SVG content and 
   assertEquals(await pinnedRes.text(), pinnedBody);
 });
 
-Deno.test("cfCdn: probePagesProxy aborts HEAD request on deadline and localhost retries proxy on non-OK", async () => {
+test("cfCdn: probePagesProxy aborts HEAD request on deadline and localhost retries proxy on non-OK", async () => {
   resetPagesProxyStateForTesting();
   let observedSignal: AbortSignal | undefined;
   let rejectedOnTimeout = false;
@@ -268,8 +270,8 @@ Deno.test("cfCdn: probePagesProxy aborts HEAD request on deadline and localhost 
   }
 });
 
-Deno.test("public/_headers: covers /wasm/*.wasm, immutable .wasm.gz, and HTML revalidation", async () => {
-  const headers = await Deno.readTextFile(new URL("../public/_headers", import.meta.url));
+test("public/_headers: covers /wasm/*.wasm, immutable .wasm.gz, and HTML revalidation", async () => {
+  const headers = await readFile(new URL("../public/_headers", import.meta.url), "utf-8");
   assert(headers.includes("/wasm/*.wasm"), "public/_headers must explicitly match /wasm/*.wasm");
   assert(
     headers.includes("/wasm/*.wasm.gz"),
@@ -281,7 +283,7 @@ Deno.test("public/_headers: covers /wasm/*.wasm, immutable .wasm.gz, and HTML re
   );
 });
 
-Deno.test("cf-cdn Pages Function: rewrites unscoped esm.sh imports, sets traineddata.gz/bcmap types, and avoids caching HF 302 redirects", async () => {
+test("cf-cdn Pages Function: rewrites unscoped esm.sh imports, sets traineddata.gz/bcmap types, and avoids caching HF 302 redirects", async () => {
   const unscopedJs = [
     'export * from "/mediabunny@1.62.1/es2022/mediabunny.mjs";',
     'const sub = "/heic2any@0.0.4/dist/libheif";',
@@ -356,7 +358,7 @@ Deno.test("cf-cdn Pages Function: rewrites unscoped esm.sh imports, sets trained
   assert(!upstreamHeader.includes("Signature"), "x-cz-upstream-url must never expose signatures");
 });
 
-Deno.test("cf-cdn Pages Function: preserves JS comments, caps JS rewrite buffering, rejects >512MiB, and skips non-module hosts (H-5)", async () => {
+test("cf-cdn Pages Function: preserves JS comments, caps JS rewrite buffering, rejects >512MiB, and skips non-module hosts (H-5)", async () => {
   // 1. Comments must not be rewritten while sourceMappingURL still is
   const commentedJs = [
     '// import "/should-stay-commented.mjs";',
@@ -431,4 +433,39 @@ Deno.test("cf-cdn Pages Function: preserves JS comments, caps JS rewrite bufferi
       })) as unknown as typeof fetch,
   );
   assertEquals(hugeRes.status, 413);
+
+  // 6. Double-encoded traversal & backslashes are rejected with 403
+  const doubleEncoded = await handleCfCdnRequest(
+    new Request("https://compressz.pages.dev/cf-cdn/cdn.jsdelivr.net/%252e%252e/secret.wasm"),
+  );
+  assertEquals(doubleEncoded.status, 403);
+  const backslash = await handleCfCdnRequest(
+    new Request("https://compressz.pages.dev/cf-cdn/cdn.jsdelivr.net/npm/a%5cb.wasm"),
+  );
+  assertEquals(backslash.status, 403);
+
+  // 7. Unread redirect body is canceled before following next hop
+  let redirectCanceled = false;
+  const redirectStream = new ReadableStream<Uint8Array>({
+    cancel() {
+      redirectCanceled = true;
+    },
+  });
+  let hop = 0;
+  const followed = await handleCfCdnRequest(
+    new Request("https://compressz.pages.dev/cf-cdn/cdn.jsdelivr.net/npm/a@1.0.0/start.wasm"),
+    undefined,
+    (async () => {
+      hop += 1;
+      if (hop === 1) {
+        return new Response(redirectStream, {
+          status: 302,
+          headers: { Location: "https://cdn.jsdelivr.net/npm/a@1.0.0/final.wasm" },
+        });
+      }
+      return new Response(new Uint8Array([0x00, 0x61, 0x73, 0x6d]), { status: 200 });
+    }) as unknown as typeof fetch,
+  );
+  assertEquals(followed.status, 200);
+  assertEquals(redirectCanceled, true);
 });

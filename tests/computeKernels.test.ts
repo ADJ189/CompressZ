@@ -1,3 +1,4 @@
+import { test } from "node:test";
 import { assertEquals } from "./assert.ts";
 import {
   acquireWebGpuDevice,
@@ -27,7 +28,7 @@ function withStubbedNavigator<T>(value: unknown, fn: () => Promise<T>): Promise<
   });
 }
 
-Deno.test("computeKernels: all WGSL helpers return null cleanly without WebGPU", async () => {
+test("computeKernels: all WGSL helpers return null cleanly without WebGPU", async () => {
   await withStubbedNavigator({}, async () => {
     disposeWebGpuCompute();
     const rgba = new Uint8ClampedArray(16 * 16 * 4);
@@ -41,7 +42,7 @@ Deno.test("computeKernels: all WGSL helpers return null cleanly without WebGPU",
   });
 });
 
-Deno.test("computeKernels: rejects software fallback adapters by default and allows explicit opt-in", async () => {
+test("computeKernels: rejects software fallback adapters by default and allows explicit opt-in", async () => {
   await withStubbedNavigator(
     {
       gpu: {
@@ -76,7 +77,7 @@ Deno.test("computeKernels: rejects software fallback adapters by default and all
   );
 });
 
-Deno.test("aiVision: applyAlphaMaskRgbaAsync falls back to accurate CPU alpha compositing", async () => {
+test("aiVision: applyAlphaMaskRgbaAsync falls back to accurate CPU alpha compositing", async () => {
   await withStubbedNavigator({}, async () => {
     disposeWebGpuCompute();
     const src = new Uint8ClampedArray([255, 100, 50, 200, 0, 20, 30, 255]);

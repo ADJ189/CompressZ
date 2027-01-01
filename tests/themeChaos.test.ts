@@ -1,3 +1,5 @@
+import { test } from "node:test";
+import { readFile } from "node:fs/promises";
 import { assert, assertEquals } from "./assert.ts";
 import { COLOR_SCHEME_META, normalizeColorScheme } from "../src/lib/theme.ts";
 
@@ -39,8 +41,8 @@ function extractVars(block: string): Record<string, string> {
   return out;
 }
 
-Deno.test("themeChaos: all 7 schemes x light/dark meet WCAG 2.1 AA contrast", async () => {
-  const css = await Deno.readTextFile(new URL("../src/styles/themes.css", import.meta.url));
+test("themeChaos: all 7 schemes x light/dark meet WCAG 2.1 AA contrast", async () => {
+  const css = await readFile(new URL("../src/styles/themes.css", import.meta.url), "utf-8");
   const schemes = COLOR_SCHEME_META.map((m) => m.id);
   const required = [
     "--bg", "--surface", "--text", "--text-2", "--text-3",
@@ -80,12 +82,12 @@ Deno.test("themeChaos: all 7 schemes x light/dark meet WCAG 2.1 AA contrast", as
   }
 });
 
-Deno.test("themeChaos: anti-slop, layering, Seasonal label & zero hardcoded blue logo", async () => {
-  const styleCss = await Deno.readTextFile(new URL("../src/style.css", import.meta.url));
-  const header = await Deno.readTextFile(new URL("../src/app/Header.svelte", import.meta.url));
-  const fx = await Deno.readTextFile(new URL("../src/components/SeasonalEffects.svelte", import.meta.url));
-  const picker = await Deno.readTextFile(new URL("../src/components/ThemePickerPills.svelte", import.meta.url));
-  const early = await Deno.readTextFile(new URL("../public/earlyTheme.js", import.meta.url));
+test("themeChaos: anti-slop, layering, Seasonal label & zero hardcoded blue logo", async () => {
+  const styleCss = await readFile(new URL("../src/style.css", import.meta.url), "utf-8");
+  const header = await readFile(new URL("../src/app/Header.svelte", import.meta.url), "utf-8");
+  const fx = await readFile(new URL("../src/components/SeasonalEffects.svelte", import.meta.url), "utf-8");
+  const picker = await readFile(new URL("../src/components/ThemePickerPills.svelte", import.meta.url), "utf-8");
+  const early = await readFile(new URL("../public/earlyTheme.js", import.meta.url), "utf-8");
 
   assert(!header.includes("#3b5bdb"), "Header.svelte must not hardcode blue #3b5bdb logo fill");
   assert(!styleCss.includes("var(--accent) 0%, var(--violet) 45%, var(--sky) 100%"), "Must not force 3-stop rainbow gradient");
@@ -100,7 +102,7 @@ Deno.test("themeChaos: anti-slop, layering, Seasonal label & zero hardcoded blue
   }
 });
 
-Deno.test("themeChaos: malformed color schemes never crash normalizeColorScheme", () => {
+test("themeChaos: malformed color schemes never crash normalizeColorScheme", () => {
   assertEquals(normalizeColorScheme("__proto__"), "polished");
   assertEquals(normalizeColorScheme("<script>alert(1)</script>"), "polished");
   assertEquals(normalizeColorScheme("blood-moon"), "soft-rose");

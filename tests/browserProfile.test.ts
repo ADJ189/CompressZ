@@ -1,3 +1,4 @@
+import { test } from "node:test";
 import { assert, assertEquals } from "./assert.ts";
 import {
   BROWSER_PROFILES,
@@ -49,13 +50,13 @@ const DETECTION_CASES: ReadonlyArray<
   ["Gecko", "mobile", "Android", "gecko-mobile"],
 ];
 
-Deno.test("browserProfile: detects all 6 engine/form-factor profiles accurately", () => {
+test("browserProfile: detects all 6 engine/form-factor profiles accurately", () => {
   for (const [engine, deviceClass, os, expected] of DETECTION_CASES) {
     assertEquals(detectBrowserProfileId(fakePlatform(engine, deviceClass, os)), expected);
   }
 });
 
-Deno.test("browserProfile: clampCanvasDimensions enforces iOS WebKit 16 MP ceiling without upscaling", () => {
+test("browserProfile: clampCanvasDimensions enforces iOS WebKit 16 MP ceiling without upscaling", () => {
   const ios = BROWSER_PROFILES["webkit-mobile"];
   // 24 MP image (6000x4000) exceeds both 4096 edge and 16 MP area
   const clamped = clampCanvasDimensions(6000, 4000, ios);
@@ -73,7 +74,7 @@ Deno.test("browserProfile: clampCanvasDimensions enforces iOS WebKit 16 MP ceili
   assertEquals(small, { width: 800, height: 600, clamped: false });
 });
 
-Deno.test("browserProfile: resolveExecutionProfile integrates browser limits and manual overrides", () => {
+test("browserProfile: resolveExecutionProfile integrates browser limits and manual overrides", () => {
   const s = defaultSettings();
   const iosProfile = resolveExecutionProfile(
     s,
@@ -167,7 +168,7 @@ Deno.test("browserProfile: resolveExecutionProfile integrates browser limits and
   assertEquals(androidTabletProfile.aiBackendPreference, "wasm");
 });
 
-Deno.test("browserProfile: UI motion, width-animation gating, and scrollbar profiles match engine constraints", () => {
+test("browserProfile: UI motion, width-animation gating, and scrollbar profiles match engine constraints", () => {
   const blinkDesktop = BROWSER_PROFILES["chromium-desktop"];
   const geckoDesktop = BROWSER_PROFILES["gecko-desktop"];
   const webkitDesktop = BROWSER_PROFILES["webkit-desktop"];
@@ -198,4 +199,18 @@ Deno.test("browserProfile: UI motion, width-animation gating, and scrollbar prof
 
   const webkitVars = getBrowserProfileCssVars(webkitDesktop);
   assertEquals(webkitVars["--cz-settings-width-transition"], "0ms");
+});
+
+test("clampCanvasDimensions guards non-finite and non-positive inputs safely", () => {
+  const profile = BROWSER_PROFILES["webkit-mobile"];
+  assertEquals(clampCanvasDimensions(Number.NaN, 100, profile), {
+    width: 1,
+    height: 100,
+    clamped: false,
+  });
+  assertEquals(clampCanvasDimensions(Number.POSITIVE_INFINITY, -5, profile), {
+    width: 1,
+    height: 1,
+    clamped: false,
+  });
 });

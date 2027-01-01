@@ -9,6 +9,8 @@
  * Scope of the scan: `src/**\/*.{ts,svelte}` (includes the legacy `src/pages`
  * tree while it still exists).
  */
+import { test } from "node:test";
+import { readdir, readFile } from "node:fs/promises";
 import { assert } from "./assert.ts";
 
 const SRC_DIR = new URL("../src/", import.meta.url);
@@ -21,10 +23,9 @@ interface SourceFile {
 
 async function walk(dir: URL): Promise<URL[]> {
   const out: URL[] = [];
-  for await (const entry of Deno.readDir(dir)) {
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
     const child = new URL(entry.name, dir);
-    // Deno's DirEntry exposes these as boolean properties (not methods).
-    if (entry.isDirectory) {
+    if (entry.isDirectory()) {
       out.push(...(await walk(new URL(`${entry.name}/`, dir))));
     } else if (/\.(ts|svelte)$/.test(entry.name)) {
       out.push(child);
@@ -36,7 +37,7 @@ async function walk(dir: URL): Promise<URL[]> {
 async function readSources(): Promise<SourceFile[]> {
   const files: SourceFile[] = [];
   for (const url of await walk(SRC_DIR)) {
-    files.push({ path: url.pathname, text: await Deno.readTextFile(url) });
+    files.push({ path: url.pathname, text: await readFile(url, "utf-8") });
   }
   return files;
 }
@@ -45,9 +46,9 @@ function uniqueSorted(values: Iterable<string>): string[] {
   return [...new Set(values)].sort();
 }
 
-Deno.test("privacy parity: every storage key used by src is documented in PRIVACY.md", async () => {
+test("privacy parity: every storage key used by src is documented in PRIVACY.md", async () => {
   const sources = await readSources();
-  const privacy = await Deno.readTextFile(PRIVACY_URL);
+  const privacy = await readFile(PRIVACY_URL, "utf-8");
 
   // Keys are usually held in a `const SOMETHING_KEY = "cz-…"` so resolve those
   // first — `recents.ts` passes the value into a read/write helper.
@@ -99,9 +100,9 @@ Deno.test("privacy parity: every storage key used by src is documented in PRIVAC
   );
 });
 
-Deno.test("privacy parity: every CDN host used by src is documented in PRIVACY.md", async () => {
+test("privacy parity: every CDN host used by src is documented in PRIVACY.md", async () => {
   const sources = await readSources();
-  const privacy = await Deno.readTextFile(PRIVACY_URL);
+  const privacy = await readFile(PRIVACY_URL, "utf-8");
 
   // Allowlist: project/self links and XML namespaces, not runtime asset hosts.
   const allowlist = new Set([
@@ -136,9 +137,9 @@ Deno.test("privacy parity: every CDN host used by src is documented in PRIVACY.m
   );
 });
 
-Deno.test("privacy parity: every lazily loaded CDN package is documented in PRIVACY.md", async () => {
+test("privacy parity: every lazily loaded CDN package is documented in PRIVACY.md", async () => {
   const sources = await readSources();
-  const privacy = await Deno.readTextFile(PRIVACY_URL);
+  const privacy = await readFile(PRIVACY_URL, "utf-8");
   const privacyLower = privacy.toLowerCase();
 
   // Package specifier → the name PRIVACY.md uses for that engine. Add an entry

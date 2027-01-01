@@ -57,7 +57,10 @@ export function resetPagesProxyStateForTesting(): void {
 
 function isAbort(err: unknown, signal?: AbortSignal | null): boolean {
   if (signal?.aborted) return true;
-  return err instanceof DOMException && err.name === "AbortError";
+  return (
+    (err instanceof DOMException && err.name === "AbortError") ||
+    (err instanceof Error && err.name === "AbortError")
+  );
 }
 
 function isLocalDevHost(): boolean {
@@ -181,6 +184,7 @@ export async function fetchViaPagesOrCdn(
         // Static host / SPA fallback returned non-proxy response (e.g. _redirects HTML).
         _proxyAvailable = false;
       }
+      await proxyRes.body?.cancel().catch(() => {});
     } catch (err) {
       if (isAbort(err, opts.init?.signal)) throw err;
     }

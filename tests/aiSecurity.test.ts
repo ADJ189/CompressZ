@@ -1,3 +1,4 @@
+import { test } from "node:test";
 import { gunzipSync } from "node:zlib";
 import { readFileSync } from "node:fs";
 import { assert, assertEquals, assertMatch, assertRejects } from "./assert.ts";
@@ -11,7 +12,7 @@ import {
 import { createWasmShimImports, instantiateVerifiedWasm } from "../src/lib/wasm/verifiedWasm.ts";
 import { WASM_RAW_SHA256, type TrustedWasmUrl } from "../src/lib/wasm/wasmChecksums.ts";
 
-Deno.test("modelManifest pins every Hugging Face asset to a 40-char commit SHA and SHA-256", () => {
+test("modelManifest pins every Hugging Face asset to a 40-char commit SHA and SHA-256", () => {
   const keys = Object.keys(AI_MODEL_MANIFEST);
   assert(keys.length >= 10, `expected >= 10 model specs, got ${keys.length}`);
 
@@ -38,7 +39,7 @@ Deno.test("modelManifest pins every Hugging Face asset to a 40-char commit SHA a
   );
 });
 
-Deno.test("verifiedModelFetch verifies SHA-256 on download and cache hit, rejecting tampered bytes", async () => {
+test("verifiedModelFetch verifies SHA-256 on download and cache hit, rejecting tampered bytes", async () => {
   const payload = new TextEncoder().encode('{"ok":true,"v":1}');
   const goodDigest = await computeSha256Hex(payload.buffer);
   const specFile = {
@@ -220,7 +221,7 @@ Deno.test("verifiedModelFetch verifies SHA-256 on download and cache hit, reject
   }
 });
 
-Deno.test("self-hosted Rust AI WASM modules instantiate with verified SHA-256 and pass ABI check", async () => {
+test("self-hosted Rust AI WASM modules instantiate with verified SHA-256 and pass ABI check", async () => {
   const modules: Array<{ url: TrustedWasmUrl; abiFn: string }> = [
     { url: "/wasm/compressz_ai_classify.wasm.gz", abiFn: "cz_ai_classify_abi_version" },
     { url: "/wasm/compressz_ai_classify_simd.wasm.gz", abiFn: "cz_ai_classify_abi_version" },
@@ -249,7 +250,7 @@ Deno.test("self-hosted Rust AI WASM modules instantiate with verified SHA-256 an
   }
 });
 
-Deno.test("verifiedModelFetch aborts stalled stream reads immediately and clearAiModelCache reports delete failures", async () => {
+test("verifiedModelFetch aborts stalled stream reads immediately and clearAiModelCache reports delete failures", async () => {
   const payload = new TextEncoder().encode("stream-abort-payload");
   const specFile = {
     repo: "onnx-community/mobilenet_v2_1.0_224",

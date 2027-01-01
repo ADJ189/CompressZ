@@ -337,15 +337,11 @@ export function resolveExecutionProfile(
   const baseImageCap = tierImageCap(tier);
   const profileDimCap = browserProfile.canvas.maxCanvasDim;
   const effectiveAutoImageCap =
-    s.resourceMode === 'auto' && (info || browserProfileSource === 'manual')
+    (s.resourceMode === 'auto' && info) || browserProfileSource === 'manual'
       ? baseImageCap === 0
         ? profileDimCap
         : Math.min(baseImageCap, profileDimCap)
-      : browserProfileSource === 'manual'
-        ? baseImageCap === 0
-          ? profileDimCap
-          : Math.min(baseImageCap, profileDimCap)
-        : baseImageCap;
+      : baseImageCap;
   const maxDecodedImageDimension =
     s.resourceLimits.maxImageDim !== 'auto'
       ? s.resourceLimits.maxImageDim

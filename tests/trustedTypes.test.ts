@@ -1,3 +1,4 @@
+import { test } from "node:test";
 import { assertEquals } from "./assert.ts";
 import {
   createHtmlSafetyChecker,
@@ -7,7 +8,7 @@ import {
   WORKER_TRUSTED_TYPES_SHIM,
 } from "../src/lib/trustedTypesGuard.ts";
 
-Deno.test("trustedTypesGuard: scanHtmlTagsForUnsafeContent blocks script and event handlers without false positives on text", () => {
+test("trustedTypesGuard: scanHtmlTagsForUnsafeContent blocks script and event handlers without false positives on text", () => {
   assertEquals(scanHtmlTagsForUnsafeContent("<p>Safe onclick=1 script text</p>"), false);
   assertEquals(scanHtmlTagsForUnsafeContent('<button class="btn" data-action="save">Save</button>'), false);
   assertEquals(scanHtmlTagsForUnsafeContent("<script>alert(1)</script>"), true);
@@ -31,7 +32,7 @@ Deno.test("trustedTypesGuard: scanHtmlTagsForUnsafeContent blocks script and eve
   assertEquals(scanHtmlTagsForUnsafeContent(`${manyComments}<script>alert(1)</script>`), true);
 });
 
-Deno.test("trustedTypesGuard: prevents infinite recursion when DOMParser re-enters createHTML", () => {
+test("trustedTypesGuard: prevents infinite recursion when DOMParser re-enters createHTML", () => {
   let parseCalls = 0;
   const check = createHtmlSafetyChecker({
     hasTrustedTypes: () => true,
@@ -57,7 +58,7 @@ Deno.test("trustedTypesGuard: prevents infinite recursion when DOMParser re-ente
   assertEquals(parseCalls, 1);
 });
 
-Deno.test("trustedTypesGuard: inspects DOMParser elements and nested <template> content when no re-entry occurs", () => {
+test("trustedTypesGuard: inspects DOMParser elements and nested <template> content when no re-entry occurs", () => {
   const safeDoc = {
     querySelectorAll: () => [
       { localName: "div", attributes: [{ name: "class" }] },
@@ -102,7 +103,7 @@ Deno.test("trustedTypesGuard: inspects DOMParser elements and nested <template> 
   assertEquals(unsafeCheck("<template><img onerror=1></template>"), true);
 });
 
-Deno.test("trustedTypesGuard: isTrustedScriptUrl allowlists only blob, same-origin, and pinned CDN hosts", () => {
+test("trustedTypesGuard: isTrustedScriptUrl allowlists only blob, same-origin, and pinned CDN hosts", () => {
   assertEquals(isTrustedScriptUrl("blob:https://compressz.pages.dev/abc#.js", "https://compressz.pages.dev"), true);
   assertEquals(isTrustedScriptUrl("/cf-cdn/cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/worker.min.js", "https://compressz.pages.dev"), true);
   assertEquals(isTrustedScriptUrl("https://compressz.pages.dev/assets/app.js", "https://compressz.pages.dev"), true);
@@ -114,7 +115,7 @@ Deno.test("trustedTypesGuard: isTrustedScriptUrl allowlists only blob, same-orig
   assertEquals(isTrustedScriptUrl("javascript:alert(1)", "https://compressz.pages.dev"), false);
 });
 
-Deno.test("trustedTypesGuard: worker shim registers default TrustedScriptURL policy and blocks untrusted URLs", async () => {
+test("trustedTypesGuard: worker shim registers default TrustedScriptURL policy and blocks untrusted URLs", async () => {
   let registeredName = "";
   let registeredRules: {
     createScriptURL: (u: string) => string;

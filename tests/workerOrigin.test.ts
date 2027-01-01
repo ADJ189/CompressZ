@@ -3,6 +3,7 @@
  * allow DedicatedWorker empty origin (`""`) and matching same-origin messages,
  * while dropping opaque (`"null"`) and cross-origin messages before processing.
  */
+import { test } from "node:test";
 import { assert, assertEquals } from "./assert.ts";
 
 interface MockMessageEvent {
@@ -59,7 +60,7 @@ async function withMockedWorkerSelf(
   }
 }
 
-Deno.test("workers: all dedicated worker onmessage handlers reject cross-origin and opaque 'null' origins", async () => {
+test("workers: all dedicated worker onmessage handlers reject cross-origin and opaque 'null' origins", async () => {
   for (const workerPath of WORKER_PATHS) {
     await withMockedWorkerSelf(workerPath, async (mockSelf, posted) => {
       const handler = mockSelf.onmessage!;
@@ -80,7 +81,7 @@ Deno.test("workers: all dedicated worker onmessage handlers reject cross-origin 
   }
 });
 
-Deno.test("recoveryWorker: processes empty DedicatedWorker origin ('') and same-origin messages, rejects cross-origin", async () => {
+test("recoveryWorker: processes empty DedicatedWorker origin ('') and same-origin messages, rejects cross-origin", async () => {
   await withMockedWorkerSelf("../src/lib/recoveryWorker.ts", async (mockSelf, posted) => {
     const handler = mockSelf.onmessage!;
 

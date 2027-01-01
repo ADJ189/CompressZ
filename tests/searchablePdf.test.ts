@@ -7,6 +7,7 @@
  * to see in a PDF viewer: pixel→point scaling and the top-left→bottom-left
  * flip. A test PDF with mis-placed invisible text still "looks" fine.
  */
+import { test } from "node:test";
 import { assert, assertEquals } from "./assert.ts";
 import {
   describeTextLayerGap,
@@ -16,7 +17,7 @@ import {
 
 const near = (a: number, b: number, eps = 0.01) => Math.abs(a - b) <= eps;
 
-Deno.test("searchablePdf: raster pixels map to real page points", () => {
+test("searchablePdf: raster pixels map to real page points", () => {
   // A4 at 300 DPI is 2480×3508 px, which must come back as ~595×842 pt —
   // not a 2480-point page.
   const a4 = rasterPageSizePt(2480, 3508, 300);
@@ -28,7 +29,7 @@ Deno.test("searchablePdf: raster pixels map to real page points", () => {
   assertEquals(rasterPageSizePt(960, 540, 96).heightPt, 405);
 });
 
-Deno.test("searchablePdf: word boxes flip from top-left to baseline coordinates", () => {
+test("searchablePdf: word boxes flip from top-left to baseline coordinates", () => {
   // 1000 px tall page at 100 DPI → 720 pt tall, 0.72 pt per px.
   const box = { x: 100, y: 100, w: 200, h: 20 };
   const placed = wordPlacementPt(box, 1000, 100);
@@ -46,13 +47,13 @@ Deno.test("searchablePdf: word boxes flip from top-left to baseline coordinates"
   assertEquals(near(wordPlacementPt({ x: 0, y: 0, w: 10, h: 20 }, 1000, 100).y, 705.6), true);
 });
 
-Deno.test("searchablePdf: placement never emits a zero or negative font size", () => {
+test("searchablePdf: placement never emits a zero or negative font size", () => {
   const tiny = wordPlacementPt({ x: 0, y: 0, w: 0.5, h: 0 }, 100, 300);
   assertEquals(tiny.size, 1, "Font size floor must be 1 pt");
   assert(tiny.maxWidth > 0, "maxWidth must stay positive");
 });
 
-Deno.test("searchablePdf: unsupported-script gap note is explicit and stable", () => {
+test("searchablePdf: unsupported-script gap note is explicit and stable", () => {
   assertEquals(describeTextLayerGap([]), null, "No skipped glyphs means no note");
 
   const note = describeTextLayerGap([0x4e2d, 0x6587]);

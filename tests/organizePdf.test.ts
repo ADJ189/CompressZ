@@ -2,13 +2,14 @@
  * organizePdf.test.ts — Unit tests for PDF page reorganization logic.
  */
 
+import { test } from "node:test";
 import { assertEquals } from "./assert.ts";
 import {
   computeTargetSequence,
   type PageSpec,
 } from "../src/lib/pdfTools/organizePdf.ts";
 
-Deno.test("organizePdf: computeTargetSequence handles reorder, rotation, duplicates, and deletions", () => {
+test("organizePdf: computeTargetSequence handles reorder, rotation, duplicates, and deletions", () => {
   const specs: PageSpec[] = [
     { id: "p1", originalIndex: 0, rotation: 90 },
     { id: "p2", originalIndex: 1, rotation: 0, deleted: true },

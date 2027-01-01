@@ -1,3 +1,4 @@
+import { test } from "node:test";
 import { assert, assertEquals } from "./assert.ts";
 import {
   estimateJpegExifApp1Bytes,
@@ -129,7 +130,7 @@ function makePngChunk(type: string, data: Uint8Array): Uint8Array {
   return out;
 }
 
-Deno.test("exif: JPEG inspect detects Make/Artist/GPS and lossless strip preserves scan bytes", () => {
+test("exif: JPEG inspect detects Make/Artist/GPS and lossless strip preserves scan bytes", () => {
   const app1 = buildMinimalExifApp1({ make: "Nikon", artist: "Bob", withGps: true });
   const { jpeg, scanTail } = buildSyntheticJpeg(app1);
 
@@ -153,7 +154,7 @@ Deno.test("exif: JPEG inspect detects Make/Artist/GPS and lossless strip preserv
   assertEquals(after.hasGps, false);
 });
 
-Deno.test("exif: updateJpegExifTags injects/updates Artist & Copyright without altering scan bytes", () => {
+test("exif: updateJpegExifTags injects/updates Artist & Copyright without altering scan bytes", () => {
   const app1 = buildMinimalExifApp1({ make: "Canon", artist: "Old", withGps: false });
   const { jpeg, scanTail } = buildSyntheticJpeg(app1);
 
@@ -209,7 +210,7 @@ function buildPngWithExifDescription(description: string): Uint8Array {
   return buildPngWithChunks([makePngChunk("eXIf", tiff)]);
 }
 
-Deno.test("exif: PNG strips eXIf/tEXt chunks while keeping IHDR/IDAT/IEND intact", () => {
+test("exif: PNG strips eXIf/tEXt chunks while keeping IHDR/IDAT/IEND intact", () => {
   const text = makePngChunk("tEXt", new TextEncoder().encode("Author\0Secret"));
   const idat = makePngChunk("IDAT", new Uint8Array([1, 2, 3, 4]));
   const png = buildPngWithChunks([text, idat]);
@@ -224,7 +225,7 @@ Deno.test("exif: PNG strips eXIf/tEXt chunks while keeping IHDR/IDAT/IEND intact
   assertEquals(Object.keys(after.tags).length, 0);
 });
 
-Deno.test("exif: WebP strips RIFF EXIF and XMP chunks cleanly", () => {
+test("exif: WebP strips RIFF EXIF and XMP chunks cleanly", () => {
   const vp8Payload = new Uint8Array([1, 2, 3, 4]);
   const exifPayload = new Uint8Array([0x49, 0x49, 0x2a, 0x00, 0x08, 0x00, 0x00, 0x00]);
   const bodySize = 4 + (8 + vp8Payload.length) + (8 + exifPayload.length);
@@ -246,7 +247,7 @@ Deno.test("exif: WebP strips RIFF EXIF and XMP chunks cleanly", () => {
   assertEquals(inspectImageMetadata(stripped.bytes, "image/webp").hasExif, false);
 });
 
-Deno.test("exif: rejects malformed JPEG segment length without crashing", () => {
+test("exif: rejects malformed JPEG segment length without crashing", () => {
   const bad = new Uint8Array([0xff, 0xd8, 0xff, 0xe1, 0x00, 0x01, 0xff, 0xd9]);
   let threw = false;
   try {
@@ -257,7 +258,7 @@ Deno.test("exif: rejects malformed JPEG segment length without crashing", () => 
   assert(threw, "Truncated/invalid JPEG segment length (<2) must throw");
 });
 
-Deno.test("exif: updateJpegExifTags rejects metadata exceeding 65,535-byte APP1 limit", () => {
+test("exif: updateJpegExifTags rejects metadata exceeding 65,535-byte APP1 limit", () => {
   const { jpeg } = buildSyntheticJpeg(buildMinimalExifApp1({ artist: "Alice" }));
   let threw = false;
   let message = "";
@@ -271,7 +272,7 @@ Deno.test("exif: updateJpegExifTags rejects metadata exceeding 65,535-byte APP1 
   assert(/APP1|65,535/i.test(message), `Unexpected error message: ${message}`);
 });
 
-Deno.test("exif: updateJpegExifTags and inspectImageMetadata round-trip tags longer than 4096 bytes", () => {
+test("exif: updateJpegExifTags and inspectImageMetadata round-trip tags longer than 4096 bytes", () => {
   const { jpeg } = buildSyntheticJpeg(buildMinimalExifApp1({ artist: "Alice" }));
   const longArtist = "A".repeat(5000);
   const longCopyright = "C".repeat(5000);
@@ -296,7 +297,7 @@ Deno.test("exif: updateJpegExifTags and inspectImageMetadata round-trip tags lon
   );
 });
 
-Deno.test("exif: PNG eXIf reader preserves ASCII tags longer than 65,535 bytes", () => {
+test("exif: PNG eXIf reader preserves ASCII tags longer than 65,535 bytes", () => {
   const png = buildPngWithExifDescription("D".repeat(70_000));
   const report = inspectImageMetadata(png, "image/png");
   assertEquals(report.format, "png");
@@ -304,7 +305,7 @@ Deno.test("exif: PNG eXIf reader preserves ASCII tags longer than 65,535 bytes",
   assertEquals(report.tags.ImageDescription?.length, 70_000);
 });
 
-Deno.test("exif: readAscii caps oversized PNG eXIf ASCII tags at MAX_EXIF_TEXT_CHARS", () => {
+test("exif: readAscii caps oversized PNG eXIf ASCII tags at MAX_EXIF_TEXT_CHARS", () => {
   const png = buildPngWithExifDescription("X".repeat(MAX_EXIF_TEXT_CHARS + 5_000));
   const report = inspectImageMetadata(png, "image/png");
   assertEquals(report.format, "png");
@@ -312,7 +313,7 @@ Deno.test("exif: readAscii caps oversized PNG eXIf ASCII tags at MAX_EXIF_TEXT_C
   assertEquals(report.tags.ImageDescription?.length, MAX_EXIF_TEXT_CHARS);
 });
 
-Deno.test("exif: PNG inspection enforces aggregate tag count and total character budgets", () => {
+test("exif: PNG inspection enforces aggregate tag count and total character budgets", () => {
   const enc = new TextEncoder();
 
   // 1. Many large tEXt chunks hit MAX_EXIF_TOTAL_TEXT_CHARS before allocating megabytes
@@ -381,7 +382,7 @@ Deno.test("exif: PNG inspection enforces aggregate tag count and total character
   assertEquals(manyReport.segments.length, MAX_EXIF_TAG_COUNT);
 });
 
-Deno.test("exif: PNG tEXt and JPEG Comment replace existing keys at count and total text limits", () => {
+test("exif: PNG tEXt and JPEG Comment replace existing keys at count and total text limits", () => {
   const enc = new TextEncoder();
 
   // 1. PNG tEXt replacement at MAX_EXIF_TAG_COUNT succeeds without growing tag count

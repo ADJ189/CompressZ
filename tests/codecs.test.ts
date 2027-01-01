@@ -1,3 +1,4 @@
+import { test } from "node:test";
 import { assert, assertEquals } from "./assert.ts";
 import {
   decodeBmp,
@@ -24,7 +25,7 @@ function makeGradientRgba(w: number, h: number): Uint8ClampedArray {
   return out;
 }
 
-Deno.test("codecs/qoi: round-trip RGBA and reject malformed headers", () => {
+test("codecs/qoi: round-trip RGBA and reject malformed headers", () => {
   const w = 19;
   const h = 13;
   const src = makeGradientRgba(w, h);
@@ -49,7 +50,7 @@ Deno.test("codecs/qoi: round-trip RGBA and reject malformed headers", () => {
   assert(badThrown, "Malformed QOI must throw");
 });
 
-Deno.test("codecs/bmp: 32-bit BGRA round-trip and header guards", () => {
+test("codecs/bmp: 32-bit BGRA round-trip and header guards", () => {
   const w = 11;
   const h = 7;
   const src = makeGradientRgba(w, h);
@@ -72,7 +73,7 @@ Deno.test("codecs/bmp: 32-bit BGRA round-trip and header guards", () => {
   assert(zeroThrown, "Zero dimension BMP must throw");
 });
 
-Deno.test("codecs/ico: multi-size PNG-in-ICO header and directory entries", () => {
+test("codecs/ico: multi-size PNG-in-ICO header and directory entries", () => {
   const png16 = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]);
   const png256 = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 5, 6, 7, 8, 9, 10]);
   const ico = encodeIcoFromPngs([
@@ -100,7 +101,7 @@ Deno.test("codecs/ico: multi-size PNG-in-ICO header and directory entries", () =
   assertEquals(off1, off0 + png16.length);
 });
 
-Deno.test("codecs/resample: lanczos3, mitchell, catmull-rom, bilinear, nearest preserve bounds & alpha", () => {
+test("codecs/resample: lanczos3, mitchell, catmull-rom, bilinear, nearest preserve bounds & alpha", () => {
   const srcW = 32;
   const srcH = 24;
   const src = makeGradientRgba(srcW, srcH);

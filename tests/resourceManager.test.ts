@@ -1,3 +1,4 @@
+import { test } from "node:test";
 import { assert, assertEquals } from "./assert.ts";
 import {
   estimateJob,
@@ -12,7 +13,7 @@ import { runBatch } from "../src/lib/batch.ts";
 import { createWorkerBridge } from "../src/lib/codecs/workerBridge.ts";
 import { resetSettings, updateSettings } from "../src/lib/settings.ts";
 
-Deno.test("resourceManager: estimates weight properly for image jobs", () => {
+test("resourceManager: estimates weight properly for image jobs", () => {
   const job = estimateJob({
     kind: "image",
     label: "test.png",
@@ -23,7 +24,7 @@ Deno.test("resourceManager: estimates weight properly for image jobs", () => {
   assert(job.level !== undefined);
 });
 
-Deno.test("resourceManager: routes heavy jobs (video/ocr) to heavy workload", () => {
+test("resourceManager: routes heavy jobs (video/ocr) to heavy workload", () => {
   const vidJob = estimateJob({
     kind: "video",
     label: "test.mp4",
@@ -46,14 +47,14 @@ Deno.test("resourceManager: routes heavy jobs (video/ocr) to heavy workload", ()
   assertEquals(ocrJobHeavy.workload, "heavy");
 });
 
-Deno.test("resourceManager: allocation failure detection recognizes OOM and quota errors", () => {
+test("resourceManager: allocation failure detection recognizes OOM and quota errors", () => {
   assertEquals(isAllocationFailure(new Error("Out of memory")), true);
   assertEquals(isAllocationFailure(new Error("Array buffer allocation failed")), true);
   assertEquals(isAllocationFailure(new RangeError("invalid array length")), true);
   assertEquals(isAllocationFailure(new Error("SyntaxError in code")), false);
 });
 
-Deno.test("resourceManager: temporary capacity decrease does not permanently downgrade queued requests", async () => {
+test("resourceManager: temporary capacity decrease does not permanently downgrade queued requests", async () => {
   const sem = new WeightedSemaphore(4);
   const release1 = await sem.acquire(4); // full capacity used
   assertEquals(sem.load, 4);
@@ -85,7 +86,7 @@ Deno.test("resourceManager: temporary capacity decrease does not permanently dow
   assertEquals(sem.load, 0);
 });
 
-Deno.test("resourceManager: explicit manual concurrency overrides Balanced ceiling and allows non-deadlocking nested runBatch", async () => {
+test("resourceManager: explicit manual concurrency overrides Balanced ceiling and allows non-deadlocking nested runBatch", async () => {
   resetSettings();
   resetAdaptiveState();
   try {
@@ -128,7 +129,7 @@ Deno.test("resourceManager: explicit manual concurrency overrides Balanced ceili
   }
 });
 
-Deno.test("workerBridge: dispatches across multi-worker pool concurrently and isolates slot failures", async () => {
+test("workerBridge: dispatches across multi-worker pool concurrently and isolates slot failures", async () => {
   const g = globalThis as unknown as { Worker?: unknown };
   const origWorker = g.Worker;
   let spawned = 0;

@@ -1,3 +1,4 @@
+import { test } from "node:test";
 import { assertEquals, assert } from "./assert.ts";
 import {
   applyDecodeSample,
@@ -59,7 +60,7 @@ function createMockPageAndDoc(items: any[]) {
   return { mockPage, mockPdfDoc: createMockPdfDoc() };
 }
 
-Deno.test("compressPdf: calculateImageDrawnSizes extracts drawn dimensions from CTM", () => {
+test("compressPdf: calculateImageDrawnSizes extracts drawn dimensions from CTM", () => {
   const stream = `
     q
     100 0 0 200 50 80 cm
@@ -84,7 +85,7 @@ Deno.test("compressPdf: calculateImageDrawnSizes extracts drawn dimensions from 
   assertEquals(Math.round(im2[0].heightPt), 150);
 });
 
-Deno.test("compressPdf: calculateImageDrawnSizes ignores strings and comments", () => {
+test("compressPdf: calculateImageDrawnSizes ignores strings and comments", () => {
   const stream = `
     % /ImFake Do
     (Some text with /ImFake Do and 100 0 0 200 0 0 cm) Tj
@@ -101,7 +102,7 @@ Deno.test("compressPdf: calculateImageDrawnSizes ignores strings and comments", 
   assertEquals(Math.round(imReal[0].heightPt), 240);
 });
 
-Deno.test("compressPdf: calculateImageDrawnSizes handles TJ text arrays with [ and ] without infinite loop", () => {
+test("compressPdf: calculateImageDrawnSizes handles TJ text arrays with [ and ] without infinite loop", () => {
   const stream = `
     BT
     /F1 12 Tf
@@ -121,7 +122,7 @@ Deno.test("compressPdf: calculateImageDrawnSizes handles TJ text arrays with [ a
   assertEquals(Math.round(im[0].heightPt), 250);
 });
 
-Deno.test("compressPdf: effective DPI and dpiScale avoids blanket 300 DPI assumption", () => {
+test("compressPdf: effective DPI and dpiScale avoids blanket 300 DPI assumption", () => {
   // An image of 300x300 displayed at 300x300 points (4.17 x 4.17 inches):
   // effDpi = 300 / (300 / 72) = 72 DPI.
   // If targetDpi is 150, effDpi (72) <= targetDpi (150).
@@ -133,7 +134,7 @@ Deno.test("compressPdf: effective DPI and dpiScale avoids blanket 300 DPI assump
   assertEquals(scale, 1);
 });
 
-Deno.test("compressPdf: effective DPI downsamples only when exceeding targetDpi", () => {
+test("compressPdf: effective DPI downsamples only when exceeding targetDpi", () => {
   // An image of 1200x1200 displayed at 144x144 points (2 x 2 inches):
   // effDpi = 1200 / (144 / 72) = 600 DPI.
   // If targetDpi is 150: dpiScale = 150 / 600 = 0.25.
@@ -144,7 +145,7 @@ Deno.test("compressPdf: effective DPI downsamples only when exceeding targetDpi"
   assertEquals(scale, 0.25);
 });
 
-Deno.test("compressPdf: effective DPI falls back to page bound when displayed size unavailable", () => {
+test("compressPdf: effective DPI falls back to page bound when displayed size unavailable", () => {
   // Page is 612 x 792 pt. max(origW, origH) = 1584.
   // Page size in inches = 792 / 72 = 11 inches.
   // effDpi = 1584 / 11 = 144 DPI.
@@ -156,7 +157,7 @@ Deno.test("compressPdf: effective DPI falls back to page bound when displayed si
   assertEquals(scale, 1);
 });
 
-Deno.test("compressPdf: calculateTargetQuality does not scale quality by pixel area ratio", () => {
+test("compressPdf: calculateTargetQuality does not scale quality by pixel area ratio", () => {
   const baseQuality = 0.75;
   // targetSizeKB = 500, originalSize = 1000KB -> sizeRatio = 0.5
   // Downscaling from 1000x1000 to 500x500 is area ratio 0.25.
@@ -172,7 +173,7 @@ Deno.test("compressPdf: calculateTargetQuality does not scale quality by pixel a
   assertEquals(unconstrainedQuality, baseQuality);
 });
 
-Deno.test("compressPdf: decompressFlate respects decoded-byte limits", async () => {
+test("compressPdf: decompressFlate respects decoded-byte limits", async () => {
   assertEquals(MAX_PAGE_SCAN_STREAM_BYTES > 0, true);
   assertEquals(MAX_PAGE_SCAN_TOTAL_BYTES > MAX_PAGE_SCAN_STREAM_BYTES, true);
 
@@ -192,7 +193,7 @@ Deno.test("compressPdf: decompressFlate respects decoded-byte limits", async () 
   assertEquals(full!.length, raw.length);
 });
 
-Deno.test("compressPdf: getPageContentText stops reading when decoded-byte limit is reached", async () => {
+test("compressPdf: getPageContentText stops reading when decoded-byte limit is reached", async () => {
   const item1 = {
     contents: new TextEncoder().encode("q 100 0 0 100 0 0 cm /Im1 Do Q"),
     dict: { lookup: () => null },
@@ -212,7 +213,7 @@ Deno.test("compressPdf: getPageContentText stops reading when decoded-byte limit
   assertEquals(text.includes("/Im2"), false);
 });
 
-Deno.test("compressPdf: production decoder path limits highly compressible Flate stream incrementally", async () => {
+test("compressPdf: production decoder path limits highly compressible Flate stream incrementally", async () => {
   // Create a highly compressible stream (e.g. 200,000 bytes repeating)
   const expanded = new TextEncoder().encode("q 100 0 0 100 0 0 cm /HugeImage Do Q\n".repeat(5000)); // ~185,000 bytes
   const compressedStream = await compressWithDeflate(expanded);
@@ -235,7 +236,7 @@ Deno.test("compressPdf: production decoder path limits highly compressible Flate
   assertEquals(text.includes("/HugeImage"), true);
 });
 
-Deno.test("compressPdf: getPageContentText handles PDFArray filter chains (ASCIIHexDecode + FlateDecode)", async () => {
+test("compressPdf: getPageContentText handles PDFArray filter chains (ASCIIHexDecode + FlateDecode)", async () => {
   const rawText = "q 250 0 0 350 10 20 cm /TargetImage Do Q\n";
   const rawBytes = new TextEncoder().encode(rawText);
 
@@ -275,7 +276,7 @@ Deno.test("compressPdf: getPageContentText handles PDFArray filter chains (ASCII
   assertEquals(res.text.includes("/TargetImage"), true);
 });
 
-Deno.test("compressPdf: getPageContentText marks incomplete: true on unsupported filter (e.g. ASCII85Decode)", async () => {
+test("compressPdf: getPageContentText marks incomplete: true on unsupported filter (e.g. ASCII85Decode)", async () => {
   const mockItem = {
     contents: new TextEncoder().encode("<~s4IA0~>"),
     dict: {
@@ -288,7 +289,7 @@ Deno.test("compressPdf: getPageContentText marks incomplete: true on unsupported
   assertEquals(res.incomplete, true);
 });
 
-Deno.test("compressPdf: decodeAsciiHex handles valid hex and returns null on malformed content", () => {
+test("compressPdf: decodeAsciiHex handles valid hex and returns null on malformed content", () => {
   // Valid hex with whitespace and termination '>'
   const valid = new TextEncoder().encode(" 48 65 6c 6c 6f >");
   const decoded = decodeAsciiHex(valid, 1000);
@@ -304,13 +305,13 @@ Deno.test("compressPdf: decodeAsciiHex handles valid hex and returns null on mal
   assertEquals(decodeAsciiHex(unterminated, 1000), null);
 });
 
-Deno.test("compressPdf: decompressFlate returns null on corrupted or invalid zlib payload", async () => {
+test("compressPdf: decompressFlate returns null on corrupted or invalid zlib payload", async () => {
   const corrupted = new Uint8Array([0x78, 0x9c, 0xff, 0xff, 0x00, 0x12, 0x34]);
   const result = await decompressFlate(corrupted, 1000);
   assertEquals(result, null);
 });
 
-Deno.test("compressPdf: getPageContentText marks incomplete: true when ASCIIHex or Flate decoding fails", async () => {
+test("compressPdf: getPageContentText marks incomplete: true when ASCIIHex or Flate decoding fails", async () => {
   // 1. Malformed ASCIIHex content stream
   const malformedHexItem = {
     contents: new TextEncoder().encode("4865ZZ>"), // invalid hex character
@@ -334,7 +335,7 @@ Deno.test("compressPdf: getPageContentText marks incomplete: true when ASCIIHex 
   assertEquals(res2.incomplete, true);
 });
 
-Deno.test("compressPdf: valid ASCIIHex stream exceeding cap returns prefix and counts toward budget", async () => {
+test("compressPdf: valid ASCIIHex stream exceeding cap returns prefix and counts toward budget", async () => {
   // A valid ASCIIHex stream with 760 chars (repeated 20 times) ending with '>'
   const rawChunk = "q 100 0 0 100 0 0 cm /AsciiImage Do Q\n";
   const repeated = rawChunk.repeat(20);
@@ -367,7 +368,7 @@ Deno.test("compressPdf: valid ASCIIHex stream exceeding cap returns prefix and c
   assertEquals(res.text.includes("/AsciiImage"), true);
 });
 
-Deno.test("compressPdf: decompressFlateNode settles at maxBytes limit for normal and raw inflate", async () => {
+test("compressPdf: decompressFlateNode settles at maxBytes limit for normal and raw inflate", async () => {
   const zlib = await import("node:zlib");
   const payload = Buffer.from("q 10 0 0 10 0 0 cm /NodeFlateImage Do Q\n".repeat(100)); // ~4000 bytes
 
@@ -386,7 +387,7 @@ Deno.test("compressPdf: decompressFlateNode settles at maxBytes limit for normal
   assertEquals(new TextDecoder().decode(rawResult!).startsWith("q 10 0 0"), true);
 });
 
-Deno.test("compressPdf: valid ASCIIHex stream exceeding per-stream limit MAX_PAGE_SCAN_STREAM_BYTES is capped and accounted for", async () => {
+test("compressPdf: valid ASCIIHex stream exceeding per-stream limit MAX_PAGE_SCAN_STREAM_BYTES is capped and accounted for", async () => {
   // Construct a valid ASCIIHex stream that decodes to more than the 4 MiB per-stream limit
   const decodedTargetLen = MAX_PAGE_SCAN_STREAM_BYTES + 2048;
   const hexInput = new Uint8Array(decodedTargetLen * 2 + 1);
@@ -415,7 +416,7 @@ Deno.test("compressPdf: valid ASCIIHex stream exceeding per-stream limit MAX_PAG
   assertEquals(res.incomplete, true);
 });
 
-Deno.test("compressPdf: decodeAsciiHex distinguishes output cap from terminator and terminated streams decode cleanly", () => {
+test("compressPdf: decodeAsciiHex distinguishes output cap from terminator and terminated streams decode cleanly", () => {
   // A stream with 5 bytes 'Hello' terminated by '>'
   const text = "48656c6c6f>";
   const bytes = new TextEncoder().encode(text);
@@ -438,7 +439,7 @@ Deno.test("compressPdf: decodeAsciiHex distinguishes output cap from terminator 
   assertEquals(malformed, null);
 });
 
-Deno.test("compressPdf: calculateImageDrawnSizes skips inline images (BI...ID...EI)", () => {
+test("compressPdf: calculateImageDrawnSizes skips inline images (BI...ID...EI)", () => {
   const stream = `
     q 100 0 0 100 0 0 cm /Im1 Do Q
     BI /W 1 /H 1 /CS /G /BPC 8 ID Q q 5000 0 0 5000 0 0 cm /Im1 Do EI
@@ -453,7 +454,7 @@ Deno.test("compressPdf: calculateImageDrawnSizes skips inline images (BI...ID...
   assertEquals(Math.round(im1[1].heightPt), 10);
 });
 
-Deno.test("compressPdf: decodeXObjectToBlob rejects unsupported filters, predictors, CMYK, and bad DCTDecode", async () => {
+test("compressPdf: decodeXObjectToBlob rejects unsupported filters, predictors, CMYK, and bad DCTDecode", async () => {
   const pdfName = { of: (s: string) => s };
   const makeXObj = (contents: Uint8Array, entries: Record<string, unknown>) => ({
     contents,
@@ -601,7 +602,7 @@ Deno.test("compressPdf: decodeXObjectToBlob rejects unsupported filters, predict
   );
 });
 
-Deno.test("compressPdf: calculateImageDrawnSizes skips inline images with embedded EI bytes", () => {
+test("compressPdf: calculateImageDrawnSizes skips inline images with embedded EI bytes", () => {
   // 1. Unfiltered 2x2 RGB inline image (12 bytes) containing " EI " inside its payload
   const payloadWithEi = "a EI b\x00\x01\x02\x03\x04\x05"; // 12 bytes
   const streamUnfiltered =
@@ -637,7 +638,7 @@ Deno.test("compressPdf: calculateImageDrawnSizes skips inline images with embedd
   assertEquals(Math.round(im3[1].widthPt), 15);
 });
 
-Deno.test("compressPdf: applyDecodeSample honors DeviceGray [1 0] inversion and clamps bounds", () => {
+test("compressPdf: applyDecodeSample honors DeviceGray [1 0] inversion and clamps bounds", () => {
   // Inverted grayscale (/Decode [1 0]): 0 -> 255 (white), 255 -> 0 (black), 128 -> 127
   assertEquals(applyDecodeSample(0, 1, 0), 255);
   assertEquals(applyDecodeSample(255, 1, 0), 0);
@@ -651,7 +652,7 @@ Deno.test("compressPdf: applyDecodeSample honors DeviceGray [1 0] inversion and 
   assertEquals(applyDecodeSample(0, -1, 1), 0);
 });
 
-Deno.test("comparePdf: computeSharedPdfCompareScale applies one shared scale when either page clamps", () => {
+test("comparePdf: computeSharedPdfCompareScale applies one shared scale when either page clamps", () => {
   // Page A fits easily at 1.25; Page B has huge blank space exceeding maxDim=1000.
   const shared = computeSharedPdfCompareScale(
     [
@@ -693,7 +694,7 @@ Deno.test("comparePdf: computeSharedPdfCompareScale applies one shared scale whe
   assertEquals(areaClamped, 0.5);
 });
 
-Deno.test("compressPdf: scanImageDrawnSizes preserves Q before a subsequent binary inline image and scopes uncertainty to affected names", () => {
+test("compressPdf: scanImageDrawnSizes preserves Q before a subsequent binary inline image and scopes uncertainty to affected names", () => {
   const stream =
     `q 150 0 0 150 0 0 cm /ImClean Do Q\n` +
     `q 100 0 0 100 0 0 cm\n` +
@@ -724,7 +725,7 @@ Deno.test("compressPdf: scanImageDrawnSizes preserves Q before a subsequent bina
   assertEquals(Math.round(exactScan.sizes.get("Im1")![0].widthPt), 100);
 });
 
-Deno.test("compressPdf: scanImageDrawnSizes ignores non-Do slash tokens after uncertain inline image", () => {
+test("compressPdf: scanImageDrawnSizes ignores non-Do slash tokens after uncertain inline image", () => {
   const stream =
     `q 150 0 0 150 0 0 cm /ImClean Do Q\n` +
     `BI /W 4 /H 4 /CS /G /BPC 8 /F /Fl ID \x01\x02 EI\n` +
@@ -739,7 +740,7 @@ Deno.test("compressPdf: scanImageDrawnSizes ignores non-Do slash tokens after un
   assertEquals(scan.uncertainNames.has("Im After"), true);
 });
 
-Deno.test("comparePdf: computeSharedPdfCompareScale accounts for rounded canvas dimensions on area limits", () => {
+test("comparePdf: computeSharedPdfCompareScale accounts for rounded canvas dimensions on area limits", () => {
   // Raw area = 999.6 * 999.6 = 999_200.16 <= 999_999,
   // but rounded canvas dimensions = 1000 * 1000 = 1_000_000 > 999_999.
   const shared = computeSharedPdfCompareScale(

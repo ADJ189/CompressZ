@@ -1,3 +1,4 @@
+import { test } from "node:test";
 import { assert, assertEquals } from "./assert.ts";
 import {
   classifyDeviceClass,
@@ -6,14 +7,14 @@ import {
   type PlatformInfo,
 } from "../src/lib/platform.ts";
 
-Deno.test("platform: detects platform snapshot safely", () => {
+test("platform: detects platform snapshot safely", () => {
   const p = detectPlatform();
   assert(p.tier === "efficient" || p.tier === "balanced" || p.tier === "powerful");
   assert(typeof p.cores === "number");
   assert(typeof p.webgl2 === "boolean");
 });
 
-Deno.test("platform: classifyDeviceClass distinguishes phones, tablets, iPadOS desktop UA, and desktops", () => {
+test("platform: classifyDeviceClass distinguishes phones, tablets, iPadOS desktop UA, and desktops", () => {
   assertEquals(
     classifyDeviceClass("iOS", "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)", {
       platform: "iPhone",
@@ -57,7 +58,7 @@ Deno.test("platform: classifyDeviceClass distinguishes phones, tablets, iPadOS d
   );
 });
 
-Deno.test("platform: recommend maps performance tiers accurately", () => {
+test("platform: recommend maps performance tiers accurately", () => {
   const mockEfficient: PlatformInfo = {
     deviceClass: "mobile",
     os: "Android",

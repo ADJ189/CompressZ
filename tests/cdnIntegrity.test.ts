@@ -13,6 +13,8 @@
  *  - no source file injects a CDN `<script>` without going through it
  *  - no loader references a floating tag (`@latest`, `@next`)
  */
+import { test } from "node:test";
+import { readdir, readFile } from "node:fs/promises";
 import { assert } from "./assert.ts";
 import {
   CDN_ASSET_PINS,
@@ -29,7 +31,7 @@ const SRC_DIR = new URL("../src/", import.meta.url);
 const BASE64_SHA256 = /^[A-Za-z0-9+/]{43}=$/;
 const PINNED_VERSION_HOSTS = new Set(["cdn.jsdelivr.net", "esm.sh"]);
 
-Deno.test("cdn integrity: every pin is immutable, versioned and well-formed", () => {
+test("cdn integrity: every pin is immutable, versioned and well-formed", () => {
   const urls = Object.keys(CDN_ASSET_PINS);
   assert(urls.length > 0, "expected at least one pinned CDN asset");
 
@@ -60,7 +62,7 @@ Deno.test("cdn integrity: every pin is immutable, versioned and well-formed", ()
   }
 });
 
-Deno.test("cdn integrity: executed CDN assets are all pinned", async () => {
+test("cdn integrity: executed CDN assets are all pinned", async () => {
   const required = [
     // Classic <script> UMD bundles (SRI enforced by the browser)
     "https://cdn.jsdelivr.net/npm/mammoth@1.11.0/mammoth.browser.min.js",
@@ -81,7 +83,7 @@ Deno.test("cdn integrity: executed CDN assets are all pinned", async () => {
   }
 });
 
-Deno.test("cdn integrity: base64 encoder matches known vectors", async () => {
+test("cdn integrity: base64 encoder matches known vectors", async () => {
   assert(bytesToBase64(new Uint8Array([])) === "", "empty input encodes to empty string");
   assert(
     bytesToBase64(new TextEncoder().encode("abc")) === "YWJj",
@@ -103,7 +105,7 @@ Deno.test("cdn integrity: base64 encoder matches known vectors", async () => {
   );
 });
 
-Deno.test("cdn integrity: verified fetch returns matching bytes and throws on mismatch", async () => {
+test("cdn integrity: verified fetch returns matching bytes and throws on mismatch", async () => {
   const payload = new TextEncoder().encode("verified bytes");
   const digest = await sha256Base64(payload);
   const pin: CdnAssetPin = {
@@ -155,7 +157,7 @@ Deno.test("cdn integrity: verified fetch returns matching bytes and throws on mi
   assert(!called, "unpinned assets must not be downloaded");
 });
 
-Deno.test("cdn integrity: applyScriptSri pins and refuses unpinned scripts", async () => {
+test("cdn integrity: applyScriptSri pins and refuses unpinned scripts", async () => {
   const pinned = { integrity: "", crossOrigin: null as string | null };
   applyScriptSri(pinned, "https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js");
   assert(pinned.integrity.startsWith("sha256-"), "integrity attribute must be set");
@@ -174,8 +176,8 @@ Deno.test("cdn integrity: applyScriptSri pins and refuses unpinned scripts", asy
 
 async function walk(dir: URL): Promise<URL[]> {
   const out: URL[] = [];
-  for await (const entry of Deno.readDir(dir)) {
-    if (entry.isDirectory) {
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    if (entry.isDirectory()) {
       out.push(...(await walk(new URL(`${entry.name}/`, dir))));
     } else if (/\.(ts|svelte)$/.test(entry.name)) {
       out.push(new URL(entry.name, dir));
@@ -184,12 +186,12 @@ async function walk(dir: URL): Promise<URL[]> {
   return out;
 }
 
-Deno.test("cdn integrity: CDN <script> injection always goes through applyScriptSri", async () => {
+test("cdn integrity: CDN <script> injection always goes through applyScriptSri", async () => {
   const offenders: string[] = [];
   const floating: string[] = [];
 
   for (const url of await walk(SRC_DIR)) {
-    const text = await Deno.readTextFile(url);
+    const text = await readFile(url, "utf-8");
     if (text.includes('createElement("script")') && !text.includes("applyScriptSri(")) {
       offenders.push(url.pathname);
     }
@@ -208,14 +210,14 @@ Deno.test("cdn integrity: CDN <script> injection always goes through applyScript
   );
 });
 
-Deno.test("cdn integrity: engine binaries are fetched through the verifying loader", async () => {
+test("cdn integrity: engine binaries are fetched through the verifying loader", async () => {
   const mustVerify = [
     "src/lib/sevenZipWorker.ts",
     "src/lib/qpdfWasm.ts",
     "src/lib/qpdfWorker.ts",
   ];
   for (const rel of mustVerify) {
-    const text = await Deno.readTextFile(new URL(`../${rel}`, import.meta.url));
+    const text = await readFile(new URL(`../${rel}`, import.meta.url), "utf-8");
     assert(
       text.includes("fetchVerifiedCdnBytes("),
       `${rel} must fetch its WebAssembly binary through fetchVerifiedCdnBytes()`,

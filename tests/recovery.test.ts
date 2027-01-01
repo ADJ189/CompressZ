@@ -3,6 +3,7 @@
  * and PAR2 (Parity Archive 2.0) create, verify, and repair engines.
  */
 
+import { test } from "node:test";
 import { assertEquals } from "./assert.ts";
 import {
   rsEncodeGf8,
@@ -21,7 +22,7 @@ import {
 } from "../src/lib/par2.ts";
 import { createPar2Async, verifyPar2Async } from "../src/lib/recoveryWorker.ts";
 
-Deno.test("reedSolomon: GF(2^8) encode and decode recovers missing data and parity shards", () => {
+test("reedSolomon: GF(2^8) encode and decode recovers missing data and parity shards", () => {
   const dataCount = 10;
   const parityCount = 3;
   const shardLen = 128;
@@ -53,7 +54,7 @@ Deno.test("reedSolomon: GF(2^8) encode and decode recovers missing data and pari
   }
 });
 
-Deno.test("reedSolomon: GF(2^8) throws when fewer than dataCount shards remain", () => {
+test("reedSolomon: GF(2^8) throws when fewer than dataCount shards remain", () => {
   const dataShards = [new Uint8Array([1, 2, 3, 4]), new Uint8Array([5, 6, 7, 8])];
   const parityShards = rsEncodeGf8(dataShards, 1);
   const all = [...dataShards, ...parityShards];
@@ -66,7 +67,7 @@ Deno.test("reedSolomon: GF(2^8) throws when fewer than dataCount shards remain",
   assertEquals(threw, true);
 });
 
-Deno.test("reedSolomon: GF(2^16) field arithmetic and erasure recovery over 0x1100B", () => {
+test("reedSolomon: GF(2^16) field arithmetic and erasure recovery over 0x1100B", () => {
   assertEquals(gf16Mul(0, 12345), 0);
   assertEquals(gf16Mul(1, 54321), 54321);
   const a = 0xabcd;
@@ -120,7 +121,7 @@ Deno.test("reedSolomon: GF(2^16) field arithmetic and erasure recovery over 0x11
   assertEquals(repaired[4], dataSlices[4]);
 });
 
-Deno.test("par2: createPar2, verifyPar2, and repairWithPar2 restore multi-slice file corruption", async () => {
+test("par2: createPar2, verifyPar2, and repairWithPar2 restore multi-slice file corruption", async () => {
   const original = new Uint8Array(12_345);
   for (let i = 0; i < original.length; i++) {
     original[i] = (i * 29 + (i >>> 5) * 11) & 0xff;
@@ -165,7 +166,7 @@ Deno.test("par2: createPar2, verifyPar2, and repairWithPar2 restore multi-slice 
   assertEquals(repaired[0].repairedSlices >= 1, true);
 });
 
-Deno.test("par2: rejects corrupt/oversized packets and unrecoverable excessive damage", async () => {
+test("par2: rejects corrupt/oversized packets and unrecoverable excessive damage", async () => {
   const original = new Uint8Array(4096).fill(0x42);
   const created = await createPar2([{ name: "small.bin", data: original }], { redundancyPct: 10 });
 
@@ -228,7 +229,7 @@ Deno.test("par2: rejects corrupt/oversized packets and unrecoverable excessive d
   );
 });
 
-Deno.test("reedSolomon: rsRecoverGf16 selects multiple spare rows when initial rows are dependent", () => {
+test("reedSolomon: rsRecoverGf16 selects multiple spare rows when initial rows are dependent", () => {
   const dataCount = 4;
   const sliceLen = 32;
   const dataSlices: Uint8Array[] = [];
@@ -272,7 +273,7 @@ Deno.test("reedSolomon: rsRecoverGf16 selects multiple spare rows when initial r
   assertEquals(repaired[3], dataSlices[3]);
 });
 
-Deno.test("par2: multi-file order, standalone volumePar2, mixed-set rejection, and damaged-packet skipping", async () => {
+test("par2: multi-file order, standalone volumePar2, mixed-set rejection, and damaged-packet skipping", async () => {
   const fileA = new Uint8Array(3000).map((_, i) => (i * 13 + 1) & 0xff);
   const fileB = new Uint8Array(2500).map((_, i) => (i * 29 + 7) & 0xff);
   const fileC = new Uint8Array(1800).map((_, i) => (i * 7 + 3) & 0xff);
@@ -351,7 +352,7 @@ Deno.test("par2: multi-file order, standalone volumePar2, mixed-set rejection, a
   assertEquals(rep.availableRecoverySlices, created.recoverySliceCount - 1);
 });
 
-Deno.test("par2: duplicate name rejection, trailing-byte truncation, empty-file hash check, and matrix workspace limit", async () => {
+test("par2: duplicate name rejection, trailing-byte truncation, empty-file hash check, and matrix workspace limit", async () => {
   // Duplicate sanitized protected filenames (case-sensitive) must be rejected before packet creation
   let dupErr = "";
   try {
@@ -493,7 +494,7 @@ Deno.test("par2: duplicate name rejection, trailing-byte truncation, empty-file 
   assertEquals(/matrix workspace.*exceeds/i.test(wsErr), true);
 });
 
-Deno.test("par2: pre-allocation budget limits and case-distinct target matching", async () => {
+test("par2: pre-allocation budget limits and case-distinct target matching", async () => {
   // 17 tiny files * 16 MiB explicit blockSize = 272 MiB > 256 MiB budget -> rejected before sliceFile
   const manyTiny = Array.from({ length: 17 }, (_, i) => ({
     name: `tiny-${i}.bin`,
@@ -524,7 +525,7 @@ Deno.test("par2: pre-allocation budget limits and case-distinct target matching"
   assertEquals(upperRow?.status, "missing");
 });
 
-Deno.test("recoveryWorker: aborting a cancellable createPar2Async job does not terminate shared worker jobs", async () => {
+test("recoveryWorker: aborting a cancellable createPar2Async job does not terminate shared worker jobs", async () => {
   const origWorker = (globalThis as { Worker?: unknown }).Worker;
   const created: Array<{
     terminated: boolean;
@@ -594,7 +595,7 @@ Deno.test("recoveryWorker: aborting a cancellable createPar2Async job does not t
   }
 });
 
-Deno.test("recoveryWorker: cleans up isolated worker and shared pending state when postMessage throws", async () => {
+test("recoveryWorker: cleans up isolated worker and shared pending state when postMessage throws", async () => {
   const origWorker = (globalThis as { Worker?: unknown }).Worker;
   let shouldThrow = true;
   const created: Array<{
@@ -681,7 +682,7 @@ Deno.test("recoveryWorker: cleans up isolated worker and shared pending state wh
   }
 });
 
-Deno.test("recoveryWorker: cancellable createPar2Async does not spawn worker if input copy throws", async () => {
+test("recoveryWorker: cancellable createPar2Async does not spawn worker if input copy throws", async () => {
   const origWorker = (globalThis as { Worker?: unknown }).Worker;
   let spawnCount = 0;
   class CountingWorker {

@@ -1,3 +1,4 @@
+import { test } from "node:test";
 import { assert, assertEquals } from "./assert.ts";
 import {
   diffStructuredText,
@@ -5,7 +6,7 @@ import {
   sniffDataFormat,
 } from "../src/lib/structuredData.ts";
 
-Deno.test("structuredData: formats JSON, sorts keys, and flags invalid JSON", () => {
+test("structuredData: formats JSON, sorts keys, and flags invalid JSON", () => {
   const res = formatAndConvertStructuredData('{"b":1,"a":{"d":4,"c":3}}', {
     outputFormat: "json",
     sortKeys: true,
@@ -19,7 +20,7 @@ Deno.test("structuredData: formats JSON, sorts keys, and flags invalid JSON", ()
   assert(Boolean(bad.error));
 });
 
-Deno.test("structuredData: round-trips CSV <-> JSON and YAML <-> JSON cleanly", () => {
+test("structuredData: round-trips CSV <-> JSON and YAML <-> JSON cleanly", () => {
   const csv = 'name,score,note\nAlice,98,"Hello, world"\nBob,87,"Line""Quote"';
   assertEquals(sniffDataFormat(csv), "csv");
 
@@ -49,7 +50,7 @@ Deno.test("structuredData: round-trips CSV <-> JSON and YAML <-> JSON cleanly", 
   assert(backToCsv.output.includes('"Hello, world"'));
 });
 
-Deno.test("structuredData: formats XML and computes text diff counts", async () => {
+test("structuredData: formats XML and computes text diff counts", async () => {
   const xml = formatAndConvertStructuredData("<root><item>One</item><item>Two</item></root>", {
     inputFormat: "xml",
     outputFormat: "xml",
@@ -95,7 +96,7 @@ Deno.test("structuredData: formats XML and computes text diff counts", async () 
   assertEquals(diff.added, 2);
 });
 
-Deno.test("structuredData: handles edge cases across JSON, CSV, YAML, XML, and large diffs", async () => {
+test("structuredData: handles edge cases across JSON, CSV, YAML, XML, and large diffs", async () => {
   // 1. __proto__ preserved as own property on key sort
   const protoSorted = formatAndConvertStructuredData('{"z":1,"__proto__":{"a":2}}', {
     inputFormat: "json",
@@ -282,7 +283,7 @@ Deno.test("structuredData: handles edge cases across JSON, CSV, YAML, XML, and l
   );
 });
 
-Deno.test("structuredData: escapes CSV formula prefixes by default (L-5) and rejects reserved prototype keys in CSV/YAML (L-6)", () => {
+test("structuredData: escapes CSV formula prefixes by default (L-5) and rejects reserved prototype keys in CSV/YAML (L-6)", () => {
   const formulaJson = JSON.stringify([
     { name: "Alice", eq: '=HYPERLINK("http://x","click")', plus: "+1+1", minus: "-2+3", at: "@SUM(A1)", tab: "\tcmd", cr: "\rcmd" },
   ]);

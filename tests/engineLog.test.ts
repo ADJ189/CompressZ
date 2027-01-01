@@ -1,3 +1,4 @@
+import { test } from "node:test";
 import { assert, assertEquals } from "./assert.ts";
 import {
   appendEngineLog,
@@ -7,7 +8,7 @@ import {
   subscribeEngineLogs,
 } from "../src/lib/engineLog.ts";
 
-Deno.test("engineLog: appends, filters, formats, sanitizes and clears", () => {
+test("engineLog: appends, filters, formats, sanitizes and clears", () => {
   clearEngineLogs();
   let notified = 0;
   const unsub = subscribeEngineLogs(() => { notified++; });
@@ -33,7 +34,7 @@ Deno.test("engineLog: appends, filters, formats, sanitizes and clears", () => {
   clearEngineLogs();
 });
 
-Deno.test("engineLog: enforces per-scope ring buffer cap", () => {
+test("engineLog: enforces per-scope ring buffer cap", () => {
   clearEngineLogs();
   for (let i = 0; i < 560; i++) {
     appendEngineLog({ scope: "images", engine: "canvas", level: "debug", message: `msg ${i}` });

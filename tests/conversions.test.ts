@@ -2,6 +2,7 @@
  * conversions.test.ts — Unit tests for two-way Office conversion logic.
  */
 
+import { test } from "node:test";
 import { assertEquals } from "./assert.ts";
 import { readZip, writeZip } from "../src/lib/zip.ts";
 import {
@@ -49,7 +50,7 @@ import {
 } from "../src/lib/conversions/common.ts";
 import { parseBarcodePayload } from "../src/lib/barcodes.ts";
 
-Deno.test("conversions: pdfToWord generates valid WordprocessingML tags and packages .docx", async () => {
+test("conversions: pdfToWord generates valid WordprocessingML tags and packages .docx", async () => {
   const heading = buildHeadingXml("Test Title", 1);
   assertEquals(heading.includes("Test Title"), true);
   assertEquals(heading.includes("Heading1"), true);
@@ -81,7 +82,7 @@ Deno.test("conversions: pdfToWord generates valid WordprocessingML tags and pack
   assertEquals(docxBytes[3], 0x04);
 });
 
-Deno.test("conversions: pdfToExcel column mapping, text clustering, and .xlsx packaging", async () => {
+test("conversions: pdfToExcel column mapping, text clustering, and .xlsx packaging", async () => {
   assertEquals(columnToLetter(0), "A");
   assertEquals(columnToLetter(1), "B");
   assertEquals(columnToLetter(25), "Z");
@@ -111,7 +112,7 @@ Deno.test("conversions: pdfToExcel column mapping, text clustering, and .xlsx pa
   assertEquals(xlsxBytes[3], 0x04);
 });
 
-Deno.test("conversions: pdfToPpt slide generation and .pptx packaging", async () => {
+test("conversions: pdfToPpt slide generation and .pptx packaging", async () => {
   const slideBlocks = [
     [
       { type: "heading" as const, text: "Slide 1 Title", readingOrder: 0, pageNumber: 1, source: "native" as const },
@@ -144,7 +145,7 @@ Deno.test("conversions: pdfToPpt slide generation and .pptx packaging", async ()
   assertEquals(presRelText.includes("slides/slide1.xml"), true);
 });
 
-Deno.test("conversions: excelToPdf shared strings, sheet parser, and XSS sanitization", () => {
+test("conversions: excelToPdf shared strings, sheet parser, and XSS sanitization", () => {
   const sstXml = `<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
     <si><t>Header 1</t></si>
     <si><t>Header 2</t></si>
@@ -191,7 +192,7 @@ Deno.test("conversions: excelToPdf shared strings, sheet parser, and XSS sanitiz
   assertEquals(tableHtml.includes("&lt;img src=x onerror=evil()&gt;"), true);
 });
 
-Deno.test("conversions: officeWasm loads self-hosted compressz_office.wasm.gz and converts DOCX/XLSX/PPTX to PDF", async () => {
+test("conversions: officeWasm loads self-hosted compressz_office.wasm.gz and converts DOCX/XLSX/PPTX to PDF", async () => {
   // Runtimes with global Web Worker (e.g. Bun) would otherwise spawn officeWorker.ts
   // instead of using the in-process instance initialized below.
   const g = globalThis as { Worker?: typeof Worker };
@@ -287,7 +288,7 @@ Deno.test("conversions: officeWasm loads self-hosted compressz_office.wasm.gz an
   }
 });
 
-Deno.test("conversions: gridToCsv formats 2D grid into properly escaped CSV and neutralizes formulas", () => {
+test("conversions: gridToCsv formats 2D grid into properly escaped CSV and neutralizes formulas", () => {
   const grid = [
     ["Name", "Notes", "Count", "FormulaText"],
     ["Widget A", 'Includes "quotes" and, commas', "42", "=1+1"],
@@ -308,7 +309,7 @@ Deno.test("conversions: gridToCsv formats 2D grid into properly escaped CSV and 
   assertEquals(csv.includes('"Includes ""quotes"" and, commas"'), true);
 });
 
-Deno.test("conversions: F11 excelToPdf collects multi-run <t> in inlineStr", () => {
+test("conversions: F11 excelToPdf collects multi-run <t> in inlineStr", () => {
   const wsXml = `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
     <sheetData>
       <row r="1">
@@ -328,7 +329,7 @@ Deno.test("conversions: F11 excelToPdf collects multi-run <t> in inlineStr", () 
   assertEquals(grid[0][0], "Hello Beautiful World");
 });
 
-Deno.test("conversions: F12 stripInvalidXml strips disallowed control chars from OOXML", async () => {
+test("conversions: F12 stripInvalidXml strips disallowed control chars from OOXML", async () => {
   // Disallowed: 0x00 through 0x08, 0x0B, 0x0C, 0x0E through 0x1F, 0xFFFE, 0xFFFF
   // Allowed: \t (\u0009), \n (\u000A), \r (\u000D)
   const input = "Valid text\twith tab\nand newline\r\u0000\u0001\u0008\u000B\u000C\u001F\uFFFE\uFFFFend";
@@ -362,7 +363,7 @@ Deno.test("conversions: F12 stripInvalidXml strips disallowed control chars from
   assertEquals(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(sheetXml), false);
 });
 
-Deno.test("conversions: parseWorksheetXml handles self-closing rows and cells", () => {
+test("conversions: parseWorksheetXml handles self-closing rows and cells", () => {
   const wsXml = `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
     <sheetData>
       <row r="1">
@@ -383,7 +384,7 @@ Deno.test("conversions: parseWorksheetXml handles self-closing rows and cells", 
   assertEquals(grid[2][0], "42");
 });
 
-Deno.test("conversions: parseWorksheetXml enforces bounds on untrusted row and col indices", () => {
+test("conversions: parseWorksheetXml enforces bounds on untrusted row and col indices", () => {
   const badRow = `<worksheet><sheetData><row r="9999999"><c r="A1"><v>1</v></c></row></sheetData></worksheet>`;
   let msg = "";
   try {
@@ -403,7 +404,7 @@ Deno.test("conversions: parseWorksheetXml enforces bounds on untrusted row and c
   assertEquals(/exceeds safety maximum/.test(msg), true);
 });
 
-Deno.test("conversions: convertExcelToCsv respects workbook tab order and excludes hidden sheets", async () => {
+test("conversions: convertExcelToCsv respects workbook tab order and excludes hidden sheets", async () => {
   const enc = new TextEncoder();
   const relsXml = `<?xml version="1.0" encoding="UTF-8"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
@@ -450,7 +451,7 @@ Deno.test("conversions: convertExcelToCsv respects workbook tab order and exclud
   assertEquals(idx2 < idx3, true);
 });
 
-Deno.test("conversions: XML escaping strips invalid XML 1.0 control characters from OOXML output", () => {
+test("conversions: XML escaping strips invalid XML 1.0 control characters from OOXML output", () => {
   // Disallowed control chars: \u0000-\u0008, \u000B, \u000C, \u000E-\u001F, \uFFFE, \uFFFF
   // Allowed whitespace: \u0009 (tab), \u000A (LF), \u000D (CR)
   const hostileString = "Safe\u0000Text\u0007With\u0008Chars\u000BAnd\u000CMore\u001FEnd\uFFFE\uFFFF\t\n\r<>&'\"";
@@ -493,7 +494,7 @@ Deno.test("conversions: XML escaping strips invalid XML 1.0 control characters f
   assertEquals(slideXml.includes("\u0007"), false);
 });
 
-Deno.test("conversions: pdfToExcel numeric detection handles decimals, thousands, commas, Infinity, and leading zeros", () => {
+test("conversions: pdfToExcel numeric detection handles decimals, thousands, commas, Infinity, and leading zeros", () => {
   const xml = generateWorksheetXml([
     [",", "Infinity", "-Infinity", "1e999", "0", "0.5", "-0.25", "1,234.56", "00123"],
   ]);
@@ -508,7 +509,7 @@ Deno.test("conversions: pdfToExcel numeric detection handles decimals, thousands
   assertEquals(xml.includes('<c r="I1" t="inlineStr"><is><t xml:space="preserve">00123</t></is></c>'), true);
 });
 
-Deno.test("conversions: pdfToExcel sheet name sanitization replaces edge apostrophes without backtracking", async () => {
+test("conversions: pdfToExcel sheet name sanitization replaces edge apostrophes without backtracking", async () => {
   const longInteriorApostrophes = `A'B${"'".repeat(40000)}C`;
   const longEdgeApostrophes = `${"'".repeat(40000)}A${"'".repeat(40000)}`;
   const xlsx = await packageXlsxSheets([
@@ -525,7 +526,7 @@ Deno.test("conversions: pdfToExcel sheet name sanitization replaces edge apostro
   assertEquals(wbXml.includes('name="_A_"'), true);
 });
 
-Deno.test("conversions: normalizeOoxmlPartPath trims slashes linearly and percent-decodes segments", () => {
+test("conversions: normalizeOoxmlPartPath trims slashes linearly and percent-decodes segments", () => {
   assertEquals(normalizeOoxmlPartPath("worksheets/sheet%31.xml", "//xl//"), "xl/worksheets/sheet1.xml");
   assertEquals(normalizeOoxmlPartPath("/worksheets/my%20sheet.xml", "xl"), "worksheets/my sheet.xml");
   assertEquals(normalizeOoxmlPartPath("worksheets/sheet%31.xml", ""), "worksheets/sheet1.xml");
@@ -536,7 +537,7 @@ Deno.test("conversions: normalizeOoxmlPartPath trims slashes linearly and percen
   assertEquals(normalizeOoxmlPartPath("worksheets/%2e%2e/other/sheet1.xml", "xl", false), "xl/other/sheet1.xml");
 });
 
-Deno.test("conversions: selectWorkbookWorksheetTargets prefers exact percent-encoded entry and falls back to decoded", () => {
+test("conversions: selectWorkbookWorksheetTargets prefers exact percent-encoded entry and falls back to decoded", () => {
   const dummy = new Uint8Array([1]);
   const bothEntries = new Map<string, Uint8Array>([
     ["xl/worksheets/my%20sheet.xml", dummy],
@@ -629,7 +630,7 @@ Deno.test("conversions: selectWorkbookWorksheetTargets prefers exact percent-enc
   );
 });
 
-Deno.test("conversions: extractWorksheetGrids decodes XML char refs in hidden rels and preserves distinct visible sheet", async () => {
+test("conversions: extractWorksheetGrids decodes XML char refs in hidden rels and preserves distinct visible sheet", async () => {
   const enc = new TextEncoder();
   const sheetXml = (val: string) =>
     enc.encode(
@@ -684,7 +685,7 @@ Deno.test("conversions: extractWorksheetGrids decodes XML char refs in hidden re
   assertEquals(grids[0].grid, [["PUBLIC_VALUE"]]);
 });
 
-Deno.test("barcodes: parseBarcodePayload splits iCal SUMMARY at first colon outside quoted params", () => {
+test("barcodes: parseBarcodePayload splits iCal SUMMARY at first colon outside quoted params", () => {
   const ical = [
     "BEGIN:VCALENDAR",
     "VERSION:2.0",

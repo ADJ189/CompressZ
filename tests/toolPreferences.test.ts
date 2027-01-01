@@ -1,3 +1,4 @@
+import { test } from "node:test";
 import { assert, assertEquals, installMemoryStorage } from "./assert.ts";
 import {
   clearToolPreferences,
@@ -6,7 +7,7 @@ import {
   saveToolPreference,
 } from "../src/lib/toolPreferences.ts";
 
-Deno.test("toolPreferences: persists per-tool numeric/format settings safely and clears cleanly", () => {
+test("toolPreferences: persists per-tool numeric/format settings safely and clears cleanly", () => {
   installMemoryStorage();
   clearToolPreferences();
 

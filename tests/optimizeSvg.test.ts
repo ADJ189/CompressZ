@@ -1,3 +1,4 @@
+import { test } from "node:test";
 import { assert, assertEquals } from "./assert.ts";
 import { optimizeSvg } from "../src/lib/optimizeSvg.ts";
 
@@ -17,7 +18,7 @@ async function optimizeWithTiming(svg: string, fileName = "perf.svg") {
   return { duration, text };
 }
 
-Deno.test("optimizeSvg: strips scripts and XSS inline handlers", async () => {
+test("optimizeSvg: strips scripts and XSS inline handlers", async () => {
   const dirtySvg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:script="http://www.w3.org/2000/svg" width="100" height="100">
     <!-- comment to strip -->
     <script>alert(1);</script>
@@ -39,7 +40,7 @@ Deno.test("optimizeSvg: strips scripts and XSS inline handlers", async () => {
   assert(text.includes("<circle"), "Must preserve valid SVG circle geometry");
 });
 
-Deno.test("optimizeSvg: strips unquoted javascript: href, entity-encoded javascript:, and foreignObject tags", async () => {
+test("optimizeSvg: strips unquoted javascript: href, entity-encoded javascript:, and foreignObject tags", async () => {
   const hostileSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
     <a href=javascript:alert('unquoted')><text x="10" y="20">Unquoted</text></a>
     <a xlink:href=javascript:alert('unquoted-xlink')><text x="10" y="40">Unquoted Xlink</text></a>
@@ -58,7 +59,7 @@ Deno.test("optimizeSvg: strips unquoted javascript: href, entity-encoded javascr
   assert(!text.includes("<iframe"), "Must strip child HTML tags in foreignObject");
 });
 
-Deno.test("optimizeSvg: rounds long decimals and preserves clean structure", async () => {
+test("optimizeSvg: rounds long decimals and preserves clean structure", async () => {
   const rawSvg = `<svg width="200" height="200" xmlns="http://www.w3.org/2000/svg">
     <path d="M 12.345678 45.678912 L 89.123456 99.888888" stroke="black"/>
   </svg>`;
@@ -70,7 +71,7 @@ Deno.test("optimizeSvg: rounds long decimals and preserves clean structure", asy
   assert(result.format.includes("SVG"), "Format note should describe SVG output");
 });
 
-Deno.test("optimizeSvg: trims trailing zeros from rounded decimals without regex backtracking", async () => {
+test("optimizeSvg: trims trailing zeros from rounded decimals without regex backtracking", async () => {
   const rawSvg = `<svg width="200" height="200" xmlns="http://www.w3.org/2000/svg">
     <path d="M 10.0001 20.3004 L 30.2501 40.0000" stroke="black"/>
   </svg>`;
@@ -82,7 +83,7 @@ Deno.test("optimizeSvg: trims trailing zeros from rounded decimals without regex
   assert(text.includes('d="M10 20.3L30.25 40"'), "Should cleanly strip trailing zeros without leaving .00 or trailing dot");
 });
 
-Deno.test("optimizeSvg: creates valid unitless viewBox from dimensions with units", async () => {
+test("optimizeSvg: creates valid unitless viewBox from dimensions with units", async () => {
   const rawSvg = `<svg width="150px" height="250pt" xmlns="http://www.w3.org/2000/svg">
     <rect width="100%" height="100%" fill="blue"/>
   </svg>`;
@@ -95,7 +96,7 @@ Deno.test("optimizeSvg: creates valid unitless viewBox from dimensions with unit
   assert(!text.includes('viewBox="0 0 150px 250pt"'), "viewBox must not contain raw CSS unit strings");
 });
 
-Deno.test("optimizeSvg: does not invent viewBox for percentage or em dimensions", async () => {
+test("optimizeSvg: does not invent viewBox for percentage or em dimensions", async () => {
   const percentSvg = `<svg width="100%" height="100%" xmlns="http://www.w3.org/2000/svg">
     <circle cx="50" cy="50" r="40" fill="green"/>
   </svg>`;
@@ -110,7 +111,7 @@ Deno.test("optimizeSvg: does not invent viewBox for percentage or em dimensions"
   assert(!emText.includes("viewBox="), "Must not invent a viewBox for em dimensions");
 });
 
-Deno.test("optimizeSvg: extracts dimensions strictly from root svg element attributes", async () => {
+test("optimizeSvg: extracts dimensions strictly from root svg element attributes", async () => {
   // 1. Root svg with data-width/data-height only (and child rect with width/height) must NOT generate a viewBox
   const dataSvg = `<svg data-width="200" data-height="200" xmlns="http://www.w3.org/2000/svg">
     <rect width="100" height="100" fill="red"/>
@@ -126,7 +127,7 @@ Deno.test("optimizeSvg: extracts dimensions strictly from root svg element attri
   assert(singleText.includes('viewBox="0 0 120 80"'), "Must extract dimensions from single-quoted root svg attributes");
 });
 
-Deno.test("optimizeSvg: handles long unterminated script closing tag without quadratic backtracking", async () => {
+test("optimizeSvg: handles long unterminated script closing tag without quadratic backtracking", async () => {
   const longWhitespaceClosingTag = `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
     <rect width="50" height="50" fill="blue"/>
     </script${" ".repeat(50000)}
@@ -138,7 +139,7 @@ Deno.test("optimizeSvg: handles long unterminated script closing tag without qua
   assert(text.includes("<rect"), "Must preserve valid SVG rect geometry");
 });
 
-Deno.test("optimizeSvg: preserves paired script:rect namespace-qualified element while stripping script", async () => {
+test("optimizeSvg: preserves paired script:rect namespace-qualified element while stripping script", async () => {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:script="http://www.w3.org/2000/svg">
     <script>alert("evil");</script>
     <script:rect id="target" x="5" y="5" width="50" height="50">Drawing</script:rect>
@@ -154,7 +155,7 @@ Deno.test("optimizeSvg: preserves paired script:rect namespace-qualified element
   assert(text.includes('<script:rect id="self-closing"'), "Must preserve self-closing <script:rect/>");
 });
 
-Deno.test("optimizeSvg: removes hidden elements without regex backtracking", async () => {
+test("optimizeSvg: removes hidden elements without regex backtracking", async () => {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
     <rect width="10" height="10" style="display:none"/>
     <g style="visibility:hidden"><circle cx="20" cy="20" r="10"/></g>
@@ -171,7 +172,7 @@ Deno.test("optimizeSvg: removes hidden elements without regex backtracking", asy
   assert(text.includes("<text>display:none</text>"), "Should preserve text node containing literal 'display:none'");
 });
 
-Deno.test("optimizeSvg: preserves text nodes beginning with onload= and editor namespace strings", async () => {
+test("optimizeSvg: preserves text nodes beginning with onload= and editor namespace strings", async () => {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100">
     <circle cx="50" cy="50" r="40" fill="blue" onload="evilHandler()"/>
     <text x="10" y="30">onload=executeUserFormula();</text>
@@ -188,7 +189,7 @@ Deno.test("optimizeSvg: preserves text nodes beginning with onload= and editor n
   assert(text.includes('xmlns:inkscape="http://inkscape.org" and inkscape:label="User Diagram"'), "Must preserve editor namespace strings inside text nodes");
 });
 
-Deno.test("optimizeSvg: linear single-pass parser processes large sequence of hidden siblings in linear time", async () => {
+test("optimizeSvg: linear single-pass parser processes large sequence of hidden siblings in linear time", async () => {
   const hiddenSiblings: string[] = [];
   for (let i = 0; i < 500; i++) {
     hiddenSiblings.push(`<rect id="hidden_${i}" x="${i}" y="${i}" width="10" height="10" style="display:none" />`);
@@ -207,7 +208,7 @@ Deno.test("optimizeSvg: linear single-pass parser processes large sequence of hi
   assert(text.includes("<path"), "Visible path must be preserved");
 });
 
-Deno.test("optimizeSvg: retains complete CDATA section containing script token without removing CDATA terminator", async () => {
+test("optimizeSvg: retains complete CDATA section containing script token without removing CDATA terminator", async () => {
   const cdataSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
     <text><![CDATA[<script ]]></text>
   </svg>`;
@@ -217,7 +218,7 @@ Deno.test("optimizeSvg: retains complete CDATA section containing script token w
   assert(text.includes("<text><![CDATA[<script ]]></text>"), "Output must retain the complete CDATA section including CDATA terminator");
 });
 
-Deno.test("optimizeSvg: handles SVG with URL-bearing DOCTYPE without infinite loop", async () => {
+test("optimizeSvg: handles SVG with URL-bearing DOCTYPE without infinite loop", async () => {
   const svgWithDoctype = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
 <svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
@@ -232,7 +233,7 @@ Deno.test("optimizeSvg: handles SVG with URL-bearing DOCTYPE without infinite lo
   assert(text.includes("<circle"), "Must preserve circle element");
 });
 
-Deno.test("optimizeSvg: attribute scanner handles slashes in unquoted and standalone attributes without looping", async () => {
+test("optimizeSvg: attribute scanner handles slashes in unquoted and standalone attributes without looping", async () => {
   const svgWithSlashes = `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
     <a href=http://example.com/test/pic.svg><text x="10" y="20">Link</text></a>
     <rect width="50" height="50" / >
@@ -245,7 +246,7 @@ Deno.test("optimizeSvg: attribute scanner handles slashes in unquoted and standa
   assert(text.includes("<rect"), "Must preserve rect element");
 });
 
-Deno.test("optimizeSvg: does not copy entity declarations and neutralizes entity-defined javascript href", async () => {
+test("optimizeSvg: does not copy entity declarations and neutralizes entity-defined javascript href", async () => {
   const entitySvg = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE svg [
   <!ENTITY js "javascript:alert(1)">
@@ -262,7 +263,7 @@ Deno.test("optimizeSvg: does not copy entity declarations and neutralizes entity
   assert(text.includes("<circle"), "Must preserve circle element");
 });
 
-Deno.test("optimizeSvg: does not delete visible element whose aria-label contains display none", async () => {
+test("optimizeSvg: does not delete visible element whose aria-label contains display none", async () => {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
     <circle cx="50" cy="50" r="40" fill="red" aria-label='display="none" '/>
   </svg>`;
@@ -272,7 +273,7 @@ Deno.test("optimizeSvg: does not delete visible element whose aria-label contain
   assert(text.includes("<circle"), "Must not delete element whose aria-label mentions display none");
 });
 
-Deno.test("optimizeSvg: resolves DOCTYPE entities before stripping definitions so SVG remains valid XML", async () => {
+test("optimizeSvg: resolves DOCTYPE entities before stripping definitions so SVG remains valid XML", async () => {
   const svg = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE svg [
   <!ENTITY label "Hello">
@@ -292,7 +293,7 @@ Deno.test("optimizeSvg: resolves DOCTYPE entities before stripping definitions s
   assert(!text.includes("&author;"), "No unresolved &author; entity should remain");
 });
 
-Deno.test("optimizeSvg: rejects external SYSTEM/PUBLIC DTD entities to prevent XXE", async () => {
+test("optimizeSvg: rejects external SYSTEM/PUBLIC DTD entities to prevent XXE", async () => {
   const xxeSvg = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE svg [
   <!ENTITY % dtd SYSTEM "http://example.com/evil.dtd">
@@ -309,7 +310,7 @@ Deno.test("optimizeSvg: rejects external SYSTEM/PUBLIC DTD entities to prevent X
   assertEquals(threw, true);
 });
 
-Deno.test("optimizeSvg: rejects short document with repeated entity references exceeding projected expansion budget", async () => {
+test("optimizeSvg: rejects short document with repeated entity references exceeding projected expansion budget", async () => {
   // A small document (~1.5 MB with references), but repeated &blob; references
   // project to >5 MiB expansion, exceeding the 4 MiB limit before allocation.
   const payloadChunk = "A".repeat(1000); // 1,000 bytes per entity replacement
@@ -332,7 +333,7 @@ Deno.test("optimizeSvg: rejects short document with repeated entity references e
   assertEquals(threw, true);
 });
 
-Deno.test("optimizeSvg: expands repeated references to permitted entity within budget", async () => {
+test("optimizeSvg: expands repeated references to permitted entity within budget", async () => {
   const item = "CompressZ";
   const repeatedRefs = "&item; ".repeat(10);
   const safeSvg = `<?xml version="1.0" encoding="UTF-8"?>
@@ -349,7 +350,7 @@ Deno.test("optimizeSvg: expands repeated references to permitted entity within b
   assert(text.includes("CompressZ CompressZ"), "Entity replacements must be present in output");
 });
 
-Deno.test("optimizeSvg: out-of-range numeric character reference &#x110000; does not throw RangeError", async () => {
+test("optimizeSvg: out-of-range numeric character reference &#x110000; does not throw RangeError", async () => {
   const chaosSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
     <a href="&#x110000;"><circle cx="50" cy="50" r="40" fill="green"/></a>
   </svg>`;
@@ -368,7 +369,7 @@ function assertSvgOutput(
   assertEquals(forbidden.filter((s) => text.includes(s)), []);
 }
 
-Deno.test("optimizeSvg: strips data:image/svg+xml, vbscript:, style, and SMIL tags while preserving IDs", async () => {
+test("optimizeSvg: strips data:image/svg+xml, vbscript:, style, and SMIL tags while preserving IDs", async () => {
   const dirty = `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
     <style>circle { fill: url(https://evil.example/track); }</style>
     <a id="item_1.2345" href="vbscript:msgbox(1)"><circle cx="50" cy="50" r="40" fill="green"/></a>
@@ -380,12 +381,12 @@ Deno.test("optimizeSvg: strips data:image/svg+xml, vbscript:, style, and SMIL ta
   assertSvgOutput(text, ['id="item_1.2345"'], ["<style", "vbscript:", "data:image/svg+xml", "<set", "<animate"]);
 });
 
-Deno.test("optimizeSvg: returns finite compressionRatio when output is empty", async () => {
+test("optimizeSvg: returns finite compressionRatio when output is empty", async () => {
   const { result } = await optimize(`<script>alert(1)</script>`, "empty.svg");
   assert(Number.isFinite(result.compressionRatio), "compressionRatio must be finite when blob.size is 0");
 });
 
-Deno.test("optimizeSvg: preserves url(#id) references with long decimals across paint/style attrs while rounding geometry", async () => {
+test("optimizeSvg: preserves url(#id) references with long decimals across paint/style attrs while rounding geometry", async () => {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
     <defs>
       <linearGradient id="paint_1.2345"><stop offset="0" stop-color="#000"/></linearGradient>
@@ -407,7 +408,7 @@ Deno.test("optimizeSvg: preserves url(#id) references with long decimals across 
   ]);
 });
 
-Deno.test("optimizeSvg: preserves markup-like text inside CDATA while still removing real empty groups", async () => {
+test("optimizeSvg: preserves markup-like text inside CDATA while still removing real empty groups", async () => {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
     <g>   </g>
     <text><![CDATA[<g></g><defs></defs><g/>]]></text>
@@ -416,7 +417,7 @@ Deno.test("optimizeSvg: preserves markup-like text inside CDATA while still remo
   assertSvgOutput(text, ["<![CDATA[<g></g><defs></defs><g/>]]>"], ["<g>   </g>"]);
 });
 
-Deno.test("optimizeSvg: inlines safe <style> declarations onto matching elements before stripping <style>", async () => {
+test("optimizeSvg: inlines safe <style> declarations onto matching elements before stripping <style>", async () => {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
     <style>
       .cls-1 { fill: #0b6e4f !important; stroke-width: 2px; }
@@ -436,7 +437,7 @@ Deno.test("optimizeSvg: inlines safe <style> declarations onto matching elements
   );
 });
 
-Deno.test("optimizeSvg: strips !important and handles huge whitespace in CSS values in linear time", async () => {
+test("optimizeSvg: strips !important and handles huge whitespace in CSS values in linear time", async () => {
   const paddedValue = `red${" ".repeat(40000)}x`;
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
     <style>.slow { fill: ${paddedValue}; stroke: #112233 !IMPORTANT; }</style>
@@ -447,7 +448,7 @@ Deno.test("optimizeSvg: strips !important and handles huge whitespace in CSS val
   assert(text.includes("stroke:#112233"), "Must strip case-insensitive !IMPORTANT suffix");
 });
 
-Deno.test("optimizeSvg: self-closing <g/> with attributes does not consume parent </g>", async () => {
+test("optimizeSvg: self-closing <g/> with attributes does not consume parent </g>", async () => {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
     <g id="outer"><circle cx="20" cy="20" r="10"/><g id="keep"/></g>
   </svg>`;
@@ -455,7 +456,7 @@ Deno.test("optimizeSvg: self-closing <g/> with attributes does not consume paren
   assertSvgOutput(text, ['<g id="outer">', "</g>"]);
 });
 
-Deno.test("optimizeSvg: strips namespace-qualified script, foreignObject, and style tags (H-1)", async () => {
+test("optimizeSvg: strips namespace-qualified script, foreignObject, and style tags (H-1)", async () => {
   const nsHostile = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:svg="http://www.w3.org/2000/svg" width="10" height="10">
     <svg:script>alert(1)</svg:script>
     <svg:foreignObject><iframe xmlns="http://www.w3.org/1999/xhtml" src="https://evil.example/"></iframe></svg:foreignObject>
@@ -470,7 +471,7 @@ Deno.test("optimizeSvg: strips namespace-qualified script, foreignObject, and st
   );
 });
 
-Deno.test("optimizeSvg: entity expansion preserves CDATA/comments and allows SYSTEM inside entity values (H-2)", async () => {
+test("optimizeSvg: entity expansion preserves CDATA/comments and allows SYSTEM inside entity values (H-2)", async () => {
   const cdataSvg = `<!DOCTYPE svg [
     <!ENTITY x "EXPANDED">
     <!ENTITY breakout "]]><g id='pwn'/>">
@@ -505,7 +506,7 @@ Deno.test("optimizeSvg: entity expansion preserves CDATA/comments and allows SYS
   }
 });
 
-Deno.test("optimizeSvg: sanitizes inline style attributes and merged stylesheet declarations (H-3)", async () => {
+test("optimizeSvg: sanitizes inline style attributes and merged stylesheet declarations (H-3)", async () => {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
     <style>.c { stroke-width: 2px; }</style>
     <rect id="r1" width="10" height="10" style="fill:url(https://evil.example/x.svg#g)"/>
@@ -524,7 +525,7 @@ Deno.test("optimizeSvg: sanitizes inline style attributes and merged stylesheet 
   assert(!/id="r4"[^>]*style=/i.test(text), "r4 unquoted style attribute must be dropped");
 });
 
-Deno.test("optimizeSvg: decodes entities and strips comments in inline styles and merge path", async () => {
+test("optimizeSvg: decodes entities and strips comments in inline styles and merge path", async () => {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
     <style>.m { opacity: 0.8; }</style>
     <rect id="enc1" width="10" height="10" style="fill:&#x75;rl(https://evil.example/a);stroke:url(&#104;ttps://evil.example/b)"/>
@@ -553,7 +554,7 @@ Deno.test("optimizeSvg: decodes entities and strips comments in inline styles an
   assert(!/id="enc1"[^>]*style=/i.test(text), "enc1 style attribute must be dropped");
 });
 
-Deno.test("optimizeSvg: repeated CDATA sections in DOCTYPE SVG scan in linear time", async () => {
+test("optimizeSvg: repeated CDATA sections in DOCTYPE SVG scan in linear time", async () => {
   const cdataBlocks = Array.from({ length: 4000 }, (_, i) => `<![CDATA[block-${i} &ent;]]>`).join("");
   const svg = `<!DOCTYPE svg [<!ENTITY ent "VAL">]><svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><text>${cdataBlocks}&ent;</text></svg>`;
   const { duration, text } = await optimizeWithTiming(svg, "many-cdata.svg");

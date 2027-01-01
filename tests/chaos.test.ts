@@ -7,6 +7,7 @@
  * hostile bytes produce a bounded, diagnosable failure instead of a hang, an
  * out-of-bounds DataView read, an unhandled rejection or a silent truncation.
  */
+import { test } from "node:test";
 import { assert, assertEquals, assertRejects, assertThrows } from "./assert.ts";
 import { readZip, writeZip, zipSupported } from "../src/lib/zip.ts";
 import { createUstarHeader, readTar, writeTar } from "../src/lib/tar.ts";
@@ -113,7 +114,7 @@ function tarBlock(
 
 // ── ZIP: malformed structure ─────────────────────────────────
 
-Deno.test("chaos/zip: tiny and random buffers never leak a RangeError", async () => {
+test("chaos/zip: tiny and random buffers never leak a RangeError", async () => {
   const random = rng(0xc0ffee);
   for (let length = 0; length <= 64; length++) {
     const bytes = randomBytes(length, random);
@@ -130,7 +131,7 @@ Deno.test("chaos/zip: tiny and random buffers never leak a RangeError", async ()
   }
 });
 
-Deno.test("chaos/zip: central directory offset outside the archive is diagnosed", async () => {
+test("chaos/zip: central directory offset outside the archive is diagnosed", async () => {
   const bytes = eocd(1, 0, 0x7fff_ffff);
   await assertRejects(
     () => readZip(bytes.buffer as ArrayBuffer),
@@ -138,7 +139,7 @@ Deno.test("chaos/zip: central directory offset outside the archive is diagnosed"
   );
 });
 
-Deno.test("chaos/zip: truncated central directory header is diagnosed", async () => {
+test("chaos/zip: truncated central directory header is diagnosed", async () => {
   const bytes = concat(eocd(1, 10, 22), new Uint8Array(10));
   await assertRejects(
     () => readZip(bytes.buffer as ArrayBuffer),
@@ -146,7 +147,7 @@ Deno.test("chaos/zip: truncated central directory header is diagnosed", async ()
   );
 });
 
-Deno.test("chaos/zip: local header and entry data outside the archive are diagnosed", async () => {
+test("chaos/zip: local header and entry data outside the archive are diagnosed", async () => {
   // Central directory present, but localOffset points past EOF.
   const central = new Uint8Array(46 + 1);
   const cdv = new DataView(central.buffer);
@@ -184,7 +185,7 @@ Deno.test("chaos/zip: local header and entry data outside the archive are diagno
   );
 });
 
-Deno.test("chaos/zip: per-entry and aggregate decompression bombs are capped", async () => {
+test("chaos/zip: per-entry and aggregate decompression bombs are capped", async () => {
   if (!zipSupported()) return;
   const zeros = new Uint8Array(1024 * 1024);
   const zip = await writeZip([{ name: "zeros.bin", data: zeros }]);
@@ -204,7 +205,7 @@ Deno.test("chaos/zip: per-entry and aggregate decompression bombs are capped", a
   );
 });
 
-Deno.test("stress/zip: many unicode/colliding entries round-trip exactly", async () => {
+test("stress/zip: many unicode/colliding entries round-trip exactly", async () => {
   if (!zipSupported()) return;
   const random = rng(0x5eed);
   const entries: { name: string; data: Uint8Array }[] = [];
@@ -229,7 +230,7 @@ Deno.test("stress/zip: many unicode/colliding entries round-trip exactly", async
 
 // ── TAR: checksums, fuzz, metadata budget ────────────────────
 
-Deno.test("chaos/tar: random and bit-flipped archives fail cleanly or parse", async () => {
+test("chaos/tar: random and bit-flipped archives fail cleanly or parse", async () => {
   const random = rng(0xbadf00d);
   for (let n = 0; n < 120; n++) {
     const length = Math.floor(random() * 4096);
@@ -269,7 +270,7 @@ Deno.test("chaos/tar: random and bit-flipped archives fail cleanly or parse", as
   }
 });
 
-Deno.test("chaos/tar: a present but wrong checksum is rejected", () => {
+test("chaos/tar: a present but wrong checksum is rejected", () => {
   const header = createUstarHeader("checksum.txt", 0);
   header.fill(0x37, 148, 154); // "777777" — valid octal, wrong value
   header[154] = 0;
@@ -278,7 +279,7 @@ Deno.test("chaos/tar: a present but wrong checksum is rejected", () => {
   assertThrows(() => readTar(bytes), "checksum mismatch");
 });
 
-Deno.test("chaos/tar: GNU long-name payloads count toward the byte budget", () => {
+test("chaos/tar: GNU long-name payloads count toward the byte budget", () => {
   const longName = new TextEncoder().encode(`${"x".repeat(300)}\0`);
   const lHeader = tarBlock("././@LongLink", longName.length, 0x4c, longName);
   const file = tarBlock("short.txt", 0, 0x30);
@@ -290,7 +291,7 @@ Deno.test("chaos/tar: GNU long-name payloads count toward the byte budget", () =
   );
 });
 
-Deno.test("chaos/tar: UTF-8 names are truncated on a character boundary", () => {
+test("chaos/tar: UTF-8 names are truncated on a character boundary", () => {
   // 40 × 3 bytes = 120 bytes, so the 100-byte field cuts mid-sequence.
   const name = "€".repeat(40);
   const header = createUstarHeader(name, 0);
@@ -302,7 +303,7 @@ Deno.test("chaos/tar: UTF-8 names are truncated on a character boundary", () => 
   assert(end <= 100, "name field must not exceed its 100-byte slot");
 });
 
-Deno.test("chaos/tar: values that do not fit an octal field are rejected", () => {
+test("chaos/tar: values that do not fit an octal field are rejected", () => {
   assertThrows(
     () => createUstarHeader("huge.bin", 2 ** 40),
     "does not fit",
@@ -313,7 +314,7 @@ Deno.test("chaos/tar: values that do not fit an octal field are rejected", () =>
   );
 });
 
-Deno.test("stress/tar: many entries with mixed sizes round-trip exactly", () => {
+test("stress/tar: many entries with mixed sizes round-trip exactly", () => {
   const random = rng(0x7a12);
   const enc = new TextEncoder();
   const entries = Array.from({ length: 120 }, (_, i) => ({
@@ -342,7 +343,7 @@ async function optimize(svg: string): Promise<string> {
   return await result.blob.text();
 }
 
-Deno.test("chaos/svg: out-of-range numeric character reference does not throw RangeError", async () => {
+test("chaos/svg: out-of-range numeric character reference does not throw RangeError", async () => {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
     <a href="&#x110000;"><text>Out of range</text></a>
     <a href="&#99999999;"><text>Too large decimal</text></a>
@@ -351,7 +352,7 @@ Deno.test("chaos/svg: out-of-range numeric character reference does not throw Ra
   assert(text.includes("<a "), "SVG with out-of-range character reference must optimize cleanly without throwing");
 });
 
-Deno.test("chaos/svg: named-entity javascript and data URIs are neutralized", async () => {
+test("chaos/svg: named-entity javascript and data URIs are neutralized", async () => {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
     <a href="javascript&colon;alert(1)"><text>A</text></a>
     <a href="java&Tab;script:alert(2)"><text>B</text></a>
@@ -365,7 +366,7 @@ Deno.test("chaos/svg: named-entity javascript and data URIs are neutralized", as
   assert(text.includes('href="#"'), "neutralized href should become #");
 });
 
-Deno.test("chaos/svg: visible text nodes keep decimals and whitespace", async () => {
+test("chaos/svg: visible text nodes keep decimals and whitespace", async () => {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><text x="10" y="20">Version 1.2345  with   spaces</text></svg>`;
   const text = await optimize(svg);
   assert(
@@ -374,7 +375,7 @@ Deno.test("chaos/svg: visible text nodes keep decimals and whitespace", async ()
   );
 });
 
-Deno.test("chaos/svg: unrelated attributes mentioning hidden styles do not delete elements", async () => {
+test("chaos/svg: unrelated attributes mentioning hidden styles do not delete elements", async () => {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
     <rect id="keep1" aria-label="display:none" x="1" y="1" width="10" height="10"/>
     <rect id="keep2" data-note="visibility:hidden" x="20" y="20" width="10" height="10"/>
@@ -392,7 +393,7 @@ Deno.test("chaos/svg: unrelated attributes mentioning hidden styles do not delet
   assert(!text.includes('id="drop3"'), "display=none attribute must still remove the element");
 });
 
-Deno.test("stress/svg: many hidden siblings stay linear", async () => {
+test("stress/svg: many hidden siblings stay linear", async () => {
   const hidden: string[] = [];
   for (let i = 0; i < 1500; i++) {
     hidden.push(`<rect id="h${i}" x="${i}" y="${i}" width="5" height="5" style="display:none"/>`);
@@ -408,13 +409,13 @@ Deno.test("stress/svg: many hidden siblings stay linear", async () => {
 
 // ── Markdown: escaping edge cases ────────────────────────────
 
-Deno.test("chaos/markdown: image alt text is escaped exactly once", () => {
+test("chaos/markdown: image alt text is escaped exactly once", () => {
   const html = renderMarkdownToHtml("![A & B <x>](https://example.com/a.png)");
   assert(html.includes('alt="A &amp; B &lt;x&gt;"'), `alt was double escaped: ${html}`);
   assert(!html.includes("&amp;amp;"), "ampersand must not be escaped twice");
 });
 
-Deno.test("chaos/markdown: rejected image alt cannot close the fallback comment", () => {
+test("chaos/markdown: rejected image alt cannot close the fallback comment", () => {
   const html = renderMarkdownToHtml("![x --> <script>alert(1)</script>](javascript:alert(1))");
   assert(!html.includes("<script>"), "script must not survive");
   assert(html.includes("<!-- [image:"), `expected a fallback comment, got ${html}`);
@@ -423,7 +424,7 @@ Deno.test("chaos/markdown: rejected image alt cannot close the fallback comment"
   assert(html.includes("--&gt;"), "the alt's arrow must be escaped");
 });
 
-Deno.test("chaos/markdown: link labels and hrefs stay escaped", () => {
+test("chaos/markdown: link labels and hrefs stay escaped", () => {
   const html = renderMarkdownToHtml("[a & b](https://example.com/?x=1&y=2)");
   assert(html.includes("a &amp; b"), "link label must be escaped once");
   assert(html.includes("?x=1&amp;y=2"), "query ampersand must be escaped");
@@ -432,7 +433,7 @@ Deno.test("chaos/markdown: link labels and hrefs stay escaped", () => {
 
 // ── Settings: corrupted persistence ──────────────────────────
 
-Deno.test("chaos/settings: corrupted values are rejected or clamped", () => {
+test("chaos/settings: corrupted values are rejected or clamped", () => {
   const base = defaultSettings();
   const merged = mergeSettings(base, {
     gpu: { images: "yes", pdf: 0 },
@@ -476,7 +477,7 @@ Deno.test("chaos/settings: corrupted values are rejected or clamped", () => {
   assertEquals(merged.resourceLimits.maxImageDim, 100_000);
 });
 
-Deno.test("chaos/settings: numeric strings are not coerced into engine options", () => {
+test("chaos/settings: numeric strings are not coerced into engine options", () => {
   const base = defaultSettings();
   const merged = mergeSettings(base, {
     engines: { images: { quality: "50", maxDim: "2048" } },
@@ -488,7 +489,7 @@ Deno.test("chaos/settings: numeric strings are not coerced into engine options",
   assertEquals(merged.resourceLimits.maxImageDim, base.resourceLimits.maxImageDim);
 });
 
-Deno.test("chaos/settings: legacy performanceMode still migrates", () => {
+test("chaos/settings: legacy performanceMode still migrates", () => {
   const merged = mergeSettings(defaultSettings(), { performanceMode: "powerful" });
   assertEquals(merged.resourceMode, "maximum");
   assertEquals(merged.performanceMode, "powerful");
@@ -506,7 +507,7 @@ function deferred(): { promise: Promise<void>; resolve: () => void } {
 
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
-Deno.test("chaos/resourceManager: raising capacity drains queued jobs instead of orphaning them", async () => {
+test("chaos/resourceManager: raising capacity drains queued jobs instead of orphaning them", async () => {
   resetAdaptiveState();
   updateSettings((s) => {
     s.resourceMode = "balanced";
@@ -558,7 +559,7 @@ Deno.test("chaos/resourceManager: raising capacity drains queued jobs instead of
   }
 });
 
-Deno.test("chaos/resourceManager: aborting a queued job removes it from the queue", async () => {
+test("chaos/resourceManager: aborting a queued job removes it from the queue", async () => {
   resetAdaptiveState();
   updateSettings((s) => {
     s.resourceMode = "balanced";
@@ -596,7 +597,7 @@ Deno.test("chaos/resourceManager: aborting a queued job removes it from the queu
   }
 });
 
-Deno.test("chaos/batch: failures propagate and lanes stay bounded", async () => {
+test("chaos/batch: failures propagate and lanes stay bounded", async () => {
   resetAdaptiveState();
   updateSettings((s) => {
     s.resourceMode = "balanced";
@@ -641,7 +642,7 @@ Deno.test("chaos/batch: failures propagate and lanes stay bounded", async () => 
 
 // ── Archives: gzip robustness ───────────────────────────────
 
-Deno.test("chaos/archives: random and truncated gzip payloads reject", async () => {
+test("chaos/archives: random and truncated gzip payloads reject", async () => {
   const random = rng(0x1f2e3d);
   for (let n = 0; n < 40; n++) {
     const bytes = randomBytes(1 + Math.floor(random() * 512), random);
@@ -654,7 +655,7 @@ Deno.test("chaos/archives: random and truncated gzip payloads reject", async () 
   }
 });
 
-Deno.test("chaos/archives: empty input round-trips and ISIZE guards short buffers", async () => {
+test("chaos/archives: empty input round-trips and ISIZE guards short buffers", async () => {
   const gz = await streamCompressBytes(new Uint8Array(0), "gzip");
   const out = await streamDecompressBytes(gz, "gzip");
   assertEquals(out.length, 0);
@@ -666,7 +667,7 @@ Deno.test("chaos/archives: empty input round-trips and ISIZE guards short buffer
 
 // ── CRC-32: WASM and JS agree on the standard vector ────────
 
-Deno.test("chaos/wasmMath: CRC-32 matches the standard check vector", () => {
+test("chaos/wasmMath: CRC-32 matches the standard check vector", () => {
   const bytes = new TextEncoder().encode("123456789");
   assertEquals(computeCrc32(bytes), 0xcbf43926);
   assertEquals(computeCrc32(new Uint8Array(0)), 0);

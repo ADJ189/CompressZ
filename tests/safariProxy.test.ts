@@ -1,3 +1,4 @@
+import { test } from "node:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
@@ -233,7 +234,7 @@ function installMockHttpPost(
   };
 }
 
-Deno.test("safari-e2e proxy: supports root & subpath deployments and discovers bare and base-prefixed assets", async () => {
+test("safari-e2e proxy: supports root & subpath deployments and discovers bare and base-prefixed assets", async () => {
   const { startExternalBootstrapProxy } = await loadScript("scripts/safari-e2e.mjs");
   await withHttpServer(
     (req, res) => {
@@ -304,7 +305,7 @@ Deno.test("safari-e2e proxy: supports root & subpath deployments and discovers b
   );
 });
 
-Deno.test("safari pdf-inspect: extractPdfPageTexts preserves PDF page-tree /Kids order", async () => {
+test("safari pdf-inspect: extractPdfPageTexts preserves PDF page-tree /Kids order", async () => {
   const { buildNodeFixtures } = await loadScript("scripts/safari-e2e.mjs");
   const { extractPdfPageTexts, extractPdfStreamText } = await loadScript("scripts/safari/pdf-inspect.mjs");
   const fixtures = buildNodeFixtures();
@@ -385,7 +386,7 @@ Deno.test("safari pdf-inspect: extractPdfPageTexts preserves PDF page-tree /Kids
   assert(oddPages[0].includes("AfterOddHex"));
 });
 
-Deno.test("stagedQueue: queues multiple selections in FIFO order per route", () => {
+test("stagedQueue: queues multiple selections in FIFO order per route", () => {
   let value: UniversalStagedItem | null = null;
   const subs = new Set<(v: UniversalStagedItem | null) => void>();
   const { store, consume } = createStagedFileQueue({
@@ -445,7 +446,7 @@ Deno.test("stagedQueue: queues multiple selections in FIFO order per route", () 
   assertEquals(store.get(), null);
 });
 
-Deno.test("safari-e2e simulator capabilities: preinstalled WDA, headless flag, and safe timeout margin", async () => {
+test("safari-e2e simulator capabilities: preinstalled WDA, headless flag, and safe timeout margin", async () => {
   const {
     WebDriverClient,
     buildSimulatorCapabilities,
@@ -542,7 +543,7 @@ Deno.test("safari-e2e simulator capabilities: preinstalled WDA, headless flag, a
   );
 });
 
-Deno.test("safari sanitize helpers: validates PNG screenshots, strips control chars, and bounds capabilities", async () => {
+test("safari sanitize helpers: validates PNG screenshots, strips control chars, and bounds capabilities", async () => {
   const { decodeValidatedPngBase64, sanitizeCapabilities, sanitizeDiagnosticText } = await loadScript(
     "scripts/safari/sanitize.mjs",
   );
@@ -597,7 +598,7 @@ Deno.test("safari sanitize helpers: validates PNG screenshots, strips control ch
   assertEquals(caps.toBlobError, "Encoding?failed");
 });
 
-Deno.test("safari-e2e desktop createSession: preserves other clients' sessions and retries transient RWIApplication timeout", async () => {
+test("safari-e2e desktop createSession: preserves other clients' sessions and retries transient RWIApplication timeout", async () => {
   const { WebDriverClient } = await loadScript("scripts/safari-e2e.mjs");
   let sessionPosts = 0;
   const deletedIds: string[] = [];
@@ -639,7 +640,7 @@ Deno.test("safari-e2e desktop createSession: preserves other clients' sessions a
   );
 });
 
-Deno.test("safari-e2e SAFARI-02: slow/hung session creation never issues duplicate POST /session and recovers or cleans up created sessions", async () => {
+test("safari-e2e SAFARI-02: slow/hung session creation never issues duplicate POST /session and recovers or cleans up created sessions", async () => {
   const { WebDriverClient } = await loadScript("scripts/safari-e2e.mjs");
 
   // 1) Slow response finishing within grace window recovers session without sending a second POST /session
@@ -722,7 +723,7 @@ Deno.test("safari-e2e SAFARI-02: slow/hung session creation never issues duplica
   }
 });
 
-Deno.test("safari-e2e SAFARI-03: cleanup failures during ambiguous timeout recovery block retry and surface errors", async () => {
+test("safari-e2e SAFARI-03: cleanup failures during ambiguous timeout recovery block retry and surface errors", async () => {
   const { WebDriverClient } = await loadScript("scripts/safari-e2e.mjs");
 
   // 1) Listing failure during timeout recovery prevents duplicate session creation
@@ -786,7 +787,7 @@ Deno.test("safari-e2e SAFARI-03: cleanup failures during ambiguous timeout recov
   }
 });
 
-Deno.test("safari-e2e SAFARI-04: retries ETIMEDOUT connection errors per desktopRetries and fails immediately on non-retryable errors", async () => {
+test("safari-e2e SAFARI-04: retries ETIMEDOUT connection errors per desktopRetries and fails immediately on non-retryable errors", async () => {
   const { WebDriverClient, classifySessionCreateError } = await loadScript("scripts/safari-e2e.mjs");
 
   assertEquals(
@@ -851,7 +852,7 @@ Deno.test("safari-e2e SAFARI-04: retries ETIMEDOUT connection errors per desktop
   }
 });
 
-Deno.test("safari-e2e SAFARI-05: requestSent gating, post-dispatch ETIMEDOUT/reset recovery, ownership isolation, Appium discovery & executeWithTimeout", async () => {
+test("safari-e2e SAFARI-05: requestSent gating, post-dispatch ETIMEDOUT/reset recovery, ownership isolation, Appium discovery & executeWithTimeout", async () => {
   const { WebDriverClient, classifySessionCreateError } = await loadScript("scripts/safari-e2e.mjs");
 
   // 1) isClientTimeout distinguishes explicit requestSent=false (retryable) from true/missing (ambiguous)

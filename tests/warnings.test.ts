@@ -1,3 +1,4 @@
+import { test } from "node:test";
 import { assert, assertEquals } from "./assert.ts";
 import { deduplicateWarnings, mergeWarnings } from "../src/lib/warnings.ts";
 import { runPrintedOcr, terminateOcrWorkers } from "../src/lib/ocrEngines.ts";
@@ -10,7 +11,7 @@ import {
 import { updateSettings } from "../src/lib/settings.ts";
 import type { EngineWarning } from "../src/lib/types.ts";
 
-Deno.test("warnings: deduplicateWarnings aggregates identical warnings with counts and upgrades severity", () => {
+test("warnings: deduplicateWarnings aggregates identical warnings with counts and upgrades severity", () => {
   const input: EngineWarning[] = [
     {
       code: "avif-wasm-fallback",
@@ -43,7 +44,7 @@ Deno.test("warnings: deduplicateWarnings aggregates identical warnings with coun
   assertEquals(deduped[1].count, 1);
 });
 
-Deno.test("warnings: mergeWarnings returns undefined when all groups are empty", () => {
+test("warnings: mergeWarnings returns undefined when all groups are empty", () => {
   assertEquals(mergeWarnings(undefined, []), undefined);
   const merged = mergeWarnings(undefined, [
     { code: "a", engine: "video", message: "one" },
@@ -52,7 +53,7 @@ Deno.test("warnings: mergeWarnings returns undefined when all groups are empty",
   assertEquals(merged?.[0].code, "a");
 });
 
-Deno.test("warnings: runPrintedOcr emits paddle-fallback-tesseract and ocr-low-confidence EngineWarnings", async () => {
+test("warnings: runPrintedOcr emits paddle-fallback-tesseract and ocr-low-confidence EngineWarnings", async () => {
   const globalObj = globalThis as unknown as { window?: unknown };
   const origWindow = globalObj.window;
   globalObj.window = {
@@ -93,7 +94,7 @@ Deno.test("warnings: runPrintedOcr emits paddle-fallback-tesseract and ocr-low-c
   }
 });
 
-Deno.test("warnings: deduplicateWarnings treats omitted severity as warn regardless of order", () => {
+test("warnings: deduplicateWarnings treats omitted severity as warn regardless of order", () => {
   const infoThenOmitted = deduplicateWarnings([
     { code: "x", engine: "ocr", severity: "info", message: "msg" },
     { code: "x", engine: "ocr", message: "msg" },
@@ -117,7 +118,7 @@ Deno.test("warnings: deduplicateWarnings treats omitted severity as warn regardl
   assertEquals(infoOnly[0].severity, "info");
 });
 
-Deno.test("aiEngine: explicit webgpu request warns on probe failure, wasm stays clean, and cache hits restore tier runtime info", async () => {
+test("aiEngine: explicit webgpu request warns on probe failure, wasm stays clean, and cache hits restore tier runtime info", async () => {
   const storageMap = new Map<string, string>();
   const globalObj = globalThis as unknown as {
     localStorage?: Storage;

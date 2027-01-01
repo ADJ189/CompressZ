@@ -1,7 +1,8 @@
+import { test } from "node:test";
 import { assert, assertEquals } from "./assert.ts";
 import { diffPdfTextStrings } from "../src/lib/pdfTools/comparePdf.ts";
 
-Deno.test("comparePdf: diffPdfTextStrings detects unchanged, removed, and added lines", async () => {
+test("comparePdf: diffPdfTextStrings detects unchanged, removed, and added lines", async () => {
   const diff = await diffPdfTextStrings(
     "Contract v1\nSection A: $100\nFooter",
     "Contract v1\nSection A: $150\nSection B: Added\nFooter",
@@ -13,7 +14,7 @@ Deno.test("comparePdf: diffPdfTextStrings detects unchanged, removed, and added 
   assertEquals(diff.filter((l) => l.kind === "eq").length, 2);
 });
 
-Deno.test("comparePdf: diffPdfTextStrings preserves common lines across large shifted inputs", async () => {
+test("comparePdf: diffPdfTextStrings preserves common lines across large shifted inputs", async () => {
   const lines = Array.from({ length: 1600 }, (_, i) => `Row ${i}`);
   const diff = await diffPdfTextStrings(lines.join("\n"), ["Header", ...lines].join("\n"));
   assertEquals(diff.filter((l) => l.kind === "eq").length, 1600);

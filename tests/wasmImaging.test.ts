@@ -1,3 +1,4 @@
+import { test } from "node:test";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { assert, assertEquals } from "./assert.ts";
@@ -67,7 +68,7 @@ function assertCloseBytes(a: Uint8ClampedArray, b: Uint8ClampedArray, tol: numbe
   }
 }
 
-Deno.test("wasmImaging: loads compiled Rust/WASM (baseline + SIMD) and matches TS reference parity", async () => {
+test("wasmImaging: loads compiled Rust/WASM (baseline + SIMD) and matches TS reference parity", async () => {
   for (const filename of ["compressz_imaging.wasm", "compressz_imaging_simd.wasm"]) {
     const wasmPath = join(process.cwd(), "public", "wasm", filename);
     const wasmBytes = await readFile(wasmPath);

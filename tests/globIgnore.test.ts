@@ -1,5 +1,6 @@
+import { test } from "node:test";
 import { readFileSync, existsSync } from "node:fs";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -27,8 +28,8 @@ function lockfileHasGlob(): boolean {
   );
 }
 
-Deno.test("security (GHSA-c6wh-w8c3-cv3g): package-lock.json contains no vulnerable glob <= 14.0.5", async () => {
-  const lockRaw = await Deno.readTextFile(new URL("../package-lock.json", import.meta.url));
+test("security (GHSA-c6wh-w8c3-cv3g): package-lock.json contains no vulnerable glob <= 14.0.5", async () => {
+  const lockRaw = await readFile(new URL("../package-lock.json", import.meta.url), "utf-8");
   const lock = JSON.parse(lockRaw) as {
     packages?: Record<string, { version?: string }>;
   };
@@ -48,10 +49,7 @@ Deno.test("security (GHSA-c6wh-w8c3-cv3g): package-lock.json contains no vulnera
 
 const globEntryPath = resolve(process.cwd(), "node_modules/glob/dist/esm/index.js");
 
-Deno.test({
-  name: "security (GHSA-c6wh-w8c3-cv3g): absolute ignore excludes files when root/cwd contains braces",
-  ignore: false,
-  fn: async () => {
+test("security (GHSA-c6wh-w8c3-cv3g): absolute ignore excludes files when root/cwd contains braces", async () => {
     if (!existsSync(globEntryPath)) {
       // Only permit absence when `glob` is genuinely not in package-lock.json;
       // if the lockfile declares `glob`, fail loudly instead of silently skipping.
@@ -112,5 +110,4 @@ Deno.test({
     } finally {
       await rm(braceRoot, { recursive: true, force: true });
     }
-  },
 });

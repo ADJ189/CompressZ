@@ -1,3 +1,4 @@
+import { test } from "node:test";
 import { assert, assertEquals } from "./assert.ts";
 import { writeZip } from "../src/lib/zip.ts";
 import { resetPdfLibForTesting, setPdfLibForTesting } from "../src/lib/pdfLibs.ts";
@@ -91,7 +92,7 @@ function createFakePdfLib() {
   };
 }
 
-Deno.test("vectorOfficePdf: parseDocxToBlocks works headlessly and preserves w:hyperlink runs & line breaks", async () => {
+test("vectorOfficePdf: parseDocxToBlocks works headlessly and preserves w:hyperlink runs & line breaks", async () => {
   const enc = new TextEncoder();
   const docXml = `<?xml version="1.0" encoding="UTF-8"?>
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
@@ -123,7 +124,7 @@ Deno.test("vectorOfficePdf: parseDocxToBlocks works headlessly and preserves w:h
   }
 });
 
-Deno.test("vectorOfficePdf: wrapLines splits long uninterrupted words and paginates tall DOCX table rows", async () => {
+test("vectorOfficePdf: wrapLines splits long uninterrupted words and paginates tall DOCX table rows", async () => {
   const enc = new TextEncoder();
   const longWord = "Supercalifragilisticexpialidocious".repeat(4);
   const tallCellParagraphs = Array.from({ length: 80 }, (_, idx) => `<w:p><w:r><w:t>RowLine${idx + 1}</w:t></w:r></w:p>`).join("");
@@ -162,7 +163,7 @@ Deno.test("vectorOfficePdf: wrapLines splits long uninterrupted words and pagina
   }
 });
 
-Deno.test("vectorOfficePdf: parsePptxSlides uses r:id all-or-fallback, nested grpSp transforms, and multi-line table warnings", async () => {
+test("vectorOfficePdf: parsePptxSlides uses r:id all-or-fallback, nested grpSp transforms, and multi-line table warnings", async () => {
   const enc = new TextEncoder();
   const presXml = `<?xml version="1.0" encoding="UTF-8"?>
 <p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
@@ -253,7 +254,7 @@ Deno.test("vectorOfficePdf: parsePptxSlides uses r:id all-or-fallback, nested gr
   }
 });
 
-Deno.test("vectorOfficePdf: XLSX resolves xl/ baseDir targets without double-prefixing and guards sparse drawn area", async () => {
+test("vectorOfficePdf: XLSX resolves xl/ baseDir targets without double-prefixing and guards sparse drawn area", async () => {
   const enc = new TextEncoder();
   const relsXml = `<?xml version="1.0" encoding="UTF-8"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
@@ -313,7 +314,7 @@ Deno.test("vectorOfficePdf: XLSX resolves xl/ baseDir targets without double-pre
   }
 });
 
-Deno.test("vectorOfficePdf: reports unsupported glyphs (e.g. 中文) and deduplicates concurrent Noto Sans fetches with retry", async () => {
+test("vectorOfficePdf: reports unsupported glyphs (e.g. 中文) and deduplicates concurrent Noto Sans fetches with retry", async () => {
   const enc = new TextEncoder();
   const docChinese = `<?xml version="1.0" encoding="UTF-8"?>
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
@@ -386,7 +387,7 @@ Deno.test("vectorOfficePdf: reports unsupported glyphs (e.g. 中文) and dedupli
   }
 });
 
-Deno.test("vectorOfficePdf: XLSX resolves root-relative and percent-encoded worksheet targets without double-rebasing", async () => {
+test("vectorOfficePdf: XLSX resolves root-relative and percent-encoded worksheet targets without double-rebasing", async () => {
   const enc = new TextEncoder();
   const relsXml = `<?xml version="1.0" encoding="UTF-8"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">

@@ -18,8 +18,7 @@
  *   - Returns `null` on any unsupported/error condition so callers seamlessly fall back to WebGL2 / WASM / TS.
  */
 
-import { resolveBrowserProfile } from "../browserProfile";
-import { getSettings } from "../settings";
+import { getSettings, resolveExecutionProfile } from "../settings";
 import type { ResampleKernel } from "../types";
 
 export interface GpuDeviceLike {
@@ -471,7 +470,7 @@ export async function acquireWebGpuDevice(options?: {
           } | null>;
         };
       }).gpu;
-      const profile = resolveBrowserProfile("auto");
+      const profile = resolveExecutionProfile().browserProfile;
       const adapter = await gpu.requestAdapter({
         powerPreference: profile.formFactor === "mobile" ? "low-power" : "high-performance",
       });

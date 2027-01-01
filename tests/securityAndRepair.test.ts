@@ -2,6 +2,7 @@
  * securityAndRepair.test.ts — Unit tests for PDF encryption and recovery engines.
  */
 
+import { test } from "node:test";
 import { assert, assertEquals } from "./assert.ts";
 import {
   isQpdfLoaded,
@@ -47,7 +48,7 @@ import {
   type VaultDecryptMetadata,
 } from "../src/lib/fileEncryption.ts";
 
-Deno.test("securityPdf: buildQpdfEncryptionArgs compiles AES-256 arguments and permission flags", () => {
+test("securityPdf: buildQpdfEncryptionArgs compiles AES-256 arguments and permission flags", () => {
   const options: ProtectPdfOptions = {
     userPassword: "user123",
     ownerPassword: "adminSecret",
@@ -69,7 +70,7 @@ Deno.test("securityPdf: buildQpdfEncryptionArgs compiles AES-256 arguments and p
   assertEquals(args.slice(-2), ["in.pdf", "out.pdf"]);
 });
 
-Deno.test("securityPdf: buildQpdfEncryptionArgs unconditionally enforces PDF 2.0 AES-256 (R=6) without legacy flags", () => {
+test("securityPdf: buildQpdfEncryptionArgs unconditionally enforces PDF 2.0 AES-256 (R=6) without legacy flags", () => {
   const legacyAttempt = {
     userPassword: "user123",
     standard: "aes-128",
@@ -99,7 +100,7 @@ Deno.test("securityPdf: buildQpdfEncryptionArgs unconditionally enforces PDF 2.0
   assertEquals(ownerPass.length > 8, true);
 });
 
-Deno.test("fileEncryption: encryptFileAesGcm and decryptFileAesGcm round-trip correctly", async () => {
+test("fileEncryption: encryptFileAesGcm and decryptFileAesGcm round-trip correctly", async () => {
   const enc = new TextEncoder();
   const plainText = "CompressZ confidential payload with UTF-8 characters: 🔐 12345";
   const bytes = enc.encode(plainText);
@@ -113,7 +114,7 @@ Deno.test("fileEncryption: encryptFileAesGcm and decryptFileAesGcm round-trip co
   assertEquals(new TextDecoder().decode(decrypted), plainText);
 });
 
-Deno.test("fileEncryption: encryptStreamAesGcm and decryptStreamAesGcm round-trip multi-chunk CZ25S and reject tampering", async () => {
+test("fileEncryption: encryptStreamAesGcm and decryptStreamAesGcm round-trip multi-chunk CZ25S and reject tampering", async () => {
   const payloadText = "Chunked AES-256-GCM streaming vault payload! ".repeat(8);
   const inputBlob = new Blob([payloadText]);
   const password = "StreamVaultPassword#2026";
@@ -147,7 +148,7 @@ Deno.test("fileEncryption: encryptStreamAesGcm and decryptStreamAesGcm round-tri
   assertEquals(/failed|incorrect|corrupted/i.test(authErr), true);
 });
 
-Deno.test("fileEncryption: CZ26 Argon2id round-trips AES-256-GCM and XChaCha20-Poly1305 with encrypted filename metadata", async () => {
+test("fileEncryption: CZ26 Argon2id round-trips AES-256-GCM and XChaCha20-Poly1305 with encrypted filename metadata", async () => {
   const fastArgon = { t: 1, mKiB: 1024, p: 1 };
   const payload = "Future-proof CZ26 Argon2id + HKDF-SHA512 vault payload! 🔐 ".repeat(6);
   const input = new Blob([payload], { type: "text/plain" });
@@ -179,7 +180,7 @@ Deno.test("fileEncryption: CZ26 Argon2id round-trips AES-256-GCM and XChaCha20-P
   }
 });
 
-Deno.test("fileEncryption: CZ26 embedded Reed-Solomon FEC heals corrupted ciphertext and header bytes before AEAD verify", async () => {
+test("fileEncryption: CZ26 embedded Reed-Solomon FEC heals corrupted ciphertext and header bytes before AEAD verify", async () => {
   const fastArgon = { t: 1, mKiB: 1024, p: 1 };
   const payloadBytes = new Uint8Array(4096);
   for (let i = 0; i < payloadBytes.length; i++) {
@@ -252,7 +253,7 @@ Deno.test("fileEncryption: CZ26 embedded Reed-Solomon FEC heals corrupted cipher
   assertEquals(new Uint8Array(await recoveredAllMagic.arrayBuffer()), payloadBytes);
 });
 
-Deno.test("fileEncryption: CZ26 rejects header tampering, OOM Argon2 parameters, oversized metadata, and decrypts legacy CZ25/CZ25S", async () => {
+test("fileEncryption: CZ26 rejects header tampering, OOM Argon2 parameters, oversized metadata, and decrypts legacy CZ25/CZ25S", async () => {
   const fastArgon = { t: 1, mKiB: 1024, p: 1 };
   const encrypted = await encryptVaultV2(new Blob(["integrity check"]), "StrongPass!2026", {
     cipher: "aes-256-gcm",
@@ -346,7 +347,7 @@ Deno.test("fileEncryption: CZ26 rejects header tampering, OOM Argon2 parameters,
   assertEquals(legacyMeta?.format, "cz25s");
 });
 
-Deno.test("repairPdf: salvagePdfObjects locates objects and buildSyntheticXrefTrailer creates valid table", () => {
+test("repairPdf: salvagePdfObjects locates objects and buildSyntheticXrefTrailer creates valid table", () => {
   const enc = new TextEncoder();
   const corruptPayload = enc.encode(
     "%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n" +
@@ -371,7 +372,7 @@ Deno.test("repairPdf: salvagePdfObjects locates objects and buildSyntheticXrefTr
   assertEquals(syntheticXref.includes("/Root 1 0 R"), true);
 });
 
-Deno.test("repairPdf: salvage prefers the newest object and shifts offsets for a prepended header", () => {
+test("repairPdf: salvage prefers the newest object and shifts offsets for a prepended header", () => {
   const enc = new TextEncoder();
   const first = enc.encode("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
   const second = enc.encode("1 0 obj\n<< /Type /Catalog /Pages 3 0 R >>\nendobj\n");
@@ -393,7 +394,7 @@ Deno.test("repairPdf: salvage prefers the newest object and shifts offsets for a
   assertEquals(xref.includes(`${expected} 00000 n`), true);
 });
 
-Deno.test("repairPdf: js salvage refuses to build a file with no catalog", async () => {
+test("repairPdf: js salvage refuses to build a file with no catalog", async () => {
   resetQpdfForTesting();
   // Force the QPDF path to fail so the JS salvage branch runs, without a CDN import.
   setQpdfInstance({
@@ -440,7 +441,7 @@ function mp4Join(...parts: Uint8Array[]): Uint8Array<ArrayBuffer> {
   return out;
 }
 
-Deno.test("repairPdf: inspectAndRepairMp4Moov refuses to fake-repair a moov-less recording", () => {
+test("repairPdf: inspectAndRepairMp4Moov refuses to fake-repair a moov-less recording", () => {
   const mdatOnly = mp4Join(mp4Box("mdat", new Uint8Array(8)));
   const mdatResult = inspectAndRepairMp4Moov(mdatOnly);
   assertEquals(mdatResult.ok, false);
@@ -501,7 +502,7 @@ function mp4Co64(offsets: bigint[]): Uint8Array {
   return mp4Box("co64", payload);
 }
 
-Deno.test("repairPdf: inspectAndRepairMp4Moov patches stco/co64 offsets and handles extended-size boxes", () => {
+test("repairPdf: inspectAndRepairMp4Moov patches stco/co64 offsets and handles extended-size boxes", () => {
   // Case 1: ftyp omitted (offsets point directly to mdat payload before prepend).
   const stcoPlaceholder = mp4Stco([0, 0]);
   const co64Placeholder = mp4Co64([0n, 0n]);
@@ -622,7 +623,7 @@ Deno.test("repairPdf: inspectAndRepairMp4Moov patches stco/co64 offsets and hand
   assertEquals(fragRes.ok === false && fragRes.alreadyValid, false);
 });
 
-Deno.test("qpdfWasm: loads module via custom/mock loader and runs command in virtual FS", async () => {
+test("qpdfWasm: loads module via custom/mock loader and runs command in virtual FS", async () => {
   resetQpdfForTesting();
   assertEquals(isQpdfLoaded(), false);
 
@@ -659,7 +660,7 @@ Deno.test("qpdfWasm: loads module via custom/mock loader and runs command in vir
   resetQpdfForTesting();
 });
 
-Deno.test("qpdfWasm: captures stdout/stderr and restores the instance handlers", async () => {
+test("qpdfWasm: captures stdout/stderr and restores the instance handlers", async () => {
   resetQpdfForTesting();
 
   const originalCalls: string[] = [];
@@ -714,7 +715,7 @@ Deno.test("qpdfWasm: captures stdout/stderr and restores the instance handlers",
   resetQpdfForTesting();
 });
 
-Deno.test("repairPdf: rejects malformed large object number exceeding xref limit", () => {
+test("repairPdf: rejects malformed large object number exceeding xref limit", () => {
   const enc = new TextEncoder();
   const bytes = enc.encode("%PDF-1.4\n999999999 0 obj\n<< /Type /Catalog >>\nendobj\n");
   let message = "";
@@ -726,7 +727,7 @@ Deno.test("repairPdf: rejects malformed large object number exceeding xref limit
   assertEquals(/exceeds safety limit/.test(message), true);
 });
 
-Deno.test("repairPdf: salvagePdfObjects excludes stream contents when locating objects", () => {
+test("repairPdf: salvagePdfObjects excludes stream contents when locating objects", () => {
   const enc = new TextEncoder();
   const text =
     "%PDF-1.4\n" +
@@ -748,7 +749,7 @@ Deno.test("repairPdf: salvagePdfObjects excludes stream contents when locating o
   assertEquals(objectOffsets.get(1), realObj1Idx);
 });
 
-Deno.test("repairPdf: salvagePdfObjects does not treat /Type /Catalog inside stream payload as root object", () => {
+test("repairPdf: salvagePdfObjects does not treat /Type /Catalog inside stream payload as root object", () => {
   const enc = new TextEncoder();
   const text =
     "%PDF-1.4\n" +
@@ -772,7 +773,7 @@ Deno.test("repairPdf: salvagePdfObjects does not treat /Type /Catalog inside str
   assertEquals(objectOffsets.size, 3);
 });
 
-Deno.test("securityPdf: protectPdf rejects nonempty QPDF output when exit status is nonzero", async () => {
+test("securityPdf: protectPdf rejects nonempty QPDF output when exit status is nonzero", async () => {
   resetQpdfForTesting();
 
   const virtualFs = new Map<string, Uint8Array>();
@@ -804,7 +805,7 @@ Deno.test("securityPdf: protectPdf rejects nonempty QPDF output when exit status
   assertEquals(threw, true);
 });
 
-Deno.test("pdfTools: all document manipulation engines reject encrypted PDFs cleanly", async () => {
+test("pdfTools: all document manipulation engines reject encrypted PDFs cleanly", async () => {
   const sampleBytes = new Uint8Array([0x25, 0x50, 0x44, 0x46]);
   class DummyField {}
   setPdfLibForTesting({
@@ -852,7 +853,7 @@ Deno.test("pdfTools: all document manipulation engines reject encrypted PDFs cle
   }
 });
 
-Deno.test("redactPdf: applyTrueRedaction fails closed when clipping eliminates all regions on one page", async () => {
+test("redactPdf: applyTrueRedaction fails closed when clipping eliminates all regions on one page", async () => {
   const pageBox = { x: 0, y: 0, width: 100, height: 100 };
   setPdfLibForTesting({
     PDFDocument: {
@@ -900,7 +901,7 @@ Deno.test("redactPdf: applyTrueRedaction fails closed when clipping eliminates a
   }
 });
 
-Deno.test("fileEncryption: legacy CZ25 header never emits salt[0]='S' and stream detector ignores salt[0]=0x53 collision", async () => {
+test("fileEncryption: legacy CZ25 header never emits salt[0]='S' and stream detector ignores salt[0]=0x53 collision", async () => {
   const sample = new TextEncoder().encode("collision-regression-test");
   for (let i = 0; i < 8; i++) {
     const out = await encryptFileAesGcm(sample, "pass123");
@@ -925,7 +926,7 @@ Deno.test("fileEncryption: legacy CZ25 header never emits salt[0]='S' and stream
   assertEquals(new TextDecoder().decode(await decryptedBlob.arrayBuffer()), "collision-regression-test");
 });
 
-Deno.test("fileEncryption: legacy CZ25 salt starting with 53 01 00 00 falls back cleanly and honors sink return convention", async () => {
+test("fileEncryption: legacy CZ25 salt starting with 53 01 00 00 falls back cleanly and honors sink return convention", async () => {
   const sample = new TextEncoder().encode("full-four-byte-header-collision-fixture");
   const salt = new Uint8Array(16).fill(9);
   salt[0] = 0x53;
@@ -960,7 +961,7 @@ Deno.test("fileEncryption: legacy CZ25 salt starting with 53 01 00 00 falls back
   assertEquals(new TextDecoder().decode(sinkChunks[0]), "full-four-byte-header-collision-fixture");
 });
 
-Deno.test("fileEncryption: encryptStreamAesGcm validates chunkSize, frame count cap, and decryptStreamAesGcm validates isFinalFlag", async () => {
+test("fileEncryption: encryptStreamAesGcm validates chunkSize, frame count cap, and decryptStreamAesGcm validates isFinalFlag", async () => {
   for (const badChunk of [NaN, Infinity, -Infinity]) {
     let emitted = false;
     let errMsg = "";
@@ -1050,7 +1051,7 @@ Deno.test("fileEncryption: encryptStreamAesGcm validates chunkSize, frame count 
   assertEquals(await recovered.text(), "explicit legacy recovery");
 });
 
-Deno.test("fileEncryption: H-2 enforces Argon2id work budget before deriving unless allowHighKdfCost is set", async () => {
+test("fileEncryption: H-2 enforces Argon2id work budget before deriving unless allowHighKdfCost is set", { timeout: 15000 }, async () => {
   // Craft a CZ26 header requesting max-cap Argon2id (t=32, mKiB=262144 => 8,388,608 KiB-passes > DEFAULT_ARGON2_WORK_BUDGET)
   const crafted = new Uint8Array(84 + 32 + 9 + 16);
   crafted.set(new TextEncoder().encode("CZ26"), 0);
@@ -1100,7 +1101,7 @@ Deno.test("fileEncryption: H-2 enforces Argon2id work budget before deriving unl
   assertEquals(await unlocked.text(), "high-kdf-ok");
 });
 
-Deno.test("fileEncryption: L-2 distinguishes corrupted FEC header recovery from non-vault files", async () => {
+test("fileEncryption: L-2 distinguishes corrupted FEC header recovery from non-vault files", async () => {
   const enc = await encryptVaultV2(new Blob(["fec-header-test"]), "pw-fec", {
     fecRedundancyPct: 10,
     argon2Params: { t: 1, mKiB: 1024, p: 1 },
@@ -1126,7 +1127,7 @@ Deno.test("fileEncryption: L-2 distinguishes corrupted FEC header recovery from 
   assertEquals(/not a CompressZ CZ26 vault/i.test(msg), false);
 });
 
-Deno.test("fileEncryption: cleared FEC bit in slot 0 does not bypass triple-slot FEC recovery check", async () => {
+test("fileEncryption: cleared FEC bit in slot 0 does not bypass triple-slot FEC recovery check", async () => {
   const enc = await encryptVaultV2(new Blob(["slot0-cleared-fec"]), "pw-fec-slot0", {
     fecRedundancyPct: 10,
     argon2Params: { t: 1, mKiB: 1024, p: 1 },
@@ -1154,7 +1155,7 @@ Deno.test("fileEncryption: cleared FEC bit in slot 0 does not bypass triple-slot
   );
 });
 
-Deno.test("fileEncryption: aborts triggered during final onProgress reject instead of returning success", async () => {
+test("fileEncryption: aborts triggered during final onProgress reject instead of returning success", async () => {
   const acEnc = new AbortController();
   let encCompletionReached = false;
   let encErrName = "";

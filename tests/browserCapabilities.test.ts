@@ -1,10 +1,11 @@
+import { test } from "node:test";
 import { assert, assertEquals } from "./assert.ts";
 import {
   getToolCapabilityNotices,
   probeRuntimeCapabilities,
 } from "../src/lib/browserCapabilities.ts";
 
-Deno.test("browserCapabilities: generates honest non-blocking notices per browser engine", () => {
+test("browserCapabilities: generates honest non-blocking notices per browser engine", () => {
   const webkitCaps = {
     ...probeRuntimeCapabilities("webkit-mobile", { engine: "WebKit", deviceClass: "mobile", os: "iOS" }),
     webCodecs: true,

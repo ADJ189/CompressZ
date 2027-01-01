@@ -1,3 +1,4 @@
+import { test } from "node:test";
 import { assert, assertEquals } from "./assert.ts";
 import {
   AI_MODEL_CACHE_NAME,
@@ -64,7 +65,7 @@ function createFakeCacheStorage(opts?: { deleteResult?: boolean; throwOnDelete?:
   return { buckets, ensure, storage };
 }
 
-Deno.test("assetCache: shares TESS_LANGS URL with ocrEngines and uses correct versioned WASM paths", () => {
+test("assetCache: shares TESS_LANGS URL with ocrEngines and uses correct versioned WASM paths", () => {
   assertEquals(TESS_LANGS, OCR_TESS_LANGS);
   const catalog = getAssetCacheCatalog({ ocrLang: "eng" });
   const ocr = catalog.find((c) => c.id === "ocr-tesseract")!;
@@ -109,7 +110,7 @@ Deno.test("assetCache: shares TESS_LANGS URL with ocrEngines and uses correct ve
   }
 });
 
-Deno.test("assetCache: precacheAssets reports cancelled state without counting abort as failure", async () => {
+test("assetCache: precacheAssets reports cancelled state without counting abort as failure", async () => {
   const origCaches = Object.getOwnPropertyDescriptor(globalThis, "caches");
   const origFetch = Object.getOwnPropertyDescriptor(globalThis, "fetch");
   const fake = createFakeCacheStorage();
@@ -152,7 +153,7 @@ Deno.test("assetCache: precacheAssets reports cancelled state without counting a
   }
 });
 
-Deno.test("assetCache: forceRedownload never overwrites a valid pinned entry with mismatched bytes", async () => {
+test("assetCache: forceRedownload never overwrites a valid pinned entry with mismatched bytes", async () => {
   const origCaches = Object.getOwnPropertyDescriptor(globalThis, "caches");
   const origFetch = Object.getOwnPropertyDescriptor(globalThis, "fetch");
   const fake = createFakeCacheStorage();
@@ -191,7 +192,7 @@ Deno.test("assetCache: forceRedownload never overwrites a valid pinned entry wit
   }
 });
 
-Deno.test("assetCache: clearAllEngineCaches only clears ENGINE_CACHE_NAME and reports failures", async () => {
+test("assetCache: clearAllEngineCaches only clears ENGINE_CACHE_NAME and reports failures", async () => {
   const origCaches = Object.getOwnPropertyDescriptor(globalThis, "caches");
   const fake = createFakeCacheStorage();
   fake.ensure(ENGINE_CACHE_NAME).set("/x", { bytes: new Uint8Array([1]), contentType: "application/octet-stream" });
@@ -235,7 +236,7 @@ Deno.test("assetCache: clearAllEngineCaches only clears ENGINE_CACHE_NAME and re
   }
 });
 
-Deno.test("assetCache: clearAllEngineCaches broadcasts clear event and peer tabs refresh inventory", async () => {
+test("assetCache: clearAllEngineCaches broadcasts clear event and peer tabs refresh inventory", async () => {
   const origCaches = Object.getOwnPropertyDescriptor(globalThis, "caches");
   const origBC = Object.getOwnPropertyDescriptor(globalThis, "BroadcastChannel");
   const channels = new Map<string, Set<FakeBroadcastChannel>>();

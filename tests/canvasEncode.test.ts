@@ -1,3 +1,4 @@
+import { test } from "node:test";
 import { assert, assertEquals } from "./assert.ts";
 import {
   encodeCanvasBlob,
@@ -90,7 +91,7 @@ async function withMockCanvasEnv(
   }
 }
 
-Deno.test("canvasEncode: uses native convertToBlob when available", async () => {
+test("canvasEncode: uses native convertToBlob when available", async () => {
   await withMockCanvasEnv({}, async () => {
     const canvas = new MockOffscreenCanvas(8, 8, false) as unknown as OffscreenCanvas;
     const res = await encodeCanvasBlob(canvas, "image/jpeg", 0.9);
@@ -100,7 +101,7 @@ Deno.test("canvasEncode: uses native convertToBlob when available", async () => 
   });
 });
 
-Deno.test("canvasEncode: falls back to HTMLCanvasElement.toBlob before WASM", async () => {
+test("canvasEncode: falls back to HTMLCanvasElement.toBlob before WASM", async () => {
   await withMockCanvasEnv(
     {
       toBlob: (cb, mime) => cb(new Blob([new Uint8Array([1, 2, 3, 4])], { type: mime })),
@@ -115,7 +116,7 @@ Deno.test("canvasEncode: falls back to HTMLCanvasElement.toBlob before WASM", as
   );
 });
 
-Deno.test("canvasEncode: falls back to PNG deflate and WASM JPEG/WebP when native encoders fail", async () => {
+test("canvasEncode: falls back to PNG deflate and WASM JPEG/WebP when native encoders fail", async () => {
   let seenJpegQ = -1;
   let seenWebpQ = -1;
   setCanvasWasmEncodersForTesting({
@@ -154,7 +155,7 @@ Deno.test("canvasEncode: falls back to PNG deflate and WASM JPEG/WebP when nativ
   });
 });
 
-Deno.test("canvasEncode: retries WASM JPEG/WebP with fresh initialization state after encode failure", async () => {
+test("canvasEncode: retries WASM JPEG/WebP with fresh initialization state after encode failure", async () => {
   const loadedUrls: string[] = [];
   const cachedByNonFragmentUrl = new Map<
     string,

@@ -7,6 +7,8 @@
  * preview (enforcing) servers. A divergence here means the policy being
  * tested locally is not the policy that ships, which is worse than no test.
  */
+import { test } from "node:test";
+import { readFile } from "node:fs/promises";
 import { assert, assertEquals } from "./assert.ts";
 
 const HEADERS_URL = new URL("../public/_headers", import.meta.url);
@@ -22,9 +24,9 @@ function normalise(policy: string): string {
     .trim();
 }
 
-Deno.test("security: CSP in public/_headers matches vite.config.ts", async () => {
-  const headers = await Deno.readTextFile(HEADERS_URL);
-  const vite = await Deno.readTextFile(VITE_URL);
+test("security: CSP in public/_headers matches vite.config.ts", async () => {
+  const headers = await readFile(HEADERS_URL, "utf-8");
+  const vite = await readFile(VITE_URL, "utf-8");
 
   const fromHeaders = headers.match(/Content-Security-Policy:(.+)/)?.[1];
   assert(fromHeaders, "public/_headers must declare a Content-Security-Policy");
@@ -43,8 +45,8 @@ Deno.test("security: CSP in public/_headers matches vite.config.ts", async () =>
   );
 });
 
-Deno.test("security: CSP locks down the dangerous directives", async () => {
-  const headers = await Deno.readTextFile(HEADERS_URL);
+test("security: CSP locks down the dangerous directives", async () => {
+  const headers = await readFile(HEADERS_URL, "utf-8");
   const csp = headers.match(/Content-Security-Policy:(.+)/)?.[1] ?? "";
 
   for (const directive of [

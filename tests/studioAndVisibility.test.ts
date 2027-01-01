@@ -1,7 +1,9 @@
+import { test } from "node:test";
+import { readFile } from "node:fs/promises";
 import { assert, assertEquals } from "./assert.ts";
 import { STUDIO_LABS_HUB_TOOLS, AI_OCR_HUB_TOOLS, ARCHIVE_HUB_TOOLS } from "../src/lib/studioHub.ts";
 
-Deno.test("studioHub: all 8 Studio & Labs routes are exposed in STUDIO_LABS_HUB_TOOLS", () => {
+test("studioHub: all 8 Studio & Labs routes are exposed in STUDIO_LABS_HUB_TOOLS", () => {
   const ids = STUDIO_LABS_HUB_TOOLS.map((t) => t.id);
   for (const required of [
     "studio/image",
@@ -18,7 +20,7 @@ Deno.test("studioHub: all 8 Studio & Labs routes are exposed in STUDIO_LABS_HUB_
   }
 });
 
-Deno.test("studioHub: AI_OCR_HUB_TOOLS and ARCHIVE_HUB_TOOLS expose cross-route tools", () => {
+test("studioHub: AI_OCR_HUB_TOOLS and ARCHIVE_HUB_TOOLS expose cross-route tools", () => {
   const aiIds = AI_OCR_HUB_TOOLS.map((t) => t.id);
   assert(aiIds.includes("compress/ocr"));
   assert(aiIds.includes("compress/ocr?profile=handwriting"));
@@ -32,7 +34,7 @@ Deno.test("studioHub: AI_OCR_HUB_TOOLS and ARCHIVE_HUB_TOOLS expose cross-route 
   assert(archIds.includes("tools/utilities?tab=hash"));
 });
 
-Deno.test("visibility: all 8 Studio & Labs routes mount StudioShell with STUDIO_LABS_HUB_TOOLS", async () => {
+test("visibility: all 8 Studio & Labs routes mount StudioShell with STUDIO_LABS_HUB_TOOLS", async () => {
   const studioRoutes = [
     "../src/routes/ImageStudio.svelte",
     "../src/routes/LayoutLab.svelte",
@@ -44,7 +46,7 @@ Deno.test("visibility: all 8 Studio & Labs routes mount StudioShell with STUDIO_
     "../src/routes/Utilities.svelte",
   ];
   for (const rel of studioRoutes) {
-    const src = await Deno.readTextFile(new URL(rel, import.meta.url));
+    const src = await readFile(new URL(rel, import.meta.url), "utf-8");
     assert(src.includes("StudioShell"), `${rel} must use StudioShell`);
     assert(
       /<StudioShell\b[\s\S]*?\btools=\{STUDIO_LABS_HUB_TOOLS\}/.test(src),
@@ -53,23 +55,23 @@ Deno.test("visibility: all 8 Studio & Labs routes mount StudioShell with STUDIO_
   }
 });
 
-Deno.test("visibility: StudioShell adheres to CSS floor (no transition: all, reduced-motion, focus-visible)", async () => {
-  const shell = await Deno.readTextFile(new URL("../src/components/StudioShell.svelte", import.meta.url));
+test("visibility: StudioShell adheres to CSS floor (no transition: all, reduced-motion, focus-visible)", async () => {
+  const shell = await readFile(new URL("../src/components/StudioShell.svelte", import.meta.url), "utf-8");
   assert(!shell.includes("transition: all"), "StudioShell must never use transition: all");
   assert(shell.includes("prefers-reduced-motion: reduce"), "StudioShell must respect reduced motion");
   assert(shell.includes(":focus-visible"), "StudioShell must include :focus-visible styles");
   assert(shell.includes("env(safe-area-inset-bottom"), "StudioShell mobile dock must respect safe-area insets");
 });
 
-Deno.test("visibility: ToolsDialog, Home, Ocr, and PdfSuite expose previously hidden categories and links", async () => {
+test("visibility: ToolsDialog, Home, Ocr, and PdfSuite expose previously hidden categories and links", async () => {
   const [toolsDialog, home, toolRegistry, ocr, pdfSuite, colorLab, compare] = await Promise.all([
-    Deno.readTextFile(new URL("../src/app/ToolsDialog.svelte", import.meta.url)),
-    Deno.readTextFile(new URL("../src/routes/Home.svelte", import.meta.url)),
-    Deno.readTextFile(new URL("../src/lib/toolRegistry.ts", import.meta.url)),
-    Deno.readTextFile(new URL("../src/routes/Ocr.svelte", import.meta.url)),
-    Deno.readTextFile(new URL("../src/routes/PdfSuite.svelte", import.meta.url)),
-    Deno.readTextFile(new URL("../src/routes/ColorVectorLab.svelte", import.meta.url)),
-    Deno.readTextFile(new URL("../src/routes/Compare.svelte", import.meta.url)),
+    readFile(new URL("../src/app/ToolsDialog.svelte", import.meta.url), "utf-8"),
+    readFile(new URL("../src/routes/Home.svelte", import.meta.url), "utf-8"),
+    readFile(new URL("../src/lib/toolRegistry.ts", import.meta.url), "utf-8"),
+    readFile(new URL("../src/routes/Ocr.svelte", import.meta.url), "utf-8"),
+    readFile(new URL("../src/routes/PdfSuite.svelte", import.meta.url), "utf-8"),
+    readFile(new URL("../src/routes/ColorVectorLab.svelte", import.meta.url), "utf-8"),
+    readFile(new URL("../src/routes/Compare.svelte", import.meta.url), "utf-8"),
   ]);
 
   const toolsCatalog = `${toolsDialog}\n${toolRegistry}`;
@@ -89,7 +91,7 @@ Deno.test("visibility: ToolsDialog, Home, Ocr, and PdfSuite expose previously hi
   assertEquals(STUDIO_LABS_HUB_TOOLS.length, 9);
 });
 
-Deno.test("shortcuts: full-screen width chord requires Shift and no Alt+F hint remains", async () => {
+test("shortcuts: full-screen width chord requires Shift and no Alt+F hint remains", async () => {
   const files = [
     "../src/app/AppShell.svelte",
     "../src/app/Header.svelte",
@@ -100,7 +102,7 @@ Deno.test("shortcuts: full-screen width chord requires Shift and no Alt+F hint r
     "../CHANGELOG.md",
   ];
   const sources = await Promise.all(
-    files.map((rel) => Deno.readTextFile(new URL(rel, import.meta.url))),
+    files.map((rel) => readFile(new URL(rel, import.meta.url), "utf-8")),
   );
   const appShell = sources[0];
   const handler = appShell.slice(appShell.indexOf("function handleWindowKeydown"));

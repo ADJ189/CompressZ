@@ -1,3 +1,4 @@
+import { test } from "node:test";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { argon2idAsync } from "@noble/hashes/argon2.js";
@@ -48,7 +49,7 @@ import {
   splitApngFrames,
 } from "../src/lib/codecs/tiffApngCodec.ts";
 
-Deno.test("wasmCore: compressz_core (baseline + SIMD) CRC-32, MD5, GF(2^8)/GF(2^16) RS, and PDF salvage", async () => {
+test("wasmCore: compressz_core (baseline + SIMD) CRC-32, MD5, GF(2^8)/GF(2^16) RS, and PDF salvage", async () => {
   for (const filename of ["compressz_core.wasm", "compressz_core_simd.wasm"]) {
     const wasmBytes = await readFile(join(process.cwd(), "public", "wasm", filename));
     const exp = await initCoreWasmFromBytes(wasmBytes);
@@ -128,7 +129,7 @@ Deno.test("wasmCore: compressz_core (baseline + SIMD) CRC-32, MD5, GF(2^8)/GF(2^
   }
 });
 
-Deno.test("wasmCrypto: compressz_crypto Argon2id matches @noble/hashes RFC 9106", async () => {
+test("wasmCrypto: compressz_crypto Argon2id matches @noble/hashes RFC 9106", async () => {
   for (const filename of ["compressz_crypto.wasm", "compressz_crypto_simd.wasm"]) {
     const wasmBytes = await readFile(join(process.cwd(), "public", "wasm", filename));
     const exp = await initCryptoWasmFromBytes(wasmBytes);
@@ -143,7 +144,7 @@ Deno.test("wasmCrypto: compressz_crypto Argon2id matches @noble/hashes RFC 9106"
   }
 });
 
-Deno.test("wasmCodecs: compressz_codecs PNG optimizer, quantized PNG/APNG, and TIFF round-trip", async () => {
+test("wasmCodecs: compressz_codecs PNG optimizer, quantized PNG/APNG, and TIFF round-trip", async () => {
   for (const filename of ["compressz_codecs.wasm", "compressz_codecs_simd.wasm"]) {
     const wasmBytes = await readFile(join(process.cwd(), "public", "wasm", filename));
     const exp = await initCodecsWasmFromBytes(wasmBytes);
@@ -277,7 +278,7 @@ function buildTiledRgb8ExtraSampleTiff17x2(): { tifBytes: Uint8Array; expectedRg
   return { tifBytes: bytes, expectedRgba };
 }
 
-Deno.test("verifiedWasm: rejects tampered or untrusted WASM bytes before instantiation", async () => {
+test("verifiedWasm: rejects tampered or untrusted WASM bytes before instantiation", async () => {
   const validBytes = await readFile(join(process.cwd(), "public", "wasm", "compressz_core.wasm"));
   const tampered = new Uint8Array(validBytes);
   tampered[tampered.length - 1] ^= 0xff;
@@ -288,7 +289,7 @@ Deno.test("verifiedWasm: rejects tampered or untrusted WASM bytes before instant
   assertEquals(await initCoreWasmFromBytes(garbage), null);
 });
 
-Deno.test("verifiedWasm: handles both gzipped and HTTP-decompressed .wasm.gz streams securely", async () => {
+test("verifiedWasm: handles both gzipped and HTTP-decompressed .wasm.gz streams securely", async () => {
   const gzBytes = await readFile(join(process.cwd(), "public", "wasm", "compressz_office.wasm.gz"));
   const rawWasm = await gunzipBytes(new Uint8Array(gzBytes));
   const origFetch = globalThis.fetch;
@@ -327,7 +328,7 @@ Deno.test("verifiedWasm: handles both gzipped and HTTP-decompressed .wasm.gz str
   }
 });
 
-Deno.test("verifiedWasm: versions fetch URLs with digest and retries mismatches with cache reload", async () => {
+test("verifiedWasm: versions fetch URLs with digest and retries mismatches with cache reload", async () => {
   const validBytes = await readFile(join(process.cwd(), "public", "wasm", "compressz_core.wasm"));
   const staleBytes = new Uint8Array(validBytes);
   staleBytes[staleBytes.length - 1] ^= 0xff;
@@ -368,7 +369,7 @@ Deno.test("verifiedWasm: versions fetch URLs with digest and retries mismatches 
   }
 });
 
-Deno.test("wasmCore: compressz_codecs (baseline + SIMD) WebP lossless roundtrip & GIF/JPEG ABI", async () => {
+test("wasmCore: compressz_codecs (baseline + SIMD) WebP lossless roundtrip & GIF/JPEG ABI", async () => {
   for (const filename of ["compressz_codecs.wasm", "compressz_codecs_simd.wasm"]) {
     const wasmBytes = await readFile(join(process.cwd(), "public", "wasm", filename));
     const exp = await initCodecsWasmFromBytes(wasmBytes);
@@ -437,7 +438,7 @@ Deno.test("wasmCore: compressz_codecs (baseline + SIMD) WebP lossless roundtrip 
   }
 });
 
-Deno.test("wasmCore: getCodecsWasm applies brief retry cooldown after persistent failure", async () => {
+test("wasmCore: getCodecsWasm applies brief retry cooldown after persistent failure", async () => {
   const origFetch = globalThis.fetch;
   let fetchCount = 0;
   try {
@@ -465,7 +466,7 @@ Deno.test("wasmCore: getCodecsWasm applies brief retry cooldown after persistent
   }
 });
 
-Deno.test("wasmCore: compressz_office converts ODT, ODS, ODP, RTF, and EPUB to PDF", async () => {
+test("wasmCore: compressz_office converts ODT, ODS, ODP, RTF, and EPUB to PDF", async () => {
   const gzBytes = await readFile(join(process.cwd(), "public", "wasm", "compressz_office.wasm.gz"));
   const exp = await initOfficeWasmFromBytes(new Uint8Array(gzBytes), true);
   assert(exp !== null, "Expected compressz_office.wasm.gz to instantiate");

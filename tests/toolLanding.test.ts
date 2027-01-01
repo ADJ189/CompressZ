@@ -1,12 +1,10 @@
+import { test } from "node:test";
+import { readFile } from "node:fs/promises";
 import { assert } from "./assert.ts";
 
-Deno.test("tool landing: ToolCard and ToolGrid components exist and comply with CSS floor", async () => {
-  const cardSvelte = await Deno.readTextFile(
-    new URL("../src/components/ToolCard.svelte", import.meta.url)
-  );
-  const gridSvelte = await Deno.readTextFile(
-    new URL("../src/components/ToolGrid.svelte", import.meta.url)
-  );
+test("tool landing: ToolCard and ToolGrid components exist and comply with CSS floor", async () => {
+  const cardSvelte = await readFile(new URL("../src/components/ToolCard.svelte", import.meta.url), "utf-8");
+  const gridSvelte = await readFile(new URL("../src/components/ToolGrid.svelte", import.meta.url), "utf-8");
 
   // Must not have transition: all
   assert(!cardSvelte.includes("transition: all"), "ToolCard must never use transition: all");
@@ -37,13 +35,9 @@ Deno.test("tool landing: ToolCard and ToolGrid components exist and comply with 
   );
 });
 
-Deno.test("tool landing: PdfSuite and Convert implement tool-first interactive landings", async () => {
-  const pdfSuite = await Deno.readTextFile(
-    new URL("../src/routes/PdfSuite.svelte", import.meta.url)
-  );
-  const convert = await Deno.readTextFile(
-    new URL("../src/routes/Convert.svelte", import.meta.url)
-  );
+test("tool landing: PdfSuite and Convert implement tool-first interactive landings", async () => {
+  const pdfSuite = await readFile(new URL("../src/routes/PdfSuite.svelte", import.meta.url), "utf-8");
+  const convert = await readFile(new URL("../src/routes/Convert.svelte", import.meta.url), "utf-8");
 
   // Both must import and mount ToolGrid
   assert(pdfSuite.includes("ToolGrid"), "PdfSuite must import and render ToolGrid");
@@ -87,10 +81,10 @@ Deno.test("tool landing: PdfSuite and Convert implement tool-first interactive l
   assert(convert.includes("cz-advanced-drawer"), "Convert pre-upload landing must retain cz-advanced-drawer");
 });
 
-Deno.test("tool landing: ToolsMegaMenu aligns with plain-English naming", async () => {
+test("tool landing: ToolsMegaMenu aligns with plain-English naming", async () => {
   const [megaMenu, toolRegistry] = await Promise.all([
-    Deno.readTextFile(new URL("../src/components/ToolsMegaMenu.svelte", import.meta.url)),
-    Deno.readTextFile(new URL("../src/lib/toolRegistry.ts", import.meta.url)),
+    readFile(new URL("../src/components/ToolsMegaMenu.svelte", import.meta.url), "utf-8"),
+    readFile(new URL("../src/lib/toolRegistry.ts", import.meta.url), "utf-8"),
   ]);
   const combined = `${megaMenu}\n${toolRegistry}`;
 
@@ -113,20 +107,18 @@ Deno.test("tool landing: ToolsMegaMenu aligns with plain-English naming", async 
   }
 });
 
-Deno.test("tool landing: ActionPalette portals to viewport and escapes transformed dialog", async () => {
-  const actionPalette = await Deno.readTextFile(
-    new URL("../src/components/ActionPalette.svelte", import.meta.url)
-  );
+test("tool landing: ActionPalette portals to viewport and escapes transformed dialog", async () => {
+  const actionPalette = await readFile(new URL("../src/components/ActionPalette.svelte", import.meta.url), "utf-8");
 
   assert(actionPalette.includes("use:portal"), "ActionPalette must portal itself outside transformed ancestors");
   assert(actionPalette.includes("document.body.appendChild"), "Portal must append to document.body");
 });
 
-Deno.test("tool landing: ToolsDialog responsive grid and handwriting route verification", async () => {
+test("tool landing: ToolsDialog responsive grid and handwriting route verification", async () => {
   const [toolsDialog, toolRegistry, ocrSvelte] = await Promise.all([
-    Deno.readTextFile(new URL("../src/app/ToolsDialog.svelte", import.meta.url)),
-    Deno.readTextFile(new URL("../src/lib/toolRegistry.ts", import.meta.url)),
-    Deno.readTextFile(new URL("../src/routes/Ocr.svelte", import.meta.url)),
+    readFile(new URL("../src/app/ToolsDialog.svelte", import.meta.url), "utf-8"),
+    readFile(new URL("../src/lib/toolRegistry.ts", import.meta.url), "utf-8"),
+    readFile(new URL("../src/routes/Ocr.svelte", import.meta.url), "utf-8"),
   ]);
   const toolsText = `${toolsDialog}\n${toolRegistry}`;
 
@@ -159,10 +151,8 @@ Deno.test("tool landing: ToolsDialog responsive grid and handwriting route verif
   );
 });
 
-Deno.test("tool landing: bare OCR route restores printed profile and PDF output mode", async () => {
-  const ocrSvelte = await Deno.readTextFile(
-    new URL("../src/routes/Ocr.svelte", import.meta.url)
-  );
+test("tool landing: bare OCR route restores printed profile and PDF output mode", async () => {
+  const ocrSvelte = await readFile(new URL("../src/routes/Ocr.svelte", import.meta.url), "utf-8");
 
   // Check explicit query parameter handlers
   assert(
@@ -181,10 +171,8 @@ Deno.test("tool landing: bare OCR route restores printed profile and PDF output 
   );
 });
 
-Deno.test("tool landing: HubHeader re-centers active chip after late font loads and chip resizes", async () => {
-  const hubHeader = await Deno.readTextFile(
-    new URL("../src/components/HubHeader.svelte", import.meta.url)
-  );
+test("tool landing: HubHeader re-centers active chip after late font loads and chip resizes", async () => {
+  const hubHeader = await readFile(new URL("../src/components/HubHeader.svelte", import.meta.url), "utf-8");
 
   assert(
     hubHeader.includes('addEventListener?.("loadingdone"'),
@@ -197,13 +185,13 @@ Deno.test("tool landing: HubHeader re-centers active chip after late font loads 
   );
 });
 
-Deno.test("tool landing: Archives & Vault tools are exposed in navigation, menus, and AppShell", async () => {
+test("tool landing: Archives & Vault tools are exposed in navigation, menus, and AppShell", async () => {
   const [appShell, nav, megaMenu, toolsDialog, toolRegistry] = await Promise.all([
-    Deno.readTextFile(new URL("../src/app/AppShell.svelte", import.meta.url)),
-    Deno.readTextFile(new URL("../src/app/Navigation.svelte", import.meta.url)),
-    Deno.readTextFile(new URL("../src/components/ToolsMegaMenu.svelte", import.meta.url)),
-    Deno.readTextFile(new URL("../src/app/ToolsDialog.svelte", import.meta.url)),
-    Deno.readTextFile(new URL("../src/lib/toolRegistry.ts", import.meta.url)),
+    readFile(new URL("../src/app/AppShell.svelte", import.meta.url), "utf-8"),
+    readFile(new URL("../src/app/Navigation.svelte", import.meta.url), "utf-8"),
+    readFile(new URL("../src/components/ToolsMegaMenu.svelte", import.meta.url), "utf-8"),
+    readFile(new URL("../src/app/ToolsDialog.svelte", import.meta.url), "utf-8"),
+    readFile(new URL("../src/lib/toolRegistry.ts", import.meta.url), "utf-8"),
   ]);
   const menuCatalog = `${megaMenu}\n${toolsDialog}\n${toolRegistry}`;
 

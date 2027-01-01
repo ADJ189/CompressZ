@@ -1,7 +1,8 @@
+import { test } from "node:test";
 import { assertEquals } from "./assert.ts";
 import { copyText } from "../src/lib/clipboard.ts";
 
-Deno.test("clipboard: copyText returns unavailable without throwing when navigator is undefined", async () => {
+test("clipboard: copyText returns unavailable without throwing when navigator is undefined", async () => {
   const originalDesc = Object.getOwnPropertyDescriptor(globalThis, "navigator");
   try {
     Object.defineProperty(globalThis, "navigator", {
@@ -18,7 +19,7 @@ Deno.test("clipboard: copyText returns unavailable without throwing when navigat
   }
 });
 
-Deno.test("clipboard: copyText returns unavailable without throwing when navigator.clipboard is absent", async () => {
+test("clipboard: copyText returns unavailable without throwing when navigator.clipboard is absent", async () => {
   const originalDesc = Object.getOwnPropertyDescriptor(globalThis, "navigator");
   try {
     Object.defineProperty(globalThis, "navigator", {
@@ -35,7 +36,7 @@ Deno.test("clipboard: copyText returns unavailable without throwing when navigat
   }
 });
 
-Deno.test("clipboard: copyText returns failed when writeText rejects", async () => {
+test("clipboard: copyText returns failed when writeText rejects", async () => {
   const originalDesc = Object.getOwnPropertyDescriptor(globalThis, "navigator");
   try {
     Object.defineProperty(globalThis, "navigator", {
@@ -58,7 +59,7 @@ Deno.test("clipboard: copyText returns failed when writeText rejects", async () 
   }
 });
 
-Deno.test("clipboard: copyText returns ok when writeText resolves", async () => {
+test("clipboard: copyText returns ok when writeText resolves", async () => {
   const originalDesc = Object.getOwnPropertyDescriptor(globalThis, "navigator");
   let copied = "";
   try {

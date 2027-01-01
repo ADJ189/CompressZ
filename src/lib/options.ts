@@ -10,7 +10,7 @@
  * `pageSize: "auto"` into a function that expected `{ w, h }`.
  *
  * These builders are the single source of truth for that translation. They
- * are pure, dependency-free TypeScript so the Deno unit suite can assert the
+ * are pure, dependency-free TypeScript so the unit suite can assert the
  * contract without a DOM or a browser.
  */
 import type {

@@ -12,6 +12,7 @@
  *   8. `toolRegistry` & `routePrefetch` canonical metadata consistency
  */
 
+import { test } from "node:test";
 import { assert, assertEquals, assertThrows } from "./assert.ts";
 import { BROWSER_PROFILE_IDS } from "../src/lib/browserProfile.ts";
 import {
@@ -99,7 +100,7 @@ function concatBytes(parts: Uint8Array[]): Uint8Array {
   return out;
 }
 
-Deno.test("chaos: settings & theme survive throwing localStorage", () => {
+test("chaos: settings & theme survive throwing localStorage", () => {
   const origDesc = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   try {
     Object.defineProperty(globalThis, "localStorage", {
@@ -125,7 +126,7 @@ Deno.test("chaos: settings & theme survive throwing localStorage", () => {
   }
 });
 
-Deno.test("chaos: adversarial corrupt/NaN settings are clamped safely", () => {
+test("chaos: adversarial corrupt/NaN settings are clamped safely", () => {
   const corrupt = {
     resourceMode: "turbo-chaos",
     browserProfile: "nonexistent-browser",
@@ -149,7 +150,7 @@ Deno.test("chaos: adversarial corrupt/NaN settings are clamped safely", () => {
   assertEquals(safe.engines.audio.bitrate, base.engines.audio.bitrate);
 });
 
-Deno.test("chaos: throwing navigator.clipboard returns clean failed status", async () => {
+test("chaos: throwing navigator.clipboard returns clean failed status", async () => {
   const origDesc = Object.getOwnPropertyDescriptor(globalThis, "navigator");
   try {
     Object.defineProperty(globalThis, "navigator", {
@@ -168,7 +169,7 @@ Deno.test("chaos: throwing navigator.clipboard returns clean failed status", asy
   }
 });
 
-Deno.test("chaos: overlapping engineWarmup instances & crashing listener stay isolated", () => {
+test("chaos: overlapping engineWarmup instances & crashing listener stay isolated", () => {
   const seen: string[] = [];
   const unsubCrash = subscribeEngineWarmup(() => {
     throw new Error("boom in subscriber");
@@ -197,7 +198,7 @@ Deno.test("chaos: overlapping engineWarmup instances & crashing listener stay is
   }
 });
 
-Deno.test("chaos: JPEG Extended-XMP APP1 packet is stripped losslessly and truncated buffers survive", () => {
+test("chaos: JPEG Extended-XMP APP1 packet is stripped losslessly and truncated buffers survive", () => {
   const extXmpHeader = new TextEncoder().encode("http://ns.adobe.com/xmp/extension/\0");
   const body = new TextEncoder().encode("guid1234567890payload");
   const app1Len = 2 + extXmpHeader.length + body.length;
@@ -217,7 +218,7 @@ Deno.test("chaos: JPEG Extended-XMP APP1 packet is stripped losslessly and trunc
   assert(MAX_EXIF_BYTES === 200 * 1024 * 1024);
 });
 
-Deno.test("chaos: TAR parser preserves UStar name when GNU 'L' override is whitespace-only", () => {
+test("chaos: TAR parser preserves UStar name when GNU 'L' override is whitespace-only", () => {
   const enc = new TextEncoder();
   const payload = enc.encode("   \n\0");
   const longHdr = buildTarHeader("././@LongLink", payload.length, "L");
@@ -242,7 +243,7 @@ Deno.test("chaos: TAR parser preserves UStar name when GNU 'L' override is white
   assertEquals(entries[0].name, "preserved-fallback.txt");
 });
 
-Deno.test("chaos: PNG metadata chunks are stripped losslessly and truncated or oversized chunks throw", () => {
+test("chaos: PNG metadata chunks are stripped losslessly and truncated or oversized chunks throw", () => {
   const enc = new TextEncoder();
   const sig = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   const ihdr = pngChunk("IHDR", new Uint8Array([0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0]));
@@ -264,7 +265,7 @@ Deno.test("chaos: PNG metadata chunks are stripped losslessly and truncated or o
   assertThrows(() => stripImageMetadataLossless(lying, "image/png"), "Invalid PNG chunk");
 });
 
-Deno.test("chaos: WebP EXIF/XMP chunks are stripped losslessly and truncated or oversized chunks throw", () => {
+test("chaos: WebP EXIF/XMP chunks are stripped losslessly and truncated or oversized chunks throw", () => {
   const enc = new TextEncoder();
   const vp8x = webpChunk("VP8X", new Uint8Array([0x0c, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
   const image = webpChunk("VP8L", new Uint8Array([0x2f, 0x00, 0x00, 0x00, 0x00]));
@@ -289,7 +290,7 @@ Deno.test("chaos: WebP EXIF/XMP chunks are stripped losslessly and truncated or 
   assertThrows(() => stripImageMetadataLossless(lying, "image/webp"), "Invalid WebP chunk");
 });
 
-Deno.test("chaos: WASM TAR scanner rejects invalid caps cleanly without wrapping uint32", () => {
+test("chaos: WASM TAR scanner rejects invalid caps cleanly without wrapping uint32", () => {
   const smallTar = new Uint8Array(1024);
   assertEquals(scanTarEntriesCoreWasmSync(smallTar, -1, 1000), null);
   assertEquals(scanTarEntriesCoreWasmSync(smallTar, 100, -5), null);
@@ -297,7 +298,7 @@ Deno.test("chaos: WASM TAR scanner rejects invalid caps cleanly without wrapping
   assertEquals(scanTarEntriesCoreWasmSync(smallTar, 0xffff_ffff + 1, 100), null);
 });
 
-Deno.test("chaos: TAR larger than the 64 MiB WASM scan cap is declined by the scanner and still parsed by the TS reader", () => {
+test("chaos: TAR larger than the 64 MiB WASM scan cap is declined by the scanner and still parsed by the TS reader", () => {
   const payloadLen = 64 * 1024 * 1024 + 1024;
   const hdr = buildTarHeader("oversized.bin", payloadLen, "0");
   const paddedLen = Math.ceil(payloadLen / 512) * 512;
@@ -312,7 +313,7 @@ Deno.test("chaos: TAR larger than the 64 MiB WASM scan cap is declined by the sc
   assertEquals(entries[0].data.length, payloadLen);
 });
 
-Deno.test("chaos: mixed batch Universal Drop filters incompatible files per destination", () => {
+test("chaos: mixed batch Universal Drop filters incompatible files per destination", () => {
   const jpg = new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0])], "photo.jpg", { type: "image/jpeg" });
   const png = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "shot.png", { type: "image/png" });
   const pdf = new File([new TextEncoder().encode("%PDF-1.7\n")], "doc.pdf", { type: "application/pdf" });
@@ -344,7 +345,7 @@ Deno.test("chaos: mixed batch Universal Drop filters incompatible files per dest
   assertEquals(cmpRes.accepted.map((f) => f.name), ["photo.jpg", "shot.png"]);
 });
 
-Deno.test("registry & prefetch: OCR label matches Home catalog and all routes resolve", () => {
+test("registry & prefetch: OCR label matches Home catalog and all routes resolve", () => {
   const ocrHome = HOME_TOOL_ENTRIES.find((t) => t.route === "compress/ocr");
   const ocrMeta = getRouteLoadingMeta("compress/ocr");
   assertEquals(ocrMeta.name, ocrHome?.name ?? "Searchable PDF OCR");
