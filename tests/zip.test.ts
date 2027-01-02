@@ -461,3 +461,52 @@ test("zip: readZip does not let duplicate suffixes steal a distinct entry's lite
   assert.deepStrictEqual(dups, [["report.txt", "report (3).txt"]]);
 });
 
+test("zip: readZip reports configured maxAggregateBytes limit and advances duplicate suffix cursor", async () => {
+  const oneMb = new Uint8Array(1024 * 1024);
+  for (let i = 0; i < oneMb.length; i++) oneMb[i] = (i * 31) & 0xff;
+  const twoMbZip = await writeZip([
+    { name: "a.bin", data: oneMb },
+    { name: "b.bin", data: oneMb },
+  ]);
+  await assert.rejects(
+    () => readZip(twoMbZip.buffer as ArrayBuffer, { maxAggregateBytes: 1024 * 1024 }),
+    /safety limit of 1 MB\./,
+  );
+
+  // Build 4 entries: "dupX.txt" x3 (patched to "item.txt") plus reserved literal "item (2).txt" & "item (4).txt"
+  const rawZip = await writeZip([
+    { name: "item.txt", data: new TextEncoder().encode("e0") },
+    { name: "dup1.txt", data: new TextEncoder().encode("e1") },
+    { name: "dup2.txt", data: new TextEncoder().encode("e2") },
+    { name: "item (2).txt", data: new TextEncoder().encode("reserved2") },
+    { name: "dup3.txt", data: new TextEncoder().encode("e3") },
+    { name: "item (4).txt", data: new TextEncoder().encode("reserved4") },
+  ]);
+  const patched = new Uint8Array(rawZip);
+  const replacement = new TextEncoder().encode("item.txt");
+  for (const needle of ["dup1.txt", "dup2.txt", "dup3.txt"]) {
+    const latin1 = new TextDecoder("latin1").decode(patched);
+    let idx = latin1.indexOf(needle);
+    assert.ok(idx >= 0);
+    while (idx >= 0) {
+      patched.set(replacement, idx);
+      idx = latin1.indexOf(needle, idx + 1);
+    }
+  }
+  const dups: Array<[string, string]> = [];
+  const extracted = await readZip(patched.buffer as ArrayBuffer, {
+    onDuplicate: (orig, renamed) => dups.push([orig, renamed]),
+  });
+  assert.deepStrictEqual(new TextDecoder().decode(extracted.get("item.txt")!), "e0");
+  assert.deepStrictEqual(new TextDecoder().decode(extracted.get("item (2).txt")!), "reserved2");
+  assert.deepStrictEqual(new TextDecoder().decode(extracted.get("item (3).txt")!), "e1");
+  assert.deepStrictEqual(new TextDecoder().decode(extracted.get("item (4).txt")!), "reserved4");
+  assert.deepStrictEqual(new TextDecoder().decode(extracted.get("item (5).txt")!), "e2");
+  assert.deepStrictEqual(new TextDecoder().decode(extracted.get("item (6).txt")!), "e3");
+  assert.deepStrictEqual(dups, [
+    ["item.txt", "item (3).txt"],
+    ["item.txt", "item (5).txt"],
+    ["item.txt", "item (6).txt"],
+  ]);
+});
+

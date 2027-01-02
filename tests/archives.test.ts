@@ -267,6 +267,66 @@ test("tar: entry names are sanitized on write and on read", () => {
   assert.deepStrictEqual(readTar(tar)[0].name, "escape.txt");
 });
 
+test("tar: readTar preserves leading and trailing spaces in name and prefix fields while stripping NULs", () => {
+  const enc = new TextEncoder();
+  const buildEntry = (name: string, prefix: string, payload: string): Uint8Array => {
+    const data = enc.encode(payload);
+    const header = new Uint8Array(512);
+    header.set(enc.encode(name), 0);
+    header.set(enc.encode("0000644\0"), 100);
+    header.set(enc.encode(data.length.toString(8).padStart(11, "0") + "\0"), 124);
+    header.fill(0x20, 148, 156);
+    header[156] = 0x30; // regular file
+    header.set(enc.encode("ustar\0"), 257);
+    header[263] = 0x30;
+    header[264] = 0x30;
+    if (prefix) header.set(enc.encode(prefix), 345);
+    let sum = 0;
+    for (let i = 0; i < 512; i++) sum += header[i];
+    header.set(enc.encode(sum.toString(8).padStart(6, "0") + "\0 "), 148);
+    const pad = new Uint8Array((512 - (data.length % 512)) % 512);
+    const out = new Uint8Array(512 + data.length + pad.length);
+    out.set(header, 0);
+    out.set(data, 512);
+    return out;
+  };
+
+  // Standard entry exercises WASM fast path; trailing PAX record exercises pure-JS fallback
+  const entryA = buildEntry(" padded name.txt ", " dir ", "alpha");
+  const paxPayload = enc.encode("14 path=pax.txt\n");
+  const paxHeader = new Uint8Array(512);
+  paxHeader.set(enc.encode("PaxHeaders/entry"), 0);
+  paxHeader.set(enc.encode(paxPayload.length.toString(8).padStart(11, "0") + "\0"), 124);
+  paxHeader.fill(0x20, 148, 156);
+  paxHeader[156] = 0x78; // 'x' = PAX extended header forces JS fallback
+  paxHeader.set(enc.encode("ustar\0"), 257);
+  paxHeader[263] = 0x30;
+  paxHeader[264] = 0x30;
+  let paxSum = 0;
+  for (let i = 0; i < 512; i++) paxSum += paxHeader[i];
+  paxHeader.set(enc.encode(paxSum.toString(8).padStart(6, "0") + "\0 "), 148);
+  const paxPad = new Uint8Array(512 - (paxPayload.length % 512));
+  const entryB = buildEntry("tail.txt", "", "beta");
+  const eof = new Uint8Array(1024);
+
+  const tarWasm = new Uint8Array(entryA.length + eof.length);
+  tarWasm.set(entryA, 0);
+  const parsedWasm = readTar(tarWasm);
+  assert.deepStrictEqual(parsedWasm.length, 1);
+  assert.deepStrictEqual(parsedWasm[0].name, " dir / padded name.txt ");
+
+  const tarJs = new Uint8Array(entryA.length + paxHeader.length + 512 + entryB.length + eof.length);
+  let pos = 0;
+  for (const part of [entryA, paxHeader, paxPayload, paxPad, entryB]) {
+    tarJs.set(part, pos);
+    pos += part.length;
+  }
+  const parsedJs = readTar(tarJs);
+  assert.deepStrictEqual(parsedJs.length, 2);
+  assert.deepStrictEqual(parsedJs[0].name, " dir / padded name.txt ");
+  assert.deepStrictEqual(parsedJs[1].name, "pax.txt");
+});
+
 // ── Hardening: H3 (gzip bomb) ─────────────────────────────────
 
 test("archives: decompression cancels once the output limit is exceeded", async () => {

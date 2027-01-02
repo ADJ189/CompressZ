@@ -203,6 +203,7 @@ export function resolveUniqueZipPath(
   name: string,
   usedNames: Set<string>,
   reservedNames?: ReadonlySet<string>,
+  nextSuffixByBase?: Map<string, number>,
 ): string {
   let safeName = sanitizeZipPath(name);
   if (usedNames.has(safeName)) {
@@ -211,14 +212,16 @@ export function resolveUniqueZipPath(
     const hasExt = dot > slash;
     const base = hasExt ? safeName.slice(0, dot) : safeName;
     const ext = hasExt ? safeName.slice(dot) : "";
-    let n = 2;
+    let n = nextSuffixByBase?.get(safeName) ?? 2;
     while (
       usedNames.has(`${base} (${n})${ext}`) ||
       reservedNames?.has(`${base} (${n})${ext}`)
     ) {
       n++;
     }
+    const baseName = safeName;
     safeName = `${base} (${n})${ext}`;
+    nextSuffixByBase?.set(baseName, n + 1);
   }
   usedNames.add(safeName);
   return safeName;
@@ -982,6 +985,7 @@ export async function readZip(
 
   const out = new Map<string, Uint8Array>();
   const usedNames = new Set<string>();
+  const nextSuffixByBase = new Map<string, number>();
   // Pre-collect all literal sanitized entry names so a generated duplicate suffix
   // (e.g. `report (2).txt` for a second `report.txt`) never steals the name of a
   // distinct entry listed later in the central directory.
@@ -1135,7 +1139,7 @@ export async function readZip(
       aggregateBytes += data.length;
       if (aggregateBytes > maxAggregateBytes) {
         throw new Error(
-          `Total decompressed size exceeds safety limit of ${Math.round(aggregateBytes / (1024 * 1024))} MB.`,
+          `Total decompressed size exceeds safety limit of ${Math.round(maxAggregateBytes / (1024 * 1024))} MB.`,
         );
       }
       const actualCrc = crc32(data);
@@ -1149,7 +1153,7 @@ export async function readZip(
       // export, OOXML extraction) can never be tricked into `../` traversal.
       // Preserve duplicate entries under unique suffixes rather than silently dropping them.
       const sanitized = sanitizeZipPath(name);
-      const uniqueName = resolveUniqueZipPath(sanitized, usedNames, reservedNames);
+      const uniqueName = resolveUniqueZipPath(sanitized, usedNames, reservedNames, nextSuffixByBase);
       if (uniqueName !== sanitized) {
         onDuplicate?.(sanitized, uniqueName);
       }

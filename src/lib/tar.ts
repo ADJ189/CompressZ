@@ -357,6 +357,10 @@ export async function streamTar(
  */
 export function readTar(tarBytes: Uint8Array, options: ReadTarOptions = {}): TarEntry[] {
   const { maxEntries = 10_000, maxTotalBytes = 512 * 1024 * 1024 } = options;
+  const stripNul = (value: string): string => {
+    const nul = value.indexOf("\0");
+    return nul === -1 ? value : value.slice(0, nul);
+  };
   const wasmScan = scanTarEntriesCoreWasmSync(tarBytes, maxEntries, maxTotalBytes);
   if (wasmScan?.ok && !wasmScan.records.some((r) => r.paxMode)) {
     const dec = new TextDecoder();
@@ -365,13 +369,12 @@ export function readTar(tarBytes: Uint8Array, options: ReadTarOptions = {}): Tar
       let rawName: string;
       if (rec.useLongName) {
         const rawLongName = dec.decode(tarBytes.subarray(rec.nameOff, rec.nameOff + rec.nameLen));
-        const nul = rawLongName.indexOf("\0");
-        rawName = (nul === -1 ? rawLongName : rawLongName.slice(0, nul)).trim();
+        rawName = stripNul(rawLongName).trim();
       } else {
-        const name = dec.decode(tarBytes.subarray(rec.nameOff, rec.nameOff + rec.nameLen)).trim();
+        const name = stripNul(dec.decode(tarBytes.subarray(rec.nameOff, rec.nameOff + rec.nameLen)));
         const prefix =
           rec.prefixLen > 0
-            ? dec.decode(tarBytes.subarray(rec.prefixOff, rec.prefixOff + rec.prefixLen)).trim()
+            ? stripNul(dec.decode(tarBytes.subarray(rec.prefixOff, rec.prefixOff + rec.prefixLen)))
             : "";
         rawName = prefix && name ? `${prefix}/${name}` : name;
       }
@@ -415,7 +418,7 @@ export function readTar(tarBytes: Uint8Array, options: ReadTarOptions = {}): Tar
     // Read name (0..100)
     let nameEnd = offset;
     while (nameEnd < offset + 100 && tarBytes[nameEnd] !== 0) nameEnd++;
-    let name = dec.decode(tarBytes.subarray(offset, nameEnd)).trim();
+    let name = stripNul(dec.decode(tarBytes.subarray(offset, nameEnd)));
 
     // Read size (octal at 124..135)
     let sizeEnd = offset + 124;
@@ -447,7 +450,7 @@ export function readTar(tarBytes: Uint8Array, options: ReadTarOptions = {}): Tar
     if (magic === "ustar") {
       let prefixEnd = offset + 345;
       while (prefixEnd < offset + 500 && tarBytes[prefixEnd] !== 0) prefixEnd++;
-      const prefix = dec.decode(tarBytes.subarray(offset + 345, prefixEnd)).trim();
+      const prefix = stripNul(dec.decode(tarBytes.subarray(offset + 345, prefixEnd)));
       if (prefix && name) {
         name = `${prefix}/${name}`;
       }
@@ -476,8 +479,7 @@ export function readTar(tarBytes: Uint8Array, options: ReadTarOptions = {}): Tar
         );
       }
       const rawLongName = dec.decode(tarBytes.subarray(dataOffset, dataOffset + size));
-      const nul = rawLongName.indexOf("\0");
-      pendingName = (nul === -1 ? rawLongName : rawLongName.slice(0, nul)).trim();
+      pendingName = stripNul(rawLongName).trim();
       offset = nextHeaderOffset;
       continue;
     }
