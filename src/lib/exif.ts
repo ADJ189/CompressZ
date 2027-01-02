@@ -355,6 +355,105 @@ function isIccApp2(payload: Uint8Array): boolean {
   return matchesAsciiSig(payload, "ICC_PROFILE\0");
 }
 
+function isMpfApp2(payload: Uint8Array): boolean {
+  return matchesAsciiSig(payload, "MPF\0");
+}
+
+/**
+ * Extract valid non-default EXIF Orientation (tag 0x0112, SHORT, 2..8) from an
+ * APP1 TIFF block so rotated photos display upright after metadata stripping.
+ */
+function readTiffOrientation(tiff: Uint8Array): number | null {
+  if (tiff.length < 8) return null;
+  const le = tiff[0] === 0x49 && tiff[1] === 0x49;
+  const be = tiff[0] === 0x4d && tiff[1] === 0x4d;
+  if (!le && !be) return null;
+  const view = new DataView(tiff.buffer, tiff.byteOffset, tiff.byteLength);
+  if (view.getUint16(2, le) !== 42) return null;
+  const ifdOffset = view.getUint32(4, le);
+  if (ifdOffset < 8 || ifdOffset + 2 > tiff.length) return null;
+  const count = view.getUint16(ifdOffset, le);
+  if (count > 512 || ifdOffset + 2 + count * 12 > tiff.length) return null;
+  for (let i = 0; i < count; i++) {
+    const off = ifdOffset + 2 + i * 12;
+    const tag = view.getUint16(off, le);
+    const type = view.getUint16(off + 2, le);
+    const valueCount = view.getUint32(off + 4, le);
+    if (tag === 0x0112 && type === 3 && valueCount === 1) {
+      const val = view.getUint16(off + 8, le);
+      return val >= 2 && val <= 8 ? val : null;
+    }
+  }
+  return null;
+}
+
+/** Build a minimal privacy-clean APP1 EXIF segment containing only Orientation. */
+function buildOrientationOnlyApp1(orientation: number): Uint8Array {
+  // 2 (marker) + 2 (length=34) + 6 ("Exif\0\0") + 8 (TIFF hdr) + 2 (count=1) + 12 (entry) + 4 (nextIFD=0) = 36
+  const seg = new Uint8Array(36);
+  const view = new DataView(seg.buffer);
+  seg[0] = 0xff;
+  seg[1] = 0xe1;
+  view.setUint16(2, 34, false);
+  seg.set([0x45, 0x78, 0x69, 0x66, 0x00, 0x00], 4);
+  // Little-endian TIFF header
+  seg[10] = 0x49;
+  seg[11] = 0x49;
+  view.setUint16(12, 42, true);
+  view.setUint32(14, 8, true);
+  // IFD0: 1 entry (Orientation 0x0112, SHORT=3, count=1, value=orientation)
+  view.setUint16(18, 1, true);
+  view.setUint16(20, 0x0112, true);
+  view.setUint16(22, 3, true);
+  view.setUint32(24, 1, true);
+  view.setUint16(28, orientation, true);
+  // Next IFD = 0 (already zeroed)
+  return seg;
+}
+
+/**
+ * Walk JPEG entropy-coded scan data from `tailStart` (SOS 0xFF 0xDA or EOI 0xFF 0xD9)
+ * to the end of the first real EOI marker. Any trailing bytes (appended Ultra HDR,
+ * Motion Photo, or MPF secondary images containing hidden EXIF/GPS) are excluded.
+ */
+function findJpegPrimaryImageEnd(bytes: Uint8Array, tailStart: number): number {
+  let pos = tailStart;
+  while (pos < bytes.length) {
+    if (bytes[pos] !== 0xff) {
+      // Entropy-coded byte; scan forward to next 0xFF marker prefix.
+      const next = bytes.indexOf(0xff, pos + 1);
+      if (next === -1) return bytes.length;
+      pos = next;
+      continue;
+    }
+    while (pos < bytes.length && bytes[pos] === 0xff) pos++;
+    if (pos >= bytes.length) return bytes.length;
+    const marker = bytes[pos++];
+    if (marker === 0x00) {
+      // Byte-stuffed literal 0xFF inside entropy data
+      continue;
+    }
+    if (marker === 0xd9) {
+      // Real End Of Image for the primary JPEG
+      return pos;
+    }
+    if (marker >= 0xd0 && marker <= 0xd7) {
+      // Restart marker RST0..RST7 (no length field)
+      continue;
+    }
+    if (marker === 0x01) {
+      // TEM marker (no length field)
+      continue;
+    }
+    // Markers with a 2-byte length field (SOS 0xDA for progressive scans, DHT, DQT, DRI, etc.)
+    if (pos + 2 > bytes.length) return bytes.length;
+    const segLen = (bytes[pos] << 8) | bytes[pos + 1];
+    if (segLen < 2 || pos + segLen > bytes.length) return bytes.length;
+    pos += segLen;
+  }
+  return bytes.length;
+}
+
 // ── PNG & WebP Chunk Helpers ───────────────────────────────────────────
 
 function parsePngChunks(bytes: Uint8Array): Array<{ type: string; data: Uint8Array; raw: Uint8Array }> {
@@ -527,20 +626,28 @@ export function inspectImageMetadata(
 }
 
 /**
- * Losslessly strip EXIF, GPS, XMP, IPTC, and text metadata chunks while keeping
- * compressed image pixel data untouched. Preserves ICC profiles unless `stripIcc` is true.
+ * Losslessly strip EXIF, GPS, XMP, IPTC, MPF, appended trailing images, and text
+ * metadata chunks while keeping compressed image pixel data untouched.
+ * Preserves ICC profiles unless `stripIcc` is true.
+ * Preserves only the non-default EXIF Orientation tag (values 2..8) unless
+ * `preserveOrientation` is explicitly false.
  */
 export function stripImageMetadataLossless(
   bytes: Uint8Array,
   mime?: string,
-  options: { stripIcc?: boolean } = {},
+  options: { stripIcc?: boolean; preserveOrientation?: boolean } = {},
 ): { bytes: Uint8Array; strippedSegments: string[] } {
   if (bytes.byteLength > MAX_EXIF_BYTES) {
     throw new Error(`Input file exceeds ${Math.round(MAX_EXIF_BYTES / (1024 * 1024))} MiB metadata limit.`);
   }
+  const preserveOrientation = options.preserveOrientation !== false;
   const format = detectContainerFormat(bytes, mime);
   if (format !== "unknown") {
-    const wasmRes = stripContainerMetadataCoreWasmSync(bytes, Boolean(options.stripIcc));
+    const wasmRes = stripContainerMetadataCoreWasmSync(
+      bytes,
+      Boolean(options.stripIcc),
+      preserveOrientation,
+    );
     if (wasmRes) return wasmRes;
   }
   const strippedSegments: string[] = [];
@@ -548,6 +655,10 @@ export function stripImageMetadataLossless(
   if (format === "jpeg") {
     const { segments, tailStart } = parseJpegSegments(bytes);
     const kept: Uint8Array[] = [new Uint8Array([0xff, 0xd8])];
+    let savedOrientation: number | null = null;
+    let insertOrientAt = 1;
+    let sawApp0 = false;
+
     for (const seg of segments) {
       const isExif = seg.marker === 0xe1 && isExifApp1(seg.payload);
       const isXmp = seg.marker === 0xe1 && isXmpApp1(seg.payload);
@@ -555,16 +666,35 @@ export function stripImageMetadataLossless(
       const isCom = seg.marker === 0xfe;
       const isApp12 = seg.marker === 0xec;
       const isIcc = seg.marker === 0xe2 && isIccApp2(seg.payload);
+      const isMpf = seg.marker === 0xe2 && isMpfApp2(seg.payload);
 
-      if (isExif) strippedSegments.push("APP1 (EXIF)");
-      else if (isXmp) strippedSegments.push("APP1 (XMP)");
+      if (isExif) {
+        if (preserveOrientation && savedOrientation === null) {
+          savedOrientation = readTiffOrientation(seg.payload.subarray(6));
+        }
+        strippedSegments.push("APP1 (EXIF)");
+      } else if (isXmp) strippedSegments.push("APP1 (XMP)");
       else if (isIptc) strippedSegments.push("APP13 (IPTC)");
       else if (isCom) strippedSegments.push("COM");
       else if (isApp12) strippedSegments.push("APP12");
+      else if (isMpf) strippedSegments.push("APP2 (MPF)");
       else if (isIcc && options.stripIcc) strippedSegments.push("APP2 (ICC)");
-      else kept.push(bytes.subarray(seg.start, seg.end));
+      else {
+        kept.push(bytes.subarray(seg.start, seg.end));
+        if (seg.marker === 0xe0 && !sawApp0) {
+          sawApp0 = true;
+          insertOrientAt = kept.length;
+        }
+      }
     }
-    kept.push(bytes.subarray(tailStart));
+    if (preserveOrientation && savedOrientation !== null) {
+      kept.splice(insertOrientAt, 0, buildOrientationOnlyApp1(savedOrientation));
+    }
+    const primaryEnd = findJpegPrimaryImageEnd(bytes, tailStart);
+    if (primaryEnd < bytes.length) {
+      strippedSegments.push("Trailing data");
+    }
+    kept.push(bytes.subarray(tailStart, primaryEnd));
     return { bytes: concatUint8Arrays(kept), strippedSegments };
   }
 

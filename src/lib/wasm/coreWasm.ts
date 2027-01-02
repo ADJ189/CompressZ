@@ -451,12 +451,15 @@ const STRIP_MASK_LABELS: readonly string[] = [
   "EXIF",
   "XMP",
   "ICCP",
+  "APP2 (MPF)",
+  "Trailing data",
 ];
 
 /** Lossless JPEG/PNG/WebP container metadata strip via Rust WASM if already loaded. */
 export function stripContainerMetadataCoreWasmSync(
   bytes: Uint8Array,
   stripIcc: boolean,
+  preserveOrientation = true,
 ): { bytes: Uint8Array; strippedSegments: string[] } | null {
   const exp = _exportsSync;
   if (!exp?.cz_strip_container_metadata || bytes.length < 4) return null;
@@ -468,7 +471,8 @@ export function stripContainerMetadataCoreWasmSync(
     inPtr = allocAndCopy(exp, bytes);
     metaPtr = exp.cz_alloc(8);
     if (!metaPtr) return null;
-    outPtr = exp.cz_strip_container_metadata(inPtr, bytes.length, stripIcc ? 1 : 0, metaPtr);
+    const flags = (stripIcc ? 1 : 0) | (preserveOrientation ? 0 : 2);
+    outPtr = exp.cz_strip_container_metadata(inPtr, bytes.length, flags, metaPtr);
     if (!outPtr) return null;
     const meta = new DataView(exp.memory.buffer, metaPtr, 8);
     outLen = meta.getUint32(0, true);

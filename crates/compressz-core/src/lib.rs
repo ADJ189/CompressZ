@@ -14,7 +14,8 @@ compressz_ffi::export_cz_allocator!();
 mod tests {
     use crate::diff_text::diff_lines_slice;
     use crate::exif_strip::{
-        strip_container_metadata_slice, SEG_APP1_EXIF, SEG_APP1_XMP, SEG_PNG_TEXT, SEG_WEBP_EXIF,
+        strip_container_metadata_slice, strip_container_metadata_slice_opts, SEG_APP1_EXIF,
+        SEG_APP1_XMP, SEG_APP2_MPF, SEG_JPEG_TRAILING, SEG_PNG_TEXT, SEG_WEBP_EXIF,
     };
     use crate::gf_rs::{gf16_mul_add_slice, gf8_mul_add_slice};
     use crate::hash::{crc32_slice, md5_slice};
@@ -213,5 +214,57 @@ mod tests {
             scan_tar_entries_slice(&tar, 100, 1024 * 1024),
             Err(TAR_ERR_CHECKSUM)
         );
+    }
+
+    #[test]
+    fn test_exif_strip_drops_mpf_and_trailing_gps_and_preserves_orientation() {
+        // Build APP1 EXIF with Orientation=6 + fake GPS tag
+        let mut tiff = vec![0u8; 26];
+        tiff[0..2].copy_from_slice(b"II");
+        tiff[2..4].copy_from_slice(&42u16.to_le_bytes());
+        tiff[4..8].copy_from_slice(&8u32.to_le_bytes());
+        tiff[8..10].copy_from_slice(&1u16.to_le_bytes());
+        // Orientation tag 0x0112, SHORT=3, count=1, val=6
+        tiff[10..12].copy_from_slice(&0x0112u16.to_le_bytes());
+        tiff[12..14].copy_from_slice(&3u16.to_le_bytes());
+        tiff[14..18].copy_from_slice(&1u32.to_le_bytes());
+        tiff[18..20].copy_from_slice(&6u16.to_le_bytes());
+        let app1_len = (2 + 6 + tiff.len()) as u16;
+        let mut jpeg = vec![0xff, 0xd8, 0xff, 0xe1];
+        jpeg.extend_from_slice(&app1_len.to_be_bytes());
+        jpeg.extend_from_slice(b"Exif\0\0");
+        jpeg.extend_from_slice(&tiff);
+        // APP2 MPF segment
+        let mpf = b"MPF\0fake";
+        let mpf_len = (2 + mpf.len()) as u16;
+        jpeg.extend_from_slice(&[0xff, 0xe2]);
+        jpeg.extend_from_slice(&mpf_len.to_be_bytes());
+        jpeg.extend_from_slice(mpf);
+        // Primary scan with byte-stuffed 0xFF 0x00 and RST0 0xFF 0xD0
+        let scan = [
+            0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00, 0x11, 0xff, 0x00, 0x22,
+            0xff, 0xd0, 0x33, 0xff, 0xd9,
+        ];
+        jpeg.extend_from_slice(&scan);
+        // Trailing appended JPEG containing secret GPS marker
+        jpeg.extend_from_slice(&[0xff, 0xd8, 0xff, 0xe1, 0x00, 0x10]);
+        jpeg.extend_from_slice(b"Exif\0\0GPS_TRAIL!");
+        jpeg.extend_from_slice(&[0xff, 0xd9]);
+
+        let res = strip_container_metadata_slice(&jpeg, false).unwrap();
+        assert_ne!(res.stripped_mask & SEG_APP1_EXIF, 0);
+        assert_ne!(res.stripped_mask & SEG_APP2_MPF, 0);
+        assert_ne!(res.stripped_mask & SEG_JPEG_TRAILING, 0);
+        assert!(!res.bytes.windows(10).any(|w| w == b"GPS_TRAIL!"));
+        assert!(!res.bytes.windows(4).any(|w| w == b"MPF\0"));
+        // Minimal 36-byte orientation-only APP1 preserved between SOI and SOS
+        assert_eq!(res.bytes.len(), 2 + 36 + scan.len());
+        assert_eq!(&res.bytes[2 + 36..], &scan);
+        assert_eq!(u16::from_le_bytes([res.bytes[2 + 28], res.bytes[2 + 29]]), 6);
+
+        // Opt-out drops Orientation too
+        let res_drop = strip_container_metadata_slice_opts(&jpeg, false, false).unwrap();
+        assert_eq!(res_drop.bytes.len(), 2 + scan.len());
+        assert_eq!(&res_drop.bytes[2..], &scan);
     }
 }
