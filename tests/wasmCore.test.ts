@@ -159,6 +159,19 @@ test("wasmCore: compressz_core (baseline + SIMD) CRC-32, MD5, GF(2^8)/GF(2^16) R
     assert.ok(richDrop !== null);
     assert.deepStrictEqual(richDrop.bytes.length, 2 + scanTail.length);
 
+    // Primary JPEG lacking EOI before appended secondary JPEG SOI must still drop secondary image & GPS
+    const scanNoEoi = scanTail.subarray(0, scanTail.length - 2);
+    const noEoiJpeg = new Uint8Array([
+      0xff, 0xd8,
+      ...scanNoEoi,
+      0xff, 0xd8, 0xff, 0xe1, 0x00, 2 + trailingGps.length, ...trailingGps, 0xff, 0xd9,
+    ]);
+    const noEoiStripped = stripContainerMetadataCoreWasmSync(noEoiJpeg, false, false);
+    assert.ok(noEoiStripped !== null, `${filename} failed missing-EOI strip`);
+    assert.ok(noEoiStripped.strippedSegments.includes("Trailing data"), `${filename} did not report trailing data`);
+    assert.ok(!new TextDecoder("latin1").decode(noEoiStripped.bytes).includes("GPS_TRAIL!"), `${filename} leaked GPS_TRAIL!`);
+    assert.deepStrictEqual(noEoiStripped.bytes.length, 2 + scanNoEoi.length);
+
     const badTar = new Uint8Array(1024);
     badTar[0] = 0x61;
     badTar[148] = 0x39;
