@@ -49,10 +49,10 @@ async function getWorkerQpdf(): Promise<QpdfModuleLike> {
         throw new Error("QPDF module does not export an initializer function");
       }
 
-      // eslint-disable-next-line no-console -- capture bound stdout/stderr during init
+      // oxlint-disable-next-line no-console -- capture bound stdout/stderr during init
       const origLog = console.log;
       const origErr = console.error;
-      // eslint-disable-next-line no-console -- capture bound stdout/stderr during init
+      // oxlint-disable-next-line no-console -- capture bound stdout/stderr during init
       console.log = (...d: unknown[]) => sink.out(d.map(String).join(" "));
       console.error = (...d: unknown[]) => sink.err(d.map(String).join(" "));
       try {
@@ -63,7 +63,7 @@ async function getWorkerQpdf(): Promise<QpdfModuleLike> {
           printErr: (t: string) => sink.err(t),
         });
       } finally {
-        // eslint-disable-next-line no-console -- restore console
+        // oxlint-disable-next-line no-console -- restore console
         console.log = origLog;
         console.error = origErr;
       }
@@ -110,18 +110,18 @@ if (
       if (typeof prevErr === "function") qpdf.printErr = (t) => sink.err(t);
 
       let exitCode: number;
-      // eslint-disable-next-line no-console -- capture qpdf diagnostics
+      // oxlint-disable-next-line no-console -- capture qpdf diagnostics
       const origLog = console.log;
       const origErr = console.error;
       try {
-        // eslint-disable-next-line no-console -- capture qpdf diagnostics
+        // oxlint-disable-next-line no-console -- capture qpdf diagnostics
         console.log = (...d: unknown[]) => { stdout += `${d.map(String).join(" ")}\n`; };
         console.error = (...d: unknown[]) => { stderr += `${d.map(String).join(" ")}\n`; };
         exitCode = qpdf.callMain([...args]);
       } catch (err) {
         exitCode = (err as { status?: number })?.status ?? 1;
       } finally {
-        // eslint-disable-next-line no-console -- restore console
+        // oxlint-disable-next-line no-console -- restore console
         console.log = origLog;
         console.error = origErr;
         sink.out = () => {};
