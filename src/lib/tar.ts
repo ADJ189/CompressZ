@@ -98,14 +98,104 @@ function verifyHeaderChecksum(bytes: Uint8Array, offset: number): void {
   }
 }
 
+const TAR_ENC = new TextEncoder();
+const TAR_DEC = new TextDecoder();
+const USTAR_NAME_MAX_BYTES = 100;
+const USTAR_PREFIX_MAX_BYTES = 155;
+
+function truncateUtf8Bytes(str: string, maxBytes: number): string {
+  if (maxBytes <= 0) return "";
+  const encoded = TAR_ENC.encode(str);
+  if (encoded.length <= maxBytes) return str;
+  let end = maxBytes;
+  while (end > 0 && (encoded[end] & 0xc0) === 0x80) end--;
+  return TAR_DEC.decode(encoded.subarray(0, end));
+}
+
+function truncatePreservingExtension(name: string, maxBytes: number): string {
+  const encoded = TAR_ENC.encode(name);
+  if (encoded.length <= maxBytes) return name;
+  const slash = name.lastIndexOf("/");
+  const dot = name.lastIndexOf(".");
+  const hasExt = dot > slash && dot > 0;
+  if (hasExt) {
+    const ext = name.slice(dot);
+    const extBytes = TAR_ENC.encode(ext).length;
+    if (extBytes > 0 && extBytes < maxBytes - 4) {
+      const base = truncateUtf8Bytes(name.slice(0, dot), maxBytes - extBytes);
+      return `${base}${ext}`;
+    }
+  }
+  return truncateUtf8Bytes(name, maxBytes);
+}
+
+/**
+ * Split a sanitized path into POSIX UStar `prefix` (≤155 UTF-8 bytes) and
+ * `name` (≤100 UTF-8 bytes) on a `/` boundary when possible.
+ */
+function splitUstarName(fullName: string): {
+  name: string;
+  prefix: string;
+  fitsUstar: boolean;
+} {
+  const encodedLen = TAR_ENC.encode(fullName).length;
+  if (encodedLen <= USTAR_NAME_MAX_BYTES) {
+    return { name: fullName, prefix: "", fitsUstar: true };
+  }
+  let splitIdx = fullName.lastIndexOf("/");
+  while (splitIdx > 0) {
+    const prefix = fullName.slice(0, splitIdx);
+    const base = fullName.slice(splitIdx + 1);
+    const prefixLen = TAR_ENC.encode(prefix).length;
+    const baseLen = TAR_ENC.encode(base).length;
+    if (baseLen > 0 && baseLen <= USTAR_NAME_MAX_BYTES && prefixLen <= USTAR_PREFIX_MAX_BYTES) {
+      return { name: base, prefix, fitsUstar: true };
+    }
+    splitIdx = fullName.lastIndexOf("/", splitIdx - 1);
+  }
+  return {
+    name: truncatePreservingExtension(fullName, USTAR_NAME_MAX_BYTES),
+    prefix: "",
+    fitsUstar: false,
+  };
+}
+
+function createGnuLongNameBlocks(fullName: string, mtime: number): Uint8Array[] {
+  const payload = TAR_ENC.encode(`${fullName}\0`);
+  const header = new Uint8Array(512);
+  writeString(header, 0, "././@LongLink", USTAR_NAME_MAX_BYTES);
+  writeOctal(header, 100, 0o644, 8);
+  writeOctal(header, 108, 0, 8);
+  writeOctal(header, 116, 0, 8);
+  writeOctal(header, 124, payload.length, 12);
+  writeOctal(header, 136, Math.floor(mtime / 1000), 12);
+  header.fill(0x20, 148, 156);
+  header[156] = 0x4c; // 'L' = GNU long filename
+  writeString(header, 257, "ustar\0", 6);
+  header[263] = 0x30;
+  header[264] = 0x30;
+  let sum = 0;
+  for (let i = 0; i < 512; i++) sum += header[i];
+  writeString(header, 148, sum.toString(8).padStart(6, "0"), 6);
+  header[154] = 0;
+  header[155] = 0x20;
+
+  const remainder = payload.length % 512;
+  const pad = remainder > 0 ? new Uint8Array(512 - remainder) : null;
+  return pad ? [header, payload, pad] : [header, payload];
+}
+
 /**
  * Creates a standard 512-byte POSIX UStar header block for a file entry.
+ * Uses the 155-byte UStar `prefix` field for paths > 100 UTF-8 bytes so deep
+ * paths and file extensions are preserved.
  */
 export function createUstarHeader(name: string, size: number, mtime: number = Date.now()): Uint8Array {
   const header = new Uint8Array(512);
+  const split = splitUstarName(name);
 
   // File name (0..99)
-  writeString(header, 0, name.slice(0, 100), 100);
+  writeString(header, 0, split.name, USTAR_NAME_MAX_BYTES);
 
   // File mode (100..107): standard 0644
   writeOctal(header, 100, 0o644, 8);
@@ -132,6 +222,11 @@ export function createUstarHeader(name: string, size: number, mtime: number = Da
   header[263] = 0x30;
   header[264] = 0x30;
 
+  // UStar filename prefix (345..499): up to 155 UTF-8 bytes
+  if (split.prefix) {
+    writeString(header, 345, split.prefix, USTAR_PREFIX_MAX_BYTES);
+  }
+
   // Compute checksum: unsigned sum of all 512 bytes with 8 spaces in checksum field
   let sum = 0;
   for (let i = 0; i < 512; i++) {
@@ -156,7 +251,14 @@ export function writeTar(entries: TarEntry[]): Uint8Array {
 
   for (const entry of entries) {
     const cleanName = sanitizeTarPath(entry.name);
-    const header = createUstarHeader(cleanName, entry.data.length, entry.mtime);
+    const mtime = entry.mtime ?? Date.now();
+    if (!splitUstarName(cleanName).fitsUstar) {
+      for (const blk of createGnuLongNameBlocks(cleanName, mtime)) {
+        chunks.push(blk);
+        totalLength += blk.length;
+      }
+    }
+    const header = createUstarHeader(cleanName, entry.data.length, mtime);
     chunks.push(header);
     totalLength += 512;
 
@@ -208,7 +310,14 @@ export async function streamTar(
 
   for (const item of items) {
     const cleanName = sanitizeTarPath(item.name);
-    const header = createUstarHeader(cleanName, item.file.size, item.mtime);
+    const mtime = item.mtime ?? Date.now();
+    if (!splitUstarName(cleanName).fitsUstar) {
+      for (const blk of createGnuLongNameBlocks(cleanName, mtime)) {
+        await sink(blk);
+        written += blk.length;
+      }
+    }
+    const header = createUstarHeader(cleanName, item.file.size, mtime);
     await sink(header);
     written += 512;
 

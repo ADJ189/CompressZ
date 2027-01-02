@@ -392,3 +392,46 @@ test("zip: writeZip honors store:true for uncompressed ODF/EPUB mimetype entry #
   assert.deepStrictEqual(new TextDecoder().decode(extracted.get("mimetype")!), mime);
 });
 
+test("zip: readZip preserves duplicate sanitized entry names and invokes onDuplicate", async () => {
+  const first = new TextEncoder().encode("first copy");
+  const second = new TextEncoder().encode("second copy");
+  const rawZip = await writeZip([
+    { name: "aaaa.txt", data: first },
+    { name: "bbbb.txt", data: second },
+  ]);
+
+  // Patch both local and central directory filenames from "bbbb.txt" to "aaaa.txt"
+  const patched = new Uint8Array(rawZip);
+  const latin1 = new TextDecoder("latin1").decode(patched);
+  const needle = "bbbb.txt";
+  const replacement = new TextEncoder().encode("aaaa.txt");
+  let idx = latin1.indexOf(needle);
+  assert.ok(idx >= 0);
+  while (idx >= 0) {
+    patched.set(replacement, idx);
+    idx = latin1.indexOf(needle, idx + 1);
+  }
+
+  const dups: Array<[string, string]> = [];
+  const extracted = await readZip(patched.buffer as ArrayBuffer, {
+    onDuplicate: (orig, renamed) => dups.push([orig, renamed]),
+  });
+  assert.deepStrictEqual(extracted.size, 2);
+  assert.deepStrictEqual(new TextDecoder().decode(extracted.get("aaaa.txt")!), "first copy");
+  assert.deepStrictEqual(new TextDecoder().decode(extracted.get("aaaa (2).txt")!), "second copy");
+  assert.deepStrictEqual(dups, [["aaaa.txt", "aaaa (2).txt"]]);
+});
+
+test("zip: readZip enforces compression-ratio guard on >1 MiB deflated entries", async () => {
+  // 2 MiB of zeros deflates at >1000:1, well over the 200:1 default bomb guard
+  const bomb = new Uint8Array(2 * 1024 * 1024);
+  const zipBytes = await writeZip([{ name: "zeros.bin", data: bomb }]);
+  await assert.rejects(
+    () => readZip(zipBytes.buffer as ArrayBuffer),
+    /compression-ratio safety limit/i,
+  );
+  // Raising the ratio cap allows deliberate highly-compressible payloads
+  const allowed = await readZip(zipBytes.buffer as ArrayBuffer, { maxCompressionRatio: 5000 });
+  assert.deepStrictEqual(allowed.get("zeros.bin")?.length, bomb.length);
+});
+

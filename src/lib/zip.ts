@@ -679,11 +679,18 @@ export interface ReadZipOptions {
   maxEntries?: number;
   maxEntryBytes?: number;
   maxAggregateBytes?: number;
+  /** Reject deflated entries over 1 MiB whose uncompressed/compressed ratio exceeds this bound. */
+  maxCompressionRatio?: number;
+  /** Optional callback invoked when a duplicate sanitized entry name is renamed to avoid overwriting. */
+  onDuplicate?: (originalName: string, renamedName: string) => void;
 }
+
+const RATIO_GUARD_MIN_BYTES = 1024 * 1024; // 1 MiB
 
 /**
  * Reads a ZIP archive from an ArrayBuffer, returning a Map of filenames to Uint8Array contents.
- * Enforces resource bounds against decompression bombs and excessive entries.
+ * Enforces resource bounds and compression-ratio guards against decompression bombs.
+ * Duplicate entry names are preserved with deterministic unique suffixes (`name (2).ext`).
  */
 export async function readZip(
   buf: ArrayBuffer,
@@ -693,6 +700,8 @@ export async function readZip(
     maxEntries = 1000,
     maxEntryBytes = 64 * 1024 * 1024,
     maxAggregateBytes = 256 * 1024 * 1024,
+    maxCompressionRatio = 200,
+    onDuplicate,
   } = options;
 
   const bytes = new Uint8Array(buf);
@@ -793,6 +802,7 @@ export async function readZip(
   }
 
   const out = new Map<string, Uint8Array>();
+  const usedNames = new Set<string>();
   let aggregateBytes = 0;
   let p = centralStart;
   for (let i = 0; i < entryCount; i++) {
@@ -906,6 +916,16 @@ export async function readZip(
           `Decompressed entry exceeds safety limit of ${Math.round(maxEntryBytes / (1024 * 1024))} MB.`,
         );
       }
+      if (
+        method === 8 &&
+        data.length > RATIO_GUARD_MIN_BYTES &&
+        raw.length > 0 &&
+        data.length / raw.length > maxCompressionRatio
+      ) {
+        throw new Error(
+          `Decompressed entry "${name}" exceeded the ${maxCompressionRatio}:1 compression-ratio safety limit (possible ZIP bomb).`,
+        );
+      }
       aggregateBytes += data.length;
       if (aggregateBytes > maxAggregateBytes) {
         throw new Error(
@@ -921,8 +941,13 @@ export async function readZip(
       // Entry names are attacker-controlled. Sanitise before exposing them as
       // map keys so a caller writing these paths back to disk (ZIP bundle
       // export, OOXML extraction) can never be tricked into `../` traversal.
-      const safeName = sanitizeZipPath(name);
-      if (!out.has(safeName)) out.set(safeName, data);
+      // Preserve duplicate entries under unique suffixes rather than silently dropping them.
+      const sanitized = sanitizeZipPath(name);
+      const uniqueName = resolveUniqueZipPath(sanitized, usedNames);
+      if (uniqueName !== sanitized) {
+        onDuplicate?.(sanitized, uniqueName);
+      }
+      out.set(uniqueName, data);
     }
     p += 46 + nameLen + extraLen + commentLen;
   }

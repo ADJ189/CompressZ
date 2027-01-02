@@ -552,3 +552,35 @@ test("archives: TAR path planning aligns collisions and 100-byte limits with man
   const unpackedDrive = await extractArchive(driveTar.data, driveTar.filename);
   assert.deepStrictEqual(unpackedDrive.map((e) => e.name), ["nested.txt", "nested (2).txt", "CHECKSUMS.sha256"]);
 });
+
+test("archives: extractArchive handles >1000 ZIP entries created by the app", async () => {
+  const enc = new TextEncoder();
+  const files = Array.from({ length: 1001 }, (_, i) => ({
+    name: `item-${String(i).padStart(4, "0")}.txt`,
+    data: enc.encode(`payload-${i}`),
+  }));
+  const zip = await createArchive(files, "zip", "many-files");
+  const extracted = await extractArchive(zip.data, zip.filename);
+  assert.deepStrictEqual(extracted.length, 1001);
+  assert.deepStrictEqual(new TextDecoder().decode(extracted[1000].data), "payload-1000");
+});
+
+test("tar: preserves >100-byte paths via UStar prefix and GNU longname without losing extensions", () => {
+  const enc = new TextEncoder();
+  const deepPath = `${"folder/".repeat(20)}final-report-document.pdf`;
+  assert.ok(deepPath.length > 140 && deepPath.length < 255);
+
+  const singleLong = `${"very_long_filename_segment_".repeat(5)}report.docx`;
+  assert.ok(singleLong.length > 120);
+
+  const tarBytes = writeTar([
+    { name: deepPath, data: enc.encode("deep") },
+    { name: singleLong, data: enc.encode("single") },
+  ]);
+  const extracted = readTar(tarBytes);
+  assert.deepStrictEqual(extracted.length, 2);
+  assert.deepStrictEqual(extracted[0].name, deepPath);
+  assert.deepStrictEqual(extracted[1].name, singleLong);
+  assert.deepStrictEqual(new TextDecoder().decode(extracted[0].data), "deep");
+  assert.deepStrictEqual(new TextDecoder().decode(extracted[1].data), "single");
+});
