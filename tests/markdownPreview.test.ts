@@ -222,5 +222,43 @@ test("markdownPreview: preserves links/code with stray dollar signs and renders 
       [],
       "input containing default sentinel prefix does not collide",
     ],
+    [
+      "CZTOK CZTOKX CZTOKXXX and `x` and [y](https://example.com)",
+      ["CZTOK CZTOKX CZTOKXXX", "<code>x</code>", 'href="https://example.com"'],
+      [],
+      "single-pass sentinel skips longest CZTOKX* prefix",
+    ],
+    [
+      "$![alt](https://example.com/img.png)$ and $x + ![a](b) + y$",
+      [
+        '<code class="cz-math-inline">![alt](https://example.com/img.png)</code>',
+        '<code class="cz-math-inline">x + ![a](b) + y</code>',
+      ],
+      ["<img", "<!-- [image:"],
+      "image syntax enclosed by inline math stays literal math",
+    ],
+    [
+      "Price $5 and ![cost $x$](https://example.com/img.png) and ![ok](https://example.com/a$b)",
+      ['alt="cost $x$"', 'src="https://example.com/a$b"'],
+      ["cz-math-inline"],
+      "stray $ does not swallow image attributes or math in alt",
+    ],
   ]);
+});
+
+test("markdownPreview: repeated unmatched delimiters and single-line formulas complete linearly", () => {
+  const unmatched = "[".repeat(15_000) + "![".repeat(15_000) + "$a".repeat(10_000);
+  const start = Date.now();
+  const htmlUnmatched = renderMarkdownToHtml(unmatched);
+  const elapsedUnmatched = Date.now() - start;
+  assert.ok(elapsedUnmatched < 1500, `Expected linear delimiter scan (<1500ms), took ${elapsedUnmatched}ms`);
+  assert.ok(htmlUnmatched.length > 0);
+
+  const manyFormulas = Array.from({ length: 5000 }, (_, i) => `$x_${i}$`).join(" ");
+  const startMath = Date.now();
+  const htmlMath = renderMarkdownToHtml(manyFormulas);
+  const elapsedMath = Date.now() - startMath;
+  assert.ok(elapsedMath < 1500, `Expected linear single-line math scan (<1500ms), took ${elapsedMath}ms`);
+  assert.ok(htmlMath.includes('<code class="cz-math-inline">x_0</code>'));
+  assert.ok(htmlMath.includes('<code class="cz-math-inline">x_4999</code>'));
 });

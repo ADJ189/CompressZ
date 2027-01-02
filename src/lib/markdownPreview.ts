@@ -239,12 +239,22 @@ function renderSupportedHtmlMath(mathHtml: string): string | null {
 function renderInline(text: string): string {
   let result = escapeHtml(text);
 
-  // Pick a deterministic ASCII sentinel absent from the escaped input so we
-  // never rely on control characters (U+0000) or drop valid user characters.
-  let sentinel = "CZTOK";
-  while (result.includes(sentinel)) {
-    sentinel += "X";
+  // Pick a deterministic ASCII sentinel absent from the escaped input in a single
+  // pass so we never rely on control characters (U+0000) or repeatedly rescan.
+  let maxTrailingX = -1;
+  let searchPos = 0;
+  while (true) {
+    const idx = result.indexOf("CZTOK", searchPos);
+    if (idx === -1) break;
+    let xEnd = idx + 5;
+    while (xEnd < result.length && result.charCodeAt(xEnd) === 88 /* 'X' */) {
+      xEnd++;
+    }
+    const trailingX = xEnd - (idx + 5);
+    if (trailingX > maxTrailingX) maxTrailingX = trailingX;
+    searchPos = xEnd;
   }
+  const sentinel = maxTrailingX === -1 ? "CZTOK" : `CZTOK${"X".repeat(maxTrailingX + 1)}`;
 
   const tokens: string[] = [];
   const rawTokens: string[] = [];
@@ -291,14 +301,66 @@ function renderInline(text: string): string {
   }
   result = afterCode;
 
+  const createDelimiterFinder = (s: string) => {
+    const cache = new Map<string, { lastFrom: number; nextIdx: number }>();
+    return (ch: string, from: number): number => {
+      const entry = cache.get(ch);
+      if (entry && from >= entry.lastFrom && (entry.nextIdx === -1 || from <= entry.nextIdx)) {
+        return entry.nextIdx;
+      }
+      const idx = s.indexOf(ch, from);
+      cache.set(ch, { lastFrom: from, nextIdx: idx });
+      return idx;
+    };
+  };
+
+  const mathSplitsLink = (s: string, pos: number, closeIdx: number, lineEnd: number): boolean => {
+    const candidate = s.slice(pos + 1, closeIdx);
+    const after = s.slice(closeIdx + 1, lineEnd);
+    const destOpen = candidate.lastIndexOf("](");
+    if (destOpen !== -1 && candidate.indexOf(")", destOpen + 2) === -1 && after.includes(")")) {
+      return true;
+    }
+    const labelOpen = candidate.lastIndexOf("[");
+    if (labelOpen !== -1 && candidate.indexOf("]", labelOpen + 1) === -1) {
+      const afterDest = after.indexOf("](");
+      if (afterDest !== -1 && after.indexOf(")", afterDest + 2) !== -1) {
+        return true;
+      }
+    }
+    return false;
+  };
+
   // Phase 2: Stash inline images before links so `[![alt](img)](url)` works and
-  // math/emphasis never alter image alt/src. Reject sentinel tokens inside `src`.
+  // math/emphasis never alter image alt/src. Preserve inline math spans verbatim
+  // so `![...](...)` inside `$...$` stays literal math text, and reject sentinel
+  // tokens inside `src`.
+  const findInImages = createDelimiterFinder(result);
+  let imgLineEnd = findInImages("\n", 0);
+  if (imgLineEnd === -1) imgLineEnd = result.length;
   let afterImages = "";
   for (let pos = 0; pos < result.length; ) {
-    if (result[pos] === "!" && result[pos + 1] === "[") {
-      const closeBracket = result.indexOf("]", pos + 2);
+    const ch = result[pos];
+    if (ch === "\n") {
+      afterImages += ch;
+      pos++;
+      imgLineEnd = findInImages("\n", pos);
+      if (imgLineEnd === -1) imgLineEnd = result.length;
+      continue;
+    }
+    if (ch === "$") {
+      const closeDollar = findInImages("$", pos + 1);
+      if (closeDollar > pos + 1 && closeDollar < imgLineEnd) {
+        if (!mathSplitsLink(result, pos, closeDollar, imgLineEnd)) {
+          afterImages += result.slice(pos, closeDollar + 1);
+          pos = closeDollar + 1;
+          continue;
+        }
+      }
+    } else if (ch === "!" && result[pos + 1] === "[") {
+      const closeBracket = findInImages("]", pos + 2);
       if (closeBracket >= pos + 2 && result[closeBracket + 1] === "(") {
-        const closeParen = result.indexOf(")", closeBracket + 2);
+        const closeParen = findInImages(")", closeBracket + 2);
         const alt = result.slice(pos + 2, closeBracket);
         const src = closeParen > closeBracket + 2 ? result.slice(closeBracket + 2, closeParen) : "";
         if (closeParen > closeBracket + 2 && !alt.includes("[") && !alt.includes("\n") && !src.includes("\n")) {
@@ -314,41 +376,33 @@ function renderInline(text: string): string {
         }
       }
     }
-    afterImages += result[pos];
+    afterImages += ch;
     pos++;
   }
   result = afterImages;
 
-  const mathSplitsLink = (s: string, pos: number, closeIdx: number): boolean => {
-    const candidate = s.slice(pos + 1, closeIdx);
-    const lineEnd = s.indexOf("\n", closeIdx + 1);
-    const after = lineEnd === -1 ? s.slice(closeIdx + 1) : s.slice(closeIdx + 1, lineEnd);
-    const destOpen = candidate.lastIndexOf("](");
-    if (destOpen !== -1 && candidate.indexOf(")", destOpen + 2) === -1 && after.includes(")")) {
-      return true;
-    }
-    const labelOpen = candidate.lastIndexOf("[");
-    if (labelOpen !== -1 && candidate.indexOf("]", labelOpen + 1) === -1) {
-      const afterDest = after.indexOf("](");
-      if (afterDest !== -1 && after.indexOf(")", afterDest + 2) !== -1) {
-        return true;
-      }
-    }
-    return false;
-  };
-
   // Phase 3: Single left-to-right scan for links and inline math so `$[a,b](x)$`
   // stays literal math while `Price $5 and [link](https://.../a$b)` preserves
   // the link and `[cost $x$](url-with-$a$)` keeps link URLs untouched.
+  const findInInline = createDelimiterFinder(result);
+  let lineEnd = findInInline("\n", 0);
+  if (lineEnd === -1) lineEnd = result.length;
   let out = "";
   let pos = 0;
   const len = result.length;
   while (pos < len) {
     const ch = result[pos];
+    if (ch === "\n") {
+      out += ch;
+      pos++;
+      lineEnd = findInInline("\n", pos);
+      if (lineEnd === -1) lineEnd = len;
+      continue;
+    }
     if (ch === "[") {
-      const closeBracket = result.indexOf("]", pos + 1);
+      const closeBracket = findInInline("]", pos + 1);
       if (closeBracket > pos + 1 && result[closeBracket + 1] === "(") {
-        const closeParen = result.indexOf(")", closeBracket + 2);
+        const closeParen = findInInline(")", closeBracket + 2);
         const label = result.slice(pos + 1, closeBracket);
         const href = closeParen > closeBracket + 2 ? result.slice(closeBracket + 2, closeParen) : "";
         if (closeParen > closeBracket + 2 && !label.includes("[") && !label.includes("\n") && !href.includes("\n")) {
@@ -362,10 +416,10 @@ function renderInline(text: string): string {
         }
       }
     } else if (ch === "$") {
-      const close = result.indexOf("$", pos + 1);
-      if (close > pos + 1) {
+      const close = findInInline("$", pos + 1);
+      if (close > pos + 1 && close < lineEnd) {
         const math = result.slice(pos + 1, close);
-        if (!math.includes("\n") && !mathSplitsLink(result, pos, close)) {
+        if (!mathSplitsLink(result, pos, close, lineEnd)) {
           out += stash(`<code class="cz-math-inline">${math}</code>`);
           pos = close + 1;
           continue;
