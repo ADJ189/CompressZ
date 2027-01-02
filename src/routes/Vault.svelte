@@ -795,7 +795,11 @@
           <option value={20}>20% Parity (Archival resilience)</option>
         </select>
         <p class="cz-setting-hint">
-          Two header copies are stored at the start and one at the end of the file to survive head-of-file damage. FEC repairs isolated corruption up to the chosen shard redundancy — it cannot recover from truncation or multi-sector loss beyond that limit.
+          {#if fecRedundancyPct > 0}
+            Two header copies are stored at the start and one at the end of the file to survive head-of-file damage. FEC repairs isolated corruption up to the chosen shard redundancy — it cannot recover from truncation or multi-sector loss beyond that limit.
+          {:else}
+            With FEC off, a single header copy is written at the start with no trailing copy or parity shards. Select 5%–20% to store two front header copies plus one at EOF and repair isolated corruption up to that shard redundancy (not truncation or multi-sector loss beyond that limit).
+          {/if}
         </p>
       </div>
 
