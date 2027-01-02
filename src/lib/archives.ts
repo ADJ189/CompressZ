@@ -667,6 +667,7 @@ export async function streamCreateArchive(
     opts.onProgress?.(0.05, "Streaming ZIP archive...");
     const res = await streamZip(items, sink, {
       forceZip64: opts.forceZip64,
+      maxCompressionRatio: ZIP_EXTRACT_LIMITS.maxCompressionRatio,
       onProgress: (r) => opts.onProgress?.(r, `Packing ZIP: ${Math.round(r * 100)}%`),
     });
     return { totalBytes: res.totalBytes, isZip64: res.isZip64 };

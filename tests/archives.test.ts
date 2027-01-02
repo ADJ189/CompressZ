@@ -593,3 +593,25 @@ test("archives: Workbench ZIP with >1 MiB zero-filled file round-trips through e
   assert.deepStrictEqual(extracted[0].name, "zeros.bin");
   assert.deepStrictEqual(extracted[0].data.length, zeros.length);
 });
+
+test("archives: streamCreateArchive ZIP with >1 MiB zero-filled file falls back to STORE and extracts", async () => {
+  const zeros = new Uint8Array(2 * 1024 * 1024);
+  const chunks: Uint8Array[] = [];
+  await streamCreateArchive(
+    [{ name: "zeros.bin", file: new Blob([zeros]) }],
+    "zip",
+    async (c) => { chunks.push(new Uint8Array(c)); },
+  );
+  const combined = new Uint8Array(chunks.reduce((s, c) => s + c.length, 0));
+  let off = 0;
+  for (const c of chunks) {
+    combined.set(c, off);
+    off += c.length;
+  }
+  const dv = new DataView(combined.buffer, combined.byteOffset, combined.byteLength);
+  assert.deepStrictEqual(dv.getUint16(8, true), 0, "Expected STORE (method 0) in local header for >200:1 entry");
+  const extracted = await extractArchive(combined, "streamed-zeros.zip");
+  assert.deepStrictEqual(extracted.length, 1);
+  assert.deepStrictEqual(extracted[0].name, "zeros.bin");
+  assert.deepStrictEqual(extracted[0].data.length, zeros.length);
+});

@@ -542,6 +542,80 @@ export async function writeZip64(
 }
 
 /**
+ * Streaming probe to check whether deflating `file` would exceed `maxCompressionRatio`
+ * without buffering output in memory. Exits early as soon as compressed output makes
+ * exceeding the ratio mathematically impossible.
+ */
+async function wouldExceedCompressionRatio(
+  file: Blob,
+  maxCompressionRatio: number,
+  sliceBytes: number,
+): Promise<boolean> {
+  const uncompSize = file.size;
+  if (uncompSize <= RATIO_GUARD_MIN_BYTES || maxCompressionRatio <= 0) return false;
+  const cs = new CompressionStream("deflate-raw");
+  const writer = cs.writable.getWriter();
+  const reader = cs.readable.getReader();
+  let compSize = 0;
+  let stoppedEarly = false;
+  let writeErr: unknown = null;
+
+  const writePromise = (async () => {
+    try {
+      for (let off = 0; off < uncompSize; off += sliceBytes) {
+        if (stoppedEarly) break;
+        const slice = file.slice(off, Math.min(uncompSize, off + sliceBytes));
+        const buf = new Uint8Array(await slice.arrayBuffer());
+        if (stoppedEarly) break;
+        await writer.write(buf as unknown as BufferSource);
+      }
+      if (!stoppedEarly) {
+        await writer.close();
+      } else {
+        try {
+          await writer.abort();
+        } catch {
+          // ignore expected abort on early exit
+        }
+      }
+    } catch (err) {
+      if (!stoppedEarly) {
+        writeErr = err;
+        try {
+          await writer.abort(err);
+        } catch {
+          // ignore
+        }
+      }
+    }
+  })();
+
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value && value.byteLength > 0) {
+        compSize += value.byteLength;
+        if (uncompSize / compSize <= maxCompressionRatio) {
+          stoppedEarly = true;
+          try {
+            await reader.cancel();
+          } catch {
+            // ignore
+          }
+          break;
+        }
+      }
+    }
+  } finally {
+    await writePromise;
+  }
+  if (stoppedEarly) return false;
+  if (writeErr) throw writeErr;
+  return compSize === 0 || uncompSize / compSize > maxCompressionRatio;
+}
+
+/**
  * Streaming ZIP writer with automatic Zip64 support.
  * Pipes each Blob/File slice through `CompressionStream('deflate-raw')` while
  * computing incremental CRC-32, emitting chunks directly to `sink` without
@@ -550,7 +624,11 @@ export async function writeZip64(
 export async function streamZip(
   items: Array<{ name: string; file: Blob }>,
   sink: (chunk: Uint8Array) => Promise<void>,
-  opts: { forceZip64?: boolean; onProgress?: (ratio: number) => void } = {},
+  opts: {
+    forceZip64?: boolean;
+    maxCompressionRatio?: number;
+    onProgress?: (ratio: number) => void;
+  } = {},
 ): Promise<{ totalBytes: number; isZip64: boolean; entryCount: number }> {
   const { time, date } = dosDateTime();
   const central: Uint8Array[] = [];
@@ -571,6 +649,12 @@ export async function streamZip(
       Boolean(opts.forceZip64) || item.file.size >= ZIP64_STREAM_INPUT_THRESHOLD;
     if (entryZip64Sizes) isZip64 = true;
 
+    const useStore =
+      opts.maxCompressionRatio !== undefined
+        ? await wouldExceedCompressionRatio(item.file, opts.maxCompressionRatio, SLICE_BYTES)
+        : false;
+    const method = useStore ? 0 : 8;
+
     let localExtra = new Uint8Array(0);
     if (entryZip64Sizes) {
       const le = new ArrayBuffer(20);
@@ -587,7 +671,7 @@ export async function streamZip(
     local.setUint32(0, 0x04034b50, true);
     local.setUint16(4, entryZip64Sizes ? 45 : 20, true);
     local.setUint16(6, 0x0808, true);
-    local.setUint16(8, 8, true); // Deflate
+    local.setUint16(8, method, true); // Store (0) or Deflate (8)
     local.setUint16(10, time, true);
     local.setUint16(12, date, true);
     local.setUint32(18, entryZip64Sizes ? 0xffffffff : 0, true);
@@ -600,66 +684,81 @@ export async function streamZip(
     if (localExtra.length > 0) await sink(localExtra);
     offset += 30 + nameBytes.length + localExtra.length;
 
-    const cs = new CompressionStream("deflate-raw");
-    const writer = cs.writable.getWriter();
-    const reader = cs.readable.getReader();
-
     let crcState = 0xffffffff;
     let compSize = 0;
     const uncompSize = item.file.size;
-    let writeErr: unknown = null;
 
-    const writePromise = (async () => {
-      try {
-        for (let off = 0; off < item.file.size; off += SLICE_BYTES) {
-          const slice = item.file.slice(off, Math.min(item.file.size, off + SLICE_BYTES));
-          const buf = new Uint8Array(await slice.arrayBuffer());
-          crcState = crc32Step(crcState, buf);
-          await writer.write(buf as unknown as BufferSource);
-          processedInput += buf.byteLength;
-          if (totalInputBytes > 0) {
-            opts.onProgress?.(Math.min(0.95, processedInput / totalInputBytes));
+    if (useStore) {
+      for (let off = 0; off < item.file.size; off += SLICE_BYTES) {
+        const slice = item.file.slice(off, Math.min(item.file.size, off + SLICE_BYTES));
+        const buf = new Uint8Array(await slice.arrayBuffer());
+        crcState = crc32Step(crcState, buf);
+        await sink(buf);
+        compSize += buf.byteLength;
+        offset += buf.byteLength;
+        processedInput += buf.byteLength;
+        if (totalInputBytes > 0) {
+          opts.onProgress?.(Math.min(0.95, processedInput / totalInputBytes));
+        }
+      }
+    } else {
+      const cs = new CompressionStream("deflate-raw");
+      const writer = cs.writable.getWriter();
+      const reader = cs.readable.getReader();
+      let writeErr: unknown = null;
+
+      const writePromise = (async () => {
+        try {
+          for (let off = 0; off < item.file.size; off += SLICE_BYTES) {
+            const slice = item.file.slice(off, Math.min(item.file.size, off + SLICE_BYTES));
+            const buf = new Uint8Array(await slice.arrayBuffer());
+            crcState = crc32Step(crcState, buf);
+            await writer.write(buf as unknown as BufferSource);
+            processedInput += buf.byteLength;
+            if (totalInputBytes > 0) {
+              opts.onProgress?.(Math.min(0.95, processedInput / totalInputBytes));
+            }
+          }
+          await writer.close();
+        } catch (err) {
+          writeErr = err;
+          try {
+            await writer.abort(err);
+          } catch {
+            // ignore
           }
         }
-        await writer.close();
+      })();
+
+      let sinkErr: unknown = null;
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value && value.byteLength > 0) {
+            try {
+              await sink(value);
+            } catch (err) {
+              sinkErr = err;
+              throw err;
+            }
+            compSize += value.byteLength;
+            offset += value.byteLength;
+          }
+        }
       } catch (err) {
-        writeErr = err;
         try {
-          await writer.abort(err);
+          await reader.cancel(err);
         } catch {
           // ignore
         }
-      }
-    })();
-
-    let sinkErr: unknown = null;
-    try {
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (value && value.byteLength > 0) {
-          try {
-            await sink(value);
-          } catch (err) {
-            sinkErr = err;
-            throw err;
-          }
-          compSize += value.byteLength;
-          offset += value.byteLength;
-        }
-      }
-    } catch (err) {
-      try {
-        await reader.cancel(err);
-      } catch {
-        // ignore
+        await writePromise;
+        if (sinkErr !== null) throw sinkErr;
+        throw writeErr ?? err;
       }
       await writePromise;
-      if (sinkErr !== null) throw sinkErr;
-      throw writeErr ?? err;
+      if (writeErr) throw writeErr;
     }
-    await writePromise;
-    if (writeErr) throw writeErr;
 
     const crc = crc32Finish(crcState);
     const { extra: cdExtra, needSize64, needOffset64 } = buildZip64CdExtra(
@@ -694,7 +793,7 @@ export async function streamZip(
     ch.setUint16(4, needSize64 || needOffset64 ? 45 : 20, true);
     ch.setUint16(6, needSize64 || needOffset64 ? 45 : 20, true);
     ch.setUint16(8, 0x0808, true);
-    ch.setUint16(10, 8, true);
+    ch.setUint16(10, method, true);
     ch.setUint16(12, time, true);
     ch.setUint16(14, date, true);
     ch.setUint32(16, crc, true);
