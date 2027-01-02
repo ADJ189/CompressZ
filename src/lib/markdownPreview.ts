@@ -248,22 +248,23 @@ function renderInline(text: string): string {
     return `\u0000${idx}\u0000`;
   };
 
-  // LaTeX inline math $ ... $
-  result = result.replace(/\$([^$\n]+?)\$/g, (_match, math) => {
-    return stash(`<code class="cz-math-inline">${math}</code>`);
-  });
-
   const applyEmphasis = (s: string) =>
     s
       .replace(/\*\*([^*\n]+?)\*\*/g, (_match, bold) => `<strong>${bold}</strong>`)
       .replace(/(?<!\*)\*([^*\n]+?)\*(?!\*)/g, (_match, italic) => `<em>${italic}</em>`);
 
-  // Inline code `...`
+  const applyInlineMath = (s: string) =>
+    s.replace(/\$([^$\n]+?)\$/g, (_match, math) => {
+      return stash(`<code class="cz-math-inline">${math}</code>`);
+    });
+
+  // 1. Inline code `...` (highest priority so code contents remain literal)
   result = result.replace(/`([^`\n]+?)`/g, (_match, code) => {
     return stash(`<code>${code}</code>`);
   });
 
-  // Images ![alt](src) (handled before links and emphasis so URLs/alts are never altered)
+  // 2. Images ![alt](src) (before inline math and links so `$x$` or `*` inside
+  //    attribute values never inject HTML tags like `<code>` into `alt="..."`)
   result = result.replace(/!\[([^[\n\]]*)\]\(([^)\n]+)\)/g, (_match, alt, src) => {
     const safe = safeImgSrc(src);
     // `alt` was already HTML-escaped when `result` was built, so escaping it
@@ -274,13 +275,18 @@ function renderInline(text: string): string {
     );
   });
 
-  // Links [text](url) — stash before emphasis so URLs with `*` are untouched
+  // 3. Links [text](url) — stash before math/emphasis so URLs with `$` or `*` are untouched
   result = result.replace(/\[([^[\n\]]+)\]\(([^)\n]+)\)/g, (_match, label, href) => {
     const safeHrefValue = safeHref(href) ?? "#";
-    return stash(`<a href="${safeHrefValue}" target="_blank" rel="noopener noreferrer">${applyEmphasis(label)}</a>`);
+    return stash(
+      `<a href="${safeHrefValue}" target="_blank" rel="noopener noreferrer">${applyEmphasis(applyInlineMath(label))}</a>`,
+    );
   });
 
-  // Bold **...** and Italic *...* outside already-stashed tokens/URLs
+  // 4. LaTeX inline math $ ... $ outside code, images, and link URLs
+  result = applyInlineMath(result);
+
+  // 5. Bold **...** and Italic *...* outside already-stashed tokens/URLs
   result = applyEmphasis(result);
 
   // Restore stashed tokens (loop handles tokens nested inside labels, e.g. [<code>](url))

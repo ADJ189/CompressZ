@@ -157,3 +157,16 @@ test("markdownPreview: handles many unclosed html blocks linearly without swallo
   assert.ok(html.includes("<h1>Final Section</h1>"), "Trailing heading must render");
   assert.ok(html.includes("<p>Trailing content stays intact.</p>"), "Trailing paragraph must render");
 });
+
+test("markdownPreview: does not inject inline math markup inside image alt or link href attributes", () => {
+  const imgHtml = renderMarkdownToHtml("![cost $x$](https://example.com/chart.png)");
+  assert.ok(imgHtml.includes('alt="cost $x$"'), `Expected literal math in alt attribute, got: ${imgHtml}`);
+  assert.ok(!imgHtml.includes("<code"), `Unexpected <code> inside image markup: ${imgHtml}`);
+
+  const imgSrcHtml = renderMarkdownToHtml("![ok](https://example.com/$a$.png)");
+  assert.ok(imgSrcHtml.includes('src="https://example.com/$a$.png"'), `Expected intact src URL, got: ${imgSrcHtml}`);
+
+  const linkHtml = renderMarkdownToHtml("[cost $x$](https://example.com/$a$)");
+  assert.ok(linkHtml.includes('href="https://example.com/$a$"'), `Expected intact link href, got: ${linkHtml}`);
+  assert.ok(linkHtml.includes('<code class="cz-math-inline">x</code>'), `Expected math rendered in link label, got: ${linkHtml}`);
+});
