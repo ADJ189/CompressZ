@@ -48,6 +48,7 @@
       maxScroll,
       Math.max(0, chipLeftInScroll - (list.clientWidth - chipRect.width) / 2),
     );
+    if (Math.abs(list.scrollLeft - targetScroll) <= 1) return;
 
     const prefersReducedMotion =
       typeof window !== "undefined" &&
@@ -85,14 +86,22 @@
     const _list = tablistEl;
     const _tools = tools;
     if (!_list || typeof ResizeObserver === "undefined") return;
+    let rafId: number | null = null;
     const ro = new ResizeObserver(() => {
-      void scrollActiveChipIntoView(true);
+      if (rafId !== null) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        void scrollActiveChipIntoView(true);
+      });
     });
     ro.observe(_list);
     for (const chip of _list.querySelectorAll<HTMLElement>(".cz-hub-tool-chip")) {
       ro.observe(chip);
     }
-    return () => ro.disconnect();
+    return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      ro.disconnect();
+    };
   });
 
   $effect(() => {
