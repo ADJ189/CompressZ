@@ -486,14 +486,24 @@ test("cf-cdn Pages Function: allows pdf-lib transitive deps, blocks broad /vN/ e
     "https://cdn.jsdelivr.net/npm/tslib@1.14.1/+esm",
     "https://esm.sh/node/process.mjs",
     "https://esm.sh/pako@^1.0.5?target=es2022",
+    "https://esm.sh/pako@1.0.11",
+    "https://esm.sh/pako@1.0.11/es2022/pako.mjs",
     "https://esm.sh/wasm-feature-detect@^1.2.11?target=es2022",
+    "https://esm.sh/wasm-feature-detect@1.2.11",
+    "https://esm.sh/wasm-feature-detect@1.8.0/es2022/wasm-feature-detect.mjs",
   ]) {
     assert.deepStrictEqual(isAllowedUpstreamPath(new URL(dep)), true, `Expected allowed: ${dep}`);
   }
-  assert.deepStrictEqual(
-    isAllowedUpstreamPath(new URL("https://esm.sh/v135/evil-pkg@1.0.0/es2022/evil-pkg.mjs")),
-    false,
-  );
+  for (const blocked of [
+    "https://esm.sh/v135/evil-pkg@1.0.0/es2022/evil-pkg.mjs",
+    "https://esm.sh/pako@2.0.0/es2022/pako.mjs",
+    "https://esm.sh/pako@1.0.11-evil/es2022/pako.mjs",
+    "https://esm.sh/pako@1.0.11evil/pako.mjs",
+    "https://esm.sh/wasm-feature-detect@2.0.0/es2022/wasm-feature-detect.mjs",
+    "https://esm.sh/wasm-feature-detect@1.2.11-rc.1/index.mjs",
+  ]) {
+    assert.deepStrictEqual(isAllowedUpstreamPath(new URL(blocked)), false, `Expected blocked: ${blocked}`);
+  }
 
   // Same-repo/revision Hugging Face /api/resolve-cache/models/... redirect succeeds
   const hfReq =

@@ -75,6 +75,12 @@ const ALLOWED_ESM_SH_PREFIXES: readonly string[] = [
   "/wasm-feature-detect@%5E1.2.11",
 ];
 
+/** Concrete resolved esm.sh paths within the allowlisted major version 1 ranges. */
+const ALLOWED_ESM_SH_PATTERNS: readonly RegExp[] = [
+  /^\/pako@1\.\d+\.\d+(?:\/|$)/,
+  /^\/wasm-feature-detect@1\.\d+\.\d+(?:\/|$)/,
+];
+
 const ALLOWED_HF_PATHS: ReadonlySet<string> = (() => {
   const paths = new Set<string>();
   for (const spec of Object.values(AI_MODEL_MANIFEST)) {
@@ -128,7 +134,10 @@ export function isAllowedUpstreamPath(url: URL): boolean {
     return ALLOWED_JSDELIVR_PREFIXES.some((prefix) => pathname.startsWith(prefix));
   }
   if (host === "esm.sh") {
-    return ALLOWED_ESM_SH_PREFIXES.some((prefix) => matchesPrefixOrExact(pathname, prefix));
+    return (
+      ALLOWED_ESM_SH_PREFIXES.some((prefix) => matchesPrefixOrExact(pathname, prefix)) ||
+      ALLOWED_ESM_SH_PATTERNS.some((pattern) => pattern.test(pathname))
+    );
   }
   if (host === "tessdata.projectnaptha.com") {
     return TESSDATA_PATH_RE.test(pathname);
