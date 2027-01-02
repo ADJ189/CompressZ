@@ -340,7 +340,8 @@ test("telemetry: sanitizeSentryEvent allowlists fields and scrubs stack frames, 
     assert.deepStrictEqual(req?.env, undefined);
     assert.deepStrictEqual(req?.headers, undefined);
 
-    const exc = (clean?.exception as { values: Array<Record<string, unknown>> }).values[0];
+    assert.ok(clean);
+    const exc = (clean.exception as { values: Array<Record<string, unknown>> }).values[0];
     const excVal = String(exc.value ?? "");
     assert.deepStrictEqual(excVal.includes("token=secret"), false);
     assert.deepStrictEqual(excVal.includes("tax.pdf"), false);

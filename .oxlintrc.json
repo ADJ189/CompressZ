@@ -16,6 +16,9 @@
     "*.config.ts",
     "scripts/**"
   ],
+  "categories": {
+    "correctness": "error"
+  },
   "rules": {
     "no-unused-vars": ["warn", { "argsIgnorePattern": "^_", "varsIgnorePattern": "^_" }],
     "typescript/no-explicit-any": "warn",

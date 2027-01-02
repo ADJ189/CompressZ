@@ -48,12 +48,11 @@
       maxScroll,
       Math.max(0, chipLeftInScroll - (list.clientWidth - chipRect.width) / 2),
     );
-    if (Math.abs(list.scrollLeft - targetScroll) <= 1) return;
-
     const prefersReducedMotion =
       typeof window !== "undefined" &&
       window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
     if (instant || prefersReducedMotion) {
+      if (Math.abs(list.scrollLeft - targetScroll) <= 1) return;
       list.scrollLeft = targetScroll;
     } else {
       list.scrollTo({ left: targetScroll, behavior: "smooth" });
