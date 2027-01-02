@@ -196,7 +196,7 @@ Audited across 10 core modules (`docs/security/AUDIT-REPORT.md`) using the Cloud
 ```bash
 npm test            # Offline unit, security, chaos, privacy-parity, and hallmark suites
 npm run typecheck   # tsc --noEmit + svelte-check (covers .svelte files)
-npm run lint        # ESLint (0 errors required)
+npm run lint        # oxlint (0 errors required)
 npm run build       # Vite production build + strip assets >= 24 MiB
 npm run test:e2e    # Playwright across Chromium, WebKit, Firefox (desktop & mobile)
 npm run test:rust   # Cargo test workspace + wasm32-unknown-unknown clippy -D warnings
