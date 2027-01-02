@@ -345,21 +345,21 @@ test("conversions: F12 stripInvalidXml strips disallowed control chars from OOXM
   const docxZip = await readZip(docx.buffer as ArrayBuffer);
   const docXml = new TextDecoder().decode(docxZip.get("word/document.xml")!);
   assert.deepStrictEqual(docXml.includes("Hello World"), true);
-  // eslint-disable-next-line no-control-regex
+  // oxlint-disable-next-line no-control-regex
   assert.deepStrictEqual(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(docXml), false);
 
   const pptx = await packagePptx([[{ type: "paragraph", text: textWithControls, readingOrder: 0, pageNumber: 1, source: "native" }]]);
   const pptxZip = await readZip(pptx.buffer as ArrayBuffer);
   const sldXml = new TextDecoder().decode(pptxZip.get("ppt/slides/slide1.xml")!);
   assert.deepStrictEqual(sldXml.includes("Hello World"), true);
-  // eslint-disable-next-line no-control-regex
+  // oxlint-disable-next-line no-control-regex
   assert.deepStrictEqual(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(sldXml), false);
 
   const xlsx = await packageXlsx([[textWithControls]]);
   const xlsxZip = await readZip(xlsx.buffer as ArrayBuffer);
   const sheetXml = new TextDecoder().decode(xlsxZip.get("xl/worksheets/sheet1.xml")!);
   assert.deepStrictEqual(sheetXml.includes("Hello World"), true);
-  // eslint-disable-next-line no-control-regex
+  // oxlint-disable-next-line no-control-regex
   assert.deepStrictEqual(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(sheetXml), false);
 });
 
@@ -456,12 +456,12 @@ test("conversions: XML escaping strips invalid XML 1.0 control characters from O
   // Allowed whitespace: \u0009 (tab), \u000A (LF), \u000D (CR)
   const hostileString = "Safe\u0000Text\u0007With\u0008Chars\u000BAnd\u000CMore\u001FEnd\uFFFE\uFFFF\t\n\r<>&'\"";
   const stripped = stripInvalidXml(hostileString);
-  // eslint-disable-next-line no-control-regex -- testing XML 1.0 disallowed control character stripping
+  // oxlint-disable-next-line no-control-regex -- testing XML 1.0 disallowed control character stripping
   assert.deepStrictEqual(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/.test(stripped), false);
   assert.deepStrictEqual(stripped.includes("\t\n\r"), true);
 
   const escaped = escapeXml(hostileString);
-  // eslint-disable-next-line no-control-regex -- testing XML 1.0 disallowed control character stripping
+  // oxlint-disable-next-line no-control-regex -- testing XML 1.0 disallowed control character stripping
   assert.deepStrictEqual(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/.test(escaped), false);
   assert.deepStrictEqual(escaped.includes("&lt;&gt;&amp;&apos;&quot;"), true);
 

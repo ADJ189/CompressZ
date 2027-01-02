@@ -284,7 +284,7 @@ test("compressVideo: videoViaMediaRecorder rejects when MediaRecorder errors or 
         onerror: ((e: unknown) => void) | null = null;
         onstop: (() => void) | null = null;
         constructor() {
-          // eslint-disable-next-line @typescript-eslint/no-this-alias
+          // oxlint-disable-next-line typescript/no-this-alias
           activeRecorderInstance = this;
         }
         start() { this.state = "recording"; }
