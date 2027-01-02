@@ -176,7 +176,7 @@ function needsUnicodeFont(texts: string[]): boolean {
 function safePdfText(text: string, fontSet: FontSet): string {
   if (!text) return "";
   // Strip control characters except tab/newline/carriage-return
-  // eslint-disable-next-line no-control-regex
+  // oxlint-disable-next-line no-control-regex
   const clean = text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, " ");
   let out = "";
   for (const ch of clean) {
@@ -204,7 +204,7 @@ function collectUnsupportedGlyphs(
 
   for (const text of sampleTexts) {
     if (!text) continue;
-    // eslint-disable-next-line no-control-regex
+    // oxlint-disable-next-line no-control-regex
     const clean = text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, " ");
     for (const ch of clean) {
       if (ch === "\t" || ch === "\n" || ch === "\r" || ch === " ") continue;
