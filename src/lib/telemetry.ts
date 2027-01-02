@@ -684,11 +684,21 @@ function scrubDiagnosticTextInternal(text: string, preserveHexScopeCalls: boolea
         "$1[path]",
       )
       // 3. Strip complete Unix filesystem paths with spaces (e.g. /Users/jane doe/docs/My Tax 2024.pdf)
-      .replace(/(^|[\s(,:])((?:~|\.{1,2})?\/(?:[^"'\n\r\t<>:*?|/:]+\/)+[^"'\n\r\t<>:*?|/:]+)/g, "$1[path]"),
+      .replace(/(^|[\s(,:])((?:~|\.{1,2})?\/(?:[^"'\n\r\t<>:*?|/:]+\/)+[^"'\n\r\t<>:*?|/:]+)/g, "$1[path]")
+      // 3a. Strip single-segment root-slash paths ending in a file extension (e.g. /Alice Brown resignation letter.docx)
+      .replace(
+        new RegExp(`(^|[\\s(,:])(\\/[^"'\\r\\n\\t<>:*?|/]+?\\.(?:${KNOWN_FILE_EXTENSIONS}))\\b`, "giu"),
+        "$1[path]",
+      ),
   );
   return redactIpv6Linear(redactSingleQuotedLinear(preScrubbed), preserveHexScopeCalls)
     // 3b. Strip IPv4 literals (Unicode email & IPv6 scrubbed in linear passes above, no lookbehind for Safari 14/15)
     .replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, "[ip]")
+    // 3c. Strip unquoted entry/file names inside common diagnostic templates (even without an extension)
+    .replace(
+      /\b(Entry|File|Document|Archive)\s+(?!\[(?:filename|path|url|email|ip|redacted)\])([^\r\n"'`]{1,120}?)\s+(is\s+too\s+large|exceeds\b|is\s+invalid|is\s+corrupt(?:ed)?|is\s+truncated|not\s+found|could\s+not\b|failed\b|was\s+skipped|cannot\b)/gi,
+      "$1 [redacted] $3",
+    )
     // 4. Strip filenames containing spaces following context verbs, nouns or delimiters (using non-backtracking groups)
     .replace(
       new RegExp(`(\\b(?:${CONTEXT_PREFIX_WORDS})\\b[:\\s]+)([^\\r\\n/\\\\:?*"<>|]+?\\.(?:${KNOWN_FILE_EXTENSIONS}))\\b`, "giu"),

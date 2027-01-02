@@ -858,3 +858,20 @@ test("telemetry: scrubDiagnosticText handles nested punctuation prefixes, escape
     ],
   );
 });
+
+test("telemetry: scrubDiagnosticText redacts unquoted entry names and single-segment root-slash paths", () => {
+  const unquoted = scrubDiagnosticText("Entry John Smith passport scan is too large");
+  assert.ok(!unquoted.includes("John Smith"), `Expected name redacted, got: ${unquoted}`);
+  assert.ok(!unquoted.includes("passport"), `Expected entry name redacted, got: ${unquoted}`);
+  assert.ok(unquoted.includes("[redacted]"));
+
+  const singleSlash = scrubDiagnosticText("/Alice Brown resignation letter.docx");
+  assert.ok(!singleSlash.includes("Alice Brown"), `Expected name redacted, got: ${singleSlash}`);
+  assert.ok(!singleSlash.includes("resignation"), `Expected filename redacted, got: ${singleSlash}`);
+  assert.deepStrictEqual(singleSlash, "[path]");
+
+  assertSanitizedEventCases(
+    ["Entry John Smith passport scan is too large", "Entry [redacted] is too large"],
+    [["/Alice Brown resignation letter.docx", "[path]"]],
+  );
+});
