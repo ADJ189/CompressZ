@@ -205,6 +205,47 @@ export async function renderSanitizedRasterPage(
   }
 }
 
+export const REDACTED_PAGE_DELETED_KEYS = [
+  "Contents",
+  "Annots",
+  "Thumb",
+  "PieceInfo",
+  "Metadata",
+  "AA",
+  "B",
+  "AF",
+  "StructParents",
+] as const;
+
+/**
+ * Purge redacted page dictionaries in `srcDoc` BEFORE copying any untouched
+ * pages. `pdf-lib`'s `copyPages()` transitively copies referenced objects —
+ * a link annotation (/Dest or /GoTo) on an untouched page pointing at a
+ * redacted page would otherwise pull the original unredacted streams,
+ * resources, annotations, thumbnails, and metadata into the saved PDF.
+ */
+export function purgeRedactedPageNodes(
+  srcDoc: {
+    getPage: (idx: number) => {
+      node: {
+        set: (key: unknown, value: unknown) => void;
+        delete: (key: unknown) => void;
+      };
+    };
+    context: { obj: (v: Record<string, never>) => unknown };
+  },
+  redactedPageIndices: Iterable<number>,
+  PDFName: { of: (name: string) => unknown },
+): void {
+  for (const idx of redactedPageIndices) {
+    const node = srcDoc.getPage(idx).node;
+    node.set(PDFName.of("Resources"), srcDoc.context.obj({}));
+    for (const k of REDACTED_PAGE_DELETED_KEYS) {
+      node.delete(PDFName.of(k));
+    }
+  }
+}
+
 /**
  * Execute true redaction on PDF document.
  */
@@ -214,7 +255,7 @@ export async function applyTrueRedaction(
 ): Promise<Uint8Array> {
   options.onProgress?.(5);
 
-  const { PDFDocument } = await getPdfLib();
+  const { PDFDocument, PDFName } = await getPdfLib();
   const srcDoc = await PDFDocument.load(pdfBytes, { ignoreEncryption: true });
   if (srcDoc.isEncrypted) {
     throw new Error("The PDF is encrypted with a password. Please unlock or decrypt it in PDF Protect / Unlock before redacting content.");
@@ -250,6 +291,8 @@ export async function applyTrueRedaction(
   if (redactionsMap.size === 0) {
     throw new Error("No valid redaction regions intersected the document pages. Refusing to return an unredacted PDF.");
   }
+
+  purgeRedactedPageNodes(srcDoc, redactionsMap.keys(), PDFName);
 
   const pdfJsDoc = await openPdfDocument(pdfBytes);
   try {

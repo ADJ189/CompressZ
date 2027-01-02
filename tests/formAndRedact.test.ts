@@ -4,8 +4,11 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import {
   groupRedactionsByPage,
+  purgeRedactedPageNodes,
+  REDACTED_PAGE_DELETED_KEYS,
   transformVisualRectToPdf,
   type RedactionRegion,
 } from "../src/lib/pdfTools/redactPdf.ts";
@@ -67,4 +70,62 @@ test("redactPdf: transformVisualRectToPdf properly sizes non-square regions at 9
   assert.deepStrictEqual(box270.height, 200);
   assert.deepStrictEqual(box270.x, 472);
   assert.deepStrictEqual(box270.y, 542);
+});
+
+test("redactPdf: purgeRedactedPageNodes strips secrets before copyPages follows cross-page links", async () => {
+  const secret = "TOP_SECRET_SSN_123_45_6789";
+  const page1Dict = new Map<string, unknown>([
+    ["Type", "Page"],
+    ["Contents", { stream: secret }],
+    ["Resources", { Font: { F1: secret } }],
+    ["Annots", [{ text: secret }]],
+    ["Thumb", { image: secret }],
+    ["PieceInfo", { app: secret }],
+    ["Metadata", { xml: secret }],
+    ["AA", { action: secret }],
+    ["B", [{ bead: secret }]],
+    ["AF", [{ file: secret }]],
+    ["StructParents", 42],
+  ]);
+  const page2Dict = new Map<string, unknown>([
+    ["Type", "Page"],
+    ["Contents", { stream: "Public index page" }],
+    // Cross-page link pointing directly at page 1's dictionary object
+    ["Annots", [{ Subtype: "Link", A: { S: "GoTo", D: [page1Dict, "Fit"] } }]],
+  ]);
+  const pages = [page1Dict, page2Dict];
+  const srcDoc = {
+    getPage: (idx: number) => ({
+      node: {
+        set: (key: unknown, value: unknown) => { pages[idx].set(String(key), value); },
+        delete: (key: unknown) => { pages[idx].delete(String(key)); },
+      },
+    }),
+    context: { obj: (v: Record<string, never>) => ({ ...v }) },
+  };
+
+  purgeRedactedPageNodes(srcDoc, [0], { of: (n: string) => n });
+
+  assert.deepStrictEqual(page1Dict.get("Resources"), {});
+  for (const key of REDACTED_PAGE_DELETED_KEYS) {
+    assert.deepStrictEqual(page1Dict.has(key), false, `Expected ${key} deleted from redacted page`);
+  }
+
+  // Transitive serialization starting from untouched page 2 (which links to page 1) must contain zero secret bytes
+  const serialize = (val: unknown): string => {
+    if (val instanceof Map) return JSON.stringify([...val.entries()].map(([k, v]) => [k, serialize(v)]));
+    if (Array.isArray(val)) return `[${val.map(serialize).join(",")}]`;
+    if (val && typeof val === "object") return JSON.stringify(val);
+    return String(val);
+  };
+  assert.ok(!serialize(page2Dict).includes(secret), "Secret survived via page-2 link to redacted page 1");
+  assert.ok(serialize(page2Dict).includes("Public index page"));
+
+  // Guard invariant: applyTrueRedaction must purge redacted page nodes BEFORE calling copyPages
+  const src = await readFile(new URL("../src/lib/pdfTools/redactPdf.ts", import.meta.url), "utf-8");
+  const fnStart = src.indexOf("export async function applyTrueRedaction");
+  const fnBody = src.slice(fnStart);
+  const purgeIdx = fnBody.indexOf("purgeRedactedPageNodes(");
+  const copyIdx = fnBody.indexOf("outDoc.copyPages(");
+  assert.ok(purgeIdx > 0 && copyIdx > 0 && purgeIdx < copyIdx, "purgeRedactedPageNodes must run before copyPages");
 });
