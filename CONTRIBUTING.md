@@ -49,12 +49,12 @@ Other useful scripts:
 npm run build      # production build → dist/ (+ oversized-asset strip)
 npm run preview    # serve the production build locally
 npm run typecheck  # tsc --noEmit + svelte-check
-npm run lint       # ESLint
+npm run lint       # oxlint
 npm test           # canonical Node 26 CI runner (node scripts/test.mjs → node:test + ts-loader.mjs)
 bun test --parallel # fast native Bun local runner (bunfig.toml, zero shims)
 bun test --aot     # ahead-of-time precompiled Bun test run (experimental; warns on dynamic query imports / prototype patches)
 bun test --check   # type-check + run tests in Bun
-bun run lint       # ESLint via Bun
+bun run lint       # oxlint via Bun
 bun run typecheck  # tsc --noEmit + svelte-check via Bun
 npm run test:rust  # Rust/WASM workspace tests + clippy -D warnings (when crates/* change)
 npm run test:e2e   # Playwright matrix (Chromium + WebKit + Firefox)
