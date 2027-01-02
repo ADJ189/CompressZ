@@ -1058,6 +1058,8 @@ async function awaitCoreWasmWithAbort(signal?: AbortSignal): Promise<void> {
  * AES-256-GCM or XChaCha20-Poly1305, optional anonymized filename metadata, and
  * optional embedded Reed-Solomon GF(2^8) Forward Error Correction.
  */
+export const MIN_VAULT_PASSPHRASE_LENGTH = 8;
+
 export async function encryptVaultV2(
   input: Blob,
   passphrase: string,
@@ -1065,6 +1067,11 @@ export async function encryptVaultV2(
 ): Promise<Blob> {
   if (!passphrase) {
     throw new Error("Password cannot be empty.");
+  }
+  if (passphrase.length < MIN_VAULT_PASSPHRASE_LENGTH) {
+    throw new Error(
+      `Use a passphrase of at least ${MIN_VAULT_PASSPHRASE_LENGTH} characters (12+ recommended) to encrypt a new vault.`,
+    );
   }
   await awaitCoreWasmWithAbort(opts.signal);
 
@@ -1288,17 +1295,19 @@ function resolveCz26FecHeader(
     }
   }
 
-  // Legacy contiguous 3-copy header layout (no trailing header bit).
+  // Fallback to front slots (handles both legacy contiguous 3-copy headers and
+  // trailing-layout vaults whose EOF tail slot is missing or corrupted while the
+  // two front copies remain intact).
   const recovered = recoverTripleSlot(probe, CZ26_FIXED_HEADER_BYTES);
   if (!recovered) return null;
   const h = recovered.payload;
-  if (!isValidCz26FecHeaderBytes(h) || (h[7] & CZ26_FLAG_TRAILING_HEADER) !== 0) {
+  if (!isValidCz26FecHeaderBytes(h)) {
     return null;
   }
   return {
     header: h,
     headerEndOffset: CZ26_FEC_HEADER_TOTAL_BYTES,
-    hasTrailingHeader: false,
+    hasTrailingHeader: (h[7] & CZ26_FLAG_TRAILING_HEADER) !== 0,
     fecRepairedBytes: recovered.repairedBytes,
   };
 }

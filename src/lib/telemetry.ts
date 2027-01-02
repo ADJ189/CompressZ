@@ -657,6 +657,53 @@ function redactDoubleQuotedLinear(text: string): string {
   return out;
 }
 
+const TEMPLATE_LEAD_RE = /\b(Entry|File|Document|Archive)\s+/gi;
+const TEMPLATE_PLACEHOLDER_RE = /^\[(?:filename|path|url|email|ip|redacted)\]/i;
+const TEMPLATE_VERB_RE =
+  /^\s+(?:is\s+too\s+large|exceeds\b|is\s+invalid|is\s+corrupt(?:ed)?|is\s+truncated|not\s+found|could\s+not\b|failed\b|was\s+skipped|cannot\b)/i;
+
+/**
+ * Linear-time replacement for unquoted entry/file names inside common diagnostic
+ * templates (avoids overlapping-quantifier regex backtracking flagged by SonarCloud).
+ */
+function redactTemplateEntityNamesLinear(text: string): string {
+  TEMPLATE_LEAD_RE.lastIndex = 0;
+  let out = "";
+  let cursor = 0;
+  for (;;) {
+    const lead = TEMPLATE_LEAD_RE.exec(text);
+    if (!lead) break;
+    const nameStart = lead.index + lead[0].length;
+    if (nameStart < cursor) continue;
+    const remaining = text.slice(nameStart);
+    if (TEMPLATE_PLACEHOLDER_RE.test(remaining)) continue;
+
+    // Scan at most 120 non-break/non-quote characters and try verb match at whitespace boundaries.
+    const maxEnd = Math.min(text.length, nameStart + 120);
+    let matchedEnd = -1;
+    let verbStart = -1;
+    for (let i = nameStart; i < maxEnd; i++) {
+      const ch = text[i];
+      if (ch === "\r" || ch === "\n" || ch === '"' || ch === "'" || ch === "`") {
+        break;
+      }
+      if (/\s/.test(ch) && i > nameStart) {
+        const vm = TEMPLATE_VERB_RE.exec(text.slice(i, i + 32));
+        if (vm) {
+          matchedEnd = i + vm[0].length;
+          verbStart = i;
+          break;
+        }
+      }
+    }
+    if (matchedEnd < 0 || verbStart < 0) continue;
+    out += text.slice(cursor, nameStart) + "[redacted]" + text.slice(verbStart, matchedEnd);
+    cursor = matchedEnd;
+    TEMPLATE_LEAD_RE.lastIndex = matchedEnd;
+  }
+  return cursor === 0 ? text : out + text.slice(cursor);
+}
+
 function scrubDiagnosticTextInternal(text: string, preserveHexScopeCalls: boolean): string {
   if (!text) return "";
 
@@ -691,14 +738,11 @@ function scrubDiagnosticTextInternal(text: string, preserveHexScopeCalls: boolea
         "$1[path]",
       ),
   );
-  return redactIpv6Linear(redactSingleQuotedLinear(preScrubbed), preserveHexScopeCalls)
-    // 3b. Strip IPv4 literals (Unicode email & IPv6 scrubbed in linear passes above, no lookbehind for Safari 14/15)
-    .replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, "[ip]")
-    // 3c. Strip unquoted entry/file names inside common diagnostic templates (even without an extension)
-    .replace(
-      /\b(Entry|File|Document|Archive)\s+(?!\[(?:filename|path|url|email|ip|redacted)\])([^\r\n"'`]{1,120}?)\s+(is\s+too\s+large|exceeds\b|is\s+invalid|is\s+corrupt(?:ed)?|is\s+truncated|not\s+found|could\s+not\b|failed\b|was\s+skipped|cannot\b)/gi,
-      "$1 [redacted] $3",
-    )
+  return redactTemplateEntityNamesLinear(
+    redactIpv6Linear(redactSingleQuotedLinear(preScrubbed), preserveHexScopeCalls)
+      // 3b. Strip IPv4 literals (Unicode email & IPv6 scrubbed in linear passes above, no lookbehind for Safari 14/15)
+      .replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, "[ip]"),
+  )
     // 4. Strip filenames containing spaces following context verbs, nouns or delimiters (using non-backtracking groups)
     .replace(
       new RegExp(`(\\b(?:${CONTEXT_PREFIX_WORDS})\\b[:\\s]+)([^\\r\\n/\\\\:?*"<>|]+?\\.(?:${KNOWN_FILE_EXTENSIONS}))\\b`, "giu"),

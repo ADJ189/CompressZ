@@ -169,4 +169,11 @@ test("markdownPreview: does not inject inline math markup inside image alt or li
   const linkHtml = renderMarkdownToHtml("[cost $x$](https://example.com/$a$)");
   assert.ok(linkHtml.includes('href="https://example.com/$a$"'), `Expected intact link href, got: ${linkHtml}`);
   assert.ok(linkHtml.includes('<code class="cz-math-inline">x</code>'), `Expected math rendered in link label, got: ${linkHtml}`);
+
+  const mathWithBrackets = renderMarkdownToHtml("$[a,b](x)$");
+  assert.ok(
+    mathWithBrackets.includes('<code class="cz-math-inline">[a,b](x)</code>'),
+    `Expected literal math formula without link parsing, got: ${mathWithBrackets}`,
+  );
+  assert.ok(!mathWithBrackets.includes("<a "), `Unexpected anchor inside inline math: ${mathWithBrackets}`);
 });

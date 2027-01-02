@@ -584,3 +584,12 @@ test("tar: preserves >100-byte paths via UStar prefix and GNU longname without l
   assert.deepStrictEqual(new TextDecoder().decode(extracted[0].data), "deep");
   assert.deepStrictEqual(new TextDecoder().decode(extracted[1].data), "single");
 });
+
+test("archives: Workbench ZIP with >1 MiB zero-filled file round-trips through extractArchive", async () => {
+  const zeros = new Uint8Array(2 * 1024 * 1024);
+  const archive = await createArchive([{ name: "zeros.bin", data: zeros }], "zip", "zeros");
+  const extracted = await extractArchive(archive.data, archive.filename);
+  assert.deepStrictEqual(extracted.length, 1);
+  assert.deepStrictEqual(extracted[0].name, "zeros.bin");
+  assert.deepStrictEqual(extracted[0].data.length, zeros.length);
+});

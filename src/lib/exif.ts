@@ -426,8 +426,9 @@ function findJpegPrimaryImageEnd(bytes: Uint8Array, tailStart: number): number {
       pos = next;
       continue;
     }
+    const markerStart = pos;
     while (pos < bytes.length && bytes[pos] === 0xff) pos++;
-    if (pos >= bytes.length) return bytes.length;
+    if (pos >= bytes.length) return markerStart;
     const marker = bytes[pos++];
     if (marker === 0x00) {
       // Byte-stuffed literal 0xFF inside entropy data
@@ -436,6 +437,10 @@ function findJpegPrimaryImageEnd(bytes: Uint8Array, tailStart: number): number {
     if (marker === 0xd9) {
       // Real End Of Image for the primary JPEG
       return pos;
+    }
+    if (marker === 0xd8) {
+      // Appended secondary JPEG SOI without a preceding primary EOI — drop tail
+      return markerStart;
     }
     if (marker >= 0xd0 && marker <= 0xd7) {
       // Restart marker RST0..RST7 (no length field)
@@ -446,9 +451,10 @@ function findJpegPrimaryImageEnd(bytes: Uint8Array, tailStart: number): number {
       continue;
     }
     // Markers with a 2-byte length field (SOS 0xDA for progressive scans, DHT, DQT, DRI, etc.)
-    if (pos + 2 > bytes.length) return bytes.length;
+    // If truncated or malformed, discard the unparseable tail rather than retaining appended secrets.
+    if (pos + 2 > bytes.length) return markerStart;
     const segLen = (bytes[pos] << 8) | bytes[pos + 1];
-    if (segLen < 2 || pos + segLen > bytes.length) return bytes.length;
+    if (segLen < 2 || pos + segLen > bytes.length) return markerStart;
     pos += segLen;
   }
   return bytes.length;

@@ -15,6 +15,7 @@ import {
 import {
   handleCfCdnRequest,
   isAllowedUpstreamHost,
+  isAllowedUpstreamPath,
 } from "../functions/cf-cdn/[[path]].ts";
 
 test("cfCdn: toPagesCdnUrl maps allowlisted hosts and rejects others", () => {
@@ -357,11 +358,12 @@ test("cf-cdn Pages Function: rewrites unscoped esm.sh imports, sets traineddata.
 
 test("cf-cdn Pages Function: preserves JS comments, caps JS rewrite buffering, rejects >512MiB, and skips non-module hosts (H-5)", async () => {
   // 1. Comments must not be rewritten while sourceMappingURL still is
+  const approvedPath = "/@jsquash/avif@1.3.0/codec/enc/index.mjs";
   const commentedJs = [
     '// import "/should-stay-commented.mjs";',
     '/* from "/also-commented.mjs" */',
-    'export * from "/pkg@1.0.0/index.mjs";',
-    '//# sourceMappingURL=/pkg@1.0.0/index.mjs.map',
+    `export * from "${approvedPath}";`,
+    `//# sourceMappingURL=${approvedPath}.map`,
   ].join("\n");
   const commentRes = await handleCfCdnRequest(
     new Request("https://compressz.pages.dev/cf-cdn/esm.sh/@jsquash/avif@1.3.0/codec/enc/index.js"),
@@ -375,8 +377,9 @@ test("cf-cdn Pages Function: preserves JS comments, caps JS rewrite buffering, r
   const commentBody = await commentRes.text();
   assert.ok(commentBody.includes('// import "/should-stay-commented.mjs";'));
   assert.ok(commentBody.includes('/* from "/also-commented.mjs" */'));
-  assert.ok(commentBody.includes('export * from "/cf-cdn/esm.sh/@jsquash/avif@1.3.0/index.mjs";'.replace("@jsquash/avif@1.3.0", "pkg@1.0.0")));
-  assert.ok(commentBody.includes("//# sourceMappingURL=/cf-cdn/esm.sh/pkg@1.0.0/index.mjs.map"));
+  assert.ok(commentBody.includes(`export * from "/cf-cdn/esm.sh${approvedPath}";`));
+  assert.ok(commentBody.includes(`//# sourceMappingURL=/cf-cdn/esm.sh${approvedPath}.map`));
+  assert.deepStrictEqual(isAllowedUpstreamPath(new URL(`https://esm.sh${approvedPath}`)), true);
 
   // 2. Non-module host JS (e.g. huggingface.co) must not be rewritten
   const hfJs = 'export * from "/raw/path.mjs";';
@@ -473,4 +476,64 @@ test("cf-cdn Pages Function: preserves JS comments, caps JS rewrite buffering, r
   );
   assert.deepStrictEqual(followed.status, 200);
   assert.deepStrictEqual(redirectCanceled, true);
+});
+
+test("cf-cdn Pages Function: allows pdf-lib transitive deps, blocks broad /vN/ esm.sh paths, and scopes HF resolve-cache redirects", async () => {
+  for (const dep of [
+    "https://cdn.jsdelivr.net/npm/@pdf-lib/standard-fonts@1.0.0/+esm",
+    "https://cdn.jsdelivr.net/npm/@pdf-lib/upng@1.0.1/+esm",
+    "https://cdn.jsdelivr.net/npm/pako@1.0.11/+esm",
+    "https://cdn.jsdelivr.net/npm/tslib@1.14.1/+esm",
+    "https://esm.sh/node/process.mjs",
+    "https://esm.sh/pako@^1.0.5?target=es2022",
+    "https://esm.sh/wasm-feature-detect@^1.2.11?target=es2022",
+  ]) {
+    assert.deepStrictEqual(isAllowedUpstreamPath(new URL(dep)), true, `Expected allowed: ${dep}`);
+  }
+  assert.deepStrictEqual(
+    isAllowedUpstreamPath(new URL("https://esm.sh/v135/evil-pkg@1.0.0/es2022/evil-pkg.mjs")),
+    false,
+  );
+
+  // Same-repo/revision Hugging Face /api/resolve-cache/models/... redirect succeeds
+  const hfReq =
+    "https://compressz.pages.dev/cf-cdn/huggingface.co/onnx-community/mobilenet_v2_1.0_224/resolve/c5903ea5f5bb219f02c85a778af0fedf14f502d8/config.json";
+  let hop = 0;
+  const cacheRedirectOk = await handleCfCdnRequest(
+    new Request(hfReq),
+    undefined,
+    (async () => {
+      hop++;
+      if (hop === 1) {
+        return new Response(null, {
+          status: 302,
+          headers: {
+            Location:
+              "/api/resolve-cache/models/onnx-community/mobilenet_v2_1.0_224/c5903ea5f5bb219f02c85a778af0fedf14f502d8/config.json?etag=%22abc%22",
+          },
+        });
+      }
+      return new Response('{"ok":true}', {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as unknown as typeof fetch,
+  );
+  assert.deepStrictEqual(cacheRedirectOk.status, 200);
+  assert.deepStrictEqual(await cacheRedirectOk.text(), '{"ok":true}');
+
+  // Cross-repo / wrong-revision resolve-cache redirect is blocked
+  const cacheRedirectBad = await handleCfCdnRequest(
+    new Request(hfReq),
+    undefined,
+    (async () =>
+      new Response(null, {
+        status: 302,
+        headers: {
+          Location:
+            "/api/resolve-cache/models/other-org/other-repo/c5903ea5f5bb219f02c85a778af0fedf14f502d8/config.json",
+        },
+      })) as unknown as typeof fetch,
+  );
+  assert.deepStrictEqual(cacheRedirectBad.status, 403);
 });

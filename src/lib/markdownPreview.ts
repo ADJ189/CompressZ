@@ -258,35 +258,70 @@ function renderInline(text: string): string {
       return stash(`<code class="cz-math-inline">${math}</code>`);
     });
 
-  // 1. Inline code `...` (highest priority so code contents remain literal)
-  result = result.replace(/`([^`\n]+?)`/g, (_match, code) => {
-    return stash(`<code>${code}</code>`);
-  });
+  // Single left-to-right scan for inline code, images, links, and inline math
+  // so `$[a,b](x)$` stays literal math while `[cost $x$](link-with-$a$)`
+  // keeps the link URL untouched and renders math only inside the label.
+  let out = "";
+  let pos = 0;
+  const len = result.length;
+  while (pos < len) {
+    const ch = result[pos];
+    if (ch === "`") {
+      const close = result.indexOf("`", pos + 1);
+      if (close > pos + 1) {
+        out += stash(`<code>${result.slice(pos + 1, close)}</code>`);
+        pos = close + 1;
+        continue;
+      }
+    } else if (ch === "!" && result[pos + 1] === "[") {
+      const closeBracket = result.indexOf("]", pos + 2);
+      if (closeBracket >= pos + 2 && result[closeBracket + 1] === "(") {
+        const closeParen = result.indexOf(")", closeBracket + 2);
+        const alt = result.slice(pos + 2, closeBracket);
+        const src = closeParen > closeBracket + 2 ? result.slice(closeBracket + 2, closeParen) : "";
+        if (closeParen > closeBracket + 2 && !alt.includes("[") && !alt.includes("\n") && !src.includes("\n")) {
+          const safe = safeImgSrc(src);
+          // `alt` was already HTML-escaped when `result` was built, so escaping it
+          // again would render `&amp;` as `&amp;amp;` in the visible alt text.
+          out += safe
+            ? stash(`<img src="${safe}" alt="${alt}" class="cz-rendered-img" />`)
+            : stash(`<!-- [image: ${alt}] -->`);
+          pos = closeParen + 1;
+          continue;
+        }
+      }
+    } else if (ch === "[") {
+      const closeBracket = result.indexOf("]", pos + 1);
+      if (closeBracket > pos + 1 && result[closeBracket + 1] === "(") {
+        const closeParen = result.indexOf(")", closeBracket + 2);
+        const label = result.slice(pos + 1, closeBracket);
+        const href = closeParen > closeBracket + 2 ? result.slice(closeBracket + 2, closeParen) : "";
+        if (closeParen > closeBracket + 2 && !label.includes("[") && !label.includes("\n") && !href.includes("\n")) {
+          const safeHrefValue = href.includes("![") ? "#" : (safeHref(href) ?? "#");
+          out += stash(
+            `<a href="${safeHrefValue}" target="_blank" rel="noopener noreferrer">${applyEmphasis(applyInlineMath(label))}</a>`,
+          );
+          pos = closeParen + 1;
+          continue;
+        }
+      }
+    } else if (ch === "$") {
+      const close = result.indexOf("$", pos + 1);
+      if (close > pos + 1) {
+        const math = result.slice(pos + 1, close);
+        if (!math.includes("\n")) {
+          out += stash(`<code class="cz-math-inline">${math}</code>`);
+          pos = close + 1;
+          continue;
+        }
+      }
+    }
+    out += ch;
+    pos++;
+  }
+  result = out;
 
-  // 2. Images ![alt](src) (before inline math and links so `$x$` or `*` inside
-  //    attribute values never inject HTML tags like `<code>` into `alt="..."`)
-  result = result.replace(/!\[([^[\n\]]*)\]\(([^)\n]+)\)/g, (_match, alt, src) => {
-    const safe = safeImgSrc(src);
-    // `alt` was already HTML-escaped when `result` was built, so escaping it
-    // again would render `&amp;` as `&amp;amp;` in the visible alt text.
-    if (!safe) return stash(`<!-- [image: ${alt}] -->`);
-    return stash(
-      `<img src="${safe}" alt="${alt}" class="cz-rendered-img" />`,
-    );
-  });
-
-  // 3. Links [text](url) — stash before math/emphasis so URLs with `$` or `*` are untouched
-  result = result.replace(/\[([^[\n\]]+)\]\(([^)\n]+)\)/g, (_match, label, href) => {
-    const safeHrefValue = safeHref(href) ?? "#";
-    return stash(
-      `<a href="${safeHrefValue}" target="_blank" rel="noopener noreferrer">${applyEmphasis(applyInlineMath(label))}</a>`,
-    );
-  });
-
-  // 4. LaTeX inline math $ ... $ outside code, images, and link URLs
-  result = applyInlineMath(result);
-
-  // 5. Bold **...** and Italic *...* outside already-stashed tokens/URLs
+  // Bold **...** and Italic *...* outside already-stashed tokens/URLs
   result = applyEmphasis(result);
 
   // Restore stashed tokens (loop handles tokens nested inside labels, e.g. [<code>](url))

@@ -29,6 +29,10 @@ const ALLOWED_JSDELIVR_SCRIPT_PREFIXES: readonly string[] = [
   "/npm/pdfjs-dist@4.4.168/",
   "/npm/pdf-lib@1.17.1/",
   "/npm/@pdf-lib/fontkit@1.1.1/",
+  "/npm/@pdf-lib/standard-fonts@1.0.0/",
+  "/npm/@pdf-lib/upng@1.0.1/",
+  "/npm/pako@1.0.11/",
+  "/npm/tslib@1.14.1/",
   "/npm/@ffmpeg/ffmpeg@0.12.10/",
   "/npm/@ffmpeg/core@0.12.6/",
   "/npm/@ffmpeg/core-mt@0.12.6/",
@@ -47,6 +51,9 @@ const ALLOWED_ESM_SH_SCRIPT_PREFIXES: readonly string[] = [
   "/upng-js@2.1.0",
   "/heic2any@0.0.4",
   "/mediabunny@1.62.1",
+  "/node/process.mjs",
+  "/pako@%5E1.0.5",
+  "/wasm-feature-detect@%5E1.2.11",
 ];
 
 function isAllowedCdnScriptPath(hostname: string, pathname: string): boolean {
@@ -54,10 +61,7 @@ function isAllowedCdnScriptPath(hostname: string, pathname: string): boolean {
     return ALLOWED_JSDELIVR_SCRIPT_PREFIXES.some((p) => pathname.startsWith(p));
   }
   if (hostname === "esm.sh") {
-    return (
-      ALLOWED_ESM_SH_SCRIPT_PREFIXES.some((p) => pathname === p || pathname.startsWith(`${p}/`)) ||
-      /^\/v\d+\//.test(pathname)
-    );
+    return ALLOWED_ESM_SH_SCRIPT_PREFIXES.some((p) => pathname === p || pathname.startsWith(`${p}/`));
   }
   return false;
 }
@@ -110,7 +114,7 @@ export function isTrustedScriptUrl(url: string, origin?: string): boolean {
  * `window.trustedTypes.defaultPolicy`.
  */
 export const WORKER_TRUSTED_TYPES_SHIM =
-  '(function(){var t=self.trustedTypes;if(!t||t.defaultPolicy)return;try{var o=self.location&&self.location.origin,jp=["/npm/tesseract.js@5.1.1/","/npm/tesseract.js-core@5.1.0/","/npm/7z-wasm@1.2.0/","/npm/@neslinesli93/qpdf-wasm@0.3.0/","/npm/pdfjs-dist@4.4.168/","/npm/@ffmpeg/ffmpeg@0.12.10/","/npm/@ffmpeg/core@0.12.6/","/npm/@ffmpeg/core-mt@0.12.6/","/npm/zxing-wasm@2.2.2/"],ep=["/@ffmpeg/ffmpeg@0.12.10","/@ffmpeg/util@0.12.2","/@jsquash/avif@1.3.0","/@jsquash/jxl@1.3.0","/@jsquash/jpeg@1.6.0","/@jsquash/webp@1.5.0","/@jsquash/oxipng@2.3.0","/utif@3.1.0","/upng-js@2.1.0","/heic2any@0.0.4","/mediabunny@1.62.1"];function ok(h,pn){if(h==="cdn.jsdelivr.net"){for(var i=0;i<jp.length;i++)if(pn.indexOf(jp[i])===0)return true;return false;}if(h==="esm.sh"){for(var j=0;j<ep.length;j++)if(pn===ep[j]||pn.indexOf(ep[j]+"/")===0)return true;return /^\\/v\\d+\\//.test(pn);}return false;}t.createPolicy("default",{createScriptURL:function(u){var s=String(u);if(!s||/[\\\\\\t\\r\\n]/.test(s))throw new TypeError("Blocked untrusted script URL under Trusted Types policy: "+s);var h=Boolean(o&&o!=="null");try{if(s.charAt(0)==="/"&&s.charAt(1)!=="/"){if(!h||new URL(s,o).origin===o)return s;throw new TypeError("Blocked cross-origin relative script URL");}var p=new URL(s,h?o:undefined);if(p.protocol==="blob:"){if(h&&p.pathname&&p.pathname.indexOf("null")!==0&&new URL(p.pathname).origin===o)return p.toString();throw new TypeError("Blocked cross-origin blob script URL");}if(h&&p.origin===o)return p.toString();if(p.protocol==="https:"&&ok(p.hostname,p.pathname))return p.toString();}catch(e){}throw new TypeError("Blocked untrusted script URL under Trusted Types policy: "+s);},createScript:function(){throw new TypeError("Inline string script execution is disabled by Trusted Types policy.");}});}catch(e){}})();\n';
+  '(function(){var t=self.trustedTypes;if(!t||t.defaultPolicy)return;try{var o=self.location&&self.location.origin,jp=["/npm/tesseract.js@5.1.1/","/npm/tesseract.js-core@5.1.0/","/npm/7z-wasm@1.2.0/","/npm/@neslinesli93/qpdf-wasm@0.3.0/","/npm/pdfjs-dist@4.4.168/","/npm/@ffmpeg/ffmpeg@0.12.10/","/npm/@ffmpeg/core@0.12.6/","/npm/@ffmpeg/core-mt@0.12.6/","/npm/zxing-wasm@2.2.2/"],ep=["/@ffmpeg/ffmpeg@0.12.10","/@ffmpeg/util@0.12.2","/@jsquash/avif@1.3.0","/@jsquash/jxl@1.3.0","/@jsquash/jpeg@1.6.0","/@jsquash/webp@1.5.0","/@jsquash/oxipng@2.3.0","/utif@3.1.0","/upng-js@2.1.0","/heic2any@0.0.4","/mediabunny@1.62.1","/node/process.mjs","/pako@%5E1.0.5","/wasm-feature-detect@%5E1.2.11"];function ok(h,pn){if(h==="cdn.jsdelivr.net"){for(var i=0;i<jp.length;i++)if(pn.indexOf(jp[i])===0)return true;return false;}if(h==="esm.sh"){for(var j=0;j<ep.length;j++)if(pn===ep[j]||pn.indexOf(ep[j]+"/")===0)return true;return false;}return false;}t.createPolicy("default",{createScriptURL:function(u){var s=String(u);if(!s||/[\\\\\\t\\r\\n]/.test(s))throw new TypeError("Blocked untrusted script URL under Trusted Types policy: "+s);var h=Boolean(o&&o!=="null");try{if(s.charAt(0)==="/"&&s.charAt(1)!=="/"){if(!h||new URL(s,o).origin===o)return s;throw new TypeError("Blocked cross-origin relative script URL");}var p=new URL(s,h?o:undefined);if(p.protocol==="blob:"){if(h&&p.pathname&&p.pathname.indexOf("null")!==0&&new URL(p.pathname).origin===o)return p.toString();throw new TypeError("Blocked cross-origin blob script URL");}if(h&&p.origin===o)return p.toString();if(p.protocol==="https:"&&ok(p.hostname,p.pathname))return p.toString();}catch(e){}throw new TypeError("Blocked untrusted script URL under Trusted Types policy: "+s);},createScript:function(){throw new TypeError("Inline string script execution is disabled by Trusted Types policy.");}});}catch(e){}})();\n';
 
 /**
  * Wrap already-verified worker bytes in a same-origin `blob:` URL prefixed
@@ -164,7 +168,16 @@ function decodeBasicHtmlEntities(value: string): string {
     .replace(/&newline;/gi, "\n");
 }
 
-function isDangerousAttrUrl(rawValue: string): boolean {
+const SAFE_DATA_IMAGE_ATTRS: ReadonlySet<string> = new Set([
+  "src",
+  "poster",
+  "background",
+]);
+
+const SAFE_DATA_IMAGE_RE =
+  /^data:image\/(?:png|jpeg|jpg|gif|webp|avif|bmp|x-icon|vnd\.microsoft\.icon)(?:;|,)/i;
+
+function isDangerousAttrUrl(rawValue: string, attrName?: string): boolean {
   const decoded = decodeBasicHtmlEntities(rawValue);
   // Strip ASCII control characters and whitespace that browsers ignore inside URL schemes.
   let normalized = "";
@@ -174,13 +187,16 @@ function isDangerousAttrUrl(rawValue: string): boolean {
     normalized += decoded[i];
   }
   const lower = normalized.toLowerCase();
-  return (
-    lower.startsWith("javascript:") ||
-    lower.startsWith("vbscript:") ||
-    lower.startsWith("data:text/html") ||
-    lower.startsWith("data:image/svg+xml") ||
-    lower.startsWith("data:application/xhtml+xml")
-  );
+  if (lower.startsWith("javascript:") || lower.startsWith("vbscript:")) {
+    return true;
+  }
+  if (lower.startsWith("data:")) {
+    if (attrName && !SAFE_DATA_IMAGE_ATTRS.has(attrName)) {
+      return true;
+    }
+    return !SAFE_DATA_IMAGE_RE.test(lower);
+  }
+  return false;
 }
 
 /**
@@ -297,7 +313,7 @@ export function scanHtmlTagsForUnsafeContent(html: string): boolean {
           attrVal = rawTag.slice(valStart, k);
           if (rawTag[k] === ">") return true;
         }
-        if (URL_BEARING_ATTRS.has(attrName) && isDangerousAttrUrl(attrVal)) {
+        if (URL_BEARING_ATTRS.has(attrName) && isDangerousAttrUrl(attrVal, attrName)) {
           return true;
         }
       }
@@ -317,7 +333,7 @@ function checkParsedDocument(root: ParentNode, depth = 0): boolean {
     for (const attr of el.attributes) {
       const name = attr.name.toLowerCase();
       if (name.startsWith("on") || name === "srcdoc") return true;
-      if (URL_BEARING_ATTRS.has(name) && isDangerousAttrUrl(attr.value)) return true;
+      if (URL_BEARING_ATTRS.has(name) && isDangerousAttrUrl(attr.value, name)) return true;
     }
     if (local === "template" && "content" in el) {
       if (checkParsedDocument((el as HTMLTemplateElement).content, depth + 1)) {

@@ -44,6 +44,10 @@ const ALLOWED_JSDELIVR_PREFIXES: readonly string[] = [
   "/npm/pdfjs-dist@4.4.168/",
   "/npm/pdf-lib@1.17.1/",
   "/npm/@pdf-lib/fontkit@1.1.1/",
+  "/npm/@pdf-lib/standard-fonts@1.0.0/",
+  "/npm/@pdf-lib/upng@1.0.1/",
+  "/npm/pako@1.0.11/",
+  "/npm/tslib@1.14.1/",
   "/npm/@expo-google-fonts/noto-sans@0.4.2/",
   "/npm/@ffmpeg/ffmpeg@0.12.10/",
   "/npm/@ffmpeg/core@0.12.6/",
@@ -64,6 +68,11 @@ const ALLOWED_ESM_SH_PREFIXES: readonly string[] = [
   "/upng-js@2.1.0",
   "/heic2any@0.0.4",
   "/mediabunny@1.62.1",
+  // Runtime shims & exact transitive deps imported by the allowlisted esm.sh packages above
+  // (`new URL(...).pathname` percent-encodes `^` to `%5E`).
+  "/node/process.mjs",
+  "/pako@%5E1.0.5",
+  "/wasm-feature-detect@%5E1.2.11",
 ];
 
 const ALLOWED_HF_PATHS: ReadonlySet<string> = (() => {
@@ -119,10 +128,7 @@ export function isAllowedUpstreamPath(url: URL): boolean {
     return ALLOWED_JSDELIVR_PREFIXES.some((prefix) => pathname.startsWith(prefix));
   }
   if (host === "esm.sh") {
-    return (
-      ALLOWED_ESM_SH_PREFIXES.some((prefix) => matchesPrefixOrExact(pathname, prefix)) ||
-      /^\/v\d+\//.test(pathname)
-    );
+    return ALLOWED_ESM_SH_PREFIXES.some((prefix) => matchesPrefixOrExact(pathname, prefix));
   }
   if (host === "tessdata.projectnaptha.com") {
     return TESSDATA_PATH_RE.test(pathname);
@@ -461,6 +467,29 @@ function parseUpstreamUrl(requestUrl: string, pathParam?: string | string[]): UR
   }
 }
 
+function isAllowedHfResolveCacheRedirect(initialUrl: URL, nextUrl: URL): boolean {
+  if (nextUrl.protocol !== "https:") return false;
+  if (nextUrl.hostname.trim().toLowerCase() !== "huggingface.co") return false;
+  // initialUrl.pathname is guaranteed to be in ALLOWED_HF_PATHS:
+  // `/${owner}/${repo}/resolve/${revision}/${filePath}`
+  const match = /^\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/resolve\/([0-9a-f]{40})\/(.+)$/.exec(
+    initialUrl.pathname,
+  );
+  if (!match) return false;
+  const [, repo, rev] = match;
+  const expectedPrefix = `/api/resolve-cache/models/${repo}/${rev}/`;
+  const nextPath = nextUrl.pathname;
+  if (!nextPath.startsWith(expectedPrefix) || nextPath.length <= expectedPrefix.length) {
+    return false;
+  }
+  const rest = nextPath.slice(expectedPrefix.length);
+  // Reject traversal / double-encoded separators in the cached path segment.
+  if (/(?:^|\/)\.\.(?:\/|$)|%2e%2e|%252e|%5c|%255c|%252f/i.test(rest)) {
+    return false;
+  }
+  return true;
+}
+
 export async function handleCfCdnRequest(
   request: Request,
   pathParam?: string | string[],
@@ -484,13 +513,13 @@ export async function handleCfCdnRequest(
   }
 
   const initialUrl = parseUpstreamUrl(request.url, pathParam);
-  let currentUrl = initialUrl;
-  if (!currentUrl) {
+  if (!initialUrl) {
     return new Response("Forbidden or invalid CDN target", {
       status: 403,
       headers: proxyHeaders(),
     });
   }
+  let currentUrl: URL = initialUrl;
 
   const originatedFromHf = currentUrl.hostname.toLowerCase() === "huggingface.co";
   let upstreamResp: Response | null = null;
@@ -545,9 +574,15 @@ export async function handleCfCdnRequest(
         });
       }
       const nextHost = nextUrl.hostname.toLowerCase();
+      const allowedResolveCache =
+        originatedFromHf &&
+        nextHost === "huggingface.co" &&
+        isAllowedHfResolveCacheRedirect(initialUrl, nextUrl);
       const allowedRedirect =
         nextUrl.protocol === "https:" &&
-        (isAllowedUpstreamPath(nextUrl) || (originatedFromHf && isHfRedirectHost(nextHost)));
+        (isAllowedUpstreamPath(nextUrl) ||
+          allowedResolveCache ||
+          (originatedFromHf && isHfRedirectHost(nextHost)));
       if (!allowedRedirect) {
         return new Response("Blocked upstream redirect host", {
           status: 403,

@@ -436,7 +436,9 @@ export async function createArchive(
         name: f.name,
         data: f.data,
       }));
-      outputBytes = await writeZip(zipEntries);
+      outputBytes = await writeZip(zipEntries, {
+        maxCompressionRatio: ZIP_EXTRACT_LIMITS.maxCompressionRatio,
+      });
       filename = `${bundleBaseName}.zip`;
       mimeType = "application/zip";
       break;

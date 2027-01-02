@@ -38,10 +38,17 @@ interface ByteTransformStream {
   readable: ReadableStream<Uint8Array>;
 }
 
+interface ReadAllRatioGuard {
+  entryName: string;
+  compressedBytes: number;
+  maxCompressionRatio: number;
+}
+
 async function transformRaw(
   transform: ByteTransformStream,
   bytes: Uint8Array,
   maxBytes?: number,
+  ratioGuard?: ReadAllRatioGuard,
 ): Promise<Uint8Array> {
   const writer = transform.writable.getWriter();
   void (async () => {
@@ -52,18 +59,28 @@ async function transformRaw(
       // Ignored: errors caught via readAll
     }
   })();
-  return readAll(transform.readable, maxBytes);
+  return readAll(transform.readable, maxBytes, ratioGuard);
 }
 
 async function deflateRaw(bytes: Uint8Array): Promise<Uint8Array> {
   return transformRaw(new CompressionStream("deflate-raw"), bytes);
 }
-async function inflateRaw(bytes: Uint8Array, maxBytes?: number): Promise<Uint8Array> {
-  return transformRaw(new DecompressionStream("deflate-raw"), bytes, maxBytes);
+async function inflateRaw(
+  bytes: Uint8Array,
+  maxBytes?: number,
+  ratioGuard?: ReadAllRatioGuard,
+): Promise<Uint8Array> {
+  return transformRaw(
+    new DecompressionStream("deflate-raw"),
+    bytes,
+    maxBytes,
+    ratioGuard,
+  );
 }
 async function readAll(
   stream: ReadableStream<Uint8Array>,
   maxBytes?: number,
+  ratioGuard?: ReadAllRatioGuard,
 ): Promise<Uint8Array> {
   const out: Uint8Array[] = [];
   const reader = stream.getReader();
@@ -81,6 +98,21 @@ async function readAll(
       }
       throw new Error(
         `Decompressed entry exceeds safety limit of ${Math.round(maxBytes / (1024 * 1024))} MB.`,
+      );
+    }
+    if (
+      ratioGuard &&
+      total > RATIO_GUARD_MIN_BYTES &&
+      ratioGuard.compressedBytes > 0 &&
+      total / ratioGuard.compressedBytes > ratioGuard.maxCompressionRatio
+    ) {
+      try {
+        await reader.cancel();
+      } catch {
+        // Ignored: cancellation error
+      }
+      throw new Error(
+        `Decompressed entry "${ratioGuard.entryName}" exceeded the ${ratioGuard.maxCompressionRatio}:1 compression-ratio safety limit (possible ZIP bomb).`,
       );
     }
   }
@@ -116,13 +148,31 @@ export interface ZipEntryIn {
   store?: boolean;
 }
 
+export interface WriteZipOptions {
+  /**
+   * When set, deflated entries larger than 1 MiB whose compression ratio exceeds
+   * this limit fall back to STORE (method 0) so self-extracting archives remain
+   * readable under the same ratio guard.
+   */
+  maxCompressionRatio?: number;
+}
+
 async function selectZipEntryPayload(
   data: Uint8Array,
   store?: boolean,
+  maxCompressionRatio?: number,
 ): Promise<{ payload: Uint8Array; method: 0 | 8 }> {
   if (store) return { payload: data, method: 0 };
   const compressed = await deflateRaw(data);
   if (compressed.length >= data.length) {
+    return { payload: data, method: 0 };
+  }
+  if (
+    maxCompressionRatio !== undefined &&
+    data.length > RATIO_GUARD_MIN_BYTES &&
+    compressed.length > 0 &&
+    data.length / compressed.length > maxCompressionRatio
+  ) {
     return { payload: data, method: 0 };
   }
   return { payload: compressed, method: 8 };
@@ -149,7 +199,11 @@ export function sanitizeZipPath(raw: string): string {
 /**
  * Resolves a collision-free zip entry path given a set of already used entry names.
  */
-export function resolveUniqueZipPath(name: string, usedNames: Set<string>): string {
+export function resolveUniqueZipPath(
+  name: string,
+  usedNames: Set<string>,
+  reservedNames?: ReadonlySet<string>,
+): string {
   let safeName = sanitizeZipPath(name);
   if (usedNames.has(safeName)) {
     const slash = safeName.lastIndexOf("/");
@@ -158,7 +212,12 @@ export function resolveUniqueZipPath(name: string, usedNames: Set<string>): stri
     const base = hasExt ? safeName.slice(0, dot) : safeName;
     const ext = hasExt ? safeName.slice(dot) : "";
     let n = 2;
-    while (usedNames.has(`${base} (${n})${ext}`)) n++;
+    while (
+      usedNames.has(`${base} (${n})${ext}`) ||
+      reservedNames?.has(`${base} (${n})${ext}`)
+    ) {
+      n++;
+    }
     safeName = `${base} (${n})${ext}`;
   }
   usedNames.add(safeName);
@@ -210,7 +269,10 @@ export function exceedsZipLimit(items: { name: string; size: number }[]): boolea
 }
 
 // ── Writer ────────────────────────────────────────────────────
-export async function writeZip(entries: ZipEntryIn[]): Promise<Uint8Array> {
+export async function writeZip(
+  entries: ZipEntryIn[],
+  options: WriteZipOptions = {},
+): Promise<Uint8Array> {
   if (entries.length >= 0xffff) {
     throw new Error(
       `Archive contains ${entries.length} entries, exceeding the maximum allowed limit of 65534 entries without Zip64.`,
@@ -239,7 +301,11 @@ export async function writeZip(entries: ZipEntryIn[]): Promise<Uint8Array> {
     // entries with identical names.
     const nameBytes = encodeUniqueZipName(name, usedNames);
     const crc = crc32(data);
-    const { payload, method } = await selectZipEntryPayload(data, store);
+    const { payload, method } = await selectZipEntryPayload(
+      data,
+      store,
+      options.maxCompressionRatio,
+    );
 
     if (offset + 30 + nameBytes.length + payload.length >= MAX_ZIP_32_BYTES) {
       throw new Error("Archive offset exceeds the 32-bit (4 GiB) ZIP limit.");
@@ -803,6 +869,26 @@ export async function readZip(
 
   const out = new Map<string, Uint8Array>();
   const usedNames = new Set<string>();
+  // Pre-collect all literal sanitized entry names so a generated duplicate suffix
+  // (e.g. `report (2).txt` for a second `report.txt`) never steals the name of a
+  // distinct entry listed later in the central directory.
+  const reservedNames = new Set<string>();
+  {
+    const decoder = new TextDecoder();
+    let scan = centralStart;
+    for (let i = 0; i < entryCount; i++) {
+      if (scan < 0 || scan + 46 > bytes.length) break;
+      if (dv.getUint32(scan, true) !== 0x02014b50) break;
+      const nLen = dv.getUint16(scan + 28, true);
+      const eLen = dv.getUint16(scan + 30, true);
+      const cLen = dv.getUint16(scan + 32, true);
+      if (scan + 46 + nLen > bytes.length) break;
+      reservedNames.add(
+        sanitizeZipPath(decoder.decode(bytes.subarray(scan + 46, scan + 46 + nLen))),
+      );
+      scan += 46 + nLen + eLen + cLen;
+    }
+  }
   let aggregateBytes = 0;
   let p = centralStart;
   for (let i = 0; i < entryCount; i++) {
@@ -910,7 +996,14 @@ export async function readZip(
           `Decompressed entry exceeds safety limit of ${Math.round(maxEntryBytes / (1024 * 1024))} MB.`,
         );
       }
-      const data = method === 8 ? await inflateRaw(raw, maxEntryBytes) : new Uint8Array(raw);
+      const data =
+        method === 8
+          ? await inflateRaw(raw, maxEntryBytes, {
+              entryName: name,
+              compressedBytes: raw.length,
+              maxCompressionRatio,
+            })
+          : new Uint8Array(raw);
       if (data.length > maxEntryBytes) {
         throw new Error(
           `Decompressed entry exceeds safety limit of ${Math.round(maxEntryBytes / (1024 * 1024))} MB.`,
@@ -929,7 +1022,7 @@ export async function readZip(
       aggregateBytes += data.length;
       if (aggregateBytes > maxAggregateBytes) {
         throw new Error(
-          `Total decompressed size exceeds safety limit of ${Math.round(maxAggregateBytes / (1024 * 1024))} MB.`,
+          `Total decompressed size exceeds safety limit of ${Math.round(aggregateBytes / (1024 * 1024))} MB.`,
         );
       }
       const actualCrc = crc32(data);
@@ -943,7 +1036,7 @@ export async function readZip(
       // export, OOXML extraction) can never be tricked into `../` traversal.
       // Preserve duplicate entries under unique suffixes rather than silently dropping them.
       const sanitized = sanitizeZipPath(name);
-      const uniqueName = resolveUniqueZipPath(sanitized, usedNames);
+      const uniqueName = resolveUniqueZipPath(sanitized, usedNames, reservedNames);
       if (uniqueName !== sanitized) {
         onDuplicate?.(sanitized, uniqueName);
       }

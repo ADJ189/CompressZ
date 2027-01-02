@@ -1092,24 +1092,24 @@ test("fileEncryption: H-2 enforces Argon2id work budget before deriving unless a
 
   // Legitimate high-cost vault slightly above budget (32 * 25600 = 819200 > 786432) unlocks when allowHighKdfCost=true
   const highParams = { t: 32, mKiB: 25_600, p: 1 };
-  const encHigh = await encryptVaultV2(new Blob(["high-kdf-ok"]), "pw-high", {
+  const encHigh = await encryptVaultV2(new Blob(["high-kdf-ok"]), "pw-high-8", {
     argon2Params: highParams,
     allowHighKdfCost: true,
   });
   let blockedErr: unknown = null;
   try {
-    await decryptVault(encHigh, "pw-high");
+    await decryptVault(encHigh, "pw-high-8");
   } catch (err) {
     blockedErr = err;
   }
   assert.deepStrictEqual(blockedErr instanceof KdfBudgetExceededError, true);
 
-  const unlocked = await decryptVault(encHigh, "pw-high", { allowHighKdfCost: true });
+  const unlocked = await decryptVault(encHigh, "pw-high-8", { allowHighKdfCost: true });
   assert.deepStrictEqual(await unlocked.text(), "high-kdf-ok");
 });
 
 test("fileEncryption: L-2 distinguishes corrupted FEC header recovery from non-vault files", async () => {
-  const enc = await encryptVaultV2(new Blob(["fec-header-test"]), "pw-fec", {
+  const enc = await encryptVaultV2(new Blob(["fec-header-test"]), "pw-fec-8", {
     fecRedundancyPct: 10,
     argon2Params: { t: 1, mKiB: 1024, p: 1 },
   });
@@ -1125,13 +1125,31 @@ test("fileEncryption: L-2 distinguishes corrupted FEC header recovery from non-v
 
   let msg = "";
   try {
-    await decryptVault(new Blob([bytes]), "pw-fec");
+    await decryptVault(new Blob([bytes]), "pw-fec-8");
   } catch (err) {
     msg = (err as Error).message;
   }
   assert.deepStrictEqual(/triple-slot recovery failed/i.test(msg), true, `Expected triple-slot recovery diagnostic, got: ${msg}`);
   assert.deepStrictEqual(/corrupted FEC stripe descriptor/i.test(msg), false);
   assert.deepStrictEqual(/not a CompressZ CZ26 vault/i.test(msg), false);
+});
+
+test("fileEncryption: encryptVaultV2 enforces 8-character minimum passphrase", async () => {
+  await assert.rejects(
+    () => encryptVaultV2(new Blob(["short"]), "1234567", { argon2Params: { t: 1, mKiB: 1024, p: 1 } }),
+    /at least 8 characters/i,
+  );
+});
+
+test("fileEncryption: trailing-layout CZ26 FEC vault recovers when tail slot is corrupted", async () => {
+  const enc = await encryptVaultV2(new Blob(["tail-damaged-ok"]), "pw-tail-ok", {
+    fecRedundancyPct: 10,
+    argon2Params: { t: 1, mKiB: 1024, p: 1 },
+  });
+  const bytes = new Uint8Array(await enc.arrayBuffer());
+  bytes.fill(0xaa, bytes.length - 88);
+  const dec = await decryptVault(new Blob([bytes]), "pw-tail-ok");
+  assert.deepStrictEqual(await dec.text(), "tail-damaged-ok");
 });
 
 test("fileEncryption: cleared FEC bit in slot 0 does not bypass triple-slot FEC recovery check", async () => {

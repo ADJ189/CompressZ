@@ -112,6 +112,12 @@ test("trustedTypesGuard: isTrustedScriptUrl allowlists only blob, same-origin, a
   assert.deepStrictEqual(isTrustedScriptUrl("https://cdn.jsdelivr.net/gh/attacker/repo@main/evil.js", "https://compressz.pages.dev"), false);
   assert.deepStrictEqual(isTrustedScriptUrl("https://cdn.jsdelivr.net/npm/arbitrary-pkg@1.0.0/index.js", "https://compressz.pages.dev"), false);
   assert.deepStrictEqual(isTrustedScriptUrl("https://esm.sh/arbitrary-pkg@1.0.0", "https://compressz.pages.dev"), false);
+  assert.deepStrictEqual(isTrustedScriptUrl("https://esm.sh/v135/arbitrary-pkg@1.0.0/es2022/evil.mjs", "https://compressz.pages.dev"), false);
+  assert.deepStrictEqual(isTrustedScriptUrl("https://cdn.jsdelivr.net/npm/@pdf-lib/standard-fonts@1.0.0/+esm", "https://compressz.pages.dev"), true);
+  assert.deepStrictEqual(isTrustedScriptUrl("https://cdn.jsdelivr.net/npm/@pdf-lib/upng@1.0.1/+esm", "https://compressz.pages.dev"), true);
+  assert.deepStrictEqual(isTrustedScriptUrl("https://cdn.jsdelivr.net/npm/pako@1.0.11/+esm", "https://compressz.pages.dev"), true);
+  assert.deepStrictEqual(isTrustedScriptUrl("https://cdn.jsdelivr.net/npm/tslib@1.14.1/+esm", "https://compressz.pages.dev"), true);
+  assert.deepStrictEqual(isTrustedScriptUrl("https://esm.sh/node/process.mjs", "https://compressz.pages.dev"), true);
   assert.deepStrictEqual(isTrustedScriptUrl("//evil.example/a.js", "https://compressz.pages.dev"), false);
   assert.deepStrictEqual(isTrustedScriptUrl("https://evil.example/a.js", "https://compressz.pages.dev"), false);
   assert.deepStrictEqual(isTrustedScriptUrl("http://cdn.jsdelivr.net/a.js", "https://compressz.pages.dev"), false);
@@ -126,6 +132,9 @@ test("trustedTypesGuard: blocks srcdoc and dangerous URL schemes in scanner and 
   assert.deepStrictEqual(scanHtmlTagsForUnsafeContent('<a href="vbscript:msgbox(1)">x</a>'), true);
   assert.deepStrictEqual(scanHtmlTagsForUnsafeContent('<iframe src="data:text/html,<p>x</p>"></iframe>'), true);
   assert.deepStrictEqual(scanHtmlTagsForUnsafeContent('<img src="data:image/svg+xml;base64,PHN2Zz4=">'), true);
+  assert.deepStrictEqual(scanHtmlTagsForUnsafeContent('<script src="data:text/javascript,alert(1)"></script>'), true);
+  assert.deepStrictEqual(scanHtmlTagsForUnsafeContent('<a href="data:application/xml,<x/>">x</a>'), true);
+  assert.deepStrictEqual(scanHtmlTagsForUnsafeContent('<a href="data:image/png;base64,AAAA">x</a>'), true);
   assert.deepStrictEqual(scanHtmlTagsForUnsafeContent('<a href="https://example.com">ok</a>'), false);
   assert.deepStrictEqual(scanHtmlTagsForUnsafeContent('<img src="data:image/png;base64,AAAA">'), false);
 

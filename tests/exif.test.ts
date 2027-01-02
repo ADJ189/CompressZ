@@ -633,3 +633,26 @@ test("exif: JPEG strip preserves Orientation tag (2..8) while stripping GPS/Arti
   assert.deepStrictEqual(afterDrop.hasExif, false);
   assert.deepStrictEqual(afterDrop.tags.Orientation, undefined);
 });
+
+test("exif: JPEG strip drops appended secondary JPEG even when primary scan lacks EOI", () => {
+  const primaryScanNoEoi = new Uint8Array([
+    0xff, 0xd8,
+    0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00,
+    0x11, 0x22, 0x33,
+  ]);
+  const hiddenApp1 = buildMinimalExifApp1({ make: "LeakCam", artist: "NO_EOI_SECRET", withGps: true });
+  const appendedJpeg = new Uint8Array([
+    0xff, 0xd8,
+    ...hiddenApp1,
+    0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00, 0x44, 0xff, 0xd9,
+  ]);
+  const combined = new Uint8Array(primaryScanNoEoi.length + appendedJpeg.length);
+  combined.set(primaryScanNoEoi, 0);
+  combined.set(appendedJpeg, primaryScanNoEoi.length);
+
+  const stripped = stripImageMetadataLossless(combined, "image/jpeg");
+  const latin1 = new TextDecoder("latin1").decode(stripped.bytes);
+  assert.ok(!latin1.includes("NO_EOI_SECRET"), "Appended secondary JPEG secret survived missing-EOI strip");
+  assert.ok(!latin1.includes("LeakCam"), "Appended secondary JPEG EXIF survived missing-EOI strip");
+  assert.ok(stripped.strippedSegments.includes("Trailing data"));
+});

@@ -124,11 +124,12 @@ fn find_jpeg_primary_end(bytes: &[u8], tail_start: usize) -> usize {
             pos += 1;
             continue;
         }
+        let marker_start = pos;
         while pos < bytes.len() && bytes[pos] == 0xff {
             pos += 1;
         }
         if pos >= bytes.len() {
-            return bytes.len();
+            return marker_start;
         }
         let marker = bytes[pos];
         pos += 1;
@@ -138,12 +139,16 @@ fn find_jpeg_primary_end(bytes: &[u8], tail_start: usize) -> usize {
         if marker == 0xd9 {
             return pos;
         }
+        if marker == 0xd8 {
+            // Appended secondary JPEG SOI without a preceding primary EOI — drop tail.
+            return marker_start;
+        }
         if pos + 2 > bytes.len() {
-            return bytes.len();
+            return marker_start;
         }
         let seg_len = u16::from_be_bytes([bytes[pos], bytes[pos + 1]]) as usize;
         if seg_len < 2 || pos + seg_len > bytes.len() {
-            return bytes.len();
+            return marker_start;
         }
         pos += seg_len;
     }
@@ -393,6 +398,7 @@ pub fn strip_container_metadata_slice_opts(
 /// `strip_icc` is treated as a flag bitfield:
 /// - bit 0 (`STRIP_FLAG_ICC`): also strip ICC color profile
 /// - bit 1 (`STRIP_FLAG_DROP_ORIENTATION`): also drop JPEG EXIF Orientation tag
+///
 /// Writes `[out_len: u32, stripped_mask: u32]` to `out_meta_ptr` (8 bytes).
 ///
 /// # Safety
