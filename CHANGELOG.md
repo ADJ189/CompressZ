@@ -15,6 +15,9 @@ The suffix is dropped on the release that ships it (`1.12.0`).
 
 ### Security Audit Fixes, Vault/Archive Hardening, EXIF Orientation & Linter Migration
 
+- **PDF Redaction (`src/lib/pdfTools/redactPdf.ts`)**:
+  - Purged redacted page dictionaries before copying untouched/linked pages so cross-page `/Dest` or `/GoTo` links cannot drag unredacted streams, resources, annotations, thumbnails, or metadata into the saved PDF.
+  - Cleared shared and intermediate ancestor form field values/appearances (`/V`, `/DV`, `/RV`, `/AP`, `/AS`, `/I`) and sibling widgets reachable from untouched pages, and detached redacted-page widgets from ancestor `/Kids` arrays.
 - **Linter Migration (`oxlint`, `.oxlintrc.json`, `package.json`, `package-lock.json`, `bun.lock`)**:
   - Replaced ESLint completely with `oxlint` (`"lint": "oxlint"`, `"lint:fix": "oxlint --fix"`), removed `eslint.config.js` and 84 ESLint packages, switched inline lint-disable directives to `oxlint-disable`, and updated contributor/technical documentation.
 - **Vault (`src/routes/Vault.svelte`, `src/lib/fileEncryption.ts`)**:

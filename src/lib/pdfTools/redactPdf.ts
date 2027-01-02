@@ -217,31 +217,262 @@ export const REDACTED_PAGE_DELETED_KEYS = [
   "StructParents",
 ] as const;
 
+export const REDACTED_FIELD_CLEARED_KEYS = [
+  "V",
+  "DV",
+  "RV",
+  "AP",
+  "AS",
+  "I",
+] as const;
+
+export const REDACTED_ANNOT_DELETED_KEYS = [
+  "Contents",
+  "V",
+  "DV",
+  "RV",
+  "AP",
+  "AS",
+  "I",
+  "A",
+  "AA",
+  "P",
+  "Parent",
+  "Kids",
+  "Popup",
+  "T",
+  "TU",
+  "TM",
+  "MK",
+  "BS",
+  "DA",
+  "DS",
+  "RC",
+] as const;
+
+interface PdfLikeDict {
+  get?: (key: unknown) => unknown;
+  has?: (key: unknown) => boolean;
+  set: (key: unknown, value: unknown) => void;
+  delete: (key: unknown) => void;
+}
+
+interface PdfLikeArray {
+  size: () => number;
+  get: (index: number) => unknown;
+  remove?: (index: number) => void;
+}
+
+function isPdfLikeDict(val: unknown): val is PdfLikeDict {
+  return Boolean(
+    val &&
+      typeof val === "object" &&
+      typeof (val as PdfLikeDict).set === "function" &&
+      typeof (val as PdfLikeDict).delete === "function",
+  );
+}
+
+function isPdfLikeArray(val: unknown): val is PdfLikeArray {
+  return Boolean(
+    val &&
+      typeof val === "object" &&
+      typeof (val as PdfLikeArray).size === "function" &&
+      typeof (val as PdfLikeArray).get === "function",
+  );
+}
+
+function arrayLength(val: unknown): number {
+  if (Array.isArray(val)) return val.length;
+  if (isPdfLikeArray(val)) return val.size();
+  return 0;
+}
+
+function arrayItemAt(val: unknown, idx: number): unknown {
+  if (Array.isArray(val)) return val[idx];
+  if (isPdfLikeArray(val)) return val.get(idx);
+  return undefined;
+}
+
+function dictHasKey(dict: PdfLikeDict, key: unknown): boolean {
+  if (typeof dict.has === "function") return dict.has(key);
+  if (typeof dict.get === "function") return dict.get(key) !== undefined;
+  return false;
+}
+
+function dictGetKey(dict: PdfLikeDict, key: unknown): unknown {
+  return typeof dict.get === "function" ? dict.get(key) : undefined;
+}
+
+function removeArrayIndices(val: unknown, indicesDesc: number[]): void {
+  if (Array.isArray(val)) {
+    for (const idx of indicesDesc) val.splice(idx, 1);
+    return;
+  }
+  if (isPdfLikeArray(val) && typeof val.remove === "function") {
+    for (const idx of indicesDesc) val.remove(idx);
+  }
+}
+
 /**
- * Purge redacted page dictionaries in `srcDoc` BEFORE copying any untouched
- * pages. `pdf-lib`'s `copyPages()` transitively copies referenced objects —
- * a link annotation (/Dest or /GoTo) on an untouched page pointing at a
- * redacted page would otherwise pull the original unredacted streams,
- * resources, annotations, thumbnails, and metadata into the saved PDF.
+ * Purge redacted page dictionaries AND any linked/shared form field state in
+ * `srcDoc` BEFORE copying any untouched pages. `pdf-lib`'s `copyPages()`
+ * transitively copies referenced objects — a link annotation (`/Dest` or
+ * `/GoTo`) on an untouched page pointing at a redacted page, or a widget on
+ * an untouched page sharing a `/Parent` field (including intermediate parent
+ * fields) with a widget on a redacted page, would otherwise pull unredacted
+ * streams, resources, annotations, thumbnails, metadata, field values, or
+ * appearances into the saved PDF.
  */
 export function purgeRedactedPageNodes(
   srcDoc: {
     getPage: (idx: number) => {
-      node: {
-        set: (key: unknown, value: unknown) => void;
-        delete: (key: unknown) => void;
-      };
+      node: PdfLikeDict;
+      ref?: unknown;
     };
-    context: { obj: (v: Record<string, never>) => unknown };
+    context: {
+      obj: (v: Record<string, never>) => unknown;
+      lookup?: (ref: unknown) => unknown;
+    };
   },
   redactedPageIndices: Iterable<number>,
   PDFName: { of: (name: string) => unknown },
 ): void {
+  const lookup = (val: unknown): unknown =>
+    val !== undefined && typeof srcDoc.context.lookup === "function"
+      ? srcDoc.context.lookup(val)
+      : val;
+
+  const redactedPageNodes = new Set<unknown>();
+  const redactedAnnots = new Set<unknown>();
+  const pendingParents: unknown[] = [];
+  const scrubbedAnnots = new Set<unknown>();
+  const redactedFieldNames = new Set<string>();
+
+  const kAnnots = PDFName.of("Annots");
+  const kParent = PDFName.of("Parent");
+  const kKids = PDFName.of("Kids");
+  const kP = PDFName.of("P");
+  const kT = PDFName.of("T");
+  const kV = PDFName.of("V");
+  const kResources = PDFName.of("Resources");
+
+  const scrubAnnotSubtree = (rawAnnot: unknown): void => {
+    const annot = lookup(rawAnnot);
+    if (!isPdfLikeDict(annot) || scrubbedAnnots.has(annot)) return;
+    scrubbedAnnots.add(annot);
+    redactedAnnots.add(annot);
+    if (rawAnnot !== annot) redactedAnnots.add(rawAnnot);
+
+    const rawT = dictGetKey(annot, kT);
+    if (rawT !== undefined) {
+      redactedFieldNames.add(String(lookup(rawT)));
+    }
+    const rawParent = dictGetKey(annot, kParent);
+    if (rawParent !== undefined) {
+      pendingParents.push(rawParent);
+    }
+    const rawKids = lookup(dictGetKey(annot, kKids));
+    const kidCount = arrayLength(rawKids);
+    for (let i = 0; i < kidCount; i++) {
+      scrubAnnotSubtree(arrayItemAt(rawKids, i));
+    }
+    for (const k of REDACTED_ANNOT_DELETED_KEYS) {
+      annot.delete(PDFName.of(k));
+    }
+  };
+
   for (const idx of redactedPageIndices) {
-    const node = srcDoc.getPage(idx).node;
-    node.set(PDFName.of("Resources"), srcDoc.context.obj({}));
+    const page = srcDoc.getPage(idx);
+    const node = page.node;
+    redactedPageNodes.add(node);
+    if (page.ref !== undefined) redactedPageNodes.add(page.ref);
+
+    const annots = lookup(dictGetKey(node, kAnnots));
+    const annotCount = arrayLength(annots);
+    for (let i = 0; i < annotCount; i++) {
+      scrubAnnotSubtree(arrayItemAt(annots, i));
+    }
+
+    node.set(kResources, srcDoc.context.obj({}));
     for (const k of REDACTED_PAGE_DELETED_KEYS) {
       node.delete(PDFName.of(k));
+    }
+  }
+
+  // Clear values/appearances on every ancestor /Parent field (including
+  // intermediate parents) and detach redacted widgets / clear sibling widgets
+  // that share the redacted field or inherit its cleared value.
+  const visitedAncestors = new Set<unknown>();
+  const visitedDescendants = new Set<unknown>();
+
+  const clearSharedSubtree = (rawNode: unknown, ancestorClearedValue: boolean): void => {
+    const node = lookup(rawNode);
+    if (!isPdfLikeDict(node) || visitedDescendants.has(node) || scrubbedAnnots.has(node)) return;
+    visitedDescendants.add(node);
+
+    const hasOwnT = dictHasKey(node, kT);
+    const ownTVal = hasOwnT ? String(lookup(dictGetKey(node, kT))) : "";
+    const hasOwnV = dictHasKey(node, kV);
+    const isSameNamedField = hasOwnT && redactedFieldNames.has(ownTVal);
+    const shouldClear = !hasOwnT || isSameNamedField || (ancestorClearedValue && !hasOwnV);
+
+    if (shouldClear) {
+      for (const k of REDACTED_FIELD_CLEARED_KEYS) {
+        node.delete(PDFName.of(k));
+      }
+      const rawKids = lookup(dictGetKey(node, kKids));
+      const kidCount = arrayLength(rawKids);
+      for (let i = 0; i < kidCount; i++) {
+        clearSharedSubtree(arrayItemAt(rawKids, i), ancestorClearedValue || !hasOwnV);
+      }
+    }
+  };
+
+  while (pendingParents.length > 0) {
+    const parent = lookup(pendingParents.pop());
+    if (!isPdfLikeDict(parent) || visitedAncestors.has(parent)) continue;
+    visitedAncestors.add(parent);
+
+    const parentHadValue =
+      dictHasKey(parent, kV) ||
+      dictHasKey(parent, PDFName.of("DV")) ||
+      dictHasKey(parent, PDFName.of("RV")) ||
+      dictHasKey(parent, PDFName.of("AP"));
+
+    for (const k of REDACTED_FIELD_CLEARED_KEYS) {
+      parent.delete(PDFName.of(k));
+    }
+
+    const nextParent = dictGetKey(parent, kParent);
+    if (nextParent !== undefined) {
+      pendingParents.push(nextParent);
+    }
+
+    const rawKids = lookup(dictGetKey(parent, kKids));
+    const kidCount = arrayLength(rawKids);
+    const toRemoveDesc: number[] = [];
+    for (let i = 0; i < kidCount; i++) {
+      const rawKid = arrayItemAt(rawKids, i);
+      const kid = lookup(rawKid);
+      const kidPage = isPdfLikeDict(kid) ? lookup(dictGetKey(kid, kP)) : undefined;
+      const onRedactedPage =
+        redactedAnnots.has(rawKid) ||
+        redactedAnnots.has(kid) ||
+        (kidPage !== undefined && redactedPageNodes.has(kidPage));
+
+      if (onRedactedPage) {
+        scrubAnnotSubtree(rawKid);
+        toRemoveDesc.push(i);
+      } else {
+        clearSharedSubtree(rawKid, parentHadValue);
+      }
+    }
+    if (toRemoveDesc.length > 0) {
+      toRemoveDesc.sort((a, b) => b - a);
+      removeArrayIndices(rawKids, toRemoveDesc);
+      if (arrayLength(rawKids) === 0) {
+        parent.delete(kKids);
+      }
     }
   }
 }
