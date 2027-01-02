@@ -94,6 +94,7 @@ FFmpeg's own are triggered by using it as a dynamically-loaded library.
 |---|---|---|---|
 | **Vite** | Dev server and production bundler | MIT | https://github.com/vitejs/vite |
 | **TypeScript** | Language and type checking | Apache 2.0 | https://github.com/microsoft/TypeScript |
+| **oxlint** | Fast JavaScript/TypeScript linter (`.oxlintrc.json`) replacing ESLint | MIT | https://github.com/oxc-project/oxc |
 | **Node.js** | Canonical runtime and npm toolchain for CI, Cloudflare Pages builds, Playwright, and `scripts/test.mjs` | MIT | https://github.com/nodejs/node |
 | **Bun** | Fast JavaScript/TypeScript runtime, native parallel/AOT/type-checked test runner (`bun test` via `bunfig.toml`), `bun outdated` / `bun audit`, script runner (`bun run`), and text lockfile (`bun.lock`, parity enforced by `tests/hallmark.test.ts`) | MIT | https://github.com/oven-sh/bun |
 
