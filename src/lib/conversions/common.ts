@@ -16,7 +16,7 @@ import { reconstructReadingOrder, type ExtractedBlock } from "../pdfToMarkdown";
  */
 export function stripInvalidXml(str: string | null | undefined): string {
   if (!str) return "";
-  // eslint-disable-next-line no-control-regex -- explicitly stripping disallowed XML 1.0 control characters
+  // oxlint-disable-next-line no-control-regex -- explicitly stripping disallowed XML 1.0 control characters
   return String(str).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, "");
 }
 

@@ -51,7 +51,7 @@ This document specifies the technical standards, toolchain invariants, and deplo
 
 - [ ] Run unit & compliance suite: `bun test --parallel` locally and `npm test` for Node 26 CI parity.
 - [ ] Run strict typecheck (TS + Svelte + Pages Functions): `npm run typecheck`.
-- [ ] Run ESLint (0 errors): `npm run lint`.
+- [ ] Run oxlint (0 errors): `npm run lint`.
 - [ ] Run Playwright E2E matrix: `npm run test:e2e`.
 - [ ] Run Rust WASM tests & clippy (when `crates/*` changed): `npm run test:rust`.
 - [ ] Verify production build & asset sizes (< 24 MiB): `npm run build`.

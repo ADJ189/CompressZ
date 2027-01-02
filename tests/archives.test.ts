@@ -267,6 +267,66 @@ test("tar: entry names are sanitized on write and on read", () => {
   assert.deepStrictEqual(readTar(tar)[0].name, "escape.txt");
 });
 
+test("tar: readTar preserves leading and trailing spaces in name and prefix fields while stripping NULs", () => {
+  const enc = new TextEncoder();
+  const buildEntry = (name: string, prefix: string, payload: string): Uint8Array => {
+    const data = enc.encode(payload);
+    const header = new Uint8Array(512);
+    header.set(enc.encode(name), 0);
+    header.set(enc.encode("0000644\0"), 100);
+    header.set(enc.encode(data.length.toString(8).padStart(11, "0") + "\0"), 124);
+    header.fill(0x20, 148, 156);
+    header[156] = 0x30; // regular file
+    header.set(enc.encode("ustar\0"), 257);
+    header[263] = 0x30;
+    header[264] = 0x30;
+    if (prefix) header.set(enc.encode(prefix), 345);
+    let sum = 0;
+    for (let i = 0; i < 512; i++) sum += header[i];
+    header.set(enc.encode(sum.toString(8).padStart(6, "0") + "\0 "), 148);
+    const pad = new Uint8Array((512 - (data.length % 512)) % 512);
+    const out = new Uint8Array(512 + data.length + pad.length);
+    out.set(header, 0);
+    out.set(data, 512);
+    return out;
+  };
+
+  // Standard entry exercises WASM fast path; trailing PAX record exercises pure-JS fallback
+  const entryA = buildEntry(" padded name.txt ", " dir ", "alpha");
+  const paxPayload = enc.encode("14 path=pax.txt\n");
+  const paxHeader = new Uint8Array(512);
+  paxHeader.set(enc.encode("PaxHeaders/entry"), 0);
+  paxHeader.set(enc.encode(paxPayload.length.toString(8).padStart(11, "0") + "\0"), 124);
+  paxHeader.fill(0x20, 148, 156);
+  paxHeader[156] = 0x78; // 'x' = PAX extended header forces JS fallback
+  paxHeader.set(enc.encode("ustar\0"), 257);
+  paxHeader[263] = 0x30;
+  paxHeader[264] = 0x30;
+  let paxSum = 0;
+  for (let i = 0; i < 512; i++) paxSum += paxHeader[i];
+  paxHeader.set(enc.encode(paxSum.toString(8).padStart(6, "0") + "\0 "), 148);
+  const paxPad = new Uint8Array(512 - (paxPayload.length % 512));
+  const entryB = buildEntry("tail.txt", "", "beta");
+  const eof = new Uint8Array(1024);
+
+  const tarWasm = new Uint8Array(entryA.length + eof.length);
+  tarWasm.set(entryA, 0);
+  const parsedWasm = readTar(tarWasm);
+  assert.deepStrictEqual(parsedWasm.length, 1);
+  assert.deepStrictEqual(parsedWasm[0].name, " dir / padded name.txt ");
+
+  const tarJs = new Uint8Array(entryA.length + paxHeader.length + 512 + entryB.length + eof.length);
+  let pos = 0;
+  for (const part of [entryA, paxHeader, paxPayload, paxPad, entryB]) {
+    tarJs.set(part, pos);
+    pos += part.length;
+  }
+  const parsedJs = readTar(tarJs);
+  assert.deepStrictEqual(parsedJs.length, 2);
+  assert.deepStrictEqual(parsedJs[0].name, " dir / padded name.txt ");
+  assert.deepStrictEqual(parsedJs[1].name, "pax.txt");
+});
+
 // ── Hardening: H3 (gzip bomb) ─────────────────────────────────
 
 test("archives: decompression cancels once the output limit is exceeded", async () => {
@@ -551,4 +611,77 @@ test("archives: TAR path planning aligns collisions and 100-byte limits with man
   );
   const unpackedDrive = await extractArchive(driveTar.data, driveTar.filename);
   assert.deepStrictEqual(unpackedDrive.map((e) => e.name), ["nested.txt", "nested (2).txt", "CHECKSUMS.sha256"]);
+});
+
+test("archives: extractArchive handles >1000 ZIP entries created by the app", async () => {
+  const enc = new TextEncoder();
+  const files = Array.from({ length: 1001 }, (_, i) => ({
+    name: `item-${String(i).padStart(4, "0")}.txt`,
+    data: enc.encode(`payload-${i}`),
+  }));
+  const zip = await createArchive(files, "zip", "many-files");
+  const extracted = await extractArchive(zip.data, zip.filename);
+  assert.deepStrictEqual(extracted.length, 1001);
+  assert.deepStrictEqual(new TextDecoder().decode(extracted[1000].data), "payload-1000");
+});
+
+test("tar: preserves >100-byte paths via UStar prefix and GNU longname without losing extensions", () => {
+  const enc = new TextEncoder();
+  const deepPath = `${"folder/".repeat(20)}final-report-document.pdf`;
+  assert.ok(deepPath.length > 140 && deepPath.length < 255);
+
+  const singleLong = `${"very_long_filename_segment_".repeat(5)}report.docx`;
+  assert.ok(singleLong.length > 120);
+
+  const tarBytes = writeTar([
+    { name: deepPath, data: enc.encode("deep") },
+    { name: singleLong, data: enc.encode("single") },
+  ]);
+  const extracted = readTar(tarBytes);
+  assert.deepStrictEqual(extracted.length, 2);
+  assert.deepStrictEqual(extracted[0].name, deepPath);
+  assert.deepStrictEqual(extracted[1].name, singleLong);
+  assert.deepStrictEqual(new TextDecoder().decode(extracted[0].data), "deep");
+  assert.deepStrictEqual(new TextDecoder().decode(extracted[1].data), "single");
+});
+
+test("archives: Workbench ZIP with >1 MiB zero-filled file round-trips through extractArchive", async () => {
+  const zeros = new Uint8Array(2 * 1024 * 1024);
+  const archive = await createArchive([{ name: "zeros.bin", data: zeros }], "zip", "zeros");
+  const extracted = await extractArchive(archive.data, archive.filename);
+  assert.deepStrictEqual(extracted.length, 1);
+  assert.deepStrictEqual(extracted[0].name, "zeros.bin");
+  assert.deepStrictEqual(extracted[0].data.length, zeros.length);
+});
+
+test("archives: streamCreateArchive ZIP with >1 MiB zero-filled file falls back to STORE and extracts", async () => {
+  const zeros = new Uint8Array(2 * 1024 * 1024);
+  const chunks: Uint8Array[] = [];
+  await streamCreateArchive(
+    [{ name: "zeros.bin", file: new Blob([zeros]) }],
+    "zip",
+    async (c) => { chunks.push(new Uint8Array(c)); },
+  );
+  const combined = new Uint8Array(chunks.reduce((s, c) => s + c.length, 0));
+  let off = 0;
+  for (const c of chunks) {
+    combined.set(c, off);
+    off += c.length;
+  }
+  const dv = new DataView(combined.buffer, combined.byteOffset, combined.byteLength);
+  const nameLen = dv.getUint16(26, true);
+  const extraLen = dv.getUint16(28, true);
+  assert.deepStrictEqual(dv.getUint16(6, true), 0x0800, "STORE entries must clear bit 3 (data descriptor) for ZipInputStream compatibility");
+  assert.deepStrictEqual(dv.getUint16(8, true), 0, "Expected STORE (method 0) in local header for >200:1 entry");
+  assert.notDeepStrictEqual(dv.getUint32(14, true), 0, "Expected non-zero CRC-32 in local header for STORE entry");
+  assert.deepStrictEqual(dv.getUint32(18, true), zeros.length, "Expected exact compressed size in local header for STORE entry");
+  assert.deepStrictEqual(dv.getUint32(22, true), zeros.length, "Expected exact uncompressed size in local header for STORE entry");
+  // Next record immediately after stored payload must be the central directory header (no data descriptor).
+  const afterData = 30 + nameLen + extraLen + zeros.length;
+  assert.deepStrictEqual(dv.getUint32(afterData, true), 0x02014b50, "Expected central directory immediately after STORE payload (no data descriptor)");
+  assert.deepStrictEqual(dv.getUint16(afterData + 8, true), 0x0800, "Expected central directory flags to match local header (bit 3 cleared)");
+  const extracted = await extractArchive(combined, "streamed-zeros.zip");
+  assert.deepStrictEqual(extracted.length, 1);
+  assert.deepStrictEqual(extracted[0].name, "zeros.bin");
+  assert.deepStrictEqual(extracted[0].data.length, zeros.length);
 });

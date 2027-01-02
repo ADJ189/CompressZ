@@ -446,32 +446,42 @@ test("ci standards: GitHub Actions workflows are resource-efficient and non-redu
   );
   assert.ok(safariYml.includes("cancel-in-progress: true"), "safari.yml must cancel in-progress runs");
 
-  // Valid Node 24/26-compatible official action pins (Node 20 @v4 actions are EOL/sunset)
+  // Valid Node 24/26-compatible official action pins (immutable 40-char commit SHAs, never movable tags)
+  const shaPinRe = (action: string, tag: string) =>
+    new RegExp(`uses:\\s+${action.replace("/", "\\/")}@[0-9a-f]{40}\\s+#\\s+${tag}\\b`);
   for (const [name, yml] of [
     ["ci.yml", ciYml],
     ["e2e.yml", e2eYml],
     ["lighthouse.yml", lhYml],
     ["safari.yml", safariYml],
   ]) {
-    assert.ok(yml.includes("actions/checkout@v7"), `${name} must use actions/checkout@v7`);
-    assert.ok(yml.includes("actions/setup-node@v7"), `${name} must use actions/setup-node@v7`);
+    assert.ok(shaPinRe("actions/checkout", "v7").test(yml), `${name} must SHA-pin actions/checkout@<sha> # v7`);
+    assert.ok(shaPinRe("actions/setup-node", "v7").test(yml), `${name} must SHA-pin actions/setup-node@<sha> # v7`);
     assert.ok(yml.includes("persist-credentials: false"), `${name} must disable checkout credential persistence`);
     assert.ok(!yml.includes("actions/checkout@v4"), `${name} must not use EOL Node 20 actions/checkout@v4`);
     assert.ok(!yml.includes("actions/setup-node@v4"), `${name} must not use EOL Node 20 actions/setup-node@v4`);
     assert.ok(!yml.includes("actions/cache@v4"), `${name} must not use EOL Node 20 actions/cache@v4`);
     assert.ok(!yml.includes("actions/upload-artifact@v4"), `${name} must not use EOL Node 20 actions/upload-artifact@v4`);
+    // Reject any movable tag reference across all workflow `uses:` lines
+    for (const match of yml.matchAll(/uses:\s+([^\s#]+)/g)) {
+      const ref = match[1];
+      assert.ok(/@[0-9a-f]{40}$/.test(ref), `${name} action must be pinned to a 40-char commit SHA, got: ${ref}`);
+    }
   }
   const codeqlYml = await readFile(new URL("../.github/workflows/codeql.yml", import.meta.url), "utf-8");
-  assert.ok(codeqlYml.includes("actions/checkout@v7"), "codeql.yml must use actions/checkout@v7");
+  assert.ok(shaPinRe("actions/checkout", "v7").test(codeqlYml), "codeql.yml must SHA-pin actions/checkout@<sha> # v7");
   assert.ok(codeqlYml.includes("persist-credentials: false"), "codeql.yml must disable checkout credential persistence");
   assert.ok(codeqlYml.includes("javascript-typescript"), "codeql.yml must scan javascript-typescript");
   assert.ok(codeqlYml.includes("rust"), "codeql.yml must scan rust");
   assert.ok(codeqlYml.includes("build-mode: none"), "codeql.yml must configure build-mode: none");
   assert.ok(codeqlYml.includes("github/codeql-action/init@"), "codeql.yml must initialize CodeQL");
   assert.ok(codeqlYml.includes("github/codeql-action/analyze@"), "codeql.yml must run CodeQL analysis");
-  assert.ok(ciYml.includes("actions/cache@v6"), "ci.yml must use actions/cache@v6");
-  assert.ok(e2eYml.includes("actions/cache@v6"), "e2e.yml must use actions/cache@v6");
-  assert.ok(e2eYml.includes("actions/upload-artifact@v7"), "e2e.yml must use actions/upload-artifact@v7");
+  for (const match of codeqlYml.matchAll(/uses:\s+([^\s#]+)/g)) {
+    assert.ok(/@[0-9a-f]{40}$/.test(match[1]), `codeql.yml action must be pinned to a 40-char commit SHA, got: ${match[1]}`);
+  }
+  assert.ok(shaPinRe("actions/cache", "v6").test(ciYml), "ci.yml must SHA-pin actions/cache@<sha> # v6");
+  assert.ok(shaPinRe("actions/cache", "v6").test(e2eYml), "e2e.yml must SHA-pin actions/cache@<sha> # v6");
+  assert.ok(shaPinRe("actions/upload-artifact", "v7").test(e2eYml), "e2e.yml must SHA-pin actions/upload-artifact@<sha> # v7");
 
   // Playwright matrix efficiency: scoped browser downloads rather than installing all 3 per job
   assert.ok(

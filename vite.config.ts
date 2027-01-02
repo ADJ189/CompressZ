@@ -25,8 +25,8 @@ try {
 // `tests/securityCsp.test.ts` asserts the two copies stay identical.
 const CSP = [
   "default-src 'self'",
-  "script-src 'self' 'wasm-unsafe-eval' blob: https://cdn.jsdelivr.net https://esm.sh",
-  "worker-src 'self' blob: https://cdn.jsdelivr.net",
+  "script-src 'self' 'wasm-unsafe-eval' blob: https://cdn.jsdelivr.net/npm/ https://esm.sh/",
+  "worker-src 'self' blob:",
   "child-src 'self' blob:",
   "connect-src 'self' blob: data: https://cdn.jsdelivr.net https://esm.sh https://tessdata.projectnaptha.com https://huggingface.co https://cdn-lfs.huggingface.co https://cdn-lfs-us-1.huggingface.co https://cdn-lfs-eu-1.huggingface.co https://*.cdn.hf.co https://cas-bridge.xethub.hf.co https://fonts.googleapis.com https://fonts.gstatic.com https://*.ingest.us.sentry.io https://*.sentry.io",
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",

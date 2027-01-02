@@ -392,3 +392,121 @@ test("zip: writeZip honors store:true for uncompressed ODF/EPUB mimetype entry #
   assert.deepStrictEqual(new TextDecoder().decode(extracted.get("mimetype")!), mime);
 });
 
+test("zip: readZip preserves duplicate sanitized entry names and invokes onDuplicate", async () => {
+  const first = new TextEncoder().encode("first copy");
+  const second = new TextEncoder().encode("second copy");
+  const rawZip = await writeZip([
+    { name: "aaaa.txt", data: first },
+    { name: "bbbb.txt", data: second },
+  ]);
+
+  // Patch both local and central directory filenames from "bbbb.txt" to "aaaa.txt"
+  const patched = new Uint8Array(rawZip);
+  const latin1 = new TextDecoder("latin1").decode(patched);
+  const needle = "bbbb.txt";
+  const replacement = new TextEncoder().encode("aaaa.txt");
+  let idx = latin1.indexOf(needle);
+  assert.ok(idx >= 0);
+  while (idx >= 0) {
+    patched.set(replacement, idx);
+    idx = latin1.indexOf(needle, idx + 1);
+  }
+
+  const dups: Array<[string, string]> = [];
+  const extracted = await readZip(patched.buffer as ArrayBuffer, {
+    onDuplicate: (orig, renamed) => dups.push([orig, renamed]),
+  });
+  assert.deepStrictEqual(extracted.size, 2);
+  assert.deepStrictEqual(new TextDecoder().decode(extracted.get("aaaa.txt")!), "first copy");
+  assert.deepStrictEqual(new TextDecoder().decode(extracted.get("aaaa (2).txt")!), "second copy");
+  assert.deepStrictEqual(dups, [["aaaa.txt", "aaaa (2).txt"]]);
+});
+
+test("zip: readZip enforces compression-ratio guard on >1 MiB deflated entries", async () => {
+  // 2 MiB of zeros deflates at >1000:1, well over the 200:1 default bomb guard
+  const bomb = new Uint8Array(2 * 1024 * 1024);
+  const zipBytes = await writeZip([{ name: "zeros.bin", data: bomb }]);
+  await assert.rejects(
+    () => readZip(zipBytes.buffer as ArrayBuffer),
+    /compression-ratio safety limit/i,
+  );
+  // Raising the ratio cap allows deliberate highly-compressible payloads
+  const allowed = await readZip(zipBytes.buffer as ArrayBuffer, { maxCompressionRatio: 5000 });
+  assert.deepStrictEqual(allowed.get("zeros.bin")?.length, bomb.length);
+});
+
+test("zip: readZip does not let duplicate suffixes steal a distinct entry's literal filename", async () => {
+  const rawZip = await writeZip([
+    { name: "report.txt", data: new TextEncoder().encode("first") },
+    { name: "xepor2.txt", data: new TextEncoder().encode("dup") },
+    { name: "report (2).txt", data: new TextEncoder().encode("distinct") },
+  ]);
+  // Patch "xepor2.txt" (10 bytes) -> "report.txt" (10 bytes) in both local & central directory
+  const patched = new Uint8Array(rawZip);
+  const latin1 = new TextDecoder("latin1").decode(patched);
+  const replacement = new TextEncoder().encode("report.txt");
+  let idx = latin1.indexOf("xepor2.txt");
+  assert.ok(idx >= 0);
+  while (idx >= 0) {
+    patched.set(replacement, idx);
+    idx = latin1.indexOf("xepor2.txt", idx + 1);
+  }
+  const dups: Array<[string, string]> = [];
+  const extracted = await readZip(patched.buffer as ArrayBuffer, {
+    onDuplicate: (orig, renamed) => dups.push([orig, renamed]),
+  });
+  assert.deepStrictEqual(new TextDecoder().decode(extracted.get("report.txt")!), "first");
+  assert.deepStrictEqual(new TextDecoder().decode(extracted.get("report (2).txt")!), "distinct");
+  assert.deepStrictEqual(new TextDecoder().decode(extracted.get("report (3).txt")!), "dup");
+  assert.deepStrictEqual(dups, [["report.txt", "report (3).txt"]]);
+});
+
+test("zip: readZip reports configured maxAggregateBytes limit and advances duplicate suffix cursor", async () => {
+  const oneMb = new Uint8Array(1024 * 1024);
+  for (let i = 0; i < oneMb.length; i++) oneMb[i] = (i * 31) & 0xff;
+  const twoMbZip = await writeZip([
+    { name: "a.bin", data: oneMb },
+    { name: "b.bin", data: oneMb },
+  ]);
+  await assert.rejects(
+    () => readZip(twoMbZip.buffer as ArrayBuffer, { maxAggregateBytes: 1024 * 1024 }),
+    /safety limit of 1 MB\./,
+  );
+
+  // Build 4 entries: "dupX.txt" x3 (patched to "item.txt") plus reserved literal "item (2).txt" & "item (4).txt"
+  const rawZip = await writeZip([
+    { name: "item.txt", data: new TextEncoder().encode("e0") },
+    { name: "dup1.txt", data: new TextEncoder().encode("e1") },
+    { name: "dup2.txt", data: new TextEncoder().encode("e2") },
+    { name: "item (2).txt", data: new TextEncoder().encode("reserved2") },
+    { name: "dup3.txt", data: new TextEncoder().encode("e3") },
+    { name: "item (4).txt", data: new TextEncoder().encode("reserved4") },
+  ]);
+  const patched = new Uint8Array(rawZip);
+  const replacement = new TextEncoder().encode("item.txt");
+  for (const needle of ["dup1.txt", "dup2.txt", "dup3.txt"]) {
+    const latin1 = new TextDecoder("latin1").decode(patched);
+    let idx = latin1.indexOf(needle);
+    assert.ok(idx >= 0);
+    while (idx >= 0) {
+      patched.set(replacement, idx);
+      idx = latin1.indexOf(needle, idx + 1);
+    }
+  }
+  const dups: Array<[string, string]> = [];
+  const extracted = await readZip(patched.buffer as ArrayBuffer, {
+    onDuplicate: (orig, renamed) => dups.push([orig, renamed]),
+  });
+  assert.deepStrictEqual(new TextDecoder().decode(extracted.get("item.txt")!), "e0");
+  assert.deepStrictEqual(new TextDecoder().decode(extracted.get("item (2).txt")!), "reserved2");
+  assert.deepStrictEqual(new TextDecoder().decode(extracted.get("item (3).txt")!), "e1");
+  assert.deepStrictEqual(new TextDecoder().decode(extracted.get("item (4).txt")!), "reserved4");
+  assert.deepStrictEqual(new TextDecoder().decode(extracted.get("item (5).txt")!), "e2");
+  assert.deepStrictEqual(new TextDecoder().decode(extracted.get("item (6).txt")!), "e3");
+  assert.deepStrictEqual(dups, [
+    ["item.txt", "item (3).txt"],
+    ["item.txt", "item (5).txt"],
+    ["item.txt", "item (6).txt"],
+  ]);
+});
+

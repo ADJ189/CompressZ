@@ -205,7 +205,7 @@ function assertGzipWithinLimit(bytes: Uint8Array): void {
 }
 
 const TEXT_ENCODER = new TextEncoder();
-const TAR_NAME_MAX_BYTES = 100;
+const TAR_NAME_MAX_BYTES = 255;
 const STREAM_HASH_CHUNK_BYTES = 2 * 1024 * 1024;
 
 function utf8ByteLength(str: string): number {
@@ -436,7 +436,9 @@ export async function createArchive(
         name: f.name,
         data: f.data,
       }));
-      outputBytes = await writeZip(zipEntries);
+      outputBytes = await writeZip(zipEntries, {
+        maxCompressionRatio: ZIP_EXTRACT_LIMITS.maxCompressionRatio,
+      });
       filename = `${bundleBaseName}.zip`;
       mimeType = "application/zip";
       break;
@@ -498,12 +500,29 @@ export async function createArchive(
   };
 }
 
-async function extractZipBytes(archiveBytes: Uint8Array): Promise<ArchiveFile[]> {
+/**
+ * Raised limits for user-initiated archive extraction in Archives Workbench,
+ * while retaining a strict compression-ratio guard against decompression bombs.
+ */
+export const ZIP_EXTRACT_LIMITS = {
+  maxEntries: 50_000,
+  maxEntryBytes: 512 * 1024 * 1024,
+  maxAggregateBytes: 1024 * 1024 * 1024,
+  maxCompressionRatio: 200,
+} as const;
+
+async function extractZipBytes(
+  archiveBytes: Uint8Array,
+  onDuplicate?: (originalName: string, renamedName: string) => void,
+): Promise<ArchiveFile[]> {
   const arrayBuffer = archiveBytes.buffer.slice(
     archiveBytes.byteOffset,
     archiveBytes.byteOffset + archiveBytes.byteLength,
   ) as ArrayBuffer;
-  const entries = await readZip(arrayBuffer);
+  const entries = await readZip(arrayBuffer, {
+    ...ZIP_EXTRACT_LIMITS,
+    onDuplicate,
+  });
   const result: ArchiveFile[] = [];
   for (const [name, data] of entries.entries()) {
     result.push({ name, data });
@@ -538,7 +557,11 @@ function hasUstarMagic(bytes: Uint8Array): boolean {
 export async function extractArchive(
   archiveBytes: Uint8Array,
   filename: string,
-  options?: { password?: string; onProgress?: (ratio: number, message: string) => void },
+  options?: {
+    password?: string;
+    onProgress?: (ratio: number, message: string) => void;
+    onDuplicate?: (originalName: string, renamedName: string) => void;
+  },
 ): Promise<ArchiveFile[]> {
   const lower = filename.toLowerCase();
 
@@ -550,7 +573,7 @@ export async function extractArchive(
   }
 
   if (lower.endsWith(".zip")) {
-    return await extractZipBytes(archiveBytes);
+    return await extractZipBytes(archiveBytes, options?.onDuplicate);
   }
 
   if (lower.endsWith(".tar.gz") || lower.endsWith(".tgz")) {
@@ -596,7 +619,7 @@ export async function extractArchive(
     ((archiveBytes[2] === 0x03 && archiveBytes[3] === 0x04) ||
       (archiveBytes[2] === 0x05 && archiveBytes[3] === 0x06))
   ) {
-    return await extractZipBytes(archiveBytes);
+    return await extractZipBytes(archiveBytes, options?.onDuplicate);
   }
 
   if (archiveBytes.length >= 2 && archiveBytes[0] === 0x1f && archiveBytes[1] === 0x8b) {
@@ -644,6 +667,7 @@ export async function streamCreateArchive(
     opts.onProgress?.(0.05, "Streaming ZIP archive...");
     const res = await streamZip(items, sink, {
       forceZip64: opts.forceZip64,
+      maxCompressionRatio: ZIP_EXTRACT_LIMITS.maxCompressionRatio,
       onProgress: (r) => opts.onProgress?.(r, `Packing ZIP: ${Math.round(r * 100)}%`),
     });
     return { totalBytes: res.totalBytes, isZip64: res.isZip64 };

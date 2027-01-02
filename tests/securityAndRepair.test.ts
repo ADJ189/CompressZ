@@ -245,12 +245,19 @@ test("fileEncryption: CZ26 embedded Reed-Solomon FEC heals corrupted ciphertext 
   assert.deepStrictEqual(combinedMeta?.fecRepairedStripes, 2);
 
   // 4. All 3 raw header copies have damaged magic at different byte offsets -> majority-vote recovery
+  //    (copy 0 at 0, copy 1 at 88, trailing copy 2 at EOF - 88)
   const allMagicDamaged = new Uint8Array(origBytes);
   allMagicDamaged[0] ^= 0xff; // copy 0 byte 0
   allMagicDamaged[88 + 1] ^= 0xff; // copy 1 byte 1
-  allMagicDamaged[176 + 2] ^= 0xff; // copy 2 byte 2
+  allMagicDamaged[allMagicDamaged.length - 88 + 2] ^= 0xff; // copy 2 (trailing) byte 2
   const recoveredAllMagic = await decryptVault(new Blob([allMagicDamaged]), password);
   assert.deepStrictEqual(new Uint8Array(await recoveredAllMagic.arrayBuffer()), payloadBytes);
+
+  // 5. Zeroing the entire first 264 bytes recovers cleanly from trailing header copy 3 at EOF
+  const wipedHead = new Uint8Array(origBytes);
+  wipedHead.fill(0, 0, 264);
+  const recoveredWipedHead = await decryptVault(new Blob([wipedHead]), password);
+  assert.deepStrictEqual(new Uint8Array(await recoveredWipedHead.arrayBuffer()), payloadBytes);
 });
 
 test("fileEncryption: CZ26 rejects header tampering, OOM Argon2 parameters, oversized metadata, and decrypts legacy CZ25/CZ25S", async () => {
@@ -1085,40 +1092,40 @@ test("fileEncryption: H-2 enforces Argon2id work budget before deriving unless a
 
   // Legitimate high-cost vault slightly above budget (32 * 25600 = 819200 > 786432) unlocks when allowHighKdfCost=true
   const highParams = { t: 32, mKiB: 25_600, p: 1 };
-  const encHigh = await encryptVaultV2(new Blob(["high-kdf-ok"]), "pw-high", {
+  const encHigh = await encryptVaultV2(new Blob(["high-kdf-ok"]), "pw-high-8", {
     argon2Params: highParams,
     allowHighKdfCost: true,
   });
   let blockedErr: unknown = null;
   try {
-    await decryptVault(encHigh, "pw-high");
+    await decryptVault(encHigh, "pw-high-8");
   } catch (err) {
     blockedErr = err;
   }
   assert.deepStrictEqual(blockedErr instanceof KdfBudgetExceededError, true);
 
-  const unlocked = await decryptVault(encHigh, "pw-high", { allowHighKdfCost: true });
+  const unlocked = await decryptVault(encHigh, "pw-high-8", { allowHighKdfCost: true });
   assert.deepStrictEqual(await unlocked.text(), "high-kdf-ok");
 });
 
 test("fileEncryption: L-2 distinguishes corrupted FEC header recovery from non-vault files", async () => {
-  const enc = await encryptVaultV2(new Blob(["fec-header-test"]), "pw-fec", {
+  const enc = await encryptVaultV2(new Blob(["fec-header-test"]), "pw-fec-8", {
     fecRedundancyPct: 10,
     argon2Params: { t: 1, mKiB: 1024, p: 1 },
   });
   const bytes = new Uint8Array(await enc.arrayBuffer());
-  // Corrupt different positions in all 3 88-byte header slots so triple-slot majority + CRC32 both fail,
-  // while leaving CZ26 magic + FEC flag intact in slot 0 (or slot 1).
+  // Corrupt different positions in all 3 88-byte header slots (0, 88, and trailing EOF-88)
+  // so triple-slot majority + CRC32 both fail, while leaving CZ26 magic + FEC flag intact in slot 0.
   bytes[24] ^= 0xff;
   bytes[25] ^= 0xff;
   bytes[88 + 24] ^= 0xaa;
   bytes[88 + 26] ^= 0xaa;
-  bytes[176 + 24] ^= 0x55;
-  bytes[176 + 27] ^= 0x55;
+  bytes[bytes.length - 88 + 24] ^= 0x55;
+  bytes[bytes.length - 88 + 27] ^= 0x55;
 
   let msg = "";
   try {
-    await decryptVault(new Blob([bytes]), "pw-fec");
+    await decryptVault(new Blob([bytes]), "pw-fec-8");
   } catch (err) {
     msg = (err as Error).message;
   }
@@ -1127,20 +1134,38 @@ test("fileEncryption: L-2 distinguishes corrupted FEC header recovery from non-v
   assert.deepStrictEqual(/not a CompressZ CZ26 vault/i.test(msg), false);
 });
 
+test("fileEncryption: encryptVaultV2 enforces 8-character minimum passphrase", async () => {
+  await assert.rejects(
+    () => encryptVaultV2(new Blob(["short"]), "1234567", { argon2Params: { t: 1, mKiB: 1024, p: 1 } }),
+    /at least 8 characters/i,
+  );
+});
+
+test("fileEncryption: trailing-layout CZ26 FEC vault recovers when tail slot is corrupted", async () => {
+  const enc = await encryptVaultV2(new Blob(["tail-damaged-ok"]), "pw-tail-ok", {
+    fecRedundancyPct: 10,
+    argon2Params: { t: 1, mKiB: 1024, p: 1 },
+  });
+  const bytes = new Uint8Array(await enc.arrayBuffer());
+  bytes.fill(0xaa, bytes.length - 88);
+  const dec = await decryptVault(new Blob([bytes]), "pw-tail-ok");
+  assert.deepStrictEqual(await dec.text(), "tail-damaged-ok");
+});
+
 test("fileEncryption: cleared FEC bit in slot 0 does not bypass triple-slot FEC recovery check", async () => {
   const enc = await encryptVaultV2(new Blob(["slot0-cleared-fec"]), "pw-fec-slot0", {
     fecRedundancyPct: 10,
     argon2Params: { t: 1, mKiB: 1024, p: 1 },
   });
   const bytes = new Uint8Array(await enc.arrayBuffer());
-  // Clear FEC flag bit (0x02) in slot 0 while breaking all 3 CRC32/RS blocks (slot 1 still has FEC bit)
+  // Clear FEC flag bit (0x02) in slot 0 while breaking all 3 CRC32/RS blocks (0, 88, EOF-88)
   bytes[7] &= ~0x02;
   bytes[24] ^= 0xff;
   bytes[25] ^= 0xff;
   bytes[88 + 24] ^= 0xaa;
   bytes[88 + 26] ^= 0xaa;
-  bytes[176 + 24] ^= 0x55;
-  bytes[176 + 27] ^= 0x55;
+  bytes[bytes.length - 88 + 24] ^= 0x55;
+  bytes[bytes.length - 88 + 27] ^= 0x55;
 
   let msg = "";
   try {

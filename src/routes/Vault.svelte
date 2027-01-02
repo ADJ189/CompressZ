@@ -144,12 +144,16 @@
     clearResultInfo();
     try {
       const head = new Uint8Array(await file.slice(0, Math.min(264, file.size)).arrayBuffer());
+      const tailSlot =
+        file.size >= 264 + 88
+          ? new Uint8Array(await file.slice(file.size - 88, file.size).arrayBuffer())
+          : undefined;
       if (mySeq !== inspectSeq || targetFile !== file || mode !== modeAtStart || isBusy) {
         return;
       }
       const magic = new TextDecoder().decode(head.subarray(0, 5));
       if (
-        isCz26OrRecoverableHeader(head) ||
+        isCz26OrRecoverableHeader(head, file.size, tailSlot) ||
         magic.startsWith("CZ25") ||
         /\.(cz26|cz25)$/i.test(file.name)
       ) {
@@ -256,6 +260,10 @@
 
     if (!snapshotPassphrase) {
       errorMsg = "Enter a passphrase to continue.";
+      return;
+    }
+    if (snapshotMode === "encrypt" && snapshotPassphrase.length < 8) {
+      errorMsg = "Use a passphrase of at least 8 characters (12+ recommended) to encrypt a new vault.";
       return;
     }
     if (snapshotMode === "encrypt" && snapshotPassphrase !== snapshotConfirm) {
@@ -496,8 +504,14 @@
         const headBytes = new Uint8Array(
           await snapshotFile.slice(0, Math.min(264, snapshotFile.size)).arrayBuffer(),
         );
+        const tailBytes =
+          snapshotFile.size >= 264 + 88
+            ? new Uint8Array(
+                await snapshotFile.slice(snapshotFile.size - 88, snapshotFile.size).arrayBuffer(),
+              )
+            : undefined;
         throwIfAborted();
-        const isCz26 = isCz26OrRecoverableHeader(headBytes, snapshotFile.size);
+        const isCz26 = isCz26OrRecoverableHeader(headBytes, snapshotFile.size, tailBytes);
         const isCz25Stream = !isCz26 && isCz25StreamHeader(headBytes, snapshotFile.size);
         wasAmbiguousLargeDecrypt =
           !forceLegacyRetry &&
@@ -780,6 +794,9 @@
           <option value={10}>10% Parity (Heals up to 2 shards/chunk)</option>
           <option value={20}>20% Parity (Archival resilience)</option>
         </select>
+        <p class="cz-setting-hint">
+          Two header copies are stored at the start and one at the end of the file to survive head-of-file damage. FEC repairs isolated corruption up to the chosen shard redundancy — it cannot recover from truncation or multi-sector loss beyond that limit.
+        </p>
       </div>
 
       <label class="cz-checkbox-label">

@@ -157,3 +157,108 @@ test("markdownPreview: handles many unclosed html blocks linearly without swallo
   assert.ok(html.includes("<h1>Final Section</h1>"), "Trailing heading must render");
   assert.ok(html.includes("<p>Trailing content stays intact.</p>"), "Trailing paragraph must render");
 });
+
+test("markdownPreview: does not inject inline math markup inside image alt or link href attributes", () => {
+  const imgHtml = renderMarkdownToHtml("![cost $x$](https://example.com/chart.png)");
+  assert.ok(imgHtml.includes('alt="cost $x$"'), `Expected literal math in alt attribute, got: ${imgHtml}`);
+  assert.ok(!imgHtml.includes("<code"), `Unexpected <code> inside image markup: ${imgHtml}`);
+
+  const imgSrcHtml = renderMarkdownToHtml("![ok](https://example.com/$a$.png)");
+  assert.ok(imgSrcHtml.includes('src="https://example.com/$a$.png"'), `Expected intact src URL, got: ${imgSrcHtml}`);
+
+  const linkHtml = renderMarkdownToHtml("[cost $x$](https://example.com/$a$)");
+  assert.ok(linkHtml.includes('href="https://example.com/$a$"'), `Expected intact link href, got: ${linkHtml}`);
+  assert.ok(linkHtml.includes('<code class="cz-math-inline">x</code>'), `Expected math rendered in link label, got: ${linkHtml}`);
+
+  const mathWithBrackets = renderMarkdownToHtml("$[a,b](x)$");
+  assert.ok(
+    mathWithBrackets.includes('<code class="cz-math-inline">[a,b](x)</code>'),
+    `Expected literal math formula without link parsing, got: ${mathWithBrackets}`,
+  );
+  assert.ok(!mathWithBrackets.includes("<a "), `Unexpected anchor inside inline math: ${mathWithBrackets}`);
+});
+
+test("markdownPreview: preserves links/code with stray dollar signs and renders code or images inside links", () => {
+  assertRenderedCases([
+    [
+      "Price $5 and [link](https://example.com/a$b)",
+      ['href="https://example.com/a$b"', ">link</a>", "Price $5 and "],
+      ["cz-math-inline"],
+      "stray $ before link with $ in URL",
+    ],
+    [
+      "Price $5 and `a$b`",
+      ["Price $5 and ", "<code>a$b</code>"],
+      ["cz-math-inline"],
+      "stray $ before code span with $",
+    ],
+    [
+      "Price $5 and [cost $x$](https://example.com/item)",
+      ["Price $5 and ", 'href="https://example.com/item"', '<code class="cz-math-inline">x</code>'],
+      [],
+      "stray $ before link with math in label",
+    ],
+    [
+      "[`code`](https://example.com)",
+      ['href="https://example.com"', "<code>code</code>"],
+      ["`code`"],
+      "code span inside link label",
+    ],
+    [
+      "[![alt](https://example.com/img.png)](https://example.com/target)",
+      ['href="https://example.com/target"', '<img src="https://example.com/img.png" alt="alt" class="cz-rendered-img" />'],
+      ["!["],
+      "linked image",
+    ],
+    [
+      "![`code`](https://example.com/img.png)",
+      ['alt="`code`"'],
+      ["<code>"],
+      "code syntax inside image alt stays plain text",
+    ],
+    [
+      "CZTOK0_ and `x` and [y](https://example.com)",
+      ["CZTOK0_", "<code>x</code>", 'href="https://example.com"'],
+      [],
+      "input containing default sentinel prefix does not collide",
+    ],
+    [
+      "CZTOK CZTOKX CZTOKXXX and `x` and [y](https://example.com)",
+      ["CZTOK CZTOKX CZTOKXXX", "<code>x</code>", 'href="https://example.com"'],
+      [],
+      "single-pass sentinel skips longest CZTOKX* prefix",
+    ],
+    [
+      "$![alt](https://example.com/img.png)$ and $x + ![a](b) + y$",
+      [
+        '<code class="cz-math-inline">![alt](https://example.com/img.png)</code>',
+        '<code class="cz-math-inline">x + ![a](b) + y</code>',
+      ],
+      ["<img", "<!-- [image:"],
+      "image syntax enclosed by inline math stays literal math",
+    ],
+    [
+      "Price $5 and ![cost $x$](https://example.com/img.png) and ![ok](https://example.com/a$b)",
+      ['alt="cost $x$"', 'src="https://example.com/a$b"'],
+      ["cz-math-inline"],
+      "stray $ does not swallow image attributes or math in alt",
+    ],
+  ]);
+});
+
+test("markdownPreview: repeated unmatched delimiters and single-line formulas complete linearly", () => {
+  const unmatched = "[".repeat(15_000) + "![".repeat(15_000) + "$a".repeat(10_000);
+  const start = Date.now();
+  const htmlUnmatched = renderMarkdownToHtml(unmatched);
+  const elapsedUnmatched = Date.now() - start;
+  assert.ok(elapsedUnmatched < 1500, `Expected linear delimiter scan (<1500ms), took ${elapsedUnmatched}ms`);
+  assert.ok(htmlUnmatched.length > 0);
+
+  const manyFormulas = Array.from({ length: 5000 }, (_, i) => `$x_${i}$`).join(" ");
+  const startMath = Date.now();
+  const htmlMath = renderMarkdownToHtml(manyFormulas);
+  const elapsedMath = Date.now() - startMath;
+  assert.ok(elapsedMath < 1500, `Expected linear single-line math scan (<1500ms), took ${elapsedMath}ms`);
+  assert.ok(htmlMath.includes('<code class="cz-math-inline">x_0</code>'));
+  assert.ok(htmlMath.includes('<code class="cz-math-inline">x_4999</code>'));
+});

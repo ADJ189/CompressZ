@@ -116,11 +116,62 @@ test("wasmCore: compressz_core (baseline + SIMD) CRC-32, MD5, GF(2^8)/GF(2^16) R
     const ops = await diffLinesCoreWasm("alpha\nbeta\ngamma", "alpha\nBETA\ngamma\ndelta");
     assert.ok(ops !== null && ops.some((o) => o.op === "del") && ops.some((o) => o.op === "add"));
 
-    // 7. Magic sniffer, lossless JPEG strip, and TAR scanner parity
+    // 7. Magic sniffer, lossless JPEG strip (including MPF, trailing GPS & Orientation), and TAR scanner parity
     assert.deepStrictEqual(detectMagicCategoryCoreWasmSync(pdfBytes), "pdf");
     const jpegProbe = new Uint8Array([0xff, 0xd8, 0xff, 0xe1, 0x00, 0x08, 0x45, 0x78, 0x69, 0x66, 0x00, 0x00, 0xff, 0xda, 0x00, 0x02, 0xff, 0xd9]);
     const stripped = stripContainerMetadataCoreWasmSync(jpegProbe, false);
     assert.ok(stripped !== null && stripped.strippedSegments.includes("APP1 (EXIF)") && stripped.bytes.length === 8);
+
+    const tiffOrient = new Uint8Array(26);
+    tiffOrient[0] = 0x49;
+    tiffOrient[1] = 0x49;
+    new DataView(tiffOrient.buffer).setUint16(2, 42, true);
+    new DataView(tiffOrient.buffer).setUint32(4, 8, true);
+    new DataView(tiffOrient.buffer).setUint16(8, 1, true);
+    new DataView(tiffOrient.buffer).setUint16(10, 0x0112, true);
+    new DataView(tiffOrient.buffer).setUint16(12, 3, true);
+    new DataView(tiffOrient.buffer).setUint32(14, 1, true);
+    new DataView(tiffOrient.buffer).setUint16(18, 6, true);
+    const app1Len = 2 + 6 + tiffOrient.length;
+    const scanTail = new Uint8Array([
+      0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00,
+      0x11, 0xff, 0x00, 0x22, 0xff, 0xd0, 0x33, 0xff, 0xd9,
+    ]);
+    const trailingGps = new TextEncoder().encode("Exif\0\0GPS_TRAIL!");
+    const mpfPayload = new Uint8Array([0x4d, 0x50, 0x46, 0x00, 0x01, 0x02]);
+    const richJpeg = new Uint8Array([
+      0xff, 0xd8,
+      0xff, 0xe1, (app1Len >> 8) & 0xff, app1Len & 0xff, 0x45, 0x78, 0x69, 0x66, 0x00, 0x00, ...tiffOrient,
+      0xff, 0xe2, 0x00, 2 + mpfPayload.length, ...mpfPayload,
+      ...scanTail,
+      0xff, 0xd8, 0xff, 0xe1, 0x00, 2 + trailingGps.length, ...trailingGps, 0xff, 0xd9,
+    ]);
+    const richKeep = stripContainerMetadataCoreWasmSync(richJpeg, false, true);
+    assert.ok(richKeep !== null);
+    assert.ok(richKeep.strippedSegments.includes("APP1 (EXIF)"));
+    assert.ok(richKeep.strippedSegments.includes("APP2 (MPF)"));
+    assert.ok(richKeep.strippedSegments.includes("Trailing data"));
+    assert.ok(!new TextDecoder("latin1").decode(richKeep.bytes).includes("GPS_TRAIL!"));
+    assert.deepStrictEqual(richKeep.bytes.length, 2 + 36 + scanTail.length);
+    assert.deepStrictEqual(new DataView(richKeep.bytes.buffer, richKeep.bytes.byteOffset).getUint16(2 + 28, true), 6);
+
+    const richDrop = stripContainerMetadataCoreWasmSync(richJpeg, false, false);
+    assert.ok(richDrop !== null);
+    assert.deepStrictEqual(richDrop.bytes.length, 2 + scanTail.length);
+
+    // Primary JPEG lacking EOI before appended secondary JPEG SOI must still drop secondary image & GPS
+    const scanNoEoi = scanTail.subarray(0, scanTail.length - 2);
+    const noEoiJpeg = new Uint8Array([
+      0xff, 0xd8,
+      ...scanNoEoi,
+      0xff, 0xd8, 0xff, 0xe1, 0x00, 2 + trailingGps.length, ...trailingGps, 0xff, 0xd9,
+    ]);
+    const noEoiStripped = stripContainerMetadataCoreWasmSync(noEoiJpeg, false, false);
+    assert.ok(noEoiStripped !== null, `${filename} failed missing-EOI strip`);
+    assert.ok(noEoiStripped.strippedSegments.includes("Trailing data"), `${filename} did not report trailing data`);
+    assert.ok(!new TextDecoder("latin1").decode(noEoiStripped.bytes).includes("GPS_TRAIL!"), `${filename} leaked GPS_TRAIL!`);
+    assert.deepStrictEqual(noEoiStripped.bytes.length, 2 + scanNoEoi.length);
+
     const badTar = new Uint8Array(1024);
     badTar[0] = 0x61;
     badTar[148] = 0x39;

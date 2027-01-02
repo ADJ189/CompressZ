@@ -301,7 +301,7 @@ npm run dev        # http://localhost:5173
 npm run build      # → dist/ (also strips oversize assets)
 npm run preview    # serve dist/ locally
 npm run typecheck  # tsc --noEmit + svelte-check
-npm run lint       # ESLint
+npm run lint       # oxlint
 
 # Run unit & anti-slop compliance checks (canonical Node/npm runner):
 npm test

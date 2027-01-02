@@ -85,3 +85,13 @@ test("security: CSP locks down the dangerous directives", async () => {
     "public/_headers must send a CORP header",
   );
 });
+
+test("security: every line in public/_headers fits within Cloudflare Pages 2,000-character limit", async () => {
+  const headers = await readFile(HEADERS_URL, "utf-8");
+  for (const [idx, line] of headers.split(/\r?\n/).entries()) {
+    assert.ok(
+      line.length <= 2000,
+      `public/_headers line ${idx + 1} is ${line.length} chars (Cloudflare Pages limit is 2,000)`,
+    );
+  }
+});

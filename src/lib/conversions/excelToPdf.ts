@@ -368,7 +368,7 @@ export function gridToCsv(grid: string[][]): string {
           let val = cell;
           // Neutralize cells beginning with formula triggers (=, +, -, @)
           // including values with leading whitespace or control characters
-          // eslint-disable-next-line no-control-regex
+          // oxlint-disable-next-line no-control-regex
           const trimmed = val.replace(/^[\s\x00-\x1f]+/, "");
           const isStrictNegativeNumber =
             /^-(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(trimmed) && val.charCodeAt(0) >= 0x20;

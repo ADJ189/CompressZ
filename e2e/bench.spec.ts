@@ -215,13 +215,13 @@ test.describe("image pipeline benchmark", () => {
       "MP/s": row.megapixelsPerSecond,
       "output KB": row.outputKB,
     }));
-    // eslint-disable-next-line no-console
+    // oxlint-disable-next-line no-console
     console.log(`\nCompressZ ${pkg.version} image benchmark\n`);
-    // eslint-disable-next-line no-console
+    // oxlint-disable-next-line no-console
     console.table(table);
-    // eslint-disable-next-line no-console
+    // oxlint-disable-next-line no-console
     console.log(`WebCodecs encoder support: ${JSON.stringify(environment.videoEncoderSupport)}\n`);
-    // eslint-disable-next-line no-console
+    // oxlint-disable-next-line no-console
     console.log(`Wrote ${target}\n`);
   });
 });

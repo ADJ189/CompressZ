@@ -38,10 +38,17 @@ interface ByteTransformStream {
   readable: ReadableStream<Uint8Array>;
 }
 
+interface ReadAllRatioGuard {
+  entryName: string;
+  compressedBytes: number;
+  maxCompressionRatio: number;
+}
+
 async function transformRaw(
   transform: ByteTransformStream,
   bytes: Uint8Array,
   maxBytes?: number,
+  ratioGuard?: ReadAllRatioGuard,
 ): Promise<Uint8Array> {
   const writer = transform.writable.getWriter();
   void (async () => {
@@ -52,18 +59,28 @@ async function transformRaw(
       // Ignored: errors caught via readAll
     }
   })();
-  return readAll(transform.readable, maxBytes);
+  return readAll(transform.readable, maxBytes, ratioGuard);
 }
 
 async function deflateRaw(bytes: Uint8Array): Promise<Uint8Array> {
   return transformRaw(new CompressionStream("deflate-raw"), bytes);
 }
-async function inflateRaw(bytes: Uint8Array, maxBytes?: number): Promise<Uint8Array> {
-  return transformRaw(new DecompressionStream("deflate-raw"), bytes, maxBytes);
+async function inflateRaw(
+  bytes: Uint8Array,
+  maxBytes?: number,
+  ratioGuard?: ReadAllRatioGuard,
+): Promise<Uint8Array> {
+  return transformRaw(
+    new DecompressionStream("deflate-raw"),
+    bytes,
+    maxBytes,
+    ratioGuard,
+  );
 }
 async function readAll(
   stream: ReadableStream<Uint8Array>,
   maxBytes?: number,
+  ratioGuard?: ReadAllRatioGuard,
 ): Promise<Uint8Array> {
   const out: Uint8Array[] = [];
   const reader = stream.getReader();
@@ -81,6 +98,21 @@ async function readAll(
       }
       throw new Error(
         `Decompressed entry exceeds safety limit of ${Math.round(maxBytes / (1024 * 1024))} MB.`,
+      );
+    }
+    if (
+      ratioGuard &&
+      total > RATIO_GUARD_MIN_BYTES &&
+      ratioGuard.compressedBytes > 0 &&
+      total / ratioGuard.compressedBytes > ratioGuard.maxCompressionRatio
+    ) {
+      try {
+        await reader.cancel();
+      } catch {
+        // Ignored: cancellation error
+      }
+      throw new Error(
+        `Decompressed entry "${ratioGuard.entryName}" exceeded the ${ratioGuard.maxCompressionRatio}:1 compression-ratio safety limit (possible ZIP bomb).`,
       );
     }
   }
@@ -116,13 +148,31 @@ export interface ZipEntryIn {
   store?: boolean;
 }
 
+export interface WriteZipOptions {
+  /**
+   * When set, deflated entries larger than 1 MiB whose compression ratio exceeds
+   * this limit fall back to STORE (method 0) so self-extracting archives remain
+   * readable under the same ratio guard.
+   */
+  maxCompressionRatio?: number;
+}
+
 async function selectZipEntryPayload(
   data: Uint8Array,
   store?: boolean,
+  maxCompressionRatio?: number,
 ): Promise<{ payload: Uint8Array; method: 0 | 8 }> {
   if (store) return { payload: data, method: 0 };
   const compressed = await deflateRaw(data);
   if (compressed.length >= data.length) {
+    return { payload: data, method: 0 };
+  }
+  if (
+    maxCompressionRatio !== undefined &&
+    data.length > RATIO_GUARD_MIN_BYTES &&
+    compressed.length > 0 &&
+    data.length / compressed.length > maxCompressionRatio
+  ) {
     return { payload: data, method: 0 };
   }
   return { payload: compressed, method: 8 };
@@ -149,7 +199,12 @@ export function sanitizeZipPath(raw: string): string {
 /**
  * Resolves a collision-free zip entry path given a set of already used entry names.
  */
-export function resolveUniqueZipPath(name: string, usedNames: Set<string>): string {
+export function resolveUniqueZipPath(
+  name: string,
+  usedNames: Set<string>,
+  reservedNames?: ReadonlySet<string>,
+  nextSuffixByBase?: Map<string, number>,
+): string {
   let safeName = sanitizeZipPath(name);
   if (usedNames.has(safeName)) {
     const slash = safeName.lastIndexOf("/");
@@ -157,9 +212,16 @@ export function resolveUniqueZipPath(name: string, usedNames: Set<string>): stri
     const hasExt = dot > slash;
     const base = hasExt ? safeName.slice(0, dot) : safeName;
     const ext = hasExt ? safeName.slice(dot) : "";
-    let n = 2;
-    while (usedNames.has(`${base} (${n})${ext}`)) n++;
+    let n = nextSuffixByBase?.get(safeName) ?? 2;
+    while (
+      usedNames.has(`${base} (${n})${ext}`) ||
+      reservedNames?.has(`${base} (${n})${ext}`)
+    ) {
+      n++;
+    }
+    const baseName = safeName;
     safeName = `${base} (${n})${ext}`;
+    nextSuffixByBase?.set(baseName, n + 1);
   }
   usedNames.add(safeName);
   return safeName;
@@ -210,7 +272,10 @@ export function exceedsZipLimit(items: { name: string; size: number }[]): boolea
 }
 
 // ── Writer ────────────────────────────────────────────────────
-export async function writeZip(entries: ZipEntryIn[]): Promise<Uint8Array> {
+export async function writeZip(
+  entries: ZipEntryIn[],
+  options: WriteZipOptions = {},
+): Promise<Uint8Array> {
   if (entries.length >= 0xffff) {
     throw new Error(
       `Archive contains ${entries.length} entries, exceeding the maximum allowed limit of 65534 entries without Zip64.`,
@@ -239,7 +304,11 @@ export async function writeZip(entries: ZipEntryIn[]): Promise<Uint8Array> {
     // entries with identical names.
     const nameBytes = encodeUniqueZipName(name, usedNames);
     const crc = crc32(data);
-    const { payload, method } = await selectZipEntryPayload(data, store);
+    const { payload, method } = await selectZipEntryPayload(
+      data,
+      store,
+      options.maxCompressionRatio,
+    );
 
     if (offset + 30 + nameBytes.length + payload.length >= MAX_ZIP_32_BYTES) {
       throw new Error("Archive offset exceeds the 32-bit (4 GiB) ZIP limit.");
@@ -476,6 +545,80 @@ export async function writeZip64(
 }
 
 /**
+ * Streaming probe to check whether deflating `file` would exceed `maxCompressionRatio`
+ * without buffering output in memory. Exits early as soon as compressed output makes
+ * exceeding the ratio mathematically impossible.
+ */
+async function wouldExceedCompressionRatio(
+  file: Blob,
+  maxCompressionRatio: number,
+  sliceBytes: number,
+): Promise<boolean> {
+  const uncompSize = file.size;
+  if (uncompSize <= RATIO_GUARD_MIN_BYTES || maxCompressionRatio <= 0) return false;
+  const cs = new CompressionStream("deflate-raw");
+  const writer = cs.writable.getWriter();
+  const reader = cs.readable.getReader();
+  let compSize = 0;
+  let stoppedEarly = false;
+  let writeErr: unknown = null;
+
+  const writePromise = (async () => {
+    try {
+      for (let off = 0; off < uncompSize; off += sliceBytes) {
+        if (stoppedEarly) break;
+        const slice = file.slice(off, Math.min(uncompSize, off + sliceBytes));
+        const buf = new Uint8Array(await slice.arrayBuffer());
+        if (stoppedEarly) break;
+        await writer.write(buf as unknown as BufferSource);
+      }
+      if (!stoppedEarly) {
+        await writer.close();
+      } else {
+        try {
+          await writer.abort();
+        } catch {
+          // ignore expected abort on early exit
+        }
+      }
+    } catch (err) {
+      if (!stoppedEarly) {
+        writeErr = err;
+        try {
+          await writer.abort(err);
+        } catch {
+          // ignore
+        }
+      }
+    }
+  })();
+
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value && value.byteLength > 0) {
+        compSize += value.byteLength;
+        if (uncompSize / compSize <= maxCompressionRatio) {
+          stoppedEarly = true;
+          try {
+            await reader.cancel();
+          } catch {
+            // ignore
+          }
+          break;
+        }
+      }
+    }
+  } finally {
+    await writePromise;
+  }
+  if (stoppedEarly) return false;
+  if (writeErr) throw writeErr;
+  return compSize === 0 || uncompSize / compSize > maxCompressionRatio;
+}
+
+/**
  * Streaming ZIP writer with automatic Zip64 support.
  * Pipes each Blob/File slice through `CompressionStream('deflate-raw')` while
  * computing incremental CRC-32, emitting chunks directly to `sink` without
@@ -484,7 +627,11 @@ export async function writeZip64(
 export async function streamZip(
   items: Array<{ name: string; file: Blob }>,
   sink: (chunk: Uint8Array) => Promise<void>,
-  opts: { forceZip64?: boolean; onProgress?: (ratio: number) => void } = {},
+  opts: {
+    forceZip64?: boolean;
+    maxCompressionRatio?: number;
+    onProgress?: (ratio: number) => void;
+  } = {},
 ): Promise<{ totalBytes: number; isZip64: boolean; entryCount: number }> {
   const { time, date } = dosDateTime();
   const central: Uint8Array[] = [];
@@ -505,27 +652,47 @@ export async function streamZip(
       Boolean(opts.forceZip64) || item.file.size >= ZIP64_STREAM_INPUT_THRESHOLD;
     if (entryZip64Sizes) isZip64 = true;
 
+    const useStore =
+      opts.maxCompressionRatio !== undefined
+        ? await wouldExceedCompressionRatio(item.file, opts.maxCompressionRatio, SLICE_BYTES)
+        : false;
+    const method = useStore ? 0 : 8;
+    // Per PKWARE APPNOTE & OpenJDK ZipInputStream, STORE (method 0) entries must
+    // NOT set bit 3 (data descriptor); compute CRC upfront so headers are complete.
+    const gpFlags = useStore ? 0x0800 : 0x0808;
+    const uncompSize = item.file.size;
+    let crc = 0;
+    if (useStore) {
+      let preCrc = 0xffffffff;
+      for (let off = 0; off < uncompSize; off += SLICE_BYTES) {
+        const slice = item.file.slice(off, Math.min(uncompSize, off + SLICE_BYTES));
+        preCrc = crc32Step(preCrc, new Uint8Array(await slice.arrayBuffer()));
+      }
+      crc = crc32Finish(preCrc);
+    }
+
     let localExtra = new Uint8Array(0);
     if (entryZip64Sizes) {
       const le = new ArrayBuffer(20);
       const ldv = new DataView(le);
       ldv.setUint16(0, 0x0001, true);
       ldv.setUint16(2, 16, true);
-      ldv.setBigUint64(4, 0n, true);
-      ldv.setBigUint64(12, 0n, true);
+      ldv.setBigUint64(4, useStore ? BigInt(uncompSize) : 0n, true);
+      ldv.setBigUint64(12, useStore ? BigInt(uncompSize) : 0n, true);
       localExtra = new Uint8Array(le);
     }
 
-    // Local header with bit 3 (Data Descriptor) + bit 11 (UTF-8)
+    // Local header: bit 11 (UTF-8), plus bit 3 (Data Descriptor) only for Deflate
     const local = new DataView(new ArrayBuffer(30));
     local.setUint32(0, 0x04034b50, true);
     local.setUint16(4, entryZip64Sizes ? 45 : 20, true);
-    local.setUint16(6, 0x0808, true);
-    local.setUint16(8, 8, true); // Deflate
+    local.setUint16(6, gpFlags, true);
+    local.setUint16(8, method, true); // Store (0) or Deflate (8)
     local.setUint16(10, time, true);
     local.setUint16(12, date, true);
-    local.setUint32(18, entryZip64Sizes ? 0xffffffff : 0, true);
-    local.setUint32(22, entryZip64Sizes ? 0xffffffff : 0, true);
+    local.setUint32(14, useStore ? crc : 0, true);
+    local.setUint32(18, entryZip64Sizes ? 0xffffffff : useStore ? uncompSize : 0, true);
+    local.setUint32(22, entryZip64Sizes ? 0xffffffff : useStore ? uncompSize : 0, true);
     local.setUint16(26, nameBytes.length, true);
     local.setUint16(28, localExtra.length, true);
 
@@ -534,68 +701,81 @@ export async function streamZip(
     if (localExtra.length > 0) await sink(localExtra);
     offset += 30 + nameBytes.length + localExtra.length;
 
-    const cs = new CompressionStream("deflate-raw");
-    const writer = cs.writable.getWriter();
-    const reader = cs.readable.getReader();
-
     let crcState = 0xffffffff;
     let compSize = 0;
-    const uncompSize = item.file.size;
-    let writeErr: unknown = null;
 
-    const writePromise = (async () => {
-      try {
-        for (let off = 0; off < item.file.size; off += SLICE_BYTES) {
-          const slice = item.file.slice(off, Math.min(item.file.size, off + SLICE_BYTES));
-          const buf = new Uint8Array(await slice.arrayBuffer());
-          crcState = crc32Step(crcState, buf);
-          await writer.write(buf as unknown as BufferSource);
-          processedInput += buf.byteLength;
-          if (totalInputBytes > 0) {
-            opts.onProgress?.(Math.min(0.95, processedInput / totalInputBytes));
+    if (useStore) {
+      for (let off = 0; off < uncompSize; off += SLICE_BYTES) {
+        const slice = item.file.slice(off, Math.min(uncompSize, off + SLICE_BYTES));
+        const buf = new Uint8Array(await slice.arrayBuffer());
+        await sink(buf);
+        compSize += buf.byteLength;
+        offset += buf.byteLength;
+        processedInput += buf.byteLength;
+        if (totalInputBytes > 0) {
+          opts.onProgress?.(Math.min(0.95, processedInput / totalInputBytes));
+        }
+      }
+    } else {
+      const cs = new CompressionStream("deflate-raw");
+      const writer = cs.writable.getWriter();
+      const reader = cs.readable.getReader();
+      let writeErr: unknown = null;
+
+      const writePromise = (async () => {
+        try {
+          for (let off = 0; off < uncompSize; off += SLICE_BYTES) {
+            const slice = item.file.slice(off, Math.min(uncompSize, off + SLICE_BYTES));
+            const buf = new Uint8Array(await slice.arrayBuffer());
+            crcState = crc32Step(crcState, buf);
+            await writer.write(buf as unknown as BufferSource);
+            processedInput += buf.byteLength;
+            if (totalInputBytes > 0) {
+              opts.onProgress?.(Math.min(0.95, processedInput / totalInputBytes));
+            }
+          }
+          await writer.close();
+        } catch (err) {
+          writeErr = err;
+          try {
+            await writer.abort(err);
+          } catch {
+            // ignore
           }
         }
-        await writer.close();
+      })();
+
+      let sinkErr: unknown = null;
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value && value.byteLength > 0) {
+            try {
+              await sink(value);
+            } catch (err) {
+              sinkErr = err;
+              throw err;
+            }
+            compSize += value.byteLength;
+            offset += value.byteLength;
+          }
+        }
       } catch (err) {
-        writeErr = err;
         try {
-          await writer.abort(err);
+          await reader.cancel(err);
         } catch {
           // ignore
         }
-      }
-    })();
-
-    let sinkErr: unknown = null;
-    try {
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (value && value.byteLength > 0) {
-          try {
-            await sink(value);
-          } catch (err) {
-            sinkErr = err;
-            throw err;
-          }
-          compSize += value.byteLength;
-          offset += value.byteLength;
-        }
-      }
-    } catch (err) {
-      try {
-        await reader.cancel(err);
-      } catch {
-        // ignore
+        await writePromise;
+        if (sinkErr !== null) throw sinkErr;
+        throw writeErr ?? err;
       }
       await writePromise;
-      if (sinkErr !== null) throw sinkErr;
-      throw writeErr ?? err;
+      if (writeErr) throw writeErr;
+      crc = crc32Finish(crcState);
     }
-    await writePromise;
-    if (writeErr) throw writeErr;
 
-    const crc = crc32Finish(crcState);
     const { extra: cdExtra, needSize64, needOffset64 } = buildZip64CdExtra(
       uncompSize,
       compSize,
@@ -604,31 +784,33 @@ export async function streamZip(
     );
     if (needSize64 || needOffset64) isZip64 = true;
 
-    // Data descriptor (must match local header size width: 24B Zip64 or 16B classic)
-    if (entryZip64Sizes) {
-      const dd = new DataView(new ArrayBuffer(24));
-      dd.setUint32(0, 0x08074b50, true);
-      dd.setUint32(4, crc, true);
-      dd.setBigUint64(8, BigInt(compSize), true);
-      dd.setBigUint64(16, BigInt(uncompSize), true);
-      await sink(new Uint8Array(dd.buffer));
-      offset += 24;
-    } else {
-      const dd = new DataView(new ArrayBuffer(16));
-      dd.setUint32(0, 0x08074b50, true);
-      dd.setUint32(4, crc, true);
-      dd.setUint32(8, compSize, true);
-      dd.setUint32(12, uncompSize, true);
-      await sink(new Uint8Array(dd.buffer));
-      offset += 16;
+    // Emit data descriptor only for Deflate entries (bit 3 set).
+    if (!useStore) {
+      if (entryZip64Sizes) {
+        const dd = new DataView(new ArrayBuffer(24));
+        dd.setUint32(0, 0x08074b50, true);
+        dd.setUint32(4, crc, true);
+        dd.setBigUint64(8, BigInt(compSize), true);
+        dd.setBigUint64(16, BigInt(uncompSize), true);
+        await sink(new Uint8Array(dd.buffer));
+        offset += 24;
+      } else {
+        const dd = new DataView(new ArrayBuffer(16));
+        dd.setUint32(0, 0x08074b50, true);
+        dd.setUint32(4, crc, true);
+        dd.setUint32(8, compSize, true);
+        dd.setUint32(12, uncompSize, true);
+        await sink(new Uint8Array(dd.buffer));
+        offset += 16;
+      }
     }
 
     const ch = new DataView(new ArrayBuffer(46));
     ch.setUint32(0, 0x02014b50, true);
     ch.setUint16(4, needSize64 || needOffset64 ? 45 : 20, true);
     ch.setUint16(6, needSize64 || needOffset64 ? 45 : 20, true);
-    ch.setUint16(8, 0x0808, true);
-    ch.setUint16(10, 8, true);
+    ch.setUint16(8, gpFlags, true);
+    ch.setUint16(10, method, true);
     ch.setUint16(12, time, true);
     ch.setUint16(14, date, true);
     ch.setUint32(16, crc, true);
@@ -679,11 +861,18 @@ export interface ReadZipOptions {
   maxEntries?: number;
   maxEntryBytes?: number;
   maxAggregateBytes?: number;
+  /** Reject deflated entries over 1 MiB whose uncompressed/compressed ratio exceeds this bound. */
+  maxCompressionRatio?: number;
+  /** Optional callback invoked when a duplicate sanitized entry name is renamed to avoid overwriting. */
+  onDuplicate?: (originalName: string, renamedName: string) => void;
 }
+
+const RATIO_GUARD_MIN_BYTES = 1024 * 1024; // 1 MiB
 
 /**
  * Reads a ZIP archive from an ArrayBuffer, returning a Map of filenames to Uint8Array contents.
- * Enforces resource bounds against decompression bombs and excessive entries.
+ * Enforces resource bounds and compression-ratio guards against decompression bombs.
+ * Duplicate entry names are preserved with deterministic unique suffixes (`name (2).ext`).
  */
 export async function readZip(
   buf: ArrayBuffer,
@@ -693,6 +882,8 @@ export async function readZip(
     maxEntries = 1000,
     maxEntryBytes = 64 * 1024 * 1024,
     maxAggregateBytes = 256 * 1024 * 1024,
+    maxCompressionRatio = 200,
+    onDuplicate,
   } = options;
 
   const bytes = new Uint8Array(buf);
@@ -793,6 +984,28 @@ export async function readZip(
   }
 
   const out = new Map<string, Uint8Array>();
+  const usedNames = new Set<string>();
+  const nextSuffixByBase = new Map<string, number>();
+  // Pre-collect all literal sanitized entry names so a generated duplicate suffix
+  // (e.g. `report (2).txt` for a second `report.txt`) never steals the name of a
+  // distinct entry listed later in the central directory.
+  const reservedNames = new Set<string>();
+  {
+    const decoder = new TextDecoder();
+    let scan = centralStart;
+    for (let i = 0; i < entryCount; i++) {
+      if (scan < 0 || scan + 46 > bytes.length) break;
+      if (dv.getUint32(scan, true) !== 0x02014b50) break;
+      const nLen = dv.getUint16(scan + 28, true);
+      const eLen = dv.getUint16(scan + 30, true);
+      const cLen = dv.getUint16(scan + 32, true);
+      if (scan + 46 + nLen > bytes.length) break;
+      reservedNames.add(
+        sanitizeZipPath(decoder.decode(bytes.subarray(scan + 46, scan + 46 + nLen))),
+      );
+      scan += 46 + nLen + eLen + cLen;
+    }
+  }
   let aggregateBytes = 0;
   let p = centralStart;
   for (let i = 0; i < entryCount; i++) {
@@ -900,10 +1113,27 @@ export async function readZip(
           `Decompressed entry exceeds safety limit of ${Math.round(maxEntryBytes / (1024 * 1024))} MB.`,
         );
       }
-      const data = method === 8 ? await inflateRaw(raw, maxEntryBytes) : new Uint8Array(raw);
+      const data =
+        method === 8
+          ? await inflateRaw(raw, maxEntryBytes, {
+              entryName: name,
+              compressedBytes: raw.length,
+              maxCompressionRatio,
+            })
+          : new Uint8Array(raw);
       if (data.length > maxEntryBytes) {
         throw new Error(
           `Decompressed entry exceeds safety limit of ${Math.round(maxEntryBytes / (1024 * 1024))} MB.`,
+        );
+      }
+      if (
+        method === 8 &&
+        data.length > RATIO_GUARD_MIN_BYTES &&
+        raw.length > 0 &&
+        data.length / raw.length > maxCompressionRatio
+      ) {
+        throw new Error(
+          `Decompressed entry "${name}" exceeded the ${maxCompressionRatio}:1 compression-ratio safety limit (possible ZIP bomb).`,
         );
       }
       aggregateBytes += data.length;
@@ -921,8 +1151,13 @@ export async function readZip(
       // Entry names are attacker-controlled. Sanitise before exposing them as
       // map keys so a caller writing these paths back to disk (ZIP bundle
       // export, OOXML extraction) can never be tricked into `../` traversal.
-      const safeName = sanitizeZipPath(name);
-      if (!out.has(safeName)) out.set(safeName, data);
+      // Preserve duplicate entries under unique suffixes rather than silently dropping them.
+      const sanitized = sanitizeZipPath(name);
+      const uniqueName = resolveUniqueZipPath(sanitized, usedNames, reservedNames, nextSuffixByBase);
+      if (uniqueName !== sanitized) {
+        onDuplicate?.(sanitized, uniqueName);
+      }
+      out.set(uniqueName, data);
     }
     p += 46 + nameLen + extraLen + commentLen;
   }

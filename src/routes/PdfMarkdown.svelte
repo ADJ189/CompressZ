@@ -601,7 +601,6 @@
             ></textarea>
           {:else}
             <div class="cz-markdown-rendered">
-              <!-- eslint-disable-next-line svelte/no-at-html-tags -->
               {@html renderedHtml}
             </div>
           {/if}

@@ -236,59 +236,207 @@ function renderSupportedHtmlMath(mathHtml: string): string | null {
   return `<div class="cz-rendered-math-block">${sanitized}</div>`;
 }
 
-/* eslint-disable no-control-regex */
 function renderInline(text: string): string {
-  // Disallow null bytes in input so user-crafted text cannot match \u0000N\u0000
-  let result = escapeHtml(text.replace(/\u0000/g, ""));
+  let result = escapeHtml(text);
+
+  // Pick a deterministic ASCII sentinel absent from the escaped input in a single
+  // pass so we never rely on control characters (U+0000) or repeatedly rescan.
+  let maxTrailingX = -1;
+  let searchPos = 0;
+  while (true) {
+    const idx = result.indexOf("CZTOK", searchPos);
+    if (idx === -1) break;
+    let xEnd = idx + 5;
+    while (xEnd < result.length && result.charCodeAt(xEnd) === 88 /* 'X' */) {
+      xEnd++;
+    }
+    const trailingX = xEnd - (idx + 5);
+    if (trailingX > maxTrailingX) maxTrailingX = trailingX;
+    searchPos = xEnd;
+  }
+  const sentinel = maxTrailingX === -1 ? "CZTOK" : `CZTOK${"X".repeat(maxTrailingX + 1)}`;
 
   const tokens: string[] = [];
-  const stash = (html: string) => {
+  const rawTokens: string[] = [];
+  const stash = (html: string, raw = "") => {
     const idx = tokens.length;
     tokens.push(html);
-    return `\u0000${idx}\u0000`;
+    rawTokens.push(raw);
+    return `${sentinel}${idx}_`;
   };
-
-  // LaTeX inline math $ ... $
-  result = result.replace(/\$([^$\n]+?)\$/g, (_match, math) => {
-    return stash(`<code class="cz-math-inline">${math}</code>`);
-  });
+  const tokenRe = new RegExp(`${sentinel}(\\d+)_`, "g");
+  const restoreRawText = (s: string) => {
+    let out = s;
+    for (let pass = 0; pass < rawTokens.length + 1 && out.includes(sentinel); pass++) {
+      out = out.replace(tokenRe, (_m, idx) => rawTokens[Number(idx)] ?? "");
+    }
+    return out;
+  };
 
   const applyEmphasis = (s: string) =>
     s
       .replace(/\*\*([^*\n]+?)\*\*/g, (_match, bold) => `<strong>${bold}</strong>`)
       .replace(/(?<!\*)\*([^*\n]+?)\*(?!\*)/g, (_match, italic) => `<em>${italic}</em>`);
 
-  // Inline code `...`
-  result = result.replace(/`([^`\n]+?)`/g, (_match, code) => {
-    return stash(`<code>${code}</code>`);
-  });
+  const applyInlineMath = (s: string) =>
+    s.replace(/\$([^$\n]+?)\$/g, (_match, math) => {
+      return stash(`<code class="cz-math-inline">${math}</code>`, `$${math}$`);
+    });
 
-  // Images ![alt](src) (handled before links and emphasis so URLs/alts are never altered)
-  result = result.replace(/!\[([^[\n\]]*)\]\(([^)\n]+)\)/g, (_match, alt, src) => {
-    const safe = safeImgSrc(src);
-    // `alt` was already HTML-escaped when `result` was built, so escaping it
-    // again would render `&amp;` as `&amp;amp;` in the visible alt text.
-    if (!safe) return stash(`<!-- [image: ${alt}] -->`);
-    return stash(
-      `<img src="${safe}" alt="${alt}" class="cz-rendered-img" />`,
-    );
-  });
+  // Phase 1: Stash inline code spans first so `$`, `[`, `]`, and `*` inside code
+  // never collide with links/math/emphasis (and code inside link labels works).
+  let afterCode = "";
+  for (let pos = 0; pos < result.length; ) {
+    if (result[pos] === "`") {
+      const close = result.indexOf("`", pos + 1);
+      if (close > pos + 1) {
+        const code = result.slice(pos + 1, close);
+        afterCode += stash(`<code>${code}</code>`, `\`${code}\``);
+        pos = close + 1;
+        continue;
+      }
+    }
+    afterCode += result[pos];
+    pos++;
+  }
+  result = afterCode;
 
-  // Links [text](url) — stash before emphasis so URLs with `*` are untouched
-  result = result.replace(/\[([^[\n\]]+)\]\(([^)\n]+)\)/g, (_match, label, href) => {
-    const safeHrefValue = safeHref(href) ?? "#";
-    return stash(`<a href="${safeHrefValue}" target="_blank" rel="noopener noreferrer">${applyEmphasis(label)}</a>`);
-  });
+  const createDelimiterFinder = (s: string) => {
+    const cache = new Map<string, { lastFrom: number; nextIdx: number }>();
+    return (ch: string, from: number): number => {
+      const entry = cache.get(ch);
+      if (entry && from >= entry.lastFrom && (entry.nextIdx === -1 || from <= entry.nextIdx)) {
+        return entry.nextIdx;
+      }
+      const idx = s.indexOf(ch, from);
+      cache.set(ch, { lastFrom: from, nextIdx: idx });
+      return idx;
+    };
+  };
+
+  const mathSplitsLink = (s: string, pos: number, closeIdx: number, lineEnd: number): boolean => {
+    const candidate = s.slice(pos + 1, closeIdx);
+    const after = s.slice(closeIdx + 1, lineEnd);
+    const destOpen = candidate.lastIndexOf("](");
+    if (destOpen !== -1 && candidate.indexOf(")", destOpen + 2) === -1 && after.includes(")")) {
+      return true;
+    }
+    const labelOpen = candidate.lastIndexOf("[");
+    if (labelOpen !== -1 && candidate.indexOf("]", labelOpen + 1) === -1) {
+      const afterDest = after.indexOf("](");
+      if (afterDest !== -1 && after.indexOf(")", afterDest + 2) !== -1) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  // Phase 2: Stash inline images before links so `[![alt](img)](url)` works and
+  // math/emphasis never alter image alt/src. Preserve inline math spans verbatim
+  // so `![...](...)` inside `$...$` stays literal math text, and reject sentinel
+  // tokens inside `src`.
+  const findInImages = createDelimiterFinder(result);
+  let imgLineEnd = findInImages("\n", 0);
+  if (imgLineEnd === -1) imgLineEnd = result.length;
+  let afterImages = "";
+  for (let pos = 0; pos < result.length; ) {
+    const ch = result[pos];
+    if (ch === "\n") {
+      afterImages += ch;
+      pos++;
+      imgLineEnd = findInImages("\n", pos);
+      if (imgLineEnd === -1) imgLineEnd = result.length;
+      continue;
+    }
+    if (ch === "$") {
+      const closeDollar = findInImages("$", pos + 1);
+      if (closeDollar > pos + 1 && closeDollar < imgLineEnd) {
+        if (!mathSplitsLink(result, pos, closeDollar, imgLineEnd)) {
+          afterImages += result.slice(pos, closeDollar + 1);
+          pos = closeDollar + 1;
+          continue;
+        }
+      }
+    } else if (ch === "!" && result[pos + 1] === "[") {
+      const closeBracket = findInImages("]", pos + 2);
+      if (closeBracket >= pos + 2 && result[closeBracket + 1] === "(") {
+        const closeParen = findInImages(")", closeBracket + 2);
+        const alt = result.slice(pos + 2, closeBracket);
+        const src = closeParen > closeBracket + 2 ? result.slice(closeBracket + 2, closeParen) : "";
+        if (closeParen > closeBracket + 2 && !alt.includes("[") && !alt.includes("\n") && !src.includes("\n")) {
+          const safeAlt = restoreRawText(alt);
+          const safe = src.includes(sentinel) ? null : safeImgSrc(src);
+          // `alt` was already HTML-escaped when `result` was built, so escaping it
+          // again would render `&amp;` as `&amp;amp;` in the visible alt text.
+          afterImages += safe
+            ? stash(`<img src="${safe}" alt="${safeAlt}" class="cz-rendered-img" />`, result.slice(pos, closeParen + 1))
+            : stash(`<!-- [image: ${safeAlt}] -->`, result.slice(pos, closeParen + 1));
+          pos = closeParen + 1;
+          continue;
+        }
+      }
+    }
+    afterImages += ch;
+    pos++;
+  }
+  result = afterImages;
+
+  // Phase 3: Single left-to-right scan for links and inline math so `$[a,b](x)$`
+  // stays literal math while `Price $5 and [link](https://.../a$b)` preserves
+  // the link and `[cost $x$](url-with-$a$)` keeps link URLs untouched.
+  const findInInline = createDelimiterFinder(result);
+  let lineEnd = findInInline("\n", 0);
+  if (lineEnd === -1) lineEnd = result.length;
+  let out = "";
+  let pos = 0;
+  const len = result.length;
+  while (pos < len) {
+    const ch = result[pos];
+    if (ch === "\n") {
+      out += ch;
+      pos++;
+      lineEnd = findInInline("\n", pos);
+      if (lineEnd === -1) lineEnd = len;
+      continue;
+    }
+    if (ch === "[") {
+      const closeBracket = findInInline("]", pos + 1);
+      if (closeBracket > pos + 1 && result[closeBracket + 1] === "(") {
+        const closeParen = findInInline(")", closeBracket + 2);
+        const label = result.slice(pos + 1, closeBracket);
+        const href = closeParen > closeBracket + 2 ? result.slice(closeBracket + 2, closeParen) : "";
+        if (closeParen > closeBracket + 2 && !label.includes("[") && !label.includes("\n") && !href.includes("\n")) {
+          // Reject sentinel tokens inside `href` so stashed images/code cannot smuggle markup into URLs.
+          const safeHrefValue = href.includes(sentinel) || href.includes("![") ? "#" : (safeHref(href) ?? "#");
+          out += stash(
+            `<a href="${safeHrefValue}" target="_blank" rel="noopener noreferrer">${applyEmphasis(applyInlineMath(label))}</a>`,
+          );
+          pos = closeParen + 1;
+          continue;
+        }
+      }
+    } else if (ch === "$") {
+      const close = findInInline("$", pos + 1);
+      if (close > pos + 1 && close < lineEnd) {
+        const math = result.slice(pos + 1, close);
+        if (!mathSplitsLink(result, pos, close, lineEnd)) {
+          out += stash(`<code class="cz-math-inline">${math}</code>`);
+          pos = close + 1;
+          continue;
+        }
+      }
+    }
+    out += ch;
+    pos++;
+  }
+  result = out;
 
   // Bold **...** and Italic *...* outside already-stashed tokens/URLs
   result = applyEmphasis(result);
 
-  // Restore stashed tokens (loop handles tokens nested inside labels, e.g. [<code>](url))
-  while (/\u0000(\d+)\u0000/.test(result)) {
-    result = result.replace(
-      /\u0000(\d+)\u0000/g,
-      (_m, idx) => tokens[Number(idx)] ?? "",
-    );
+  // Restore stashed tokens (loop handles tokens nested inside labels, e.g. [<code>](url) or [<img>](url))
+  for (let pass = 0; pass < tokens.length + 1 && result.includes(sentinel); pass++) {
+    result = result.replace(tokenRe, (_m, idx) => tokens[Number(idx)] ?? "");
   }
 
   return result;

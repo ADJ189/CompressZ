@@ -1,0 +1,29 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript"],
+  "ignorePatterns": [
+    "dist/**",
+    "node_modules/**",
+    "public/**",
+    ".github/**",
+    ".test-dist/**",
+    "test-results/**",
+    "playwright-report/**",
+    "blob-report/**",
+    "bench-results/**",
+    ".lighthouseci/**",
+    "*.config.js",
+    "*.config.ts",
+    "scripts/**"
+  ],
+  "categories": {
+    "correctness": "error"
+  },
+  "rules": {
+    "no-unused-vars": ["warn", { "argsIgnorePattern": "^_", "varsIgnorePattern": "^_" }],
+    "typescript/no-explicit-any": "warn",
+    "typescript/no-non-null-assertion": "off",
+    "prefer-const": "off",
+    "no-console": ["warn", { "allow": ["warn", "error"] }]
+  }
+}

@@ -87,7 +87,7 @@ Use this index before searching directories. All paths are relative to repo root
 
 | Area | Files & Responsibility |
 | :--- | :--- |
-| **Root Config** | `package.json` (`1.16.0`, npm scripts & security overrides), `package-lock.json`, `vite.config.ts` (CSP/COOP/COEP dev & preview, no prod sourcemaps), `tsconfig.json` (covers `src`, `e2e`, `tests`, `functions`), `svelte.config.js`, `eslint.config.js`, `playwright.config.ts`, `lighthouserc.json`, `wrangler.jsonc`, `.node-version` / `.nvmrc` (`26`), `.cargo/audit.toml`, `index.html`. |
+| **Root Config** | `package.json` (`1.16.0`, npm scripts & security overrides), `package-lock.json`, `vite.config.ts` (CSP/COOP/COEP dev & preview, no prod sourcemaps), `tsconfig.json` (covers `src`, `e2e`, `tests`, `functions`), `svelte.config.js`, `.oxlintrc.json`, `playwright.config.ts`, `lighthouserc.json`, `wrangler.jsonc`, `.node-version` / `.nvmrc` (`26`), `.cargo/audit.toml`, `index.html`. |
 | **Pages Functions** | `functions/cf-cdn/[[path]].ts`: Cloudflare Pages edge proxy `/cf-cdn/<host>/<path>` for allowlisted hosts (`cdn.jsdelivr.net`, `esm.sh`, `tessdata.projectnaptha.com`, `huggingface.co`, `cdn-lfs*.huggingface.co`, `*.cdn.hf.co`, `cas-bridge.xethub.hf.co`), blocks document-capable MIME/extensions (`415`), validates redirect hops, rewrites unpinned `esm.sh` JS imports while preserving digest-pinned scripts byte-for-byte. |
 | **Public Assets** | `public/_headers` (enforcing CSP + `require-trusted-types-for 'script'` + COOP/COEP + `/wasm/*.wasm` & `/wasm/*.wasm.gz` cache rules), `public/_redirects`, `public/earlyTheme.js` (pre-paint theme/color-scheme script), `public/favicon.{svg,png}`, `public/robots.txt`, `public/sitemap.xml`, `public/wasm/*` (15 compiled Rust/WASM artifacts: baseline + `_simd` + `.wasm.gz`). |
 | **Scripts** | `scripts/test.mjs` + `scripts/ts-loader.mjs` (Node 26 native `node:test` runner for `tests/*.test.ts`; local dev uses `bun test --parallel`), `scripts/build-wasm.mjs` (builds `crates/*` -> `public/wasm/*` and generates `src/lib/wasm/wasmChecksums.ts`; `--test` runs `cargo test` + `cargo clippy`), `scripts/strip-oversized-assets.mjs` (24 MiB Cloudflare Pages guard), `scripts/verify-ai-manifest.mjs` (verifies `modelManifest.ts` SHAs/sizes against HF API), `scripts/bench.mjs`, `scripts/webcodecs-e2e.mjs`, `scripts/audit-mobile.mjs`, `scripts/safari-e2e.mjs`, `scripts/ci-safari.sh`, `scripts/safari/{pdf-inspect.mjs,pdf-inspect.d.mts,suites.mjs}`. |
@@ -181,7 +181,7 @@ Run these before reporting any task complete:
 ```powershell
 npm test            # 73 unit/security/parity/hallmark suites (501 tests)
 npm run typecheck   # tsc --noEmit + svelte-check (covers .svelte & functions/)
-npm run lint        # ESLint (0 errors required; ~180 pre-existing warnings)
+npm run lint        # oxlint (0 errors required; ~160 pre-existing warnings)
 npm run build       # Vite production build + <24 MiB asset check
 npm run test:rust   # When crates/* changed: cargo test + clippy -D warnings
 ```

@@ -514,3 +514,145 @@ test("exif: PNG tEXt and JPEG Comment replace existing keys at count and total t
   assert.deepStrictEqual(jpegReport.tags.Comment, comVal2);
   assert.deepStrictEqual(Object.keys(jpegReport.tags).length, 2 + fillTags.length);
 });
+
+test("exif: JPEG strip drops MPF segment and appended secondary image containing GPS", () => {
+  const enc = new TextEncoder();
+  const mainApp1 = buildMinimalExifApp1({ make: "Pixel", artist: "Alice", withGps: true });
+
+  // APP2 MPF segment ("MPF\0" + fake offset payload)
+  const mpfPayload = new Uint8Array([0x4d, 0x50, 0x46, 0x00, 0x4d, 0x4d, 0x00, 0x2a, 0x00, 0x00, 0x00, 0x08]);
+  const mpfLen = mpfPayload.length + 2;
+  const mpfSeg = new Uint8Array(2 + mpfLen);
+  mpfSeg[0] = 0xff;
+  mpfSeg[1] = 0xe2;
+  mpfSeg[2] = (mpfLen >> 8) & 0xff;
+  mpfSeg[3] = mpfLen & 0xff;
+  mpfSeg.set(mpfPayload, 4);
+
+  // Primary scan includes byte-stuffed 0xFF 0x00 and restart marker 0xFF 0xD0 before real EOI
+  const primaryScan = new Uint8Array([
+    0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00,
+    0x11, 0xff, 0x00, 0x22, 0xff, 0xd0, 0x33, 0xff, 0xd9,
+  ]);
+
+  // Appended secondary JPEG with hidden GPS and marker text
+  const hiddenApp1 = buildMinimalExifApp1({ make: "HiddenCam", artist: "SECRET_GPS_OWNER", withGps: true });
+  const appendedJpeg = new Uint8Array([
+    0xff, 0xd8,
+    ...hiddenApp1,
+    0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00, 0x44, 0xff, 0xd9,
+  ]);
+
+  const combined = new Uint8Array(2 + mainApp1.length + mpfSeg.length + primaryScan.length + appendedJpeg.length);
+  let p = 0;
+  combined.set([0xff, 0xd8], p); p += 2;
+  combined.set(mainApp1, p); p += mainApp1.length;
+  combined.set(mpfSeg, p); p += mpfSeg.length;
+  combined.set(primaryScan, p); p += primaryScan.length;
+  combined.set(appendedJpeg, p);
+
+  const stripped = stripImageMetadataLossless(combined, "image/jpeg");
+  assert.ok(stripped.strippedSegments.includes("APP1 (EXIF)"));
+  assert.ok(stripped.strippedSegments.includes("APP2 (MPF)"));
+  assert.ok(stripped.strippedSegments.includes("Trailing data"));
+
+  // Primary scan bytes including stuffed 0xFF 0x00 and RST0 0xFF 0xD0 remain byte-identical
+  assert.deepStrictEqual(stripped.bytes.subarray(2), primaryScan);
+  const latin1 = new TextDecoder("latin1").decode(stripped.bytes);
+  assert.ok(!latin1.includes("SECRET_GPS_OWNER"), "Appended image GPS/artist survived stripping");
+  assert.ok(!latin1.includes("HiddenCam"), "Appended image EXIF survived stripping");
+  assert.ok(!latin1.includes("MPF\0"), "MPF segment survived stripping");
+  assert.ok(!enc.encode("dummy").includes(0xfe));
+});
+
+test("exif: JPEG strip preserves Orientation tag (2..8) while stripping GPS/Artist, unless disabled", () => {
+  // Build APP1 with Orientation=6, Artist="Alice", and GPS pointer
+  const artist = "Alice\0";
+  const ifd0Start = 8;
+  const entryCount = 3;
+  const gpsStart = ifd0Start + 2 + entryCount * 12 + 4;
+  const artistOff = gpsStart + 2 + 12 + 4 + 24;
+  const tiff = new Uint8Array(artistOff + artist.length);
+  const tv = new DataView(tiff.buffer);
+  tiff[0] = 0x49;
+  tiff[1] = 0x49;
+  tv.setUint16(2, 42, true);
+  tv.setUint32(4, 8, true);
+  tv.setUint16(ifd0Start, entryCount, true);
+  let p = ifd0Start + 2;
+  // Orientation (0x0112, SHORT=3, count=1, val=6)
+  tv.setUint16(p, 0x0112, true);
+  tv.setUint16(p + 2, 3, true);
+  tv.setUint32(p + 4, 1, true);
+  tv.setUint16(p + 8, 6, true);
+  p += 12;
+  // Artist (0x013b)
+  tv.setUint16(p, 0x013b, true);
+  tv.setUint16(p + 2, 2, true);
+  tv.setUint32(p + 4, artist.length, true);
+  tv.setUint32(p + 8, artistOff, true);
+  p += 12;
+  // GPS pointer (0x8825)
+  tv.setUint16(p, 0x8825, true);
+  tv.setUint16(p + 2, 4, true);
+  tv.setUint32(p + 4, 1, true);
+  tv.setUint32(p + 8, gpsStart, true);
+  // Minimal GPS IFD
+  tv.setUint16(gpsStart, 1, true);
+  tv.setUint16(gpsStart + 2, 0x0001, true);
+  tv.setUint16(gpsStart + 4, 2, true);
+  tv.setUint32(gpsStart + 6, 2, true);
+  tiff[gpsStart + 10] = 0x4e;
+  for (let i = 0; i < artist.length; i++) tiff[artistOff + i] = artist.charCodeAt(i);
+
+  const payloadLen = 2 + 6 + tiff.length;
+  const app1 = new Uint8Array(2 + payloadLen);
+  app1[0] = 0xff;
+  app1[1] = 0xe1;
+  app1[2] = (payloadLen >> 8) & 0xff;
+  app1[3] = payloadLen & 0xff;
+  app1.set([0x45, 0x78, 0x69, 0x66, 0x00, 0x00], 4);
+  app1.set(tiff, 10);
+
+  const { jpeg } = buildSyntheticJpeg(app1);
+  const before = inspectImageMetadata(jpeg, "image/jpeg");
+  assert.deepStrictEqual(before.hasGps, true);
+  assert.deepStrictEqual(before.tags.Orientation, "6");
+  assert.deepStrictEqual(before.tags.Artist, "Alice");
+
+  // Default: preserve Orientation=6, strip GPS and Artist
+  const stripped = stripImageMetadataLossless(jpeg, "image/jpeg");
+  const after = inspectImageMetadata(stripped.bytes, "image/jpeg");
+  assert.deepStrictEqual(after.hasGps, false);
+  assert.deepStrictEqual(after.tags.Artist, undefined);
+  assert.deepStrictEqual(after.tags.Orientation, "6");
+
+  // Opt-out: drop Orientation as well
+  const fullyStripped = stripImageMetadataLossless(jpeg, "image/jpeg", { preserveOrientation: false });
+  const afterDrop = inspectImageMetadata(fullyStripped.bytes, "image/jpeg");
+  assert.deepStrictEqual(afterDrop.hasExif, false);
+  assert.deepStrictEqual(afterDrop.tags.Orientation, undefined);
+});
+
+test("exif: JPEG strip drops appended secondary JPEG even when primary scan lacks EOI", () => {
+  const primaryScanNoEoi = new Uint8Array([
+    0xff, 0xd8,
+    0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00,
+    0x11, 0x22, 0x33,
+  ]);
+  const hiddenApp1 = buildMinimalExifApp1({ make: "LeakCam", artist: "NO_EOI_SECRET", withGps: true });
+  const appendedJpeg = new Uint8Array([
+    0xff, 0xd8,
+    ...hiddenApp1,
+    0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00, 0x44, 0xff, 0xd9,
+  ]);
+  const combined = new Uint8Array(primaryScanNoEoi.length + appendedJpeg.length);
+  combined.set(primaryScanNoEoi, 0);
+  combined.set(appendedJpeg, primaryScanNoEoi.length);
+
+  const stripped = stripImageMetadataLossless(combined, "image/jpeg");
+  const latin1 = new TextDecoder("latin1").decode(stripped.bytes);
+  assert.ok(!latin1.includes("NO_EOI_SECRET"), "Appended secondary JPEG secret survived missing-EOI strip");
+  assert.ok(!latin1.includes("LeakCam"), "Appended secondary JPEG EXIF survived missing-EOI strip");
+  assert.ok(stripped.strippedSegments.includes("Trailing data"));
+});

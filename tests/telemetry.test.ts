@@ -340,7 +340,8 @@ test("telemetry: sanitizeSentryEvent allowlists fields and scrubs stack frames, 
     assert.deepStrictEqual(req?.env, undefined);
     assert.deepStrictEqual(req?.headers, undefined);
 
-    const exc = (clean?.exception as { values: Array<Record<string, unknown>> }).values[0];
+    assert.ok(clean);
+    const exc = (clean.exception as { values: Array<Record<string, unknown>> }).values[0];
     const excVal = String(exc.value ?? "");
     assert.deepStrictEqual(excVal.includes("token=secret"), false);
     assert.deepStrictEqual(excVal.includes("tax.pdf"), false);
@@ -856,5 +857,22 @@ test("telemetry: scrubDiagnosticText handles nested punctuation prefixes, escape
       ['""secret."inner" tail""', '"[redacted]"'],
       ['"outer >"secret" tail"', '"[redacted]"'],
     ],
+  );
+});
+
+test("telemetry: scrubDiagnosticText redacts unquoted entry names and single-segment root-slash paths", () => {
+  const unquoted = scrubDiagnosticText("Entry John Smith passport scan is too large");
+  assert.ok(!unquoted.includes("John Smith"), `Expected name redacted, got: ${unquoted}`);
+  assert.ok(!unquoted.includes("passport"), `Expected entry name redacted, got: ${unquoted}`);
+  assert.ok(unquoted.includes("[redacted]"));
+
+  const singleSlash = scrubDiagnosticText("/Alice Brown resignation letter.docx");
+  assert.ok(!singleSlash.includes("Alice Brown"), `Expected name redacted, got: ${singleSlash}`);
+  assert.ok(!singleSlash.includes("resignation"), `Expected filename redacted, got: ${singleSlash}`);
+  assert.deepStrictEqual(singleSlash, "[path]");
+
+  assertSanitizedEventCases(
+    ["Entry John Smith passport scan is too large", "Entry [redacted] is too large"],
+    [["/Alice Brown resignation letter.docx", "[path]"]],
   );
 });

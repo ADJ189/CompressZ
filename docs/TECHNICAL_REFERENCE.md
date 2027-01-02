@@ -13,7 +13,7 @@ Unified operational reference synthesized from `docs/` policies, implemented `do
   - `src/app/`, `src/components/`, and `src/routes/` use Svelte 5 runes (`$state`, `$derived`, `$props`). React and `animejs` are forbidden; motion uses native Web Animations API (`src/lib/motion.ts`).
 - **Isolation & Deployment Constraints**:
   - **COOP/COEP**: `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: credentialless` in `public/_headers` and `vite.config.ts` enable `SharedArrayBuffer` for multithreaded WASM on Chromium/Firefox while permitting CORS `*` CDN assets (Safari ignores `credentialless` and falls back to single-threaded WASM).
-  - **CSP & Trusted Types**: `public/_headers` and `vite.config.ts` stay identical (`tests/securityCsp.test.ts`), disallow `'unsafe-inline'` in `script-src`, enforce `require-trusted-types-for 'script'` (backed by `src/init.ts` `default` + `compressz-html-inspect` policies), restrict `worker-src 'self' blob: https://cdn.jsdelivr.net`, and use synchronous theme bootstrapping via `public/earlyTheme.js`.
+  - **CSP & Trusted Types**: `public/_headers` and `vite.config.ts` stay identical and within Cloudflare Pages' 2,000-character `_headers` line limit (`tests/securityCsp.test.ts`), disallow `'unsafe-inline'` in `script-src` (narrowed to `https://cdn.jsdelivr.net/npm/` and `https://esm.sh/`), enforce `require-trusted-types-for 'script'` (backed by `src/init.ts` `default` + `compressz-html-inspect` policies and exact package allowlists in `trustedTypesGuard.ts` / `/cf-cdn/`), restrict `worker-src 'self' blob:`, and use synchronous theme bootstrapping via `public/earlyTheme.js`.
   - **Cloudflare Pages `/cf-cdn/` Proxy**: `functions/cf-cdn/[[path]].ts` + `src/lib/cfCdn.ts` deliver allowlisted CDN/Hugging Face assets same-origin on Cloudflare Pages while falling back transparently to direct CDN URLs on `localhost`/`127.0.0.1`.
   - **Cloudflare Pages 25 MiB Cap**: `scripts/strip-oversized-assets.mjs` (invoked by `npm run build`) fails on any required bundle/WASM `>= 24 MiB` and prunes only disposable `ort-wasm*` files.
 
@@ -196,7 +196,7 @@ Audited across 10 core modules (`docs/security/AUDIT-REPORT.md`) using the Cloud
 ```bash
 npm test            # Offline unit, security, chaos, privacy-parity, and hallmark suites
 npm run typecheck   # tsc --noEmit + svelte-check (covers .svelte files)
-npm run lint        # ESLint (0 errors required)
+npm run lint        # oxlint (0 errors required)
 npm run build       # Vite production build + strip assets >= 24 MiB
 npm run test:e2e    # Playwright across Chromium, WebKit, Firefox (desktop & mobile)
 npm run test:rust   # Cargo test workspace + wasm32-unknown-unknown clippy -D warnings

@@ -11,6 +11,7 @@
     extractArchive,
     buildSha256ManifestFromBlobs,
     streamCreateArchive,
+    ZIP_EXTRACT_LIMITS,
     type ArchiveFile,
     type ArchiveFormat,
   } from "../lib/archives";
@@ -589,6 +590,7 @@
     const releaseWake = await acquireWakeLock();
     try {
       const perArchive: Array<ArchiveFile[]> = new Array(targetFiles.length).fill([]);
+      const renamedDuplicates: string[] = [];
       let doneCount = 0;
       await runBatch(
         targetFiles,
@@ -598,6 +600,9 @@
             arch.name,
             {
               password: selectedExtractPassword,
+              onDuplicate: (orig, renamed) => {
+                renamedDuplicates.push(`${orig} → ${renamed}`);
+              },
               onProgress: (r, msg) => {
                 if (targetFiles.length === 1) {
                   progress = 0.25 + r * 0.75;
@@ -626,6 +631,18 @@
       if (extractFile !== targetFile) return;
       const items = perArchive.flat();
       extractedItems = items;
+      if (renamedDuplicates.length > 0) {
+        const preview = renamedDuplicates.slice(0, 3).join(", ");
+        const extra = renamedDuplicates.length > 3 ? ` (+${renamedDuplicates.length - 3} more)` : "";
+        warnings = [
+          {
+            code: "zip-duplicate-entries",
+            engine: "zip",
+            severity: "info",
+            message: `Renamed ${renamedDuplicates.length} duplicate ZIP entr${renamedDuplicates.length === 1 ? "y" : "ies"} to prevent overwriting: ${preview}${extra}.`,
+          },
+        ];
+      }
       progress = 1;
       statusMessage = `Extracted ${items.length} file${items.length === 1 ? "" : "s"}.`;
       toast(`Extracted ${items.length} file${items.length === 1 ? "" : "s"}`, "success");
@@ -1165,7 +1182,7 @@
       accept=".zip,.7z,.tar,.gz,.tgz,.tar.gz,application/zip,application/x-7z-compressed,application/gzip,application/x-tar"
       icon="folder-open"
       title="Drop .zip, .7z, .tar, .tar.gz, or .gz archive(s)"
-      subtitle="Zip-slip path traversal guards & decompression bomb limits enforced · Single or multi-archive extract"
+      subtitle="ZIP limits: up to {ZIP_EXTRACT_LIMITS.maxEntries.toLocaleString()} entries, {formatBytes(ZIP_EXTRACT_LIMITS.maxEntryBytes)} per file, {formatBytes(ZIP_EXTRACT_LIMITS.maxAggregateBytes)} total, {ZIP_EXTRACT_LIMITS.maxCompressionRatio}:1 ratio guard"
       multiple={true}
       hasFiles={extractFile !== null}
       onFiles={handleExtractSelected}

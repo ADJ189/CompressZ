@@ -83,10 +83,10 @@ export async function getQpdf(customLoader?: () => Promise<any>): Promise<any> {
         // `console.error.bind(console)` when the factory runs, and never reads
         // the `print`/`printErr` options. Bridge console across init so the
         // bound references point at our sink for the rest of the session.
-        // eslint-disable-next-line no-console -- deliberate: capture qpdf's bound stdout sink
+        // oxlint-disable-next-line no-console -- deliberate: capture qpdf's bound stdout sink
         const originalConsoleLog = console.log;
         const originalConsoleError = console.error;
-        // eslint-disable-next-line no-console -- deliberate: capture qpdf's bound stdout sink
+        // oxlint-disable-next-line no-console -- deliberate: capture qpdf's bound stdout sink
         console.log = (...data: unknown[]) => sink.out(data.map(String).join(" "));
         console.error = (...data: unknown[]) => sink.err(data.map(String).join(" "));
         try {
@@ -97,7 +97,7 @@ export async function getQpdf(customLoader?: () => Promise<any>): Promise<any> {
             printErr: (text: string) => sink.err(text),
           });
         } finally {
-          // eslint-disable-next-line no-console -- deliberate: restore the app's console
+          // oxlint-disable-next-line no-console -- deliberate: restore the app's console
           console.log = originalConsoleLog;
           console.error = originalConsoleError;
         }
@@ -264,7 +264,7 @@ export async function runQpdfCommand(
 
     let exitCode: number;
     const originalConsoleError = console.error;
-    // eslint-disable-next-line no-console -- deliberate: capture qpdf's stdout during callMain
+    // oxlint-disable-next-line no-console -- deliberate: capture qpdf's stdout during callMain
     const originalConsoleLog = console.log;
     try {
       // qpdf-wasm 0.3.0 snapshots Emscripten's print/printErr before the init
@@ -274,7 +274,7 @@ export async function runQpdfCommand(
       console.error = (...data: unknown[]) => {
         stderr += data.map((d) => String(d)).join(" ") + "\n";
       };
-      // eslint-disable-next-line no-console -- deliberate: capture qpdf's stdout during callMain
+      // oxlint-disable-next-line no-console -- deliberate: capture qpdf's stdout during callMain
       console.log = (...data: unknown[]) => {
         stdout += data.map((d) => String(d)).join(" ") + "\n";
       };
@@ -283,7 +283,7 @@ export async function runQpdfCommand(
       exitCode = err?.status ?? 1;
     } finally {
       console.error = originalConsoleError;
-      // eslint-disable-next-line no-console -- deliberate: restore the app's console
+      // oxlint-disable-next-line no-console -- deliberate: restore the app's console
       console.log = originalConsoleLog;
       sink.out = () => {};
       sink.err = () => {};

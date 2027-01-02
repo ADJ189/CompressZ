@@ -32,7 +32,7 @@ npm run dev                  # http://localhost:5173
 npm run build                # dist/ + strip >25 MiB assets
 npm run preview              # serve dist/
 npm run typecheck            # tsc --noEmit + svelte-check (covers .svelte)
-npm run lint                 # ESLint (0 errors expected; warnings tolerated)
+npm run lint                 # oxlint (0 errors expected; warnings tolerated)
 npm run test:e2e             # Playwright, Chromium + WebKit + Firefox, desktop + mobile
 npm run test:webcodecs       # opt-in real Mediabunny encode (needs esm.sh + WebCodecs)
 npm run bench                # opt-in image benchmark → bench-results/ (not CI)
@@ -72,8 +72,8 @@ specification, see [STANDARDS.md](STANDARDS.md).
 2. `npm run typecheck` — must be clean. This runs `tsc --noEmit` **and**
    `svelte-check`; `tsc` alone never inspects `.svelte` files, so a clean
    `tsc` is not evidence that the UI type-checks.
-3. `npm run lint` — must be **0 errors**. The repo currently has ~180
-   pre-existing `@typescript-eslint/no-explicit-any` warnings; do not add new
+3. `npm run lint` — must be **0 errors**. The repo currently has ~160
+   pre-existing `typescript/no-explicit-any` warnings; do not add new
    ones, but do not treat the existing count as failure.
 4. `npm run build` — must succeed; `dist/assets` and `dist/wasm` must contain
    **no file ≥ 24 MiB** (Cloudflare Pages rejects any single file over 25 MiB).

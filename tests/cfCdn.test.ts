@@ -15,6 +15,7 @@ import {
 import {
   handleCfCdnRequest,
   isAllowedUpstreamHost,
+  isAllowedUpstreamPath,
 } from "../functions/cf-cdn/[[path]].ts";
 
 test("cfCdn: toPagesCdnUrl maps allowlisted hosts and rejects others", () => {
@@ -43,24 +44,25 @@ test("cfCdn: fetchViaPagesOrCdn honors fetchImpl seam without rewriting", async 
   assert.deepStrictEqual(isPagesProxyActive(), false);
 });
 
-test("cf-cdn Pages Function: enforces allowlist, methods, redirects, and CORS headers", async () => {
+test("cf-cdn Pages Function: enforces exact package allowlist, methods, redirects, CSP, and removes wildcard CORS", async () => {
   assert.ok(isAllowedUpstreamHost("cdn.jsdelivr.net"));
   assert.ok(isAllowedUpstreamHost("sub.cdn.hf.co"));
   assert.ok(!isAllowedUpstreamHost("evil.example.com"));
   assert.ok(!isAllowedUpstreamHost("127.0.0.1"));
 
-  // OPTIONS preflight
+  // OPTIONS preflight (no wildcard CORS)
   const preflight = await handleCfCdnRequest(
-    new Request("https://compressz.pages.dev/cf-cdn/cdn.jsdelivr.net/npm/a/b.wasm", {
+    new Request("https://compressz.pages.dev/cf-cdn/cdn.jsdelivr.net/npm/7z-wasm@1.2.0/7zz.wasm", {
       method: "OPTIONS",
     }),
   );
   assert.deepStrictEqual(preflight.status, 204);
-  assert.deepStrictEqual(preflight.headers.get("access-control-allow-origin"), "*");
+  assert.deepStrictEqual(preflight.headers.get("access-control-allow-origin"), null);
+  assert.ok(preflight.headers.get("content-security-policy")?.includes("default-src 'none'"));
 
   // Reject POST
   const postRes = await handleCfCdnRequest(
-    new Request("https://compressz.pages.dev/cf-cdn/cdn.jsdelivr.net/npm/a/b.wasm", {
+    new Request("https://compressz.pages.dev/cf-cdn/cdn.jsdelivr.net/npm/7z-wasm@1.2.0/7zz.wasm", {
       method: "POST",
     }),
   );
@@ -73,13 +75,28 @@ test("cf-cdn Pages Function: enforces allowlist, methods, redirects, and CORS he
   assert.deepStrictEqual(blockedHost.status, 403);
 
   const traversal = await handleCfCdnRequest(
-    new Request("https://compressz.pages.dev/cf-cdn/cdn.jsdelivr.net/../secret"),
+    new Request("https://compressz.pages.dev/cf-cdn/cdn.jsdelivr.net/npm/7z-wasm@1.2.0/../../secret"),
   );
   assert.deepStrictEqual(traversal.status, 403);
 
+  // Reject arbitrary GitHub repo, npm package, Hugging Face file, and direct LFS host
+  for (const arbitrary of [
+    "https://compressz.pages.dev/cf-cdn/cdn.jsdelivr.net/gh/attacker/repo@main/evil.js",
+    "https://compressz.pages.dev/cf-cdn/cdn.jsdelivr.net/npm/arbitrary-pkg@1.0.0/index.js",
+    "https://compressz.pages.dev/cf-cdn/esm.sh/arbitrary-pkg@1.0.0",
+    "https://compressz.pages.dev/cf-cdn/huggingface.co/attacker/repo/resolve/0123456789abcdef0123456789abcdef01234567/weights.bin",
+    "https://compressz.pages.dev/cf-cdn/cas-bridge.xethub.hf.co/abc/model.onnx",
+    "https://compressz.pages.dev/cf-cdn/tessdata.projectnaptha.com/4.0.0/evil.js",
+  ]) {
+    const res = await handleCfCdnRequest(new Request(arbitrary));
+    assert.deepStrictEqual(res.status, 403, `Expected 403 for unallowlisted proxy path: ${arbitrary}`);
+    assert.deepStrictEqual(res.headers.get("access-control-allow-origin"), null);
+    assert.ok(res.headers.get("content-security-policy")?.includes("sandbox"));
+  }
+
   // Reject redirect to non-allowlisted host
   const badRedirect = await handleCfCdnRequest(
-    new Request("https://compressz.pages.dev/cf-cdn/huggingface.co/model/resolve/0123456789abcdef0123456789abcdef01234567/weights.bin"),
+    new Request("https://compressz.pages.dev/cf-cdn/huggingface.co/onnx-community/mobilenet_v2_1.0_224/resolve/c5903ea5f5bb219f02c85a778af0fedf14f502d8/config.json"),
     undefined,
     (async () =>
       new Response(null, {
@@ -89,7 +106,7 @@ test("cf-cdn Pages Function: enforces allowlist, methods, redirects, and CORS he
   );
   assert.deepStrictEqual(badRedirect.status, 403);
 
-  // Follow allowlisted redirect and return WASM/immutable headers
+  // Follow allowlisted path and return WASM/immutable headers without wildcard CORS
   let calls = 0;
   const okRes = await handleCfCdnRequest(
     new Request("https://compressz.pages.dev/cf-cdn/cdn.jsdelivr.net/npm/7z-wasm@1.2.0/7zz.wasm"),
@@ -106,14 +123,15 @@ test("cf-cdn Pages Function: enforces allowlist, methods, redirects, and CORS he
   assert.deepStrictEqual(okRes.status, 200);
   assert.deepStrictEqual(okRes.headers.get("content-type"), "application/wasm");
   assert.deepStrictEqual(okRes.headers.get("x-cz-cdn-proxy"), "1");
-  assert.deepStrictEqual(okRes.headers.get("access-control-allow-origin"), "*");
+  assert.deepStrictEqual(okRes.headers.get("access-control-allow-origin"), null);
   assert.deepStrictEqual(okRes.headers.get("cross-origin-resource-policy"), "same-origin");
+  assert.ok(okRes.headers.get("content-security-policy")?.includes("sandbox; default-src 'none'"));
   assert.deepStrictEqual(okRes.headers.get("cache-control"), "public, max-age=31536000, immutable");
 });
 
 test("cf-cdn Pages Function: rejects document-capable HTML/SVG content and rewrites unpinned AVIF/JXL ESM imports", async () => {
   const htmlBlocked = await handleCfCdnRequest(
-    new Request("https://compressz.pages.dev/cf-cdn/cdn.jsdelivr.net/npm/pkg@1.0.0/index.html"),
+    new Request("https://compressz.pages.dev/cf-cdn/cdn.jsdelivr.net/npm/mammoth@1.11.0/index.html"),
     undefined,
     (async () =>
       new Response("<html><script>alert(1)</script></html>", {
@@ -124,7 +142,7 @@ test("cf-cdn Pages Function: rejects document-capable HTML/SVG content and rewri
   assert.deepStrictEqual(htmlBlocked.status, 415);
 
   const svgBlocked = await handleCfCdnRequest(
-    new Request("https://compressz.pages.dev/cf-cdn/cdn.jsdelivr.net/npm/pkg@1.0.0/icon.svg"),
+    new Request("https://compressz.pages.dev/cf-cdn/cdn.jsdelivr.net/npm/mammoth@1.11.0/icon.svg"),
     undefined,
     (async () =>
       new Response("<svg xmlns='http://www.w3.org/2000/svg'></svg>", {
@@ -135,7 +153,7 @@ test("cf-cdn Pages Function: rejects document-capable HTML/SVG content and rewri
   assert.deepStrictEqual(svgBlocked.status, 415);
 
   const spoofedMimeBlocked = await handleCfCdnRequest(
-    new Request("https://compressz.pages.dev/cf-cdn/cdn.jsdelivr.net/npm/pkg@1.0.0/asset"),
+    new Request("https://compressz.pages.dev/cf-cdn/cdn.jsdelivr.net/npm/mammoth@1.11.0/asset"),
     undefined,
     (async () =>
       new Response("<svg/>", {
@@ -162,6 +180,7 @@ test("cf-cdn Pages Function: rejects document-capable HTML/SVG content and rewri
       })) as unknown as typeof fetch,
   );
   assert.deepStrictEqual(rewrittenRes.status, 200);
+  assert.ok(rewrittenRes.headers.get("content-security-policy")?.includes("object-src 'none'"));
   const rewrittenBody = await rewrittenRes.text();
   assert.ok(rewrittenBody.includes('"/cf-cdn/esm.sh/@jsquash/avif@1.3.0/es2022/codec/enc/avif_enc.mjs"'));
   assert.ok(rewrittenBody.includes('"/cf-cdn/esm.sh/v135/helper.mjs"'));
@@ -295,7 +314,7 @@ test("cf-cdn Pages Function: rewrites unscoped esm.sh imports, sets traineddata.
   assert.deepStrictEqual(trainedRes.headers.get("content-type"), "application/octet-stream");
 
   const bcmapRes = await handleCfCdnRequest(
-    new Request("https://compressz.pages.dev/cf-cdn/cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/cmaps/78-EUC-H.bcmap"),
+    new Request("https://compressz.pages.dev/cf-cdn/cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/cmaps/78-EUC-H.bcmap"),
     undefined,
     (async () => new Response(new Uint8Array([0x01, 0x02]), { status: 200 })) as unknown as typeof fetch,
   );
@@ -307,7 +326,7 @@ test("cf-cdn Pages Function: rewrites unscoped esm.sh imports, sets traineddata.
     cf?: { cacheEverything?: boolean; cacheTtlByStatus?: Record<string, number> };
   }> = [];
   const hfRes = await handleCfCdnRequest(
-    new Request("https://compressz.pages.dev/cf-cdn/huggingface.co/org/repo/resolve/0123456789abcdef0123456789abcdef01234567/model.onnx"),
+    new Request("https://compressz.pages.dev/cf-cdn/huggingface.co/onnx-community/mobilenet_v2_1.0_224/resolve/c5903ea5f5bb219f02c85a778af0fedf14f502d8/config.json"),
     undefined,
     (async (
       url: RequestInfo | URL,
@@ -339,14 +358,15 @@ test("cf-cdn Pages Function: rewrites unscoped esm.sh imports, sets traineddata.
 
 test("cf-cdn Pages Function: preserves JS comments, caps JS rewrite buffering, rejects >512MiB, and skips non-module hosts (H-5)", async () => {
   // 1. Comments must not be rewritten while sourceMappingURL still is
+  const approvedPath = "/@jsquash/avif@1.3.0/codec/enc/index.mjs";
   const commentedJs = [
     '// import "/should-stay-commented.mjs";',
     '/* from "/also-commented.mjs" */',
-    'export * from "/pkg@1.0.0/index.mjs";',
-    '//# sourceMappingURL=/pkg@1.0.0/index.mjs.map',
+    `export * from "${approvedPath}";`,
+    `//# sourceMappingURL=${approvedPath}.map`,
   ].join("\n");
   const commentRes = await handleCfCdnRequest(
-    new Request("https://compressz.pages.dev/cf-cdn/esm.sh/pkg@1.0.0/index.js"),
+    new Request("https://compressz.pages.dev/cf-cdn/esm.sh/@jsquash/avif@1.3.0/codec/enc/index.js"),
     undefined,
     (async () =>
       new Response(commentedJs, {
@@ -357,13 +377,14 @@ test("cf-cdn Pages Function: preserves JS comments, caps JS rewrite buffering, r
   const commentBody = await commentRes.text();
   assert.ok(commentBody.includes('// import "/should-stay-commented.mjs";'));
   assert.ok(commentBody.includes('/* from "/also-commented.mjs" */'));
-  assert.ok(commentBody.includes('export * from "/cf-cdn/esm.sh/pkg@1.0.0/index.mjs";'));
-  assert.ok(commentBody.includes("//# sourceMappingURL=/cf-cdn/esm.sh/pkg@1.0.0/index.mjs.map"));
+  assert.ok(commentBody.includes(`export * from "/cf-cdn/esm.sh${approvedPath}";`));
+  assert.ok(commentBody.includes(`//# sourceMappingURL=/cf-cdn/esm.sh${approvedPath}.map`));
+  assert.deepStrictEqual(isAllowedUpstreamPath(new URL(`https://esm.sh${approvedPath}`)), true);
 
   // 2. Non-module host JS (e.g. huggingface.co) must not be rewritten
   const hfJs = 'export * from "/raw/path.mjs";';
   const hfJsRes = await handleCfCdnRequest(
-    new Request("https://compressz.pages.dev/cf-cdn/huggingface.co/org/repo/resolve/0123456789abcdef0123456789abcdef01234567/mod.js"),
+    new Request("https://compressz.pages.dev/cf-cdn/huggingface.co/onnx-community/mobilenet_v2_1.0_224/resolve/c5903ea5f5bb219f02c85a778af0fedf14f502d8/config.json"),
     undefined,
     (async () =>
       new Response(hfJs, {
@@ -376,7 +397,7 @@ test("cf-cdn Pages Function: preserves JS comments, caps JS rewrite buffering, r
   // 3. Content-Length > 2 MiB JS bypasses rewrite and passes through unmodified
   const bigJs = 'export const a = "/pkg@1.0.0/raw.mjs";\n' + "x".repeat(2 * 1024 * 1024 + 32);
   const bigRes = await handleCfCdnRequest(
-    new Request("https://compressz.pages.dev/cf-cdn/esm.sh/pkg@1.0.0/big.js"),
+    new Request("https://compressz.pages.dev/cf-cdn/esm.sh/@jsquash/avif@1.3.0/codec/enc/big.js"),
     undefined,
     (async () =>
       new Response(bigJs, {
@@ -391,7 +412,7 @@ test("cf-cdn Pages Function: preserves JS comments, caps JS rewrite buffering, r
 
   // 4. Streamed JS > 2 MiB without Content-Length streams through unmodified without dropping bytes
   const streamRes = await handleCfCdnRequest(
-    new Request("https://compressz.pages.dev/cf-cdn/esm.sh/pkg@1.0.0/stream.js"),
+    new Request("https://compressz.pages.dev/cf-cdn/esm.sh/@jsquash/avif@1.3.0/codec/enc/stream.js"),
     undefined,
     (async () =>
       new Response(bigJs, {
@@ -403,7 +424,7 @@ test("cf-cdn Pages Function: preserves JS comments, caps JS rewrite buffering, r
 
   // 5. Absurd Content-Length > 512 MiB rejected with 413
   const hugeRes = await handleCfCdnRequest(
-    new Request("https://compressz.pages.dev/cf-cdn/cdn.jsdelivr.net/npm/a@1.0.0/huge.wasm"),
+    new Request("https://compressz.pages.dev/cf-cdn/cdn.jsdelivr.net/npm/7z-wasm@1.2.0/huge.wasm"),
     undefined,
     (async () =>
       new Response(null, {
@@ -440,14 +461,14 @@ test("cf-cdn Pages Function: preserves JS comments, caps JS rewrite buffering, r
   });
   let hop = 0;
   const followed = await handleCfCdnRequest(
-    new Request("https://compressz.pages.dev/cf-cdn/cdn.jsdelivr.net/npm/a@1.0.0/start.wasm"),
+    new Request("https://compressz.pages.dev/cf-cdn/cdn.jsdelivr.net/npm/7z-wasm@1.2.0/start.wasm"),
     undefined,
     (async () => {
       hop += 1;
       if (hop === 1) {
         return new Response(redirectStream, {
           status: 302,
-          headers: { Location: "https://cdn.jsdelivr.net/npm/a@1.0.0/final.wasm" },
+          headers: { Location: "https://cdn.jsdelivr.net/npm/7z-wasm@1.2.0/7zz.wasm" },
         });
       }
       return new Response(new Uint8Array([0x00, 0x61, 0x73, 0x6d]), { status: 200 });
@@ -455,4 +476,74 @@ test("cf-cdn Pages Function: preserves JS comments, caps JS rewrite buffering, r
   );
   assert.deepStrictEqual(followed.status, 200);
   assert.deepStrictEqual(redirectCanceled, true);
+});
+
+test("cf-cdn Pages Function: allows pdf-lib transitive deps, blocks broad /vN/ esm.sh paths, and scopes HF resolve-cache redirects", async () => {
+  for (const dep of [
+    "https://cdn.jsdelivr.net/npm/@pdf-lib/standard-fonts@1.0.0/+esm",
+    "https://cdn.jsdelivr.net/npm/@pdf-lib/upng@1.0.1/+esm",
+    "https://cdn.jsdelivr.net/npm/pako@1.0.11/+esm",
+    "https://cdn.jsdelivr.net/npm/tslib@1.14.1/+esm",
+    "https://esm.sh/node/process.mjs",
+    "https://esm.sh/pako@^1.0.5?target=es2022",
+    "https://esm.sh/pako@1.0.11",
+    "https://esm.sh/pako@1.0.11/es2022/pako.mjs",
+    "https://esm.sh/wasm-feature-detect@^1.2.11?target=es2022",
+    "https://esm.sh/wasm-feature-detect@1.2.11",
+    "https://esm.sh/wasm-feature-detect@1.8.0/es2022/wasm-feature-detect.mjs",
+  ]) {
+    assert.deepStrictEqual(isAllowedUpstreamPath(new URL(dep)), true, `Expected allowed: ${dep}`);
+  }
+  for (const blocked of [
+    "https://esm.sh/v135/evil-pkg@1.0.0/es2022/evil-pkg.mjs",
+    "https://esm.sh/pako@2.0.0/es2022/pako.mjs",
+    "https://esm.sh/pako@1.0.11-evil/es2022/pako.mjs",
+    "https://esm.sh/pako@1.0.11evil/pako.mjs",
+    "https://esm.sh/wasm-feature-detect@2.0.0/es2022/wasm-feature-detect.mjs",
+    "https://esm.sh/wasm-feature-detect@1.2.11-rc.1/index.mjs",
+  ]) {
+    assert.deepStrictEqual(isAllowedUpstreamPath(new URL(blocked)), false, `Expected blocked: ${blocked}`);
+  }
+
+  // Same-repo/revision Hugging Face /api/resolve-cache/models/... redirect succeeds
+  const hfReq =
+    "https://compressz.pages.dev/cf-cdn/huggingface.co/onnx-community/mobilenet_v2_1.0_224/resolve/c5903ea5f5bb219f02c85a778af0fedf14f502d8/config.json";
+  let hop = 0;
+  const cacheRedirectOk = await handleCfCdnRequest(
+    new Request(hfReq),
+    undefined,
+    (async () => {
+      hop++;
+      if (hop === 1) {
+        return new Response(null, {
+          status: 302,
+          headers: {
+            Location:
+              "/api/resolve-cache/models/onnx-community/mobilenet_v2_1.0_224/c5903ea5f5bb219f02c85a778af0fedf14f502d8/config.json?etag=%22abc%22",
+          },
+        });
+      }
+      return new Response('{"ok":true}', {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as unknown as typeof fetch,
+  );
+  assert.deepStrictEqual(cacheRedirectOk.status, 200);
+  assert.deepStrictEqual(await cacheRedirectOk.text(), '{"ok":true}');
+
+  // Cross-repo / wrong-revision resolve-cache redirect is blocked
+  const cacheRedirectBad = await handleCfCdnRequest(
+    new Request(hfReq),
+    undefined,
+    (async () =>
+      new Response(null, {
+        status: 302,
+        headers: {
+          Location:
+            "/api/resolve-cache/models/other-org/other-repo/c5903ea5f5bb219f02c85a778af0fedf14f502d8/config.json",
+        },
+      })) as unknown as typeof fetch,
+  );
+  assert.deepStrictEqual(cacheRedirectBad.status, 403);
 });
