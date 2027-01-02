@@ -302,7 +302,7 @@ jobs:
 
       - name: Checkout
         if: steps.trigger.outputs.should_run == 'true'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
 
@@ -333,7 +333,7 @@ jobs:
 
       - name: Setup Node
         if: steps.trigger.outputs.should_run == 'true'
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 26
           cache: npm
@@ -348,7 +348,7 @@ jobs:
 
       - name: Upload built dist
         if: steps.trigger.outputs.should_run == 'true'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: safari-dist
           path: dist/
@@ -366,17 +366,17 @@ jobs:
     timeout-minutes: 35
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
 
       - name: Setup Node
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 26
 
       - name: Download built dist
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: safari-dist
           path: dist
@@ -464,7 +464,7 @@ jobs:
         run: bash scripts/ci-safari.sh xcode
 
       - name: Cache Appium & XCUITest driver
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         id: appium-cache
         if: (!cancelled()) && steps.scope.outputs.run_simulator == 'true'
         with:
@@ -567,7 +567,7 @@ jobs:
 
       - name: Upload Safari artifacts
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: safari-results
           path: |
