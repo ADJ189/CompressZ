@@ -236,16 +236,31 @@ function renderSupportedHtmlMath(mathHtml: string): string | null {
   return `<div class="cz-rendered-math-block">${sanitized}</div>`;
 }
 
-/* oxlint-disable no-control-regex */
 function renderInline(text: string): string {
-  // Disallow null bytes in input so user-crafted text cannot match \u0000N\u0000
-  let result = escapeHtml(text.replace(/\u0000/g, ""));
+  let result = escapeHtml(text);
+
+  // Pick a deterministic ASCII sentinel absent from the escaped input so we
+  // never rely on control characters (U+0000) or drop valid user characters.
+  let sentinel = "CZTOK";
+  while (result.includes(sentinel)) {
+    sentinel += "X";
+  }
 
   const tokens: string[] = [];
-  const stash = (html: string) => {
+  const rawTokens: string[] = [];
+  const stash = (html: string, raw = "") => {
     const idx = tokens.length;
     tokens.push(html);
-    return `\u0000${idx}\u0000`;
+    rawTokens.push(raw);
+    return `${sentinel}${idx}_`;
+  };
+  const tokenRe = new RegExp(`${sentinel}(\\d+)_`, "g");
+  const restoreRawText = (s: string) => {
+    let out = s;
+    for (let pass = 0; pass < rawTokens.length + 1 && out.includes(sentinel); pass++) {
+      out = out.replace(tokenRe, (_m, idx) => rawTokens[Number(idx)] ?? "");
+    }
+    return out;
   };
 
   const applyEmphasis = (s: string) =>
@@ -255,49 +270,90 @@ function renderInline(text: string): string {
 
   const applyInlineMath = (s: string) =>
     s.replace(/\$([^$\n]+?)\$/g, (_match, math) => {
-      return stash(`<code class="cz-math-inline">${math}</code>`);
+      return stash(`<code class="cz-math-inline">${math}</code>`, `$${math}$`);
     });
 
-  // Single left-to-right scan for inline code, images, links, and inline math
-  // so `$[a,b](x)$` stays literal math while `[cost $x$](link-with-$a$)`
-  // keeps the link URL untouched and renders math only inside the label.
-  let out = "";
-  let pos = 0;
-  const len = result.length;
-  while (pos < len) {
-    const ch = result[pos];
-    if (ch === "`") {
+  // Phase 1: Stash inline code spans first so `$`, `[`, `]`, and `*` inside code
+  // never collide with links/math/emphasis (and code inside link labels works).
+  let afterCode = "";
+  for (let pos = 0; pos < result.length; ) {
+    if (result[pos] === "`") {
       const close = result.indexOf("`", pos + 1);
       if (close > pos + 1) {
-        out += stash(`<code>${result.slice(pos + 1, close)}</code>`);
+        const code = result.slice(pos + 1, close);
+        afterCode += stash(`<code>${code}</code>`, `\`${code}\``);
         pos = close + 1;
         continue;
       }
-    } else if (ch === "!" && result[pos + 1] === "[") {
+    }
+    afterCode += result[pos];
+    pos++;
+  }
+  result = afterCode;
+
+  // Phase 2: Stash inline images before links so `[![alt](img)](url)` works and
+  // math/emphasis never alter image alt/src. Reject sentinel tokens inside `src`.
+  let afterImages = "";
+  for (let pos = 0; pos < result.length; ) {
+    if (result[pos] === "!" && result[pos + 1] === "[") {
       const closeBracket = result.indexOf("]", pos + 2);
       if (closeBracket >= pos + 2 && result[closeBracket + 1] === "(") {
         const closeParen = result.indexOf(")", closeBracket + 2);
         const alt = result.slice(pos + 2, closeBracket);
         const src = closeParen > closeBracket + 2 ? result.slice(closeBracket + 2, closeParen) : "";
         if (closeParen > closeBracket + 2 && !alt.includes("[") && !alt.includes("\n") && !src.includes("\n")) {
-          const safe = safeImgSrc(src);
+          const safeAlt = restoreRawText(alt);
+          const safe = src.includes(sentinel) ? null : safeImgSrc(src);
           // `alt` was already HTML-escaped when `result` was built, so escaping it
           // again would render `&amp;` as `&amp;amp;` in the visible alt text.
-          out += safe
-            ? stash(`<img src="${safe}" alt="${alt}" class="cz-rendered-img" />`)
-            : stash(`<!-- [image: ${alt}] -->`);
+          afterImages += safe
+            ? stash(`<img src="${safe}" alt="${safeAlt}" class="cz-rendered-img" />`, result.slice(pos, closeParen + 1))
+            : stash(`<!-- [image: ${safeAlt}] -->`, result.slice(pos, closeParen + 1));
           pos = closeParen + 1;
           continue;
         }
       }
-    } else if (ch === "[") {
+    }
+    afterImages += result[pos];
+    pos++;
+  }
+  result = afterImages;
+
+  const mathSplitsLink = (s: string, pos: number, closeIdx: number): boolean => {
+    const candidate = s.slice(pos + 1, closeIdx);
+    const lineEnd = s.indexOf("\n", closeIdx + 1);
+    const after = lineEnd === -1 ? s.slice(closeIdx + 1) : s.slice(closeIdx + 1, lineEnd);
+    const destOpen = candidate.lastIndexOf("](");
+    if (destOpen !== -1 && candidate.indexOf(")", destOpen + 2) === -1 && after.includes(")")) {
+      return true;
+    }
+    const labelOpen = candidate.lastIndexOf("[");
+    if (labelOpen !== -1 && candidate.indexOf("]", labelOpen + 1) === -1) {
+      const afterDest = after.indexOf("](");
+      if (afterDest !== -1 && after.indexOf(")", afterDest + 2) !== -1) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  // Phase 3: Single left-to-right scan for links and inline math so `$[a,b](x)$`
+  // stays literal math while `Price $5 and [link](https://.../a$b)` preserves
+  // the link and `[cost $x$](url-with-$a$)` keeps link URLs untouched.
+  let out = "";
+  let pos = 0;
+  const len = result.length;
+  while (pos < len) {
+    const ch = result[pos];
+    if (ch === "[") {
       const closeBracket = result.indexOf("]", pos + 1);
       if (closeBracket > pos + 1 && result[closeBracket + 1] === "(") {
         const closeParen = result.indexOf(")", closeBracket + 2);
         const label = result.slice(pos + 1, closeBracket);
         const href = closeParen > closeBracket + 2 ? result.slice(closeBracket + 2, closeParen) : "";
         if (closeParen > closeBracket + 2 && !label.includes("[") && !label.includes("\n") && !href.includes("\n")) {
-          const safeHrefValue = href.includes("![") ? "#" : (safeHref(href) ?? "#");
+          // Reject sentinel tokens inside `href` so stashed images/code cannot smuggle markup into URLs.
+          const safeHrefValue = href.includes(sentinel) || href.includes("![") ? "#" : (safeHref(href) ?? "#");
           out += stash(
             `<a href="${safeHrefValue}" target="_blank" rel="noopener noreferrer">${applyEmphasis(applyInlineMath(label))}</a>`,
           );
@@ -309,7 +365,7 @@ function renderInline(text: string): string {
       const close = result.indexOf("$", pos + 1);
       if (close > pos + 1) {
         const math = result.slice(pos + 1, close);
-        if (!math.includes("\n")) {
+        if (!math.includes("\n") && !mathSplitsLink(result, pos, close)) {
           out += stash(`<code class="cz-math-inline">${math}</code>`);
           pos = close + 1;
           continue;
@@ -324,12 +380,9 @@ function renderInline(text: string): string {
   // Bold **...** and Italic *...* outside already-stashed tokens/URLs
   result = applyEmphasis(result);
 
-  // Restore stashed tokens (loop handles tokens nested inside labels, e.g. [<code>](url))
-  while (/\u0000(\d+)\u0000/.test(result)) {
-    result = result.replace(
-      /\u0000(\d+)\u0000/g,
-      (_m, idx) => tokens[Number(idx)] ?? "",
-    );
+  // Restore stashed tokens (loop handles tokens nested inside labels, e.g. [<code>](url) or [<img>](url))
+  for (let pass = 0; pass < tokens.length + 1 && result.includes(sentinel); pass++) {
+    result = result.replace(tokenRe, (_m, idx) => tokens[Number(idx)] ?? "");
   }
 
   return result;

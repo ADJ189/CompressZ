@@ -177,3 +177,50 @@ test("markdownPreview: does not inject inline math markup inside image alt or li
   );
   assert.ok(!mathWithBrackets.includes("<a "), `Unexpected anchor inside inline math: ${mathWithBrackets}`);
 });
+
+test("markdownPreview: preserves links/code with stray dollar signs and renders code or images inside links", () => {
+  assertRenderedCases([
+    [
+      "Price $5 and [link](https://example.com/a$b)",
+      ['href="https://example.com/a$b"', ">link</a>", "Price $5 and "],
+      ["cz-math-inline"],
+      "stray $ before link with $ in URL",
+    ],
+    [
+      "Price $5 and `a$b`",
+      ["Price $5 and ", "<code>a$b</code>"],
+      ["cz-math-inline"],
+      "stray $ before code span with $",
+    ],
+    [
+      "Price $5 and [cost $x$](https://example.com/item)",
+      ["Price $5 and ", 'href="https://example.com/item"', '<code class="cz-math-inline">x</code>'],
+      [],
+      "stray $ before link with math in label",
+    ],
+    [
+      "[`code`](https://example.com)",
+      ['href="https://example.com"', "<code>code</code>"],
+      ["`code`"],
+      "code span inside link label",
+    ],
+    [
+      "[![alt](https://example.com/img.png)](https://example.com/target)",
+      ['href="https://example.com/target"', '<img src="https://example.com/img.png" alt="alt" class="cz-rendered-img" />'],
+      ["!["],
+      "linked image",
+    ],
+    [
+      "![`code`](https://example.com/img.png)",
+      ['alt="`code`"'],
+      ["<code>"],
+      "code syntax inside image alt stays plain text",
+    ],
+    [
+      "CZTOK0_ and `x` and [y](https://example.com)",
+      ["CZTOK0_", "<code>x</code>", 'href="https://example.com"'],
+      [],
+      "input containing default sentinel prefix does not collide",
+    ],
+  ]);
+});
