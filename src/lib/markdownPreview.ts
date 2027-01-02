@@ -236,7 +236,7 @@ function renderSupportedHtmlMath(mathHtml: string): string | null {
   return `<div class="cz-rendered-math-block">${sanitized}</div>`;
 }
 
-/* eslint-disable no-control-regex */
+/* oxlint-disable no-control-regex */
 function renderInline(text: string): string {
   // Disallow null bytes in input so user-crafted text cannot match \u0000N\u0000
   let result = escapeHtml(text.replace(/\u0000/g, ""));
