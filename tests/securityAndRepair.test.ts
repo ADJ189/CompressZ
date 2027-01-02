@@ -245,12 +245,19 @@ test("fileEncryption: CZ26 embedded Reed-Solomon FEC heals corrupted ciphertext 
   assert.deepStrictEqual(combinedMeta?.fecRepairedStripes, 2);
 
   // 4. All 3 raw header copies have damaged magic at different byte offsets -> majority-vote recovery
+  //    (copy 0 at 0, copy 1 at 88, trailing copy 2 at EOF - 88)
   const allMagicDamaged = new Uint8Array(origBytes);
   allMagicDamaged[0] ^= 0xff; // copy 0 byte 0
   allMagicDamaged[88 + 1] ^= 0xff; // copy 1 byte 1
-  allMagicDamaged[176 + 2] ^= 0xff; // copy 2 byte 2
+  allMagicDamaged[allMagicDamaged.length - 88 + 2] ^= 0xff; // copy 2 (trailing) byte 2
   const recoveredAllMagic = await decryptVault(new Blob([allMagicDamaged]), password);
   assert.deepStrictEqual(new Uint8Array(await recoveredAllMagic.arrayBuffer()), payloadBytes);
+
+  // 5. Zeroing the entire first 264 bytes recovers cleanly from trailing header copy 3 at EOF
+  const wipedHead = new Uint8Array(origBytes);
+  wipedHead.fill(0, 0, 264);
+  const recoveredWipedHead = await decryptVault(new Blob([wipedHead]), password);
+  assert.deepStrictEqual(new Uint8Array(await recoveredWipedHead.arrayBuffer()), payloadBytes);
 });
 
 test("fileEncryption: CZ26 rejects header tampering, OOM Argon2 parameters, oversized metadata, and decrypts legacy CZ25/CZ25S", async () => {
@@ -1107,14 +1114,14 @@ test("fileEncryption: L-2 distinguishes corrupted FEC header recovery from non-v
     argon2Params: { t: 1, mKiB: 1024, p: 1 },
   });
   const bytes = new Uint8Array(await enc.arrayBuffer());
-  // Corrupt different positions in all 3 88-byte header slots so triple-slot majority + CRC32 both fail,
-  // while leaving CZ26 magic + FEC flag intact in slot 0 (or slot 1).
+  // Corrupt different positions in all 3 88-byte header slots (0, 88, and trailing EOF-88)
+  // so triple-slot majority + CRC32 both fail, while leaving CZ26 magic + FEC flag intact in slot 0.
   bytes[24] ^= 0xff;
   bytes[25] ^= 0xff;
   bytes[88 + 24] ^= 0xaa;
   bytes[88 + 26] ^= 0xaa;
-  bytes[176 + 24] ^= 0x55;
-  bytes[176 + 27] ^= 0x55;
+  bytes[bytes.length - 88 + 24] ^= 0x55;
+  bytes[bytes.length - 88 + 27] ^= 0x55;
 
   let msg = "";
   try {
@@ -1133,14 +1140,14 @@ test("fileEncryption: cleared FEC bit in slot 0 does not bypass triple-slot FEC 
     argon2Params: { t: 1, mKiB: 1024, p: 1 },
   });
   const bytes = new Uint8Array(await enc.arrayBuffer());
-  // Clear FEC flag bit (0x02) in slot 0 while breaking all 3 CRC32/RS blocks (slot 1 still has FEC bit)
+  // Clear FEC flag bit (0x02) in slot 0 while breaking all 3 CRC32/RS blocks (0, 88, EOF-88)
   bytes[7] &= ~0x02;
   bytes[24] ^= 0xff;
   bytes[25] ^= 0xff;
   bytes[88 + 24] ^= 0xaa;
   bytes[88 + 26] ^= 0xaa;
-  bytes[176 + 24] ^= 0x55;
-  bytes[176 + 27] ^= 0x55;
+  bytes[bytes.length - 88 + 24] ^= 0x55;
+  bytes[bytes.length - 88 + 27] ^= 0x55;
 
   let msg = "";
   try {

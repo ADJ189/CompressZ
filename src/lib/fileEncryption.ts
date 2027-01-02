@@ -531,8 +531,10 @@ const CZ26_FLAG_ANONYMIZE = 0x01;
 const CZ26_FLAG_FEC = 0x02;
 const CZ26_FLAG_FEC_SHIFT = 2;
 const CZ26_FLAG_FEC_MASK = 0x0c;
+const CZ26_FLAG_TRAILING_HEADER = 0x10;
+const CZ26_KNOWN_FLAGS_MASK = 0x1f;
 const CZ26_FIXED_HEADER_BYTES = 84;
-const CZ26_HEADER_SLOT_BYTES = CZ26_FIXED_HEADER_BYTES + 4; // 88 bytes (header + CRC32)
+export const CZ26_HEADER_SLOT_BYTES = CZ26_FIXED_HEADER_BYTES + 4; // 88 bytes (header + CRC32)
 const CZ26_HEADER_COPIES = 3;
 const CZ26_FEC_HEADER_TOTAL_BYTES = CZ26_HEADER_SLOT_BYTES * CZ26_HEADER_COPIES; // 264 bytes
 
@@ -1100,7 +1102,9 @@ export async function encryptVaultV2(
 
     let flags = 0;
     if (opts.anonymizeFilename) flags |= CZ26_FLAG_ANONYMIZE;
-    if (fecEnabled) flags |= CZ26_FLAG_FEC | (fecLevel << CZ26_FLAG_FEC_SHIFT);
+    if (fecEnabled) {
+      flags |= CZ26_FLAG_FEC | (fecLevel << CZ26_FLAG_FEC_SHIFT) | CZ26_FLAG_TRAILING_HEADER;
+    }
 
     const salt = crypto.getRandomValues(new Uint8Array(32));
     const baseNonce = crypto.getRandomValues(new Uint8Array(24));
@@ -1154,11 +1158,14 @@ export async function encryptVaultV2(
         metaPlain.fill(0);
       }
 
-      if (fecEnabled) {
-        const headerSlot = wrapWithCrc32Slot(header);
-        await emit(headerSlot);
-        await emit(headerSlot);
-        await emit(headerSlot);
+      const fecHeaderSlot = fecEnabled ? wrapWithCrc32Slot(header) : null;
+      if (fecHeaderSlot) {
+        // Place copies 1 & 2 at the start, an 88-byte reserved guard pad at [176..264)
+        // so wiping the first 264 bytes leaves the metadata stripe intact, and copy 3
+        // at EOF (`size - 88`) for spatial separation against head-of-file damage.
+        await emit(fecHeaderSlot);
+        await emit(fecHeaderSlot);
+        await emit(new Uint8Array(CZ26_HEADER_SLOT_BYTES));
         await emit(encodeFecStripe(metaCiphertext, parityShardsCount));
       } else {
         await emit(header);
@@ -1216,6 +1223,10 @@ export async function encryptVaultV2(
           opts.onProgress?.(0.15 + (offset / total) * 0.85, `Encrypting chunks (${Math.round((offset / total) * 100)}%)...`);
         }
       } while (offset < total);
+
+      if (fecHeaderSlot) {
+        await emit(fecHeaderSlot);
+      }
     } finally {
       masterKey.fill(0);
     }
@@ -1231,41 +1242,85 @@ export async function encryptVaultV2(
 interface ResolvedCz26Header {
   header: Uint8Array;
   headerEndOffset: number;
+  expectedEndOffset?: number;
+  hasTrailingHeader: boolean;
   fecRepairedBytes: number;
 }
 
-function resolveCz26FecHeader(probe: Uint8Array): ResolvedCz26Header | null {
-  if (probe.length < CZ26_FEC_HEADER_TOTAL_BYTES) return null;
-  const recovered = recoverTripleSlot(probe, CZ26_FIXED_HEADER_BYTES);
-  if (!recovered) return null;
-  const h = recovered.payload;
+function isValidCz26FecHeaderBytes(h: Uint8Array): boolean {
   const flags = h[7];
   const fecEnabled = (flags & CZ26_FLAG_FEC) !== 0;
   const fecLevel = (flags & CZ26_FLAG_FEC_MASK) >>> CZ26_FLAG_FEC_SHIFT;
-  if (
-    !isCz26Header(h) ||
-    h[4] !== CZ26_VERSION ||
-    (h[5] !== CZ26_CIPHER_AES_GCM && h[5] !== CZ26_CIPHER_XCHACHA20) ||
-    h[6] !== CZ26_KDF_ARGON2ID ||
-    (flags & ~0x0f) !== 0 ||
-    !fecEnabled ||
-    parityCountFromFecLevel(fecLevel) === 0
-  ) {
+  return (
+    isCz26Header(h) &&
+    h[4] === CZ26_VERSION &&
+    (h[5] === CZ26_CIPHER_AES_GCM || h[5] === CZ26_CIPHER_XCHACHA20) &&
+    h[6] === CZ26_KDF_ARGON2ID &&
+    (flags & ~CZ26_KNOWN_FLAGS_MASK) === 0 &&
+    fecEnabled &&
+    parityCountFromFecLevel(fecLevel) > 0
+  );
+}
+
+function resolveCz26FecHeader(
+  probe: Uint8Array,
+  tailSlot?: Uint8Array,
+): ResolvedCz26Header | null {
+  if (probe.length < CZ26_FEC_HEADER_TOTAL_BYTES) return null;
+
+  // Prefer trailing-header 3-copy layout when copy 1, copy 2, or tail carries a valid slot with CZ26_FLAG_TRAILING_HEADER.
+  if (tailSlot && tailSlot.length === CZ26_HEADER_SLOT_BYTES) {
+    const combined = new Uint8Array(CZ26_FEC_HEADER_TOTAL_BYTES);
+    combined.set(probe.subarray(0, CZ26_HEADER_SLOT_BYTES * 2), 0);
+    combined.set(tailSlot, CZ26_HEADER_SLOT_BYTES * 2);
+    const recoveredTail = recoverTripleSlot(combined, CZ26_FIXED_HEADER_BYTES);
+    if (
+      recoveredTail &&
+      isValidCz26FecHeaderBytes(recoveredTail.payload) &&
+      (recoveredTail.payload[7] & CZ26_FLAG_TRAILING_HEADER) !== 0
+    ) {
+      return {
+        header: recoveredTail.payload,
+        headerEndOffset: CZ26_FEC_HEADER_TOTAL_BYTES,
+        hasTrailingHeader: true,
+        fecRepairedBytes: recoveredTail.repairedBytes,
+      };
+    }
+  }
+
+  // Legacy contiguous 3-copy header layout (no trailing header bit).
+  const recovered = recoverTripleSlot(probe, CZ26_FIXED_HEADER_BYTES);
+  if (!recovered) return null;
+  const h = recovered.payload;
+  if (!isValidCz26FecHeaderBytes(h) || (h[7] & CZ26_FLAG_TRAILING_HEADER) !== 0) {
     return null;
   }
   return {
     header: h,
     headerEndOffset: CZ26_FEC_HEADER_TOTAL_BYTES,
+    hasTrailingHeader: false,
     fecRepairedBytes: recovered.repairedBytes,
   };
 }
 
-function probeIndicatesCz26FecHeader(probe: Uint8Array): boolean {
-  if (probe.length < CZ26_FEC_HEADER_TOTAL_BYTES) return false;
-  for (let copy = 0; copy < CZ26_HEADER_COPIES; copy++) {
-    const start = copy * CZ26_HEADER_SLOT_BYTES;
-    const slot = probe.subarray(start, start + CZ26_FIXED_HEADER_BYTES);
-    if (isCz26Header(slot) && slot[4] === CZ26_VERSION && (slot[7] & CZ26_FLAG_FEC) !== 0) {
+function probeIndicatesCz26FecHeader(probe: Uint8Array, tailSlot?: Uint8Array): boolean {
+  if (probe.length >= CZ26_FEC_HEADER_TOTAL_BYTES) {
+    for (let copy = 0; copy < CZ26_HEADER_COPIES; copy++) {
+      const start = copy * CZ26_HEADER_SLOT_BYTES;
+      const slot = probe.subarray(start, start + CZ26_FIXED_HEADER_BYTES);
+      if (isCz26Header(slot) && slot[4] === CZ26_VERSION && (slot[7] & CZ26_FLAG_FEC) !== 0) {
+        return true;
+      }
+    }
+  }
+  if (tailSlot && tailSlot.length === CZ26_HEADER_SLOT_BYTES) {
+    const slot = tailSlot.subarray(0, CZ26_FIXED_HEADER_BYTES);
+    if (
+      isCz26Header(slot) &&
+      slot[4] === CZ26_VERSION &&
+      (slot[7] & CZ26_FLAG_FEC) !== 0 &&
+      (slot[7] & CZ26_FLAG_TRAILING_HEADER) !== 0
+    ) {
       return true;
     }
   }
@@ -1280,15 +1335,19 @@ function isLegacyCz25Prefix(probe: Uint8Array, totalSize?: number): boolean {
 function resolveCz26HeaderFromProbe(
   probe: Uint8Array,
   totalSize?: number,
+  tailSlot?: Uint8Array,
 ): ResolvedCz26Header | null {
-  const fecHeader = resolveCz26FecHeader(probe);
+  const fecHeader = resolveCz26FecHeader(probe, tailSlot);
   if (fecHeader) {
+    if (fecHeader.hasTrailingHeader && totalSize !== undefined) {
+      fecHeader.expectedEndOffset = totalSize - CZ26_HEADER_SLOT_BYTES;
+    }
     return fecHeader;
   }
   if (isLegacyCz25Prefix(probe, totalSize)) {
     return null;
   }
-  if (probeIndicatesCz26FecHeader(probe)) {
+  if (probeIndicatesCz26FecHeader(probe, tailSlot)) {
     throw new EngineError(
       "CZ26 vault header is corrupted and Reed-Solomon FEC triple-slot recovery failed.",
       "vault",
@@ -1301,6 +1360,7 @@ function resolveCz26HeaderFromProbe(
       return {
         header: new Uint8Array(probe.subarray(0, CZ26_FIXED_HEADER_BYTES)),
         headerEndOffset: CZ26_FIXED_HEADER_BYTES,
+        hasTrailingHeader: false,
         fecRepairedBytes: 0,
       };
     }
@@ -1308,11 +1368,22 @@ function resolveCz26HeaderFromProbe(
   return null;
 }
 
-export function isCz26OrRecoverableHeader(probe: Uint8Array, totalSize?: number): boolean {
-  if (resolveCz26FecHeader(probe) !== null) return true;
+export function isCz26OrRecoverableHeader(
+  probe: Uint8Array,
+  totalSize?: number,
+  tailSlot?: Uint8Array,
+): boolean {
+  if (resolveCz26FecHeader(probe, tailSlot) !== null) return true;
   if (isCz26Header(probe)) return true;
   if (isLegacyCz25Prefix(probe, totalSize)) return false;
-  return probeIndicatesCz26FecHeader(probe);
+  return probeIndicatesCz26FecHeader(probe, tailSlot);
+}
+
+async function readTailHeaderSlot(input: Blob): Promise<Uint8Array | undefined> {
+  if (input.size < CZ26_FEC_HEADER_TOTAL_BYTES + CZ26_HEADER_SLOT_BYTES) return undefined;
+  return new Uint8Array(
+    await input.slice(input.size - CZ26_HEADER_SLOT_BYTES, input.size).arrayBuffer(),
+  );
 }
 
 async function tryRecoverCz26Header(
@@ -1320,7 +1391,8 @@ async function tryRecoverCz26Header(
 ): Promise<ResolvedCz26Header> {
   const probeSize = Math.min(input.size, CZ26_FEC_HEADER_TOTAL_BYTES);
   const probe = new Uint8Array(await input.slice(0, probeSize).arrayBuffer());
-  const resolved = resolveCz26HeaderFromProbe(probe, input.size);
+  const tailSlot = await readTailHeaderSlot(input);
+  const resolved = resolveCz26HeaderFromProbe(probe, input.size, tailSlot);
   if (!resolved) {
     throw new EngineError("Invalid file header: not a CompressZ CZ26 vault.", "vault");
   }
@@ -1345,8 +1417,9 @@ async function decryptCz26Vault(
   await awaitCoreWasmWithAbort(opts.signal);
   throwIfVaultAborted(opts.signal);
 
-  const { header, headerEndOffset, fecRepairedBytes: headerRepaired } =
+  const { header, headerEndOffset, expectedEndOffset, fecRepairedBytes: headerRepaired } =
     await tryRecoverCz26Header(input);
+  const bodyEndOffset = expectedEndOffset ?? input.size;
   throwIfVaultAborted(opts.signal);
 
   const version = header[4];
@@ -1368,7 +1441,7 @@ async function decryptCz26Vault(
   }
 
   const flags = header[7];
-  if ((flags & ~0x0f) !== 0) {
+  if ((flags & ~CZ26_KNOWN_FLAGS_MASK) !== 0) {
     throw new Error("Unsupported CZ26 header flags.");
   }
   const anonymizedFilename = (flags & CZ26_FLAG_ANONYMIZE) !== 0;
@@ -1480,7 +1553,7 @@ async function decryptCz26Vault(
     let chunkIndex = 0;
     let sawFinal = false;
 
-    while (offset < input.size) {
+    while (offset < bodyEndOffset) {
       throwIfVaultAborted(opts.signal);
       if (chunkIndex >= MAX_STREAM_FRAME_COUNT) {
         throw new Error("Decryption failed: vault stream exceeds maximum frame count.");
@@ -1497,6 +1570,9 @@ async function decryptCz26Vault(
           "FEC chunk",
         );
         throwIfVaultAborted(opts.signal);
+        if (stripeRes.nextOffset > bodyEndOffset) {
+          throw new Error("Decryption failed: truncated FEC chunk stripe.");
+        }
         offset = stripeRes.nextOffset;
         fecRepairedBytes += stripeRes.repairedBytes;
         fecRepairedStripes += stripeRes.repairedStripes;
@@ -1574,7 +1650,7 @@ async function decryptCz26Vault(
 
       if (isFinal) {
         sawFinal = true;
-        if (offset !== input.size) {
+        if (offset !== bodyEndOffset) {
           throw new Error("Decryption failed: unexpected trailing data after final chunk.");
         }
         break;
@@ -1630,10 +1706,11 @@ export async function decryptVault(
 
   const probeLen = Math.min(input.size, CZ26_FEC_HEADER_TOTAL_BYTES);
   const head = new Uint8Array(await input.slice(0, probeLen).arrayBuffer());
+  const tailSlot = await readTailHeaderSlot(input);
   throwIfVaultAborted(opts.signal);
 
   if (!opts.forceLegacy) {
-    const resolvedHeader = resolveCz26HeaderFromProbe(head, input.size);
+    const resolvedHeader = resolveCz26HeaderFromProbe(head, input.size, tailSlot);
     if (isCz26Header(head) || resolvedHeader !== null) {
       return await decryptCz26Vault(input, passphrase, opts);
     }
