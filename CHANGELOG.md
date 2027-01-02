@@ -13,21 +13,23 @@ The suffix is dropped on the release that ships it (`1.12.0`).
 
 ## [Unreleased]
 
-### Security Audit Fixes, Vault/Archive Hardening & EXIF Orientation
+### Security Audit Fixes, Vault/Archive Hardening, EXIF Orientation & Linter Migration
 
+- **Linter Migration (`oxlint`, `.oxlintrc.json`, `package.json`, `package-lock.json`, `bun.lock`)**:
+  - Replaced ESLint completely with `oxlint` (`"lint": "oxlint"`, `"lint:fix": "oxlint --fix"`), removed `eslint.config.js` and 84 ESLint packages, switched inline lint-disable directives to `oxlint-disable`, and updated contributor/technical documentation.
 - **Vault (`src/routes/Vault.svelte`, `src/lib/fileEncryption.ts`)**:
   - Enforced an 8-character minimum passphrase length for new vault encryptions in both the Vault UI and `encryptVaultV2()`.
   - Updated CZ26 FEC vaults to place the third redundant header copy at EOF (trailing-header layout with an 88-byte front guard pad) so head-of-file wipes remain recoverable, and allowed recovery from intact front slots even when the trailing slot is damaged or absent.
 - **Archives & ZIP (`src/lib/zip.ts`, `src/lib/archives.ts`, `src/routes/Archives.svelte`)**:
   - Raised Archives Workbench ZIP extraction limits to 50,000 entries, 512 MiB per file, and 1 GiB aggregate (with a 200:1 compression-ratio guard enforced incrementally while inflating to prevent memory spikes).
-  - Kept self-created Workbench ZIPs extractable by falling back to `STORE` (uncompressed) for >1 MiB entries whose deflate ratio exceeds the 200:1 guard.
+  - Kept self-created Workbench ZIPs (both in-memory `writeZip()` and streamed `streamZip()` via `streamCreateArchive()`) extractable by falling back to `STORE` (uncompressed) for >1 MiB entries whose deflate ratio exceeds the 200:1 guard.
   - Preserved duplicate ZIP entry names with unique suffixes (`name (2).ext`) while reserving distinct literal entry names declared later in the central directory.
-- **EXIF Metadata Stripping (`src/lib/exif.ts`, `crates/compressz-core/src/exif_strip.rs`)**:
-  - Preserved non-default JPEG EXIF `Orientation` tags (values `2..8`) by default during lossless stripping (with opt-out via `preserveOrientation: false`), while stripping MPF segments and discarding appended/unparseable trailing scan data (including secondary JPEGs lacking a primary EOI).
+- **EXIF Metadata Stripping (`src/lib/exif.ts`, `crates/compressz-core/src/exif_strip.rs`, `public/wasm/compressz_core[_simd].wasm`, `src/lib/wasm/wasmChecksums.ts`)**:
+  - Preserved non-default JPEG EXIF `Orientation` tags (values `2..8`) by default during lossless stripping (with opt-out via `preserveOrientation: false`), while stripping MPF segments and discarding appended/unparseable trailing scan data (including secondary JPEGs lacking a primary EOI), and rebuilt `compressz_core.wasm` / `compressz_core_simd.wasm` with updated SHA-256 checksums.
 - **CSP, CDN Proxy, Trusted Types & Preview (`public/_headers`, `vite.config.ts`, `functions/cf-cdn/[[path]].ts`, `src/lib/trustedTypesGuard.ts`, `src/lib/markdownPreview.ts`, `src/lib/telemetry.ts`)**:
   - Shortened `Content-Security-Policy` in `public/_headers` and `vite.config.ts` to stay well under Cloudflare Pages' 2,000-character `_headers` line limit (`script-src` scoped to `https://cdn.jsdelivr.net/npm/` and `https://esm.sh/`, `worker-src 'self' blob:`), while keeping exact package-prefix allowlists in `functions/cf-cdn/[[path]].ts` and `trustedTypesGuard.ts`.
   - Allowlisted `pdf-lib`/`@pdf-lib/fontkit` transitive jsDelivr dependencies (`@pdf-lib/standard-fonts`, `@pdf-lib/upng`, `pako`, `tslib`), exact `esm.sh` runtime/transitive imports (`/node/process.mjs`, `/pako@^1.0.5`, `/wasm-feature-detect@^1.2.11`), and same-repo Hugging Face `/api/resolve-cache/models/` redirects while removing the broad `/vN/` `esm.sh` wildcard.
-  - Hardened HTML attribute URL validation to handle all `data:` URLs (allowing only safe raster image MIME types on image-bearing attributes), fixed inline Markdown scanning so `$[a,b](x)$` renders as literal math while link URLs containing `$` stay untouched, and replaced an overlapping diagnostic redaction regex with a linear-time scanner.
+  - Hardened HTML attribute URL validation to handle all `data:` URLs (allowing only safe raster image MIME types on image-bearing attributes), updated inline Markdown scanning to stash code spans and images before links/math (preserving stray `$`, ``[`code`](url)``, `[![alt](img)](url)`, and `$[a,b](x)$` while rejecting sentinel/image tokens inside URLs and removing `\u0000` control-character sentinels), and replaced an overlapping diagnostic redaction regex with a linear-time scanner.
 
 ### Toolchain Cleanup, Security Overrides & Browser Profile Fixes
 
