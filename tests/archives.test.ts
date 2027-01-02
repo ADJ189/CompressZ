@@ -609,7 +609,17 @@ test("archives: streamCreateArchive ZIP with >1 MiB zero-filled file falls back 
     off += c.length;
   }
   const dv = new DataView(combined.buffer, combined.byteOffset, combined.byteLength);
+  const nameLen = dv.getUint16(26, true);
+  const extraLen = dv.getUint16(28, true);
+  assert.deepStrictEqual(dv.getUint16(6, true), 0x0800, "STORE entries must clear bit 3 (data descriptor) for ZipInputStream compatibility");
   assert.deepStrictEqual(dv.getUint16(8, true), 0, "Expected STORE (method 0) in local header for >200:1 entry");
+  assert.notDeepStrictEqual(dv.getUint32(14, true), 0, "Expected non-zero CRC-32 in local header for STORE entry");
+  assert.deepStrictEqual(dv.getUint32(18, true), zeros.length, "Expected exact compressed size in local header for STORE entry");
+  assert.deepStrictEqual(dv.getUint32(22, true), zeros.length, "Expected exact uncompressed size in local header for STORE entry");
+  // Next record immediately after stored payload must be the central directory header (no data descriptor).
+  const afterData = 30 + nameLen + extraLen + zeros.length;
+  assert.deepStrictEqual(dv.getUint32(afterData, true), 0x02014b50, "Expected central directory immediately after STORE payload (no data descriptor)");
+  assert.deepStrictEqual(dv.getUint16(afterData + 8, true), 0x0800, "Expected central directory flags to match local header (bit 3 cleared)");
   const extracted = await extractArchive(combined, "streamed-zeros.zip");
   assert.deepStrictEqual(extracted.length, 1);
   assert.deepStrictEqual(extracted[0].name, "zeros.bin");

@@ -654,6 +654,19 @@ export async function streamZip(
         ? await wouldExceedCompressionRatio(item.file, opts.maxCompressionRatio, SLICE_BYTES)
         : false;
     const method = useStore ? 0 : 8;
+    // Per PKWARE APPNOTE & OpenJDK ZipInputStream, STORE (method 0) entries must
+    // NOT set bit 3 (data descriptor); compute CRC upfront so headers are complete.
+    const gpFlags = useStore ? 0x0800 : 0x0808;
+    const uncompSize = item.file.size;
+    let crc = 0;
+    if (useStore) {
+      let preCrc = 0xffffffff;
+      for (let off = 0; off < uncompSize; off += SLICE_BYTES) {
+        const slice = item.file.slice(off, Math.min(uncompSize, off + SLICE_BYTES));
+        preCrc = crc32Step(preCrc, new Uint8Array(await slice.arrayBuffer()));
+      }
+      crc = crc32Finish(preCrc);
+    }
 
     let localExtra = new Uint8Array(0);
     if (entryZip64Sizes) {
@@ -661,21 +674,22 @@ export async function streamZip(
       const ldv = new DataView(le);
       ldv.setUint16(0, 0x0001, true);
       ldv.setUint16(2, 16, true);
-      ldv.setBigUint64(4, 0n, true);
-      ldv.setBigUint64(12, 0n, true);
+      ldv.setBigUint64(4, useStore ? BigInt(uncompSize) : 0n, true);
+      ldv.setBigUint64(12, useStore ? BigInt(uncompSize) : 0n, true);
       localExtra = new Uint8Array(le);
     }
 
-    // Local header with bit 3 (Data Descriptor) + bit 11 (UTF-8)
+    // Local header: bit 11 (UTF-8), plus bit 3 (Data Descriptor) only for Deflate
     const local = new DataView(new ArrayBuffer(30));
     local.setUint32(0, 0x04034b50, true);
     local.setUint16(4, entryZip64Sizes ? 45 : 20, true);
-    local.setUint16(6, 0x0808, true);
+    local.setUint16(6, gpFlags, true);
     local.setUint16(8, method, true); // Store (0) or Deflate (8)
     local.setUint16(10, time, true);
     local.setUint16(12, date, true);
-    local.setUint32(18, entryZip64Sizes ? 0xffffffff : 0, true);
-    local.setUint32(22, entryZip64Sizes ? 0xffffffff : 0, true);
+    local.setUint32(14, useStore ? crc : 0, true);
+    local.setUint32(18, entryZip64Sizes ? 0xffffffff : useStore ? uncompSize : 0, true);
+    local.setUint32(22, entryZip64Sizes ? 0xffffffff : useStore ? uncompSize : 0, true);
     local.setUint16(26, nameBytes.length, true);
     local.setUint16(28, localExtra.length, true);
 
@@ -686,13 +700,11 @@ export async function streamZip(
 
     let crcState = 0xffffffff;
     let compSize = 0;
-    const uncompSize = item.file.size;
 
     if (useStore) {
-      for (let off = 0; off < item.file.size; off += SLICE_BYTES) {
-        const slice = item.file.slice(off, Math.min(item.file.size, off + SLICE_BYTES));
+      for (let off = 0; off < uncompSize; off += SLICE_BYTES) {
+        const slice = item.file.slice(off, Math.min(uncompSize, off + SLICE_BYTES));
         const buf = new Uint8Array(await slice.arrayBuffer());
-        crcState = crc32Step(crcState, buf);
         await sink(buf);
         compSize += buf.byteLength;
         offset += buf.byteLength;
@@ -709,8 +721,8 @@ export async function streamZip(
 
       const writePromise = (async () => {
         try {
-          for (let off = 0; off < item.file.size; off += SLICE_BYTES) {
-            const slice = item.file.slice(off, Math.min(item.file.size, off + SLICE_BYTES));
+          for (let off = 0; off < uncompSize; off += SLICE_BYTES) {
+            const slice = item.file.slice(off, Math.min(uncompSize, off + SLICE_BYTES));
             const buf = new Uint8Array(await slice.arrayBuffer());
             crcState = crc32Step(crcState, buf);
             await writer.write(buf as unknown as BufferSource);
@@ -758,9 +770,9 @@ export async function streamZip(
       }
       await writePromise;
       if (writeErr) throw writeErr;
+      crc = crc32Finish(crcState);
     }
 
-    const crc = crc32Finish(crcState);
     const { extra: cdExtra, needSize64, needOffset64 } = buildZip64CdExtra(
       uncompSize,
       compSize,
@@ -769,30 +781,32 @@ export async function streamZip(
     );
     if (needSize64 || needOffset64) isZip64 = true;
 
-    // Data descriptor (must match local header size width: 24B Zip64 or 16B classic)
-    if (entryZip64Sizes) {
-      const dd = new DataView(new ArrayBuffer(24));
-      dd.setUint32(0, 0x08074b50, true);
-      dd.setUint32(4, crc, true);
-      dd.setBigUint64(8, BigInt(compSize), true);
-      dd.setBigUint64(16, BigInt(uncompSize), true);
-      await sink(new Uint8Array(dd.buffer));
-      offset += 24;
-    } else {
-      const dd = new DataView(new ArrayBuffer(16));
-      dd.setUint32(0, 0x08074b50, true);
-      dd.setUint32(4, crc, true);
-      dd.setUint32(8, compSize, true);
-      dd.setUint32(12, uncompSize, true);
-      await sink(new Uint8Array(dd.buffer));
-      offset += 16;
+    // Emit data descriptor only for Deflate entries (bit 3 set).
+    if (!useStore) {
+      if (entryZip64Sizes) {
+        const dd = new DataView(new ArrayBuffer(24));
+        dd.setUint32(0, 0x08074b50, true);
+        dd.setUint32(4, crc, true);
+        dd.setBigUint64(8, BigInt(compSize), true);
+        dd.setBigUint64(16, BigInt(uncompSize), true);
+        await sink(new Uint8Array(dd.buffer));
+        offset += 24;
+      } else {
+        const dd = new DataView(new ArrayBuffer(16));
+        dd.setUint32(0, 0x08074b50, true);
+        dd.setUint32(4, crc, true);
+        dd.setUint32(8, compSize, true);
+        dd.setUint32(12, uncompSize, true);
+        await sink(new Uint8Array(dd.buffer));
+        offset += 16;
+      }
     }
 
     const ch = new DataView(new ArrayBuffer(46));
     ch.setUint32(0, 0x02014b50, true);
     ch.setUint16(4, needSize64 || needOffset64 ? 45 : 20, true);
     ch.setUint16(6, needSize64 || needOffset64 ? 45 : 20, true);
-    ch.setUint16(8, 0x0808, true);
+    ch.setUint16(8, gpFlags, true);
     ch.setUint16(10, method, true);
     ch.setUint16(12, time, true);
     ch.setUint16(14, date, true);
