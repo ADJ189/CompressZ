@@ -23,11 +23,11 @@
  * LIMITS (kept explicit on purpose):
  * - ESM modules pulled from `esm.sh` / jsDelivr `+esm` cannot be pinned with
  *   SRI, and their transitive imports are resolved by the CDN, not by us.
- *   Closing that fully requires bundling those engines at build time; see
- *   `SECURITY_AUDIT.md` (finding H-1) for the staged plan.
- * - Assets loaded *inside* a third-party worker (Tesseract's `corePath`,
- *   `langPath`, `workerPath`; onnxruntime's `wasmPaths`) are fetched by that
- *   library, not by this module, so they are listed in the audit, not pinned.
+ *   To reduce supply-chain exposure, the Cloudflare Pages `/cf-cdn/` proxy,
+ *   CSP, and Trusted Types allowlist restrict loads to exact versioned package
+ *   paths, and core imaging/crypto/AI/AV1/Office engines are self-hosted WASM.
+ * - Assets loaded *inside* a third-party worker (Tesseract's `langPath`) are
+ *   version-pinned rather than hash-pinned here.
  *
  * Pure TypeScript, no Svelte/DOM imports: the module only touches `fetch`,
  * `caches`, `crypto.subtle` and `Blob` behind `typeof` guards so it can be

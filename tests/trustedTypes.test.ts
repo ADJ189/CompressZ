@@ -103,16 +103,55 @@ test("trustedTypesGuard: inspects DOMParser elements and nested <template> conte
   assert.deepStrictEqual(unsafeCheck("<template><img onerror=1></template>"), true);
 });
 
-test("trustedTypesGuard: isTrustedScriptUrl allowlists only blob, same-origin, and pinned CDN hosts", () => {
+test("trustedTypesGuard: isTrustedScriptUrl allowlists only blob, same-origin, and pinned CDN package paths", () => {
   assert.deepStrictEqual(isTrustedScriptUrl("blob:https://compressz.pages.dev/abc#.js", "https://compressz.pages.dev"), true);
   assert.deepStrictEqual(isTrustedScriptUrl("/cf-cdn/cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/worker.min.js", "https://compressz.pages.dev"), true);
   assert.deepStrictEqual(isTrustedScriptUrl("https://compressz.pages.dev/assets/app.js", "https://compressz.pages.dev"), true);
   assert.deepStrictEqual(isTrustedScriptUrl("https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/worker.min.js", "https://compressz.pages.dev"), true);
   assert.deepStrictEqual(isTrustedScriptUrl("https://esm.sh/@ffmpeg/ffmpeg@0.12.10", "https://compressz.pages.dev"), true);
+  assert.deepStrictEqual(isTrustedScriptUrl("https://cdn.jsdelivr.net/gh/attacker/repo@main/evil.js", "https://compressz.pages.dev"), false);
+  assert.deepStrictEqual(isTrustedScriptUrl("https://cdn.jsdelivr.net/npm/arbitrary-pkg@1.0.0/index.js", "https://compressz.pages.dev"), false);
+  assert.deepStrictEqual(isTrustedScriptUrl("https://esm.sh/arbitrary-pkg@1.0.0", "https://compressz.pages.dev"), false);
   assert.deepStrictEqual(isTrustedScriptUrl("//evil.example/a.js", "https://compressz.pages.dev"), false);
   assert.deepStrictEqual(isTrustedScriptUrl("https://evil.example/a.js", "https://compressz.pages.dev"), false);
   assert.deepStrictEqual(isTrustedScriptUrl("http://cdn.jsdelivr.net/a.js", "https://compressz.pages.dev"), false);
   assert.deepStrictEqual(isTrustedScriptUrl("javascript:alert(1)", "https://compressz.pages.dev"), false);
+});
+
+test("trustedTypesGuard: blocks srcdoc and dangerous URL schemes in scanner and DOMParser checks", () => {
+  assert.deepStrictEqual(scanHtmlTagsForUnsafeContent('<iframe srcdoc="<script>alert(1)</script>"></iframe>'), true);
+  assert.deepStrictEqual(scanHtmlTagsForUnsafeContent('<iframe srcdoc="safe text"></iframe>'), true);
+  assert.deepStrictEqual(scanHtmlTagsForUnsafeContent('<a href="javascript:alert(1)">x</a>'), true);
+  assert.deepStrictEqual(scanHtmlTagsForUnsafeContent('<a href="java&#x09;script:alert(1)">x</a>'), true);
+  assert.deepStrictEqual(scanHtmlTagsForUnsafeContent('<a href="vbscript:msgbox(1)">x</a>'), true);
+  assert.deepStrictEqual(scanHtmlTagsForUnsafeContent('<iframe src="data:text/html,<p>x</p>"></iframe>'), true);
+  assert.deepStrictEqual(scanHtmlTagsForUnsafeContent('<img src="data:image/svg+xml;base64,PHN2Zz4=">'), true);
+  assert.deepStrictEqual(scanHtmlTagsForUnsafeContent('<a href="https://example.com">ok</a>'), false);
+  assert.deepStrictEqual(scanHtmlTagsForUnsafeContent('<img src="data:image/png;base64,AAAA">'), false);
+
+  const srcdocDoc = {
+    querySelectorAll: () => [
+      { localName: "iframe", attributes: [{ name: "srcdoc", value: "<p>hi</p>" }] },
+    ],
+  } as unknown as Document;
+  const checkSrcdoc = createHtmlSafetyChecker({
+    hasTrustedTypes: () => true,
+    getDomParserPolicy: () => ({ createHTML: (s: string) => s }),
+    parseHtml: () => srcdocDoc,
+  });
+  assert.deepStrictEqual(checkSrcdoc("<iframe></iframe>"), true);
+
+  const jsHrefDoc = {
+    querySelectorAll: () => [
+      { localName: "a", attributes: [{ name: "href", value: "javascript:alert(1)" }] },
+    ],
+  } as unknown as Document;
+  const checkJsHref = createHtmlSafetyChecker({
+    hasTrustedTypes: () => true,
+    getDomParserPolicy: () => ({ createHTML: (s: string) => s }),
+    parseHtml: () => jsHrefDoc,
+  });
+  assert.deepStrictEqual(checkJsHref("<a></a>"), true);
 });
 
 test("trustedTypesGuard: worker shim registers default TrustedScriptURL policy and blocks untrusted URLs", async () => {
